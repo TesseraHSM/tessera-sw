@@ -37,6 +37,8 @@ use super::negative_self_test;
 use super::raw_key_import;
 #[cfg(feature = "tsra_test_hooks")]
 use super::trigger_crash;
+#[cfg(feature = "tsra_test_hooks")]
+use super::trigger_ecc_error;
 use crate::UnoHsmIo;
 use crate::pal::UnoHsmPal;
 
@@ -69,6 +71,9 @@ enum SupportedTestAction {
     /// Inject a crash into the HSM/Admin/FP cores.
     #[cfg(feature = "tsra_test_hooks")]
     TriggerCrash = 8,
+    /// Inject a TCM double-bit ECC error.
+    #[cfg(feature = "tsra_test_hooks")]
+    TriggerEccError = 16,
     /// Clear the partition's stored user credential.
     #[cfg(feature = "tsra_test_hooks")]
     ClearUserCredentials = 18,
@@ -103,6 +108,10 @@ impl TryFrom<u32> for SupportedTestAction {
         #[cfg(feature = "tsra_test_hooks")]
         if value == Self::TriggerCrash as u32 {
             return Ok(Self::TriggerCrash);
+        }
+        #[cfg(feature = "tsra_test_hooks")]
+        if value == Self::TriggerEccError as u32 {
+            return Ok(Self::TriggerEccError);
         }
         #[cfg(feature = "tsra_test_hooks")]
         if value == Self::ClearUserCredentials as u32 {
@@ -162,6 +171,12 @@ pub(super) async fn dispatch<'p>(
         #[cfg(feature = "tsra_test_hooks")]
         SupportedTestAction::TriggerCrash => {
             trigger_crash::dispatch(pal, decoder, selector.request_field_count, request_len)
+                .await
+                .map(|never| match never {})
+        }
+        #[cfg(feature = "tsra_test_hooks")]
+        SupportedTestAction::TriggerEccError => {
+            trigger_ecc_error::dispatch(decoder, selector.request_field_count, request_len)
                 .await
                 .map(|never| match never {})
         }

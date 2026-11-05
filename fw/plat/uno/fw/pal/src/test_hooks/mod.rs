@@ -27,6 +27,8 @@
 //!   the opcode, and hands the request data to the matching handler.
 //! - [`test_action`] — the `TestAction` (`DdiOp` 2004) handler.
 //! - [`test_capabilities`] — the `TestCapabilities` (`DdiOp` 2009) handler.
+//! - [`trigger_crash`] / [`trigger_ecc_error`] — crash and TCM ECC error
+//!   injection actions; neither completes on success.
 //! - [`get_priv_key`] / [`raw_key_import`] — FIPS-validation action handlers.
 //! - [`get_rng`] — the `GetRng` FIPS-validation action handler.
 //!
@@ -76,6 +78,8 @@ mod test_action;
 mod test_capabilities;
 #[cfg(feature = "tsra_test_hooks")]
 mod trigger_crash;
+#[cfg(feature = "tsra_test_hooks")]
+mod trigger_ecc_error;
 
 use common::ReqHdr;
 use tsra_fw_ddi_mbor::MborDecode;

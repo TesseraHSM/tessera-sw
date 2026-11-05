@@ -1,0 +1,312 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
+//! Decode and execute `TestAction::TriggerEccError` for TCM double-bit errors.
+//!
+//! Supported injections:
+//!
+//! - `DtcmDoubleBit` for `Admin`: sets CP0's D1TCM ECC flip mask and leaves it
+//!   set. Admin's next D1TCM write is stored with a double-bit error, and its
+//!   read raises `CP0_DTCM_ERROR`, which CP1 handles.
+//! - `DtcmDoubleBit` for `Hsm`: stores a double-bit error in CP1's reserved
+//!   DTCM word and reads it back, raising CP1's DTCM error (handled by Admin).
+//! - `ItcmDoubleBit`: stores a double-bit error in a reserved ITCM doubleword
+//!   through CP0's ITCM flip mask (the ITCM is shared and controlled by CP0)
+//!   and reads it back. The target core is not used.
+//!
+//! CDMA error types return [`HsmError::UnsupportedCmd`]; other types and
+//! other DTCM target cores return [`HsmError::InvalidArg`].
+//!
+//! While a flip mask is set, every write to that TCM is stored with bad ECC.
+//! The injection routines therefore live in GSRAM (input section
+//! `.text.test_hooks.tcm_ecc`, which `gsram.x` places in the `.gsram_text`
+//! output section in `HSM_CODE`, loaded by 1SP) and use only registers, so
+//! nothing but the target word is accessed in TCM while a mask is set. The
+//! CP1-local injections clear the mask before reading the target back.
+//!
+//! The wire enums and request map mirror the host test-hooks definitions
+//! locally so the PAL remains independent of the host crate.
+
+use core::convert::Infallible;
+
+use open_enum::open_enum;
+use tsra_fw_ddi_mbor::MborDecoder;
+use tsra_fw_ddi_mbor_derive::Ddi;
+use tsra_fw_hsm_pal_traits::HsmError;
+use tsra_fw_hsm_pal_traits::HsmResult;
+use tsra_fw_uno_trace::tracing::*;
+
+use super::common::DdiTestActionSocCpuId;
+use super::common::impl_open_enum_mbor;
+use super::test_action::decode_payload;
+
+/// On-wire ECC error type, matching the host `DdiTestActionEccErrorType`.
+#[open_enum]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[repr(u32)]
+enum DdiTestActionEccErrorType {
+    /// DTCM double-bit error.
+    DtcmDoubleBit = 1,
+    /// ITCM double-bit error.
+    ItcmDoubleBit = 2,
+    /// GSRAM double-bit error.
+    GsramDoubleBit = 3,
+    /// CDMA single-bit error.
+    CdmaSingleBit = 4,
+    /// CDMA ECC-error interrupt-count query.
+    CdmaEccErrIntrCount = 5,
+}
+
+impl_open_enum_mbor!(DdiTestActionEccErrorType);
+
+/// Wire request for `TestAction::TriggerEccError`.
+///
+/// Mirrors the host test-hooks `DdiTestActionEccErrorInfo` field-for-field
+/// without introducing a PAL-to-host dependency.
+#[derive(Debug, Ddi)]
+#[ddi(map)]
+struct DdiTestActionEccErrorInfo {
+    /// Requested ECC error type.
+    #[ddi(id = 1)]
+    ecc_error_type: DdiTestActionEccErrorType,
+    /// Core whose TCM receives the error.
+    #[ddi(id = 2)]
+    cpu_id: DdiTestActionSocCpuId,
+}
+
+/// Validated TCM ECC injection.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[repr(u32)]
+enum TcmEccInjection {
+    /// Double-bit error in CP0 (Admin) D1TCM.
+    AdminDtcm = 0,
+    /// Double-bit error in CP1 (HSM) D1TCM.
+    HsmDtcm = 1,
+    /// Double-bit error in the shared ITCM.
+    Itcm = 2,
+}
+
+/// Decode, validate, and execute `TestAction::TriggerEccError`.
+///
+/// A successful injection never produces a completion; see [`execute`].
+pub(super) async fn dispatch(
+    decoder: &mut MborDecoder<'_>,
+    request_field_count: u8,
+    request_len: usize,
+) -> HsmResult<Infallible> {
+    let injection = decode_request(decoder, request_field_count, request_len)?;
+    execute(injection).await
+}
+
+fn decode_request(
+    decoder: &mut MborDecoder<'_>,
+    request_field_count: u8,
+    request_len: usize,
+) -> HsmResult<TcmEccInjection> {
+    let wire_request: DdiTestActionEccErrorInfo =
+        decode_payload(decoder, request_field_count, request_len)?;
+
+    match wire_request.ecc_error_type {
+        DdiTestActionEccErrorType::DtcmDoubleBit => match wire_request.cpu_id {
+            DdiTestActionSocCpuId::Admin => Ok(TcmEccInjection::AdminDtcm),
+            DdiTestActionSocCpuId::Hsm => Ok(TcmEccInjection::HsmDtcm),
+            _ => Err(HsmError::InvalidArg),
+        },
+        DdiTestActionEccErrorType::ItcmDoubleBit => Ok(TcmEccInjection::Itcm),
+        DdiTestActionEccErrorType::CdmaSingleBit
+        | DdiTestActionEccErrorType::CdmaEccErrIntrCount => Err(HsmError::UnsupportedCmd),
+        _ => Err(HsmError::InvalidArg),
+    }
+}
+
+/// Inject the error, then park the command.
+///
+/// The command must never produce a completion: the injected error takes a
+/// core down and the SP resets the CP, so answering the host would race that
+/// reset and could hand back a success. A future that never resolves parks
+/// the command, as `TriggerCrash` does for remote cores. The host observes
+/// the resulting IO abort.
+async fn execute(injection: TcmEccInjection) -> HsmResult<Infallible> {
+    info!(
+        "test_hooks",
+        "TriggerEccError injection {}", injection as u32
+    );
+    inject(injection)?;
+    core::future::pending().await
+}
+
+#[cfg(not(target_arch = "arm"))]
+fn inject(_injection: TcmEccInjection) -> HsmResult<()> {
+    Err(HsmError::UnsupportedCmd)
+}
+
+#[cfg(target_arch = "arm")]
+use gsram::inject;
+
+/// Injection routines executed from GSRAM and their TCM targets.
+#[cfg(target_arch = "arm")]
+#[allow(unsafe_code)]
+mod gsram {
+    use tsra_fw_hsm_pal_traits::HsmError;
+    use tsra_fw_hsm_pal_traits::HsmResult;
+    use tsra_fw_uno_reg_soc::dual_cp_m7::CP0_CTL_ERRINJ;
+    use tsra_fw_uno_reg_soc::dual_cp_m7::CP0_CTL_ERRINJ_OFFSET;
+    use tsra_fw_uno_reg_soc::dual_cp_m7::CP1_CTL_ERRINJ;
+    use tsra_fw_uno_reg_soc::dual_cp_m7::CP1_CTL_ERRINJ_OFFSET;
+    use tsra_fw_uno_reg_soc::dual_cp_m7::DUAL_CP_M7_BASE;
+    use tsra_fw_uno_reg_soc::hsm_dtcm::HSM_DTCM_BASE;
+    use tsra_fw_uno_reg_soc::hsm_dtcm::RSVD_OFFSET;
+    use tsra_fw_uno_reg_soc::io_gsram::HSM_CODE_OFFSET;
+    use tsra_fw_uno_reg_soc::io_gsram::HSM_CODE_SIZE;
+    use tsra_fw_uno_reg_soc::io_gsram::IO_GSRAM_BASE;
+
+    use super::TcmEccInjection;
+
+    /// First word of the injection routines' GSRAM section. Reading it back
+    /// from GSRAM proves 1SP loaded the code before any routine is called.
+    const GSRAM_TEXT_MAGIC: u32 = 0x5458_5347;
+
+    /// ECC bits flipped by an injection: two bits make a double-bit error.
+    const DOUBLE_BIT_ECC_FLIP: u32 = 0b11;
+
+    /// CP1 DTCM injection target: the first word of the reserved DTCM tail.
+    const DTCM_TARGET: u32 = HSM_DTCM_BASE + RSVD_OFFSET;
+
+    // The D1TCM bank holds the words whose address bit 2 is set.
+    const _: () = assert!(DTCM_TARGET & 0x4 != 0);
+
+    core::arch::global_asm!(
+        ".pushsection .text.test_hooks.tcm_ecc, \"ax\", %progbits",
+        ".balign 4",
+        ".global UNO_GSRAM_TEXT_MAGIC",
+        "UNO_GSRAM_TEXT_MAGIC:",
+        ".word {magic}",
+        "",
+        // fn(errinj: *mut u32, value: u32)
+        // Set a flip mask and leave it set.
+        ".global uno_gsram_tcm_ecc_arm",
+        ".type uno_gsram_tcm_ecc_arm, %function",
+        ".thumb_func",
+        "uno_gsram_tcm_ecc_arm:",
+        "    str r1, [r0]",
+        "    dsb sy",
+        "    bx lr",
+        ".size uno_gsram_tcm_ecc_arm, . - uno_gsram_tcm_ecc_arm",
+        "",
+        // fn(errinj: *mut u32, value: u32, target: *mut u32)
+        // Set the D1TCM flip mask, store a word, clear the mask, read it back.
+        ".global uno_gsram_dtcm_ecc_inject",
+        ".type uno_gsram_dtcm_ecc_inject, %function",
+        ".thumb_func",
+        "uno_gsram_dtcm_ecc_inject:",
+        "    str r1, [r0]",
+        "    dsb sy",
+        "    movs r3, #0xff",
+        "    str r3, [r2]",
+        "    dsb sy",
+        "    movs r3, #0",
+        "    str r3, [r0]",
+        "    dsb sy",
+        "    ldr r3, [r2]",
+        "    dsb sy",
+        "    bx lr",
+        ".size uno_gsram_dtcm_ecc_inject, . - uno_gsram_dtcm_ecc_inject",
+        "",
+        // fn(errinj: *mut u32, value: u32, target: *mut u32)
+        // Clear and set the ITCM flip mask, rewrite the target word, clear
+        // the mask, read it back.
+        ".global uno_gsram_itcm_ecc_inject",
+        ".type uno_gsram_itcm_ecc_inject, %function",
+        ".thumb_func",
+        "uno_gsram_itcm_ecc_inject:",
+        "    movs r3, #0",
+        "    str r3, [r0]",
+        "    str r1, [r0]",
+        "    dsb sy",
+        "    ldr r3, [r2]",
+        "    str r3, [r2]",
+        "    dsb sy",
+        "    movs r3, #0",
+        "    str r3, [r0]",
+        "    dsb sy",
+        "    ldr r3, [r2]",
+        "    dsb sy",
+        "    bx lr",
+        ".size uno_gsram_itcm_ecc_inject, . - uno_gsram_itcm_ecc_inject",
+        ".popsection",
+        "",
+        // Reserved ITCM doubleword (the ITCM ECC granule). Loaded with the
+        // image so its ECC is valid; the 32-byte guards keep instruction
+        // prefetch past neighbouring code off the target.
+        ".pushsection .text.uno_itcm_ecc_target, \"ax\", %progbits",
+        ".balign 8",
+        ".space 32",
+        ".global UNO_ITCM_ECC_TARGET",
+        "UNO_ITCM_ECC_TARGET:",
+        ".space 8",
+        ".space 32",
+        ".popsection",
+        magic = const GSRAM_TEXT_MAGIC,
+    );
+
+    unsafe extern "C" {
+        static UNO_GSRAM_TEXT_MAGIC: u32;
+        static mut UNO_ITCM_ECC_TARGET: [u32; 2];
+        fn uno_gsram_tcm_ecc_arm(errinj: *mut u32, value: u32);
+        fn uno_gsram_dtcm_ecc_inject(errinj: *mut u32, value: u32, target: *mut u32);
+        fn uno_gsram_itcm_ecc_inject(errinj: *mut u32, value: u32, target: *mut u32);
+    }
+
+    /// Confirm the injection routines are linked into GSRAM `HSM_CODE` and
+    /// were loaded.
+    ///
+    /// Returns [`HsmError::InternalError`] if the linker placement disagrees
+    /// with the GSRAM map or the image was packaged without the section.
+    fn ensure_gsram_text_loaded() -> HsmResult<()> {
+        let magic = &raw const UNO_GSRAM_TEXT_MAGIC;
+        let start = IO_GSRAM_BASE + HSM_CODE_OFFSET;
+        if !(start..start + HSM_CODE_SIZE).contains(&(magic as u32)) {
+            return Err(HsmError::InternalError);
+        }
+        // SAFETY: `magic` is an aligned word inside GSRAM HSM_CODE, which
+        // 1SP initializes at boot.
+        if unsafe { core::ptr::read_volatile(magic) } != GSRAM_TEXT_MAGIC {
+            return Err(HsmError::InternalError);
+        }
+        Ok(())
+    }
+
+    /// Run `injection` from GSRAM.
+    ///
+    /// Returns once the target has been read back; a fault or ECC interrupt
+    /// raised by that read may preempt the return.
+    pub(super) fn inject(injection: TcmEccInjection) -> HsmResult<()> {
+        ensure_gsram_text_loaded()?;
+
+        let cp0_errinj = (DUAL_CP_M7_BASE + CP0_CTL_ERRINJ_OFFSET) as *mut u32;
+        let cp1_errinj = (DUAL_CP_M7_BASE + CP1_CTL_ERRINJ_OFFSET) as *mut u32;
+
+        // SAFETY: each routine is a register-only leaf in GSRAM `HSM_CODE`,
+        // checked loaded above. The ERRINJ pointers address the DualCpM7 MMIO
+        // block, and every target is a reserved TCM word nothing else uses.
+        unsafe {
+            match injection {
+                TcmEccInjection::AdminDtcm => uno_gsram_tcm_ecc_arm(
+                    cp0_errinj,
+                    CP0_CTL_ERRINJ::ERRINJ_D1TCM.val(DOUBLE_BIT_ECC_FLIP).value,
+                ),
+                TcmEccInjection::HsmDtcm => uno_gsram_dtcm_ecc_inject(
+                    cp1_errinj,
+                    CP1_CTL_ERRINJ::ERRINJ_D1TCM.val(DOUBLE_BIT_ECC_FLIP).value,
+                    DTCM_TARGET as *mut u32,
+                ),
+                TcmEccInjection::Itcm => uno_gsram_itcm_ecc_inject(
+                    cp0_errinj,
+                    CP0_CTL_ERRINJ::ERRINJ_ITCM.val(DOUBLE_BIT_ECC_FLIP).value,
+                    (&raw mut UNO_ITCM_ECC_TARGET).cast(),
+                ),
+            }
+        }
+        Ok(())
+    }
+}
