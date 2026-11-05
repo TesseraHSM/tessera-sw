@@ -147,6 +147,14 @@ pub mod interrupt {
         /// trampoline defined in `tsra_fw_uno_fault`.
         #[allow(non_camel_case_types)]
         TCON_WAKEUP1 = 89,
+
+        /// CP0 DTCM error (IRQ91), monitored by CP1 for cross-core recovery.
+        #[allow(non_camel_case_types)]
+        CP0_DTCM_ERROR = 91,
+
+        /// CP1 ITCM error (IRQ94).
+        #[allow(non_camel_case_types)]
+        CP1_ITCM_ERROR = 94,
     }
 
     // SAFETY: Each variant is a valid Uno NVIC interrupt number.
@@ -172,6 +180,8 @@ extern "C" {
     fn AES_DONE();
     fn SHA_DONE();
     fn TCON_WAKEUP1();
+    fn CP0_DTCM_ERROR();
+    fn CP1_ITCM_ERROR();
 }
 
 /// Interrupt vector table — indexed by IRQ number.
@@ -191,6 +201,8 @@ pub static __INTERRUPTS: [Option<unsafe extern "C" fn()>; 224] = {
     // 89 = TCON_WAKEUP1 — cross-core crash-notify receiver (asm trampoline in
     // `tsra_fw_uno_fault`); NVIC-vectored so it preempts a spinning/halted core.
     table[89] = Some(TCON_WAKEUP1);
+    table[91] = Some(CP0_DTCM_ERROR);
+    table[94] = Some(CP1_ITCM_ERROR);
     // 129 = INTC_IPC — polled, no ISR
     // 100/101 = IIC_ICQ_FP1/FP2, 107/108 = OIC_OCQ_FP1/FP2 — polled, no ISR
     table

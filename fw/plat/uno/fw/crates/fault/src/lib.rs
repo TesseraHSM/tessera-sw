@@ -59,8 +59,10 @@
 //! the **`tcon_wakeup1` receiver** — a real NVIC-vectored assembly
 //! trampoline (`drivers/pac` `__INTERRUPTS[89]`) that captures *this* core's
 //! dump when a peer core signals a crash. The remaining exception handlers
-//! (`MemManagement` and the peripheral-error ISRs) are wired in later units
-//! of the crash-recovery port.
+//! (`MemManagement` and other peripheral-error ISRs) are wired in later units
+//! of the crash-recovery port. TCM errors use the reference's separate fatal
+//! handling path: CP1 monitors CP0 DTCM and its own ITCM, then waits for SP
+//! recovery while quenching any wakeup1 notification.
 
 #![no_std]
 #![allow(unsafe_code)]
@@ -70,10 +72,11 @@ mod decode;
 use core::arch::global_asm;
 
 use cortex_m_rt::exception;
+use cortex_m_rt::interrupt;
 use cortex_m_rt::ExceptionFrame;
-#[cfg(not(feature = "semihosting"))]
 use tock_registers::interfaces::ReadWriteable;
 use tock_registers::interfaces::Readable;
+use tock_registers::interfaces::Writeable;
 use tsra_fw_hsm_core_tracing::error;
 #[cfg(not(feature = "semihosting"))]
 use tsra_fw_static_ref::StaticRef;
@@ -84,17 +87,82 @@ use tsra_fw_uno_crashdump::failure_code::FailureCode;
 use tsra_fw_uno_drivers_nvic::Nvic;
 use tsra_fw_uno_drivers_tcon::Tcon;
 use tsra_fw_uno_error::HsmError;
+use tsra_fw_uno_pac::interrupt;
 use tsra_fw_uno_pac::Interrupt;
 use tsra_fw_uno_reg_cortex_m::scb::regs::ScbRegs;
 use tsra_fw_uno_reg_cortex_m::scb::CFSR;
 use tsra_fw_uno_reg_cortex_m::scb::HFSR;
 use tsra_fw_uno_reg_cortex_m::scb::SCB_BASE;
+use tsra_fw_uno_reg_soc::dual_cp_m7::regs::DualCpM7Regs;
+use tsra_fw_uno_reg_soc::dual_cp_m7::CP0_CTL_ECC;
+use tsra_fw_uno_reg_soc::dual_cp_m7::CP1_CTL_ECC;
+use tsra_fw_uno_reg_soc::dual_cp_m7::CP1_CTL_ITCM_UNCORRECTABLE;
+use tsra_fw_uno_reg_soc::dual_cp_m7::CP1_STS_TCM_ERR;
+use tsra_fw_uno_reg_soc::dual_cp_m7::DUAL_CP_M7_BASE;
 #[cfg(not(feature = "semihosting"))]
 use tsra_fw_uno_reg_soc::sys_mbx::regs::SysMbxRegs;
 #[cfg(not(feature = "semihosting"))]
 use tsra_fw_uno_reg_soc::sys_mbx::S2H_MBX_INSTS;
 #[cfg(not(feature = "semihosting"))]
 use tsra_fw_uno_reg_soc::sys_mbx::SYS_MBX_BASE;
+
+/// Enable CP1's cross-core CP0 DTCM and local ITCM double-bit error IRQs.
+///
+/// Call once during PAL initialization. Preserves ECC controls for other
+/// TCM banks, including those configured by Admin.
+pub fn init_tcm_error_handling() {
+    Nvic::disable(Interrupt::CP0_DTCM_ERROR);
+    Nvic::disable(Interrupt::CP1_ITCM_ERROR);
+
+    // SAFETY: this is the fixed DualCpM7 MMIO block. Accesses use volatile
+    // register types, and CP1 calls this only during initialization.
+    let regs = unsafe { &*(DUAL_CP_M7_BASE as *const DualCpM7Regs) };
+    regs.cp0_ctl_ecc.modify(CP0_CTL_ECC::D1TCM_ERR_EN.val(0x2));
+    regs.cp1_sts_tcm_err
+        .write(CP1_STS_TCM_ERR::ITCM_ERR.val(0x2));
+    regs.cp1_ctl_itcm_uncorrectable
+        .write(CP1_CTL_ITCM_UNCORRECTABLE::ERROR_COUNT.val(0));
+    regs.cp1_ctl_ecc.modify(CP1_CTL_ECC::ITCM_ERR_EN.val(0x2));
+
+    Nvic::unpend(Interrupt::CP0_DTCM_ERROR);
+    Nvic::enable(Interrupt::CP0_DTCM_ERROR);
+    Nvic::unpend(Interrupt::CP1_ITCM_ERROR);
+    Nvic::enable(Interrupt::CP1_ITCM_ERROR);
+}
+
+#[interrupt]
+fn CP0_DTCM_ERROR() -> ! {
+    tcm_error_handler(Interrupt::CP0_DTCM_ERROR)
+}
+
+#[interrupt]
+fn CP1_ITCM_ERROR() -> ! {
+    tcm_error_handler(Interrupt::CP1_ITCM_ERROR)
+}
+
+fn tcm_error_handler(irq: Interrupt) -> ! {
+    Nvic::disable(irq);
+    Nvic::unpend(irq);
+    error!(
+        "fault",
+        tsra_fw_uno_error::make_component_error(tsra_fw_uno_error::ComponentId::TCM, 1),
+        "TCM error received. IRQ: {}, fault code: {}",
+        irq as u16,
+        FailureCode::DoubleBitErr as u32
+    );
+
+    // Match the reference firmware: do not save a dump or notify peers from
+    // this path. SP recovery can fire wakeup1 while this ISR cannot return to
+    // its receiver, so disarm the timer here to prevent it from re-firing.
+    loop {
+        if Nvic::is_pending(Interrupt::TCON_WAKEUP1) {
+            Tcon::disable_wakeup_timer1();
+            Nvic::disable(Interrupt::TCON_WAKEUP1);
+            Nvic::unpend(Interrupt::TCON_WAKEUP1);
+        }
+        cortex_m::asm::nop();
+    }
+}
 
 /// Mailbox0, which the SP watches for this core's error interrupt.
 #[cfg(not(feature = "semihosting"))]

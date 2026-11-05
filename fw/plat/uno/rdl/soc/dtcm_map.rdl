@@ -11,6 +11,7 @@
 //   0x2003_B400  DEV_ID_CERT_BLOB   (16 KB, HSP-pushed device-id cert CBLOB)
 //   0x2003_F400  CRASHDUMP_BASE     (1024 B)
 //   0x2003_F800  CORE_RUN_STATUS    (4 B)
+//   0x2003_F884  RSVD               (1916 B, reserved; TCM ECC injection target)
 //
 // memory.x should set RAM LENGTH = 187K to prevent the linker from
 // placing .bss/stack into the reserved upper region.
@@ -65,6 +66,20 @@ reg core_run_status_t {
 
 
 // ══════════════════════════════════════════════════════════════
+// Reserved tail
+// ══════════════════════════════════════════════════════════════
+
+mem rsvd_t {
+    desc = "Reserved DTCM tail (1916 B), matching the reference HSM DTCM map.
+            Firmware data never lives here. The test-hook DTCM ECC error
+            injection writes and reads the first word (a D1TCM-bank address)
+            to raise a CP1 DTCM double-bit error.";
+    mementries = 479;   // 479 × 32 bits = 1916 B
+    memwidth   = 32;
+};
+
+
+// ══════════════════════════════════════════════════════════════
 // Address Map
 // ══════════════════════════════════════════════════════════════
 
@@ -90,4 +105,7 @@ addrmap hsm_dtcm {
     // Crashdump + heartbeat
     crashdump_base_t  CRASHDUMP_BASE    @ 0x3F400;
     core_run_status_t CORE_RUN_STATUS   @ 0x3F800;
+
+    // Reserved tail; first word is the DTCM ECC injection target.
+    rsvd_t            RSVD              @ 0x3F884;
 };
