@@ -73,10 +73,14 @@ use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_hsm_pal_traits::HsmScopedAlloc;
 use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmSqe;
+use tsra_fw_hsm_pal_traits::SESSION_TRANSPORT_SALT_LEN;
 use tsra_fw_static_ref::StaticRef;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_drivers_bcp::GcmCompletion;
 use tsra_fw_uno_drivers_gdma::MemInterface;
 use tsra_fw_uno_drivers_iic::Received;
 use tsra_fw_uno_drivers_part_store::HsmPartId;
+use tsra_fw_uno_drivers_vault::VaultStorage;
 #[cfg(not(feature = "bulk_crypto"))]
 use tsra_fw_uno_reg_soc::io_gsram::BULK_SCRATCH_OFFSET;
 #[cfg(not(feature = "bulk_crypto"))]
@@ -124,6 +128,77 @@ unsafe impl Sync for SqeCopies {}
 
 static SQE_COPIES: SqeCopies =
     SqeCopies(UnsafeCell::new([SqeEntry([0; 16]); IO_SQ_COUNT as usize]));
+
+/// What a host IO slot keeps of its IO's session: the session slot the IO's
+/// sealed request was opened under, if it opened one, the H2m salt of the
+/// session then in it, and the vault generation at which the IO was last
+/// found to act on that session. While the vault stays at that generation,
+/// no session has left or taken a slot, so nothing needs checking again.
+#[derive(Clone, Copy)]
+pub(crate) struct OpenedUnder {
+    pub(crate) generation: u32,
+    pub(crate) salt: [u8; SESSION_TRANSPORT_SALT_LEN],
+    pub(crate) id: Option<HsmSessId>,
+}
+
+/// Per host IO slot, what it keeps of its IO's session (see [`OpenedUnder`]);
+/// reset when the slot takes a new IO. The session accessors refuse the IO
+/// another session that has since taken its session's slot. A static rather
+/// than a field of the PAL, which would move the PAL's other fields and grow
+/// the code reaching them.
+struct Opened([Cell<OpenedUnder>; IO_SQ_COUNT as usize]);
+
+// SAFETY: single-core firmware with cooperative scheduling; only the
+// executor's tasks and run loop use it (no interrupt handler does), and no
+// reference into it outlives an access.
+unsafe impl Sync for Opened {}
+
+static OPENED: Opened = Opened([const { Cell::new(OpenedUnder::NONE) }; IO_SQ_COUNT as usize]);
+
+impl OpenedUnder {
+    /// Kept for an IO that opened no sealed request.
+    const NONE: Self = Self {
+        generation: 0,
+        salt: [0; SESSION_TRANSPORT_SALT_LEN],
+        id: None,
+    };
+}
+
+/// Keeps that `io` opened its sealed request under slot `id`'s session, told
+/// apart by its H2m `salt`, as of the vault's current generation.
+#[inline]
+pub(crate) fn set_opened(io: &UnoHsmIo, id: HsmSessId, salt: [u8; SESSION_TRANSPORT_SALT_LEN]) {
+    if io.kind == HsmIoKind::Cmd
+        && let Some(cell) = OPENED.0.get(usize::from(io.index))
+    {
+        cell.set(OpenedUnder {
+            generation: VaultStorage::generation(),
+            salt,
+            id: Some(id),
+        });
+    }
+}
+
+/// What `io`'s slot keeps of its session, for a host command IO.
+#[inline]
+pub(crate) fn opened_under(io: &UnoHsmIo) -> Option<OpenedUnder> {
+    if io.kind != HsmIoKind::Cmd {
+        return None;
+    }
+    OPENED.0.get(usize::from(io.index)).map(Cell::get)
+}
+
+/// Whether `io` opened no sealed request, or the vault is still at the
+/// generation its session was last found at, so that no session has left or
+/// taken its slot since. A bulk IO's slot aliases a command IO's, so it may
+/// answer `false` for one; the full check then finds nothing to check.
+#[inline(always)]
+pub(crate) fn opened_unchanged(io: &UnoHsmIo) -> bool {
+    OPENED.0.get(usize::from(io.index)).is_none_or(|cell| {
+        let opened = cell.get();
+        opened.id.is_none() || opened.generation == VaultStorage::generation()
+    })
+}
 
 /// Copies host slot `index`'s SQE out of `IO_SQ` with two eight-word bursts.
 fn copy_sqe(index: usize) {
@@ -243,6 +318,13 @@ pub(crate) enum RequestIn {
     Copied,
     /// The copy failed.
     Failed,
+    /// Copied and, sealed, opened in place (see [`UnoHsmPal::start_open`]):
+    /// authenticated and decrypted, a message of this length.
+    #[cfg(not(feature = "bulk_crypto"))]
+    Opened(u16),
+    /// Copied but, sealed, failed to open; its text is wiped.
+    #[cfg(not(feature = "bulk_crypto"))]
+    OpenFailed,
 }
 
 /// Takes a command IO the run loop received (see
@@ -517,6 +599,9 @@ impl HsmIoController for UnoHsmPal {
     /// separately by [`drop_io`](HsmIoController::drop_io) so the caller
     /// can run post-completion work over `io` first.
     async fn recv_request(&self, io: &UnoHsmIo) -> HsmResult<HsmRequest<'_>> {
+        use tsra_fw_hsm_pal_traits::HsmSessionManager;
+        use tsra_fw_hsm_pal_traits::HsmSessionTransportDir;
+
         let plan = RequestPlan::of(io)?;
         let control = io.cmd_sqe().session_ctrl();
         let (len, headroom) = (plan.len, plan.headroom);
@@ -538,6 +623,17 @@ impl HsmIoController for UnoHsmPal {
                 crate::alloc::prefetched_exchange(self, io.index, plan.exchange_len())?
             }
             Some(RequestIn::Failed) => return Err(HsmError::FailedToStartDmaTransaction),
+            #[cfg(not(feature = "bulk_crypto"))]
+            Some(RequestIn::Opened(len)) => {
+                let buf = crate::alloc::prefetched_exchange(self, io.index, plan.exchange_len())?;
+                return Ok(HsmRequest {
+                    buf: buf.skip_prefix(headroom)?,
+                    len: usize::from(len),
+                    resp_capacity: sealed::sealed_msg_capacity(plan.resp_capacity),
+                });
+            }
+            #[cfg(not(feature = "bulk_crypto"))]
+            Some(RequestIn::OpenFailed) => return Err(HsmError::SessionTransportError),
         };
         let resp_capacity = plan.resp_capacity;
         let Some(id) = plan.sealed_id else {
@@ -547,6 +643,10 @@ impl HsmIoController for UnoHsmPal {
                 resp_capacity,
             });
         };
+        // Record the session the open takes the key of, before it yields.
+        if let Ok(key) = self.session_transport_key(io, id, HsmSessionTransportDir::H2m) {
+            set_opened(io, id, crate::session::transport_salt(&key));
+        }
         let (len, binding) = sealed::sealed_open(
             self,
             io,
@@ -737,6 +837,10 @@ pub(crate) enum Stage {
     /// Copying the request in (see [`UnoHsmPal::start_request`]); the IO
     /// waits here for it.
     Request(UnoHsmIo),
+    /// Opening the sealed request copied in (see
+    /// [`UnoHsmPal::start_open`]); the IO waits here for it.
+    #[cfg(not(feature = "bulk_crypto"))]
+    Open(UnoHsmIo),
     /// The IO is with its task, its request brought in as given, for
     /// [`recv_request`](HsmIoController::recv_request) to take.
     Received(RequestIn),
@@ -749,6 +853,22 @@ pub(crate) enum Stage {
     Reply { queue_id: u16 },
     /// Posting the completion to queue `queue_id`.
     Post { queue_id: u16 },
+}
+
+/// A sealed frame's trailer, `iv ‖ tag`, read with one burst out of DMA
+/// memory.
+#[cfg(not(feature = "bulk_crypto"))]
+fn trailer_words(trailer: &HsmDmaBuf) -> Option<([u8; 12], [u8; 16])> {
+    let words = trailer.read_words::<7>()?;
+    let mut iv = [0u8; 12];
+    let mut tag = [0u8; 16];
+    for (bytes, word) in iv.as_chunks_mut::<4>().0.iter_mut().zip(&words[..3]) {
+        *bytes = word.to_ne_bytes();
+    }
+    for (bytes, word) in tag.as_chunks_mut::<4>().0.iter_mut().zip(&words[3..]) {
+        *bytes = word.to_ne_bytes();
+    }
+    Some((iv, tag))
 }
 
 /// A reply the run loop seals (see [`UnoHsmPal::start_seal`]): its frame and
@@ -903,15 +1023,18 @@ impl UnoHsmPal {
         while let Some((index, ok)) = self.gdma.take_detached() {
             match self.stages[index as usize].take() {
                 Stage::Request(io) => {
-                    self.stages[index as usize].set(Stage::Received(if ok {
-                        RequestIn::Copied
-                    } else {
-                        RequestIn::Failed
-                    }));
-                    // Set before the first copy, and never cleared.
-                    if let Some(dispatch) = self.io_dispatch.get() {
-                        dispatch(io);
-                    }
+                    #[cfg(not(feature = "bulk_crypto"))]
+                    let Some(io) = (if ok { self.start_open(io) } else { Some(io) }) else {
+                        continue;
+                    };
+                    self.hand_on(
+                        io,
+                        if ok {
+                            RequestIn::Copied
+                        } else {
+                            RequestIn::Failed
+                        },
+                    );
                 }
                 Stage::Reply { queue_id } => {
                     let cqe = slot_cqe(index);
@@ -950,6 +1073,119 @@ impl UnoHsmPal {
             self.iic.release_io(index);
             self.io_in_flight_dec(HsmIoKind::Cmd);
         }
+    }
+
+    /// Hands an IO the run loop parked on to its task, its request brought
+    /// in as `request_in` says.
+    #[inline]
+    fn hand_on(&self, io: UnoHsmIo, request_in: RequestIn) {
+        self.stages[io.index as usize].set(Stage::Received(request_in));
+        // Set before the first request copy, and never cleared.
+        if let Some(dispatch) = self.io_dispatch.get() {
+            dispatch(io);
+        }
+    }
+
+    /// Opens the sealed request just copied in for `io` in place, as
+    /// [`sealed_open`](sealed::sealed_open) would, but with a detached BCP
+    /// command, whose completion the run loop judges (see
+    /// [`finish_bcp_detached`](Self::finish_bcp_detached)): the IO's task
+    /// then wakes to the opened request. Opens only requests of an Active
+    /// session (a Pending one's are opened under the partition lock, by the
+    /// task). Returns the IO, to hand on now, if the open does not start.
+    #[cfg(not(feature = "bulk_crypto"))]
+    fn start_open(&self, io: UnoHsmIo) -> Option<UnoHsmIo> {
+        use tsra_fw_hsm_pal_traits::HsmSessionManager;
+        use tsra_fw_hsm_pal_traits::HsmSessionState;
+        use tsra_fw_hsm_pal_traits::HsmSessionTransportDir;
+        use tsra_fw_hsm_pal_traits::SESSION_TRANSPORT_IV_LEN;
+
+        if !sealed::sqe_is_sealed(io.cmd_sqe()) {
+            return Some(io);
+        }
+        let Ok(plan) = RequestPlan::of(&io) else {
+            return Some(io);
+        };
+        let Some(id) = plan.sealed_id else {
+            return Some(io);
+        };
+        let Some(ct_len) = plan
+            .len
+            .checked_sub(sealed::SEALED_TRAILER_LEN)
+            .filter(|&n| n != 0 && n % sealed::SEALED_BLOCK_LEN == 0)
+        else {
+            return Some(io);
+        };
+        if !matches!(self.session_state(&io, id), HsmSessionState::Active) {
+            return Some(io);
+        }
+        let Ok(key) = self.session_transport_key(&io, id, HsmSessionTransportDir::H2m) else {
+            return Some(io);
+        };
+        let Ok(mut buf) = crate::alloc::prefetched_exchange(self, io.index, plan.exchange_len())
+        else {
+            return Some(io);
+        };
+        let (data, trailer) =
+            buf.buffer_mut()[..plan.headroom + plan.len].split_at_mut(plan.headroom + ct_len);
+        // The trailer, `iv ‖ tag`, in one burst out of DMA memory.
+        let Some((iv, tag)) = trailer_words(trailer) else {
+            return Some(io);
+        };
+        let Ok(binding) =
+            sealed::SessionTransportBinding::uno(u16::from(id), io.cmd_sqe().session_ctrl(), iv)
+        else {
+            return Some(io);
+        };
+        data[..sealed::TRANSPORT_AAD_LEN].copy_from_slice(&binding.aad(false));
+        // SAFETY: `data` lies in the exchange buffer at the start of the
+        // slot's DMA heap, reserved for the slot's IO until the slot is freed.
+        // The IO is parked in `Stage::Open` below, so no task holds it, and
+        // nothing but the engine reads or writes the buffer until
+        // `finish_bcp_detached` takes the open's completion and hands the IO
+        // on. An open that does not start has started nothing, and the IO's
+        // task then opens the request itself.
+        let started =
+            unsafe { self.gcm_start_detached(key.key(), &iv, Some(&tag), data, io.index) };
+        if started.is_err() {
+            return Some(io);
+        }
+        debug_assert_eq!(iv.len(), SESSION_TRANSPORT_IV_LEN);
+        self.set_binding(&io, Some(binding));
+        set_opened(&io, id, crate::session::transport_salt(&key));
+        self.stages[io.index as usize].set(Stage::Open(io));
+        None
+    }
+
+    /// Takes on IO `io`, whose sealed request [`start_open`](Self::start_open)
+    /// opened, with the open's completion `done`: hands the IO on, marked with
+    /// whether its request authenticated; one that did not has its text
+    /// wiped and its binding dropped, as a failed `sealed_open` leaves it.
+    #[cfg(not(feature = "bulk_crypto"))]
+    fn finish_open(&self, io: UnoHsmIo, done: HsmResult<GcmCompletion>) {
+        let opened = RequestPlan::of(&io).ok().and_then(|plan| {
+            let mut buf =
+                crate::alloc::prefetched_exchange(self, io.index, plan.exchange_len()).ok()?;
+            let ct_len = plan.len.checked_sub(sealed::SEALED_TRAILER_LEN)?;
+            let (data, trailer) =
+                buf.buffer_mut()[..plan.headroom + plan.len].split_at_mut(plan.headroom + ct_len);
+            let opened = trailer_words(trailer).and_then(|(_, tag)| {
+                crate::crypto::detached_gcm_verdict(Some(&tag), done).ok()?;
+                sealed::sealed_msg_len(&data[sealed::TRANSPORT_AAD_LEN..]).ok()
+            });
+            if opened.is_none() {
+                data[sealed::TRANSPORT_AAD_LEN..].fill(0);
+            }
+            opened.and_then(|len| u16::try_from(len).ok())
+        });
+        let request_in = match opened {
+            Some(len) => RequestIn::Opened(len),
+            None => {
+                self.set_binding(&io, None);
+                RequestIn::OpenFailed
+            }
+        };
+        self.hand_on(io, request_in);
     }
 
     /// Seals a sealed IO's reply `resp` as
@@ -1036,13 +1272,15 @@ impl UnoHsmPal {
         Err(io)
     }
 
-    /// Takes each finished detached BCP command's slot on: writes a sealed
-    /// reply's tag and starts its copy out, or fails its IO if the seal
-    /// failed.
+    /// Takes each finished detached BCP command's slot on: hands on the IO
+    /// of an opened request (see [`finish_open`](Self::finish_open)), or
+    /// writes a sealed reply's tag and starts its copy out, failing its IO if
+    /// the seal failed.
     #[cfg(not(feature = "bulk_crypto"))]
     fn finish_bcp_detached(&self) {
         while let Some((index, done)) = self.bcp.take_detached() {
             match self.stages[index as usize].take() {
+                Stage::Open(io) => self.finish_open(io, done),
                 Stage::Seal(reply) => match crate::crypto::detached_gcm_verdict(None, done) {
                     Ok(tag) => {
                         // SAFETY: the frame's last tag bytes lie in the slot's
@@ -1183,9 +1421,10 @@ impl UnoHsmPal {
                 if (index as u32) < IO_SQ_COUNT {
                     // Nothing the slot's last IO left is this IO's: a request
                     // brought in that it ended without taking, or its request's
-                    // transport binding.
+                    // transport binding and the session it was opened under.
                     self.stages[index as usize].set(Stage::Idle);
                     self.bindings[index as usize].set(None);
+                    OPENED.0[index as usize].set(OpenedUnder::NONE);
                     crate::vault::forget_session_key(index as usize);
                     copy_sqe(index as usize);
                     // SAFETY: as in `HsmIo::sqe`; `copy_sqe` just filled the copy.
