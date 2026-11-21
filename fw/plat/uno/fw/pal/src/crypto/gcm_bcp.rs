@@ -537,9 +537,9 @@ impl UnoHsmPal {
     /// # Safety
     ///
     /// As for [`BcpDriver::gcm_detached`]: once the command has started, the
-    /// caller must keep `data` valid, and let nothing else read, write or
-    /// reuse it, until the run loop takes the command's completion. One that
-    /// fails has started nothing.
+    /// caller must keep the memory `data` describes valid, and let nothing
+    /// else read, write or reuse it, until the run loop takes the command's
+    /// completion. One that fails has started nothing.
     ///
     /// [`BcpDriver::gcm_detached`]: tsra_fw_uno_drivers_bcp::BcpDriver::gcm_detached
     pub(crate) unsafe fn gcm_start_detached(
@@ -547,7 +547,7 @@ impl UnoHsmPal {
         key: &[u8],
         iv: &[u8; GCM_IV_LEN],
         tag: Option<&Block>,
-        data: &mut HsmDmaBuf,
+        data: BcpData<'_>,
         cookie: u16,
     ) -> HsmResult<()> {
         let req = GcmRequest {
@@ -561,7 +561,7 @@ impl UnoHsmPal {
             aad_len: GCM_AAD_PAD,
             unpadded_aad_len: GCM_AAD_PAD,
             tag: tag.unwrap_or(&[0; AES_BLOCK_SIZE]),
-            data: BcpData::InPlace(data),
+            data,
         };
         // SAFETY: the caller upholds `gcm_detached`'s contract, which is this
         // function's.
