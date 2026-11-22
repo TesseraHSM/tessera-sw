@@ -1098,10 +1098,9 @@ impl UnoHsmPal {
     /// task). Returns the IO, to hand on now, if the open does not start.
     #[cfg(not(feature = "bulk_crypto"))]
     fn start_open(&self, io: UnoHsmIo) -> Option<UnoHsmIo> {
-        use tsra_fw_hsm_pal_traits::HsmSessionManager;
-        use tsra_fw_hsm_pal_traits::HsmSessionState;
         use tsra_fw_hsm_pal_traits::HsmSessionTransportDir;
         use tsra_fw_hsm_pal_traits::SESSION_TRANSPORT_IV_LEN;
+        use tsra_fw_hsm_pal_traits::SESSION_TRANSPORT_KEY_LEN;
 
         if !sealed::sqe_is_sealed(io.cmd_sqe()) {
             return Some(io);
@@ -1119,12 +1118,12 @@ impl UnoHsmPal {
         else {
             return Some(io);
         };
-        if !matches!(self.session_state(&io, id), HsmSessionState::Active) {
-            return Some(io);
-        }
-        let Ok(key) = self.session_transport_key(&io, id, HsmSessionTransportDir::H2m) else {
+        // The frame carries the IV, so the open borrows only the key.
+        let Some(secret) = Self::active_transport_secret(&io, id, HsmSessionTransportDir::H2m)
+        else {
             return Some(io);
         };
+        let key = &secret[..SESSION_TRANSPORT_KEY_LEN];
         let Ok(mut buf) = crate::alloc::prefetched_exchange(self, io.index, plan.exchange_len())
         else {
             return Some(io);
@@ -1149,14 +1148,14 @@ impl UnoHsmPal {
         // on. An open that does not start has started nothing, and the IO's
         // task then opens the request itself.
         let started = unsafe {
-            self.gcm_start_detached(key.key(), &iv, Some(&tag), BcpData::InPlace(data), io.index)
+            self.gcm_start_detached(key, &iv, Some(&tag), BcpData::InPlace(data), io.index)
         };
         if started.is_err() {
             return Some(io);
         }
         debug_assert_eq!(iv.len(), SESSION_TRANSPORT_IV_LEN);
         self.set_binding(&io, Some(binding));
-        set_opened(&io, id, crate::session::transport_salt(&key));
+        set_opened(&io, id, crate::session::secret_salt(secret));
         self.stages[io.index as usize].set(Stage::Open(io, tag));
         None
     }

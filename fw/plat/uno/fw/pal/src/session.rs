@@ -102,6 +102,16 @@ pub(crate) fn transport_salt(key: &HsmSessionTransportKey<'_>) -> [u8; SESSION_T
     salt
 }
 
+/// The nonce salt of transport secret `secret`, `key ‖ salt`.
+#[cfg(not(feature = "bulk_crypto"))]
+pub(crate) fn secret_salt(secret: &[u8]) -> [u8; SESSION_TRANSPORT_SALT_LEN] {
+    let mut salt = [0; SESSION_TRANSPORT_SALT_LEN];
+    salt.copy_from_slice(
+        &secret[SESSION_TRANSPORT_KEY_LEN..SESSION_TRANSPORT_KEY_LEN + SESSION_TRANSPORT_SALT_LEN],
+    );
+    salt
+}
+
 /// The rest of [`UnoHsmPal::check_opened_under`], once the vault has changed
 /// since `io`'s session was last found: fails if `io` opened its request
 /// under slot `id` and the H2m salt in `blob`, at `keys_off` with its key, is
@@ -163,6 +173,31 @@ impl UnoHsmPal {
         }
         self.session_transport_key(io, id, HsmSessionTransportDir::H2m)
             .map(|_| ())
+    }
+
+    /// Active session `id`'s direction-`dir` transport `key ‖ salt`, where
+    /// [`session_transport_key`](HsmSessionManager::session_transport_key)
+    /// finds it, borrowed in place with nothing read out of it; `None` if the
+    /// session is not Active.
+    #[cfg(not(feature = "bulk_crypto"))]
+    pub(crate) fn active_transport_secret(
+        io: &UnoHsmIo,
+        id: HsmSessId,
+        dir: HsmSessionTransportDir,
+    ) -> Option<&'static HsmDmaBuf> {
+        let table = SessionStore::partition(io.pid()).ok()?;
+        if !matches!(table.state(id), HsmSessionState::Active) {
+            return None;
+        }
+        let blob = Self::session_key_static(io, table.physical_id(id).ok()?).ok()?;
+        if blob.len() != SESSION_EX_BLOB_SIZE {
+            return None;
+        }
+        let off = match dir {
+            HsmSessionTransportDir::H2m => SESSION_EX_KEYS_OFF,
+            HsmSessionTransportDir::M2h => SESSION_EX_KEYS_OFF + SESSION_TRANSPORT_SECRET_LEN,
+        };
+        Some(&blob[off..off + SESSION_TRANSPORT_SECRET_LEN])
     }
 }
 
