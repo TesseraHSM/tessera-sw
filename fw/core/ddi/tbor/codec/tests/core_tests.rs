@@ -461,21 +461,45 @@ fn from_head_reuses_a_parse_only_for_its_storage() {
 
 #[test]
 fn from_head_revalidates_toc_entries_past_its_head() {
+    // The sixth and seventh TOC entries lie past the head, so a reuse of the
+    // parse reads them out of the message: changed since, they must be
+    // rejected, not used.
+    for entry in [5, 6] {
+        let mut buf = [0u8; 256];
+        let mut enc = RequestEncoder::new(&mut buf, (1, 1), 0x0A);
+        for i in 0..5u8 {
+            enc = enc.uint8(i).unwrap();
+        }
+        let enc = enc.buffer(b"Hello").unwrap().buffer(b"World").unwrap();
+        let len = enc.finish().unwrap().len();
+        let head = RequestView::parse(brand(&buf[..len])).unwrap().head();
+
+        let at = toc::REQ_HEADER_LEN + entry * 4;
+        let word = u32::from_be_bytes(buf[at..at + 4].try_into().unwrap()) | 0x1FFF;
+        buf[at..at + 4].copy_from_slice(&word.to_be_bytes());
+        let err = RequestView::from_head(brand(&buf[..len]), &head).unwrap_err();
+        assert_eq!(err, HsmError::TborOffsetLengthOutOfBounds);
+    }
+}
+
+#[test]
+fn from_head_keeps_the_toc_entry_past_the_head() {
     let mut buf = [0u8; 256];
     let mut enc = RequestEncoder::new(&mut buf, (1, 1), 0x0A);
-    for i in 0..5u8 {
+    for i in 0..7u8 {
         enc = enc.uint8(i).unwrap();
     }
-    let len = enc.buffer(b"Hello").unwrap().finish().unwrap().len();
-    let head = RequestView::parse(brand(&buf[..len])).unwrap().head();
+    let msg = enc.finish().unwrap();
+    let head = RequestView::parse(brand(msg)).unwrap().head();
 
-    // The sixth TOC entry lies past the head, so a reuse of the parse reads
-    // it out of the message: changed since, it must be rejected, not used.
-    let at = toc::REQ_HEADER_LEN + 5 * 4;
-    let word = u32::from_be_bytes(buf[at..at + 4].try_into().unwrap()) | 0x1FFF;
-    buf[at..at + 4].copy_from_slice(&word.to_be_bytes());
-    let err = RequestView::from_head(brand(&buf[..len]), &head).unwrap_err();
-    assert_eq!(err, HsmError::TborOffsetLengthOutOfBounds);
+    let view = RequestView::from_head(brand(msg), &head).unwrap();
+    assert_eq!(view.api_rev(), (1, 1));
+    for i in 0..7 {
+        match view.toc_entry(i) {
+            TocEntry::Uint8(v) => assert_eq!(v, i as u8),
+            other => panic!("expected Uint8, got {:?}", other),
+        }
+    }
 }
 
 #[test]
