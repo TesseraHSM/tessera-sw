@@ -67,6 +67,13 @@ pub mod interrupt {
         #[allow(non_camel_case_types)]
         SHA_ERROR = 24,
 
+        /// RNG hardware health-test error (IRQ26, ISPR0 bit 26). Raised by
+        /// the TRBG/DRBG continuous health tests (RCT, APT, chi-square,
+        /// DRBG fault). NVIC-vectored to the fatal handler in
+        /// `tsra_fw_uno_fault` so it preempts any running code.
+        #[allow(non_camel_case_types)]
+        RNG_ERROR = 26,
+
         /// PKA engine Done interrupts (IRQ32–47, ISPR1 bits 0–15).
         #[allow(non_camel_case_types)]
         UPKA_0_DONE = 32,
@@ -173,6 +180,7 @@ extern "C" {
     fn SHA_DONE();
     fn TCON_WAKEUP1();
     fn UPKA_IRQ();
+    fn RNG_ERROR();
 }
 
 /// Interrupt vector table — indexed by IRQ number.
@@ -184,6 +192,9 @@ extern "C" {
 #[no_mangle]
 pub static __INTERRUPTS: [Option<unsafe extern "C" fn()>; 224] = {
     let mut table: [Option<unsafe extern "C" fn()>; 224] = [None; 224];
+    // 26 = RNG_ERROR — RNG health-test alarm (fatal handler in
+    // `tsra_fw_uno_fault`); NVIC-vectored so it preempts the RNG read loop.
+    table[26] = Some(RNG_ERROR);
     table[57] = Some(AES_DONE);
     table[56] = Some(SHA_DONE);
     table[66] = Some(GDMA_CQ);
