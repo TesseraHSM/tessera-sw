@@ -70,5 +70,10 @@
 |            | Encrypted session responses are bound to their request IV     |
 |            | using implicit 32-byte AAD; SDK and firmware must be updated   |
 |            | together. Out-of-order completions remain supported.           |
+|            | Rust SDK (`tsra_api`) only, no C binding yet:                    |
+|            | `HsmDeviceHashAlgo` hashes on the device (MBOR `ShaDigest` on a  |
+|            | legacy session, at most 1024 bytes; TBOR `Hash` on an extended   |
+|            | session, at most 3072 bytes, also SHAKE128/256). The C           |
+|            | `tsra_crypt_digest` and `HsmHashAlgo` still hash on the host     |
 
 \pagebreak

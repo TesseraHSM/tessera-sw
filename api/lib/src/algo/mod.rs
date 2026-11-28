@@ -38,6 +38,7 @@ macro_rules! acquire_restore_guard {
 
 mod aes;
 mod darc;
+mod device_hash;
 mod ecc;
 mod hash;
 mod hmac;
@@ -50,6 +51,7 @@ mod secret;
 
 pub use aes::*;
 pub use darc::*;
+pub use device_hash::*;
 pub use ecc::*;
 pub use hash::*;
 pub use hmac::*;

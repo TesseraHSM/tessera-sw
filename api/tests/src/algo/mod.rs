@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 mod aes;
+mod device_hash;
 mod ecc;
 mod hash;
 mod hmac;
