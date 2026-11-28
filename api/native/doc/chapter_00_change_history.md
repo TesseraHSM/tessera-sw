@@ -87,5 +87,10 @@
 |            | context, HashML-DSA with SHA-256/384/512 or SHAKE128/256, and    |
 |            | the internal interface; `M'` of at most 3008 bytes) for          |
 |            | `HsmMlDsaAlgo::verify` under a caller-supplied public key        |
+|            | Added `TSRA_STATUS_AES_GCM_TAG_MISMATCH` (`HsmError::            |
+|            | AesGcmTagMismatch`): AES-GCM decryption with a rejected tag on   |
+|            | a `tsra_sess_open` session (previously                           |
+|            | `TSRA_STATUS_DDI_CMD_FAILURE`); extended sessions still report   |
+|            | `TSRA_STATUS_MASKED_KEY_AUTHENTICATION_FAILED`                   |
 
 \pagebreak

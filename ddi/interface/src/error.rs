@@ -142,18 +142,25 @@ impl DdiError {
     ///
     /// An invalid-key completion (GCM `INVALID_KEY` / XTS `INVALID_KEY1`)
     /// maps to `DdiStatus::KeyNotFound` so callers can restore the key
-    /// (e.g. after a reset) and retry. Otherwise a non-zero `sts` maps to
-    /// [`DdiError::FpError`] and a non-zero `err` to
+    /// (e.g. after a reset) and retry. A crypto-engine `TAG_MISMATCH`
+    /// completion, an AES-GCM decryption whose tag does not verify, maps to
+    /// `DdiStatus::AesGcmDecryptTagDoesNotMatch`. Otherwise a non-zero
+    /// `sts` maps to [`DdiError::FpError`] and a non-zero `err` to
     /// [`DdiError::FpCmdSpecificError`].
     pub fn from_fp_status(sts: u32, err: u32) -> Option<Self> {
         const STS_INVALID_FIELD_XTS: u32 = 0x1;
         const STS_INVALID_FIELD_GCM: u32 = 0x2;
+        const STS_CRYPTO_ENGINE_ERROR: u32 = 0x3;
         const ERR_INVALID_KEY: u32 = 0x1;
+        const ERR_TAG_MISMATCH: u32 = 0x9;
 
         match (sts, err) {
             (0, 0) => None,
             (STS_INVALID_FIELD_XTS | STS_INVALID_FIELD_GCM, ERR_INVALID_KEY) => {
                 Some(Self::DdiStatus(DdiStatus::KeyNotFound))
+            }
+            (STS_CRYPTO_ENGINE_ERROR, ERR_TAG_MISMATCH) => {
+                Some(Self::DdiStatus(DdiStatus::AesGcmDecryptTagDoesNotMatch))
             }
 
             (0, err) => Some(Self::FpCmdSpecificError(err)),
@@ -213,6 +220,32 @@ mod tests {
         assert!(matches!(
             DdiError::from_tbor_completion_status(0xCC),
             Some(DdiError::DdiError(0xCC))
+        ));
+    }
+
+    #[test]
+    fn fast_path_gcm_tag_mismatch_is_distinct_from_engine_faults() {
+        assert!(DdiError::from_fp_status(0, 0).is_none());
+        assert!(matches!(
+            DdiError::from_fp_status(0x3, 0x9),
+            Some(DdiError::DdiStatus(DdiStatus::AesGcmDecryptTagDoesNotMatch))
+        ));
+        // A fatal engine error stays a generic fast-path error.
+        assert!(matches!(
+            DdiError::from_fp_status(0x3, 0xA),
+            Some(DdiError::FpError(0x3))
+        ));
+        assert!(matches!(
+            DdiError::from_fp_status(0x2, 0x1),
+            Some(DdiError::DdiStatus(DdiStatus::KeyNotFound))
+        ));
+        assert!(matches!(
+            DdiError::from_fp_status(0x2, 0x3),
+            Some(DdiError::FpError(0x2))
+        ));
+        assert!(matches!(
+            DdiError::from_fp_status(0, 0x5),
+            Some(DdiError::FpCmdSpecificError(0x5))
         ));
     }
 }

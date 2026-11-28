@@ -208,6 +208,13 @@ impl HsmDecryptOp for HsmAesGcmAlgo {
     /// * `Err(HsmError::InvalidKey)` - If the key cannot be used for decryption
     /// * `Err(HsmError::InvalidArgument)` - If the tag was not provided
     /// * `Err(HsmError::BufferTooSmall)` - If the provided plaintext buffer is too small
+    /// * `Err(HsmError::AesGcmTagMismatch)` - On a legacy session, if the tag
+    ///   does not authenticate the ciphertext, AAD and IV
+    /// * `Err(HsmError::MaskedKeyAuthenticationFailed)` - On an extended
+    ///   session, if the tag does not authenticate them, or if the masked key
+    ///   itself fails authentication: TBOR `AesGcmEncryptDecrypt` reports
+    ///   both with the same status (`AesGcmDecryptTagDoesNotMatch`), so the
+    ///   reply cannot tell them apart
     fn decrypt(
         &mut self,
         key: &Self::Key,
@@ -531,7 +538,9 @@ impl HsmDecryptContext for HsmAesGcmDecryptContext {
     /// # Returns
     ///
     /// * `Ok(usize)` - Number of bytes written
-    /// * `Err(HsmError)` - If authentication fails or decryption fails
+    /// * `Err(HsmError)` - If authentication fails or decryption fails; a
+    ///   rejected tag is reported as by [`HsmAesGcmAlgo`]'s single-shot
+    ///   `decrypt`
     fn finish(
         &mut self,
         plaintext: Option<&mut [u8]>,

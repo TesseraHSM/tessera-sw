@@ -118,6 +118,8 @@ pub enum HsmError {
     DefaultPskChanged = -80,
     /// This session already committed its one permitted PSK change.
     PskChangeAlreadyUsed = -81,
+    /// AES-GCM decryption rejected the authentication tag.
+    AesGcmTagMismatch = -82,
     Panic = i32::MIN,
 }
 

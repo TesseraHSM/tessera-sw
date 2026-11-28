@@ -18,12 +18,13 @@
 #include "utils/utils.hpp"
 
 // GCM authentication failures surface differently per protocol: TBOR reports
-// a dedicated tag-mismatch status (mapped to MASKED_KEY_AUTHENTICATION_FAILED),
-// while MBOR returns a generic DDI command failure.
+// a rejected tag with the status it also uses for a masked key that fails
+// authentication (mapped to MASKED_KEY_AUTHENTICATION_FAILED), while the MBOR
+// fast path reports a dedicated tag mismatch (AES_GCM_TAG_MISMATCH).
 static tsra_status kGcmAuthFailureStatus()
 {
     return api_rev_at_least(1, 1) ? TSRA_STATUS_MASKED_KEY_AUTHENTICATION_FAILED
-                                  : TSRA_STATUS_DDI_CMD_FAILURE;
+                                  : TSRA_STATUS_AES_GCM_TAG_MISMATCH;
 }
 
 class tsra_aes_keygen : public ::testing::Test

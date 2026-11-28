@@ -455,6 +455,51 @@ fn test_gcm_wrong_tag_fails(session: HsmSession) {
     assert!(result.is_err(), "Decryption should fail with wrong tag");
 }
 
+/// A rejected tag is `AesGcmTagMismatch` on a legacy session, single-shot
+/// and streaming, for a modified tag, ciphertext or AAD. Extended sessions
+/// report `MaskedKeyAuthenticationFailed`: TBOR `AesGcmEncryptDecrypt`
+/// returns one status for a rejected tag and for a masked key that fails
+/// authentication.
+#[session_test]
+fn test_gcm_rejected_tag_error(session: HsmSession) {
+    let expected = if crate::utils::session::api_rev_at_least(1, 1) {
+        HsmError::MaskedKeyAuthenticationFailed
+    } else {
+        HsmError::AesGcmTagMismatch
+    };
+    let iv = test_iv();
+    let aad = Some(b"tag mismatch aad".to_vec());
+    let plaintext = vec![0x3Cu8; 200];
+    let key = aes_gcm_generate_streaming_key(&session);
+    let (ciphertext, tag) =
+        gcm_encrypt(&key, &iv, aad.clone(), &plaintext).expect("Failed to encrypt");
+
+    let mut bad_tag = tag.clone();
+    bad_tag[15] ^= 1;
+    assert_eq!(
+        gcm_decrypt(&key, &iv, &bad_tag, aad.clone(), &ciphertext),
+        Err(expected)
+    );
+    let mut bad_ciphertext = ciphertext.clone();
+    bad_ciphertext[100] ^= 1;
+    assert_eq!(
+        gcm_decrypt(&key, &iv, &tag, aad.clone(), &bad_ciphertext),
+        Err(expected)
+    );
+    assert_eq!(
+        gcm_decrypt(&key, &iv, &tag, Some(b"other aad".to_vec()), &ciphertext),
+        Err(expected)
+    );
+    assert_eq!(
+        gcm_decrypt_streaming(&key, &iv, &bad_tag, aad.clone(), &ciphertext, &[64]),
+        Err(expected)
+    );
+    assert_eq!(
+        gcm_decrypt(&key, &iv, &tag, aad, &ciphertext).expect("Failed to decrypt"),
+        plaintext
+    );
+}
+
 /// Verify AES-GCM decrypt fails when incorrect AAD is supplied.
 #[session_test]
 fn test_gcm_wrong_aad_fails(session: HsmSession) {

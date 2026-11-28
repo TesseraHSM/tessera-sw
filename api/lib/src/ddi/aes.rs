@@ -1055,8 +1055,20 @@ pub(crate) fn aes_gcm_decrypt(
             &mut returned_iv,
             &mut is_fips_approved,
         )
-        .map_err(HsmError::from)
+        .map_err(gcm_decrypt_error)
     })?;
 
     Ok(bytes_written)
+}
+
+/// Maps a bulk (fast path) AES-GCM decryption failure: the device's
+/// `TAG_MISMATCH` completion, which the DDI reports as
+/// `DdiStatus::AesGcmDecryptTagDoesNotMatch`, is
+/// [`HsmError::AesGcmTagMismatch`]. Bulk GCM keys are device-resident, so
+/// the status cannot come from a masked-key envelope.
+fn gcm_decrypt_error(err: DdiError) -> HsmError {
+    match err {
+        DdiError::DdiStatus(DdiStatus::AesGcmDecryptTagDoesNotMatch) => HsmError::AesGcmTagMismatch,
+        err => HsmError::from(err),
+    }
 }
