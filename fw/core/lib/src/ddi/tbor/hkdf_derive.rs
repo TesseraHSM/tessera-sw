@@ -177,6 +177,7 @@ pub(crate) async fn handle<P: HsmPal>(
     io: &P::Io,
     cmd_buf: &mut HsmCmdBuf<'_>,
 ) -> HsmResult<usize> {
+    let api_rev = tsra_fw_ddi_tbor::api_rev_from_header(cmd_buf.request())?;
     pal.alloc_scoped_async(io, async |alloc| -> HsmResult<usize> {
         let req = TborHkdfDeriveReq::decode_mut(cmd_buf.request_mut())?;
         let sess_id = HsmSessId::from(u16::from(req.session_id));
@@ -228,6 +229,23 @@ pub(crate) async fn handle<P: HsmPal>(
         if !view.key_attrs.derive() {
             return Err(HsmError::InvalidPermissions);
         }
+        let standard_ecdh_kdf_input =
+            (u32::from(api_rev.0), u32::from(api_rev.1)) >= crate::ddi::STANDARD_ECDH_KDF_API_REV;
+        let mut ikm_be = if standard_ecdh_kdf_input {
+            let len = crate::ddi::ecdh_secret_len(view.key_kind)?;
+            Some(alloc.dma_alloc(len)?)
+        } else {
+            None
+        };
+        let ikm = match &mut ikm_be {
+            Some(ikm_be) => {
+                let len = ikm_be.len();
+                ikm_be.copy_from_slice(view.target_key.get(..len).ok_or(HsmError::InvalidKeyType)?);
+                crate::ddi::ecdh_secret_to_be::<P>(view.key_kind, ikm_be)?;
+                &**ikm_be
+            }
+            None => view.target_key,
+        };
 
         let masked_len = masked_blob_len(AeadAlg::AesGcm256, target.out_len);
 
@@ -250,8 +268,7 @@ pub(crate) async fn handle<P: HsmPal>(
         let prk = alloc.dma_alloc(algo.digest_len())?;
         let okm = alloc.dma_alloc(target.out_len)?;
         let derived = async {
-            pal.hkdf_extract(io, algo, salt, view.target_key, Some(prk))
-                .await?;
+            pal.hkdf_extract(io, algo, salt, ikm, Some(prk)).await?;
             pal.hkdf_expand(io, algo, prk, info, okm).await
         }
         .await;

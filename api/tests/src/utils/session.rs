@@ -144,7 +144,15 @@ where
 
 #[allow(clippy::expect_used)]
 pub(crate) fn open_session_test_session(path: &str) -> HsmSession {
-    let part = HsmPartitionManager::open_partition(path, SESSION_TEST_API_REV)
+    open_legacy_session_test_session_at_rev(path, SESSION_TEST_API_REV)
+}
+
+#[allow(clippy::expect_used)]
+pub(crate) fn open_legacy_session_test_session_at_rev(
+    path: &str,
+    api_rev: HsmApiRev,
+) -> HsmSession {
+    let part = HsmPartitionManager::open_partition(path, api_rev)
         .expect("Failed to open the partition for an open_session test");
     let creds = HsmCredentials::new(&APP_ID, &APP_PIN);
 
@@ -152,7 +160,7 @@ pub(crate) fn open_session_test_session(path: &str) -> HsmSession {
     let (obk_info, pota_endorsement) = make_init_params(&part);
     init_with_mobk_fallback(&part, creds, obk_info, pota_endorsement, None);
 
-    part.open_session(SESSION_TEST_API_REV, &creds, None)
+    part.open_session(api_rev, &creds, None)
         .expect("Failed to call open_session for a test")
 }
 

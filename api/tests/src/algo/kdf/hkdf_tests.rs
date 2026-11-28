@@ -610,14 +610,9 @@ fn test_hkdf_matrix_p521(session: HsmSession) {
     run_hkdf_matrix_for_curve(&session, HsmEccCurve::P521);
 }
 
-/// Verifies HKDF-SHA1 output against host derivation across AES sizes and salt/info cases.
-/// Firmware uses its native crypto byte order for the ECDH input:
-/// little-endian before API 2.0, big-endian from 2.0.
-#[session_test]
-fn test_hkdf_sha1_matches_host(session: HsmSession) {
+fn run_hkdf_sha1_matches_host(session: &HsmSession, curve: HsmEccCurve) {
     const IV_SIZE: usize = 16;
 
-    let curve = HsmEccCurve::P256;
     let secret_len = curve.key_size_bits().div_ceil(8);
     let (device_private, device_public) =
         generate_ecc_keypair_with_derive(session.clone(), curve, true)
@@ -656,7 +651,7 @@ fn test_hkdf_sha1_matches_host(session: HsmSession) {
         written, secret_len,
         "ECDH secret length must match the curve size"
     );
-    if session.api_rev() < (HsmApiRev { major: 2, minor: 0 }) {
+    if session.api_rev() < (HsmApiRev { major: 1, minor: 2 }) {
         host_secret_bytes.reverse();
     }
     let host_ikm = crypto::GenericSecretKey::from_bytes(&host_secret_bytes)
@@ -713,6 +708,49 @@ fn test_hkdf_sha1_matches_host(session: HsmSession) {
                 "HKDF-SHA1 must match host derivation (case {case}, AES-{bits})"
             );
         }
+    }
+}
+
+/// Verifies HKDF-SHA1 against a host-derived ECDH secret on P-256.
+#[session_test]
+fn test_hkdf_sha1_matches_host_p256(session: HsmSession) {
+    run_hkdf_sha1_matches_host(&session, HsmEccCurve::P256);
+}
+
+/// Verifies HKDF-SHA1 against a host-derived ECDH secret on P-384.
+#[session_test]
+fn test_hkdf_sha1_matches_host_p384(session: HsmSession) {
+    run_hkdf_sha1_matches_host(&session, HsmEccCurve::P384);
+}
+
+/// Verifies HKDF-SHA1 against a host-derived ECDH secret on P-521.
+#[session_test]
+fn test_hkdf_sha1_matches_host_p521(session: HsmSession) {
+    run_hkdf_sha1_matches_host(&session, HsmEccCurve::P521);
+}
+
+/// Verifies API 1.2 legacy HKDF uses SEC 1 ECDH input, including P-521 width.
+#[test]
+fn legacy_api_1_2_hkdf_matches_host_p521() {
+    if !crate::utils::session::api_rev_at_least(1, 2) {
+        return;
+    }
+
+    let _partition_guard = crate::utils::partition::PARTITION_LOCK.lock();
+    let api_rev = HsmApiRev { major: 1, minor: 2 };
+    let partitions = HsmPartitionManager::partition_info_list();
+    assert!(!partitions.is_empty(), "No partitions found.");
+    for info in partitions {
+        let range = info
+            .api_rev_range
+            .expect("Partition did not advertise an API revision range");
+        assert!(
+            range.min() <= api_rev && api_rev <= range.max(),
+            "API revision 1.2 is not supported by {range:?}"
+        );
+        let session =
+            crate::utils::session::open_legacy_session_test_session_at_rev(&info.path, api_rev);
+        run_hkdf_sha1_matches_host(&session, HsmEccCurve::P521);
     }
 }
 

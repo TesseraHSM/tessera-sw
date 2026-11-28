@@ -1390,6 +1390,12 @@ PRF, independently of the derived key type. SHA-1 is supported with both
 legacy and EX sessions; EX requires firmware with TBOR HKDF-SHA1 support.
 Prefer SHA-2 for new applications and use SHA-1 only for legacy compatibility.
 
+When the base key is an ECDH shared secret, API revisions 1.0 and 1.1 use the
+device's native crypto byte order as the HKDF input (little-endian on Uno).
+API revision 1.2 uses the SEC 1 encoding instead: the x-coordinate in
+big-endian order and exactly the field length. API revision 2.0 also uses this
+SEC 1 encoding.
+
 |                            |                                                                |
 | -------------------------- | -------------------------------------------------------------- |
 | **Algorithm ID**           | `TSRA_ALGO_ID_HKDF_DERIVE`                                     |
@@ -1431,6 +1437,12 @@ SP 800-108 KDF Counter mode derivation implements the KDF as specified in
 
 At least one of `label` / `context` must be provided; deriving with both absent is
 rejected.
+
+When the base key is an ECDH shared secret, API revisions 1.0 and 1.1 use the
+device's native crypto byte order as the KBKDF input (little-endian on Uno).
+API revision 1.2 uses the SEC 1 encoding instead: the x-coordinate in
+big-endian order and exactly the field length. API revision 2.0 also uses this
+SEC 1 encoding. KBKDF is not available on EX sessions.
 
 **Example**
 

@@ -110,18 +110,26 @@ inline bool api_rev_at_most(uint32_t major, uint32_t minor)
     return selected_api_rev() <= std::make_pair(major, minor);
 }
 
-/// Returns the standard test API revision: 1.0, or 2.0 when that is
-/// selected (2.0 devices accept only 2.0).
+/// Returns the standard test API revision selected for the run: 1.0, 1.2,
+/// or 2.0.
 inline tsra_api_rev test_api_rev()
 {
-    return api_rev_at_least(2, 0) ? tsra_api_rev{ 2, 0 } : tsra_api_rev{ 1, 0 };
+    if (api_rev_at_least(2, 0))
+    {
+        return { 2, 0 };
+    }
+    return api_rev_at_least(1, 2) ? tsra_api_rev{ 1, 2 } : tsra_api_rev{ 1, 0 };
 }
 
-/// Returns the API revision used by `open_session_ex` test fixtures: 1.1,
+/// Returns the API revision used by `open_session_ex` test fixtures: 1.1 or 1.2,
 /// or 2.0 when that is selected.
 inline tsra_api_rev session_ex_test_api_rev()
 {
-    return api_rev_at_least(2, 0) ? tsra_api_rev{ 2, 0 } : tsra_api_rev{ 1, 1 };
+    if (api_rev_at_least(2, 0))
+    {
+        return { 2, 0 };
+    }
+    return api_rev_at_least(1, 2) ? tsra_api_rev{ 1, 2 } : tsra_api_rev{ 1, 1 };
 }
 
 /// Returns the system temporary directory (`/tmp` on Linux, `%TEMP%` on Windows).

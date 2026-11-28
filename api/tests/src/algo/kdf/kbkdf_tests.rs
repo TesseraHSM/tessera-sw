@@ -6,6 +6,11 @@
 
 use tsra_api::*;
 use tsra_api_tests_macro::*;
+use tsra_crypto as crypto;
+use tsra_crypto::DeriveOp;
+use tsra_crypto::ExportableKey;
+use tsra_crypto::ImportableKey;
+use tsra_crypto::PrivateKey;
 use tsra_crypto::Rng;
 
 use crate::algo::ecc::*;
@@ -251,9 +256,104 @@ fn run_kbkdf_same_secret_same_params_roundtrip(session: &HsmSession) {
     assert_aes_cbc_roundtrip(&key_a, &key_b, b"same secret same params");
 }
 
+fn run_kbkdf_matches_host(session: &HsmSession, curve: HsmEccCurve) {
+    let secret_len = curve.key_size_bits().div_ceil(8);
+    let (device_private, device_public) =
+        generate_ecc_keypair_with_derive(session.clone(), curve, true)
+            .expect("Failed to generate device ECDH key pair");
+    let host_curve =
+        crypto::EccCurve::try_from(curve.key_size_bits()).expect("Unsupported host ECDH curve");
+    let host_private =
+        crypto::EccPrivateKey::from_curve(host_curve).expect("Failed to generate host ECDH key");
+    let host_public = host_private
+        .public_key()
+        .expect("Failed to get host public key");
+    let host_public_len = host_public
+        .to_bytes(None)
+        .expect("Failed to query public key size");
+    let mut host_public_der = vec![0u8; host_public_len];
+    host_public
+        .to_bytes(Some(&mut host_public_der))
+        .expect("Failed to export host public key");
+
+    let device_secret =
+        ecdh_derive_shared_secret_from_der(session, &device_private, &host_public_der)
+            .expect("Failed to derive device ECDH secret");
+    let device_public_der = device_public
+        .pub_key_der_vec()
+        .expect("Failed to export device public key");
+    let peer_public = crypto::EccPublicKey::from_bytes(&device_public_der)
+        .expect("Failed to import device public key");
+    let host_secret = crypto::EcdhAlgo::new(&peer_public)
+        .derive(&host_private, secret_len)
+        .expect("Failed to derive host ECDH secret");
+    let mut host_secret_bytes = vec![0u8; secret_len];
+    let written = host_secret
+        .to_bytes(Some(&mut host_secret_bytes))
+        .expect("Failed to export host ECDH secret");
+    assert_eq!(written, secret_len);
+    let host_ikm = crypto::GenericSecretKey::from_bytes(&host_secret_bytes)
+        .expect("Failed to import ECDH input for KBKDF");
+
+    let label = b"api-1.2-kbkdf-label";
+    let context = b"api-1.2-kbkdf-context";
+    let expected = crypto::KbkdfAlgo::with_len(
+        crypto::HashAlgo::sha256(),
+        Some(label.to_vec()),
+        Some(context.to_vec()),
+    )
+    .derive(&host_ikm, 32)
+    .expect("Failed to derive host KBKDF key");
+    let mut expected_bytes = vec![0u8; 32];
+    expected
+        .to_bytes(Some(&mut expected_bytes))
+        .expect("Failed to export host KBKDF key");
+    let host_key =
+        crypto::AesKey::from_bytes(&expected_bytes).expect("Failed to import host AES key");
+
+    let mut kbkdf = kbkdf_counter_algo(HsmHashAlgo::Sha256, Some(label), Some(context));
+    let device_key = derive_aes_key_from_shared_secret(session, &mut kbkdf, &device_secret, 256);
+    let iv = [0u8; 16];
+    let plaintext = b"API 1.2 KBKDF standard ECDH input";
+    let mut host_cipher = crypto::AesCbcAlgo::with_padding(&iv);
+    let expected_ciphertext =
+        crypto::Encrypter::encrypt_vec(&mut host_cipher, &host_key, plaintext)
+            .expect("Failed to encrypt with host KBKDF key");
+    let mut device_cipher = HsmAesCbcAlgo::with_padding(iv.to_vec())
+        .expect("Failed to create device AES-CBC algorithm");
+    let ciphertext = HsmEncrypter::encrypt_vec(&mut device_cipher, &device_key, plaintext)
+        .expect("Failed to encrypt with device KBKDF key");
+    assert_eq!(ciphertext, expected_ciphertext);
+}
+
 // ================================
 // Test cases
 // ================================
+
+/// Verifies API 1.2 legacy KBKDF uses SEC 1 ECDH input, including P-521 width.
+#[test]
+fn legacy_api_1_2_kbkdf_matches_host_p521() {
+    if !crate::utils::session::api_rev_at_least(1, 2) {
+        return;
+    }
+
+    let _partition_guard = crate::utils::partition::PARTITION_LOCK.lock();
+    let api_rev = HsmApiRev { major: 1, minor: 2 };
+    let partitions = HsmPartitionManager::partition_info_list();
+    assert!(!partitions.is_empty(), "No partitions found.");
+    for info in partitions {
+        let range = info
+            .api_rev_range
+            .expect("Partition did not advertise an API revision range");
+        assert!(
+            range.min() <= api_rev && api_rev <= range.max(),
+            "API revision 1.2 is not supported by {range:?}"
+        );
+        let session =
+            crate::utils::session::open_legacy_session_test_session_at_rev(&info.path, api_rev);
+        run_kbkdf_matches_host(&session, HsmEccCurve::P521);
+    }
+}
 
 /// Verifies KBKDF Counter Mode matrix coverage for P256.
 #[session_test]

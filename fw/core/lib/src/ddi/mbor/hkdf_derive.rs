@@ -42,9 +42,11 @@ pub(crate) async fn hkdf_derive<'p, P: HsmPal>(
     let body: DdiHkdfDeriveReq<'_> = decoder.decode_data()?;
     let sess_id = hdr.sess_id.ok_or(HsmError::SessionExpected)?;
     let input_key_id = HsmKeyId::from(body.key_id);
+    let api_rev = hdr.rev.ok_or(HsmError::UnsupportedRevision)?;
 
     // The IKM must be an ECDH shared secret carrying `derive`.
-    super::kdf::validate_input_secret(pal.vault_key_kind(io, input_key_id)?)?;
+    let input_kind = pal.vault_key_kind(io, input_key_id)?;
+    super::kdf::validate_input_secret(input_kind)?;
     if !pal.vault_key_attrs(io, input_key_id)?.derive() {
         return Err(HsmError::InvalidPermissions);
     }
@@ -75,8 +77,17 @@ pub(crate) async fn hkdf_derive<'p, P: HsmPal>(
 
     {
         let ikm = pal.vault_key(io, input_key_id)?;
-        pal.hkdf_extract(io, algo, body.salt.as_deref(), ikm, Some(prk))
-            .await?;
+        if (api_rev.major, api_rev.minor) >= crate::ddi::STANDARD_ECDH_KDF_API_REV {
+            let ikm_len = crate::ddi::ecdh_secret_len(input_kind)?;
+            let ikm_be = pal.dma_alloc(io, ikm_len)?;
+            ikm_be.copy_from_slice(ikm.get(..ikm_len).ok_or(HsmError::InvalidKeyType)?);
+            crate::ddi::ecdh_secret_to_be::<P>(input_kind, ikm_be)?;
+            pal.hkdf_extract(io, algo, body.salt.as_deref(), ikm_be, Some(prk))
+                .await?;
+        } else {
+            pal.hkdf_extract(io, algo, body.salt.as_deref(), ikm, Some(prk))
+                .await?;
+        }
     }
 
     let expanded = pal

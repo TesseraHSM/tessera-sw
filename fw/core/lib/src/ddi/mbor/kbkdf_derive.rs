@@ -46,9 +46,11 @@ pub(crate) async fn kbkdf_counter_hmac_derive<'p, P: HsmPal>(
     let body: DdiKbkdfCounterHmacDeriveReq<'_> = decoder.decode_data()?;
     let sess_id = hdr.sess_id.ok_or(HsmError::SessionExpected)?;
     let input_key_id = HsmKeyId::from(body.key_id);
+    let api_rev = hdr.rev.ok_or(HsmError::UnsupportedRevision)?;
 
     // The KDK must be an ECDH shared secret carrying `derive`.
-    super::kdf::validate_input_secret(pal.vault_key_kind(io, input_key_id)?)?;
+    let input_kind = pal.vault_key_kind(io, input_key_id)?;
+    super::kdf::validate_input_secret(input_kind)?;
     if !pal.vault_key_attrs(io, input_key_id)?.derive() {
         return Err(HsmError::InvalidPermissions);
     }
@@ -70,15 +72,31 @@ pub(crate) async fn kbkdf_counter_hmac_derive<'p, P: HsmPal>(
 
     {
         let kdk = pal.vault_key(io, input_key_id)?;
-        pal.sp800_108_kdf(
-            io,
-            algo,
-            kdk,
-            body.label.as_deref(),
-            body.context.as_deref(),
-            out,
-        )
-        .await?;
+        if (api_rev.major, api_rev.minor) >= crate::ddi::STANDARD_ECDH_KDF_API_REV {
+            let kdk_len = crate::ddi::ecdh_secret_len(input_kind)?;
+            let kdk_be = pal.dma_alloc(io, kdk_len)?;
+            kdk_be.copy_from_slice(kdk.get(..kdk_len).ok_or(HsmError::InvalidKeyType)?);
+            crate::ddi::ecdh_secret_to_be::<P>(input_kind, kdk_be)?;
+            pal.sp800_108_kdf(
+                io,
+                algo,
+                kdk_be,
+                body.label.as_deref(),
+                body.context.as_deref(),
+                out,
+            )
+            .await?;
+        } else {
+            pal.sp800_108_kdf(
+                io,
+                algo,
+                kdk,
+                body.label.as_deref(),
+                body.context.as_deref(),
+                out,
+            )
+            .await?;
+        }
     }
 
     // Commit the derived key: AES bulk keys (GCM / XTS) go through the
