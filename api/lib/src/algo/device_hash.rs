@@ -1,28 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! Hashing on the device.
-//!
-//! [`HsmHashAlgo`] hashes on the host. [`HsmDeviceHashAlgo`] sends the
-//! message to the HSM and returns the digest the HSM computed, for callers
-//! that need the device's own hash implementation (for example to validate
-//! it, or to keep a digest computation inside the module boundary). Use it
-//! with [`HsmHasher`] like any other [`HsmHashOp`]:
-//!
-//! ```ignore
-//! let mut algo = HsmDeviceHashAlgo::new(HsmHashAlgo::Sha256);
-//! let digest = HsmHasher::hash_vec(&session, &mut algo, b"message")?;
-//! ```
-//!
-//! The device takes one whole message per command, so there is no streaming
-//! form. The session kind selects the command and its limits:
-//!
-//! | Session  | Command              | Functions                      | Message                                       |
-//! |----------|----------------------|--------------------------------|-----------------------------------------------|
-//! | Legacy   | MBOR `ShaDigest`     | SHA-1, SHA-2                   | at most [`HSM_DEVICE_HASH_LEGACY_MAX_MSG_LEN`] |
-//! | Extended | TBOR `Hash`          | SHA-1, SHA-2, SHAKE128/256     | at most [`HSM_DEVICE_HASH_EX_MAX_MSG_LEN`]     |
-//!
-//! Firmware without SHA-1 support rejects it.
+//! Hashing on the device: [`HsmDeviceHashAlgo`].
 
 use super::*;
 
@@ -40,8 +19,26 @@ pub const HSM_DEVICE_SHAKE_MAX_OUTPUT_LEN: usize = 256;
 
 /// A hash function the HSM computes on the device.
 ///
-/// Implements [`HsmHashOp`] (single-shot only). See the
-/// [module documentation](self) for the commands and limits.
+/// [`HsmHashAlgo`] hashes on the host. `HsmDeviceHashAlgo` sends the
+/// message to the HSM and returns the digest the HSM computed, for callers
+/// that need the device's own hash implementation (for example to validate
+/// it, or to keep a digest computation inside the module boundary). Use it
+/// with [`HsmHasher`] like any other [`HsmHashOp`]:
+///
+/// ```ignore
+/// let mut algo = HsmDeviceHashAlgo::new(HsmHashAlgo::Sha256);
+/// let digest = HsmHasher::hash_vec(&session, &mut algo, b"message")?;
+/// ```
+///
+/// The device takes one whole message per command, so there is no streaming
+/// form. The session kind selects the command and its limits:
+///
+/// | Session  | Command              | Functions                      | Message                                       |
+/// |----------|----------------------|--------------------------------|-----------------------------------------------|
+/// | Legacy   | MBOR `ShaDigest`     | SHA-1, SHA-2                   | at most [`HSM_DEVICE_HASH_LEGACY_MAX_MSG_LEN`] |
+/// | Extended | TBOR `Hash`          | SHA-1, SHA-2, SHAKE128/256     | at most [`HSM_DEVICE_HASH_EX_MAX_MSG_LEN`]     |
+///
+/// Firmware without SHA-1 support rejects it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HsmDeviceHashAlgo {
     hash: ddi::TborHashFn,
