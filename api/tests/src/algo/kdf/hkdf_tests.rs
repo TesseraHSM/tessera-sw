@@ -653,6 +653,9 @@ fn run_hkdf_sha1_matches_host(session: &HsmSession, curve: HsmEccCurve) {
     );
     if session.api_rev() < (HsmApiRev { major: 1, minor: 2 }) {
         host_secret_bytes.reverse();
+        if session.api_rev() == (HsmApiRev { major: 1, minor: 0 }) {
+            host_secret_bytes.resize(secret_len.div_ceil(4) * 4, 0);
+        }
     }
     let host_ikm = crypto::GenericSecretKey::from_bytes(&host_secret_bytes)
         .expect("Failed to import ECDH input for HKDF");
@@ -732,7 +735,7 @@ fn test_hkdf_sha1_matches_host_p521(session: HsmSession) {
 /// Verifies API 1.2 legacy HKDF uses SEC 1 ECDH input, including P-521 width.
 #[test]
 fn legacy_api_1_2_hkdf_matches_host_p521() {
-    if !crate::utils::session::api_rev_at_least(1, 2) {
+    if !crate::utils::session::api_rev_is(1, 2) {
         return;
     }
 

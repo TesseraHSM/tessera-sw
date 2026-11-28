@@ -333,7 +333,7 @@ fn run_kbkdf_matches_host(session: &HsmSession, curve: HsmEccCurve) {
 /// Verifies API 1.2 legacy KBKDF uses SEC 1 ECDH input, including P-521 width.
 #[test]
 fn legacy_api_1_2_kbkdf_matches_host_p521() {
-    if !crate::utils::session::api_rev_at_least(1, 2) {
+    if !crate::utils::session::api_rev_is(1, 2) {
         return;
     }
 
