@@ -92,6 +92,8 @@ pub use tsra_ddi_tbor_types::EVIDENCE_CHAIN_MAX_CERTS;
 pub use tsra_ddi_tbor_types::KEX_PUB_KEY_LEN;
 /// Size, in bytes, of the `part_final` `local_mk_backup` envelope.
 pub use tsra_ddi_tbor_types::LOCAL_MK_BACKUP_LEN;
+/// Length, in bytes, of the `part_init` machine seed (`mach_seed`).
+pub use tsra_ddi_tbor_types::MACH_SEED_LEN;
 /// Wire length of the masked DARC key-exchange private key.
 pub use tsra_ddi_tbor_types::MASKED_KEX_KEY_LEN;
 /// Exact length of the local (masked) security-domain backup.

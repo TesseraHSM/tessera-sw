@@ -500,6 +500,41 @@ fn test_gcm_rejected_tag_error(session: HsmSession) {
     );
 }
 
+/// On an extended session the padded AAD and the text travel in one
+/// request: `HsmAesGcmAlgo::ex_max_text_len` is the longest text the device
+/// takes, and one byte more is refused before it reaches the device.
+#[session_test(api_rev_at_least(1, 1))]
+fn test_gcm_ex_max_text_len_is_the_device_limit(session: HsmSession) {
+    let iv = test_iv();
+    let key = aes_gcm_generate_key(&session);
+    for aad_len in [0usize, 13, 48] {
+        let aad = (aad_len > 0).then(|| vec![0x5Au8; aad_len]);
+        let max = HsmAesGcmAlgo::ex_max_text_len(aad_len).expect("the AAD fits");
+        let plaintext = vec![0xA5u8; max];
+        let (ciphertext, tag) =
+            gcm_encrypt(&key, &iv, aad.clone(), &plaintext).expect("the longest text encrypts");
+        assert_eq!(
+            gcm_decrypt(&key, &iv, &tag, aad.clone(), &ciphertext)
+                .expect("the longest text decrypts"),
+            plaintext
+        );
+        let longer = vec![0xA5u8; max + 1];
+        assert_eq!(
+            gcm_encrypt(&key, &iv, aad.clone(), &longer).err(),
+            Some(HsmError::InvalidArgument),
+            "aad_len {aad_len}"
+        );
+        let mut longer_ct = ciphertext;
+        longer_ct.push(0);
+        assert_eq!(
+            gcm_decrypt(&key, &iv, &tag, aad, &longer_ct).err(),
+            Some(HsmError::InvalidArgument),
+            "aad_len {aad_len}"
+        );
+    }
+    assert_eq!(HsmAesGcmAlgo::ex_max_text_len(16 * 1024 + 1), None);
+}
+
 /// Verify AES-GCM decrypt fails when incorrect AAD is supplied.
 #[session_test]
 fn test_gcm_wrong_aad_fails(session: HsmSession) {

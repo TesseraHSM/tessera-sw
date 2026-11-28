@@ -92,5 +92,10 @@
 |            | a `tsra_sess_open` session (previously                           |
 |            | `TSRA_STATUS_DDI_CMD_FAILURE`); extended sessions still report   |
 |            | `TSRA_STATUS_MASKED_KEY_AUTHENTICATION_FAILED`                   |
+|            | Rust SDK only: `MACH_SEED_LEN`, the length of the                |
+|            | `part_init_ex` machine seed, and `HsmAesGcmAlgo::                |
+|            | ex_max_text_len`, the longest text of one AES-GCM operation on   |
+|            | an extended session next to a given AAD length (one request      |
+|            | carries the padded AAD and the text, at most 16 KiB)             |
 
 \pagebreak

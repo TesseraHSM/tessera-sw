@@ -132,6 +132,21 @@ impl HsmAesGcmAlgo {
     pub fn aad(&self) -> Option<&[u8]> {
         self.aad.as_deref()
     }
+
+    /// Returns the longest plaintext or ciphertext, in bytes, that one
+    /// AES-GCM operation on an extended session (`open_session_ex`) accepts
+    /// next to `aad_len` bytes of AAD, or `None` if that AAD alone does not
+    /// fit.
+    ///
+    /// An extended session sends the AAD, padded to whole 32-byte units, and
+    /// the text to the device in one request of at most 16 KiB; longer input
+    /// fails with [`HsmError::InvalidArgument`]. The limit holds for
+    /// single-shot and streaming operations alike (a stream is sent when it
+    /// finishes). Sessions opened with `open_session` do not use this
+    /// request.
+    pub fn ex_max_text_len(aad_len: usize) -> Option<usize> {
+        ddi::gcm_tbor_max_text_len(aad_len)
+    }
 }
 
 impl HsmEncryptOp for HsmAesGcmAlgo {
