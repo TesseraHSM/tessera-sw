@@ -587,6 +587,7 @@ scopes, salt/info handling, deterministic derivation, and invalid requests.
 |---|---|---|---|
 | All supported fixed and variable-length AES/HMAC key types derive successfully | ✅ 🔁 | `hkdf_derive::hkdf_derive_all_key_types` | Tests all 12 key-type/length cases with SHA-1, SHA-256, SHA-384, and SHA-512 (48 combinations) |
 | ECDH secrets from all supported curves can be used as HKDF input | ✅ 🔁 | `hkdf_derive::hkdf_derive_accepts_all_ecdh_secret_sizes` | Covers P-256, P-384, and P-521 |
+| ML-KEM encapsulation and decapsulation secrets can be used as HKDF input | ✅ 🔁 | `mlkem_kat::mlkem_encapsulate_secret_reaches_hkdf`, `mlkem_kat::mlkem_decapsulate_secret_reaches_hkdf` | All three parameter sets; derived AES keys are checked against host HKDF |
 | All supported hash algorithms and provisioned output scopes succeed | ✅ 🔁 | `hkdf_derive::hkdf_derive_all_hashes_and_scopes` | SHA-1/256/384/512 across Session, Ephemeral, and Local scopes |
 | Empty and non-empty salt/info combinations are accepted | ✅ 🔁 | `hkdf_derive::hkdf_derive_optional_salt_info` | Covers all four combinations using SHA-1 and SHA-256 |
 | Maximum supported salt and info lengths are accepted | ✅ | `hkdf_derive::hkdf_derive_maximum_salt_and_info` | Uses SHA-512 and maximum-length salt/info buffers |

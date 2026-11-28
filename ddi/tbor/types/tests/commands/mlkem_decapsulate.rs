@@ -13,7 +13,7 @@
 //!
 //! Note the shared secrets are returned **masked**, so the smoke test
 //! cannot compare them directly; it asserts a well-formed decapsulation
-//! instead.  Agreement is checked once unmasking is available.
+//! instead. Agreement through HKDF is checked in `mlkem_kat`.
 
 use tsra_ddi_tbor_codec::RequestView;
 use tsra_ddi_tbor_test_harness::pqc::assert_not_truncated_at_page;
@@ -69,10 +69,8 @@ fn mlkem_decapsulate_request_wire_shape() {
 /// NOTE: this does **not** prove the two sides agree on the shared
 /// secret.  Both secrets leave the HSM masked under a random 12-byte
 /// IV, so the blobs are not comparable byte-for-byte, and the test has
-/// no way to unmask them.  Confirming agreement needs either an
-/// unmasking path in the test harness or a device-side self-test; until
-/// then this checks only that decapsulation runs and produces a
-/// well-formed, non-trivial response.
+/// no way to unmask them. Agreement through HKDF is checked in `mlkem_kat`;
+/// this checks only that decapsulation produces a well-formed response.
 ///
 /// ML-KEM decapsulation never reports failure -- FIPS 203 implicit
 /// rejection returns a deterministic pseudorandom secret for a
