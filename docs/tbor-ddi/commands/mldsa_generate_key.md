@@ -42,10 +42,12 @@ out-of-session development-key path.
 | 12 | `session_id` | `session_id` (inline) | Session this request is bound to; cross-checked against the SQE-carried session id. |
 | 16 | `scope` | `u8` (inline) | [`KeyScope`] whose masking key wraps the secret key. |
 | 20 | `key_kind` | `u8` (inline) | PQC key kind, seed-only: `46` = ML-DSA-44 seed, `47` = ML-DSA-65 seed, `48` = ML-DSA-87 seed. |
+| 24 | `key_label` | `buffer` (up to 128 B) | Caller label authenticated in the masked metadata. Empty selects the legacy `MlDsaKey` label. |
 
 ### Data section
 
-_Empty._
+Carries the caller label. The request has four TOC entries; earlier
+three-entry development layouts are not supported.
 
 ## Response
 
@@ -56,6 +58,7 @@ _Empty._
 | 12 | (padding) | `padding` (0..=3 B) | Places `masked_key` on a 4-byte boundary from the start of the message. See [Alignment padding](../README.md#alignment-padding). |
 | 16 | `masked_key` | `buffer` (up to 5160 B) | The seed and expanded ML-DSA secret key, masked (AEAD-GCM-256) under the scope's masking key. |
 | 20 | `pub_key` | `buffer` (up to 2592 B) | The ML-DSA public key bytes. |
+| 24 | (reserved) | `none` | Reserved to match the request's TOC count. |
 
 ### Data section
 

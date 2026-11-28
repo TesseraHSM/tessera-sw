@@ -62,6 +62,7 @@ fn verify_key_accepts_large_generated_pqc_keys() {
                 session_id: session.session_id,
                 scope: SCOPE_LOCAL,
                 key_kind,
+                key_label: Vec::new(),
             })
             .expect("generate ML-DSA key");
         assert!(key.masked_key.len() > UNWRAP_MASKED_KEY_MAX_LEN);
@@ -72,6 +73,7 @@ fn verify_key_accepts_large_generated_pqc_keys() {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
             key_kind: MLKEM_KEY_KIND_1024_SEED,
+            key_label: Vec::new(),
         })
         .expect("generate ML-KEM-1024 key");
     assert!(key.masked_key.len() > UNWRAP_MASKED_KEY_MAX_LEN);
