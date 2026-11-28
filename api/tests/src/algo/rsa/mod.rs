@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 mod common;
+mod device_sign_tests;
 mod enc_tests;
 mod hash_sign_tests;
 mod key_prop_tests;

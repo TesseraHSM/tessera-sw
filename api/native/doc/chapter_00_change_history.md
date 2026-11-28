@@ -75,5 +75,10 @@
 |            | legacy session, at most 1024 bytes; TBOR `Hash` on an extended   |
 |            | session, at most 3072 bytes, also SHAKE128/256). The C           |
 |            | `tsra_crypt_digest` and `HsmHashAlgo` still hash on the host     |
+|            | Rust SDK only: `HsmRsaDeviceHashSignAlgo` signs a message (at    |
+|            | most 8192 bytes) that the device hashes (SHA-256/384/512) and    |
+|            | encodes (PKCS#1 v1.5, or PSS with a device-drawn salt) on an     |
+|            | extended session (TBOR `RsaSign`); `HsmRsaHashSignAlgo` and      |
+|            | `HsmRsaSignAlgo` are unchanged (host-side hashing and padding)   |
 
 \pagebreak
