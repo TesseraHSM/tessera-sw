@@ -13,10 +13,7 @@ use arbitrary::Arbitrary;
 use common::*;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi::*;
-use tsra_ddi_mbor_test_helpers::helper_delete_key;
-use tsra_ddi_mbor_test_helpers::helper_ecc_generate_key_pair;
-use tsra_ddi_mbor_test_helpers::helper_ecc_sign;
-use tsra_ddi_mbor_test_helpers::helper_key_properties;
+use tsra_ddi_mbor_test_helpers::*;
 use tsra_ddi_mbor_types::*;
 
 /// Fuzz input for ECC Sign DDI op.

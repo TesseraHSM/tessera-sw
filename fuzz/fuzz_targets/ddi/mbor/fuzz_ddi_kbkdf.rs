@@ -6,16 +6,13 @@
 #[path = "../../common.rs"]
 mod common;
 
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::*;
 
 use arbitrary::Arbitrary;
 use common::*;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi::*;
-use tsra_ddi_mbor_test_helpers::helper_delete_key;
-use tsra_ddi_mbor_test_helpers::helper_kbkdf_derive_with_tag;
-use tsra_ddi_mbor_test_helpers::helper_key_properties;
+use tsra_ddi_mbor_test_helpers::*;
 use tsra_ddi_mbor_types::*;
 
 /// Fuzz input for KBKDF Counter HMAC Derive DDI op.

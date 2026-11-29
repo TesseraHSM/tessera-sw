@@ -6,8 +6,7 @@
 #[path = "../../common.rs"]
 mod common;
 
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::*;
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;

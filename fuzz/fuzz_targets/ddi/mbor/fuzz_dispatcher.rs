@@ -11,16 +11,10 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use arbitrary::Arbitrary;
-use libfuzzer_sys::Corpus;
-use libfuzzer_sys::fuzz_target;
-use tsra_ddi_mbor_types::DdiReqHdr;
-use tsra_ddi_mbor_types::SessionInfoRequest;
-use tsra_ddi_sock_proto::Request;
-use tsra_ddi_sock_proto::Response;
-use tsra_ddi_sock_proto::cmd::CmdDword;
-use tsra_ddi_sock_proto::cmd::OP_MBOR;
-use tsra_ddi_sock_proto::cmd::SessionFlags;
-use tsra_ddi_sock_proto::cmd::SqeBuilder;
+use libfuzzer_sys::*;
+use tsra_ddi_mbor_types::*;
+use tsra_ddi_sock_proto::*;
+use tsra_ddi_sock_proto::cmd::*;
 
 use crate::common::get_rand_ddi_request;
 

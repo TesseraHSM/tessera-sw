@@ -6,16 +6,12 @@
 #[path = "../../common.rs"]
 mod common;
 
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::*;
 
 use arbitrary::Arbitrary;
 use common::*;
 use libfuzzer_sys::fuzz_target;
-use tsra_crypto::EcdsaAlgo;
-use tsra_crypto::HashAlgo;
-use tsra_crypto::ImportableKey;
-use tsra_crypto::Signer;
+use tsra_crypto::*;
 use tsra_ddi::*;
 use tsra_ddi_mbor_codec::MborByteArray;
 use tsra_ddi_mbor_test_helpers::helper_establish_credential;

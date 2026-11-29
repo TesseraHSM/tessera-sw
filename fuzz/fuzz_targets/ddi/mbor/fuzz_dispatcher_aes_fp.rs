@@ -11,26 +11,17 @@ use std::net::TcpStream;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use libfuzzer_sys::arbitrary;
+use libfuzzer_sys::*;
 use libfuzzer_sys::arbitrary::Arbitrary;
-use libfuzzer_sys::fuzz_target;
 use tsra_cred_encrypt::DeviceCredKey;
 use tsra_crypto::*;
-use tsra_ddi_mbor_codec::MborByteArray;
-use tsra_ddi_mbor_codec::MborDecode;
-use tsra_ddi_mbor_codec::MborDecoder;
-use tsra_ddi_mbor_codec::MborEncoder;
+use tsra_ddi_mbor_codec::*;
 use tsra_ddi_mbor_test_helpers::helper_key_properties;
 use tsra_ddi_mbor_types::*;
-use tsra_ddi_sock_proto::Request;
-use tsra_ddi_sock_proto::Response;
+use tsra_ddi_sock_proto::*;
 use tsra_ddi_sock_proto::bulk::*;
-use tsra_ddi_sock_proto::cmd::CmdDword;
-use tsra_ddi_sock_proto::cmd::OP_MBOR;
-use tsra_ddi_sock_proto::cmd::SessionFlags;
-use tsra_ddi_sock_proto::cmd::SqeBuilder;
-use x509::X509Certificate;
-use x509::X509CertificateOp;
+use tsra_ddi_sock_proto::cmd::*;
+use x509::*;
 
 struct Connection {
     stream: TcpStream,
