@@ -32,6 +32,11 @@ source, pinned EX root and Crypto User PSK file). Machine state lives in `StateD
 restrictive ACL: the legacy credential (protected with the TPM, or DPAPI if no TPM key is
 available), the SDK resiliency entries (one file each) and machine key records.
 
+Only SYSTEM and Administrators can read that state, and the provider runs inside each
+NCrypt caller, so only processes running as SYSTEM or as an elevated administrator can open
+the device. Non-elevated applications and service accounts (IIS application pools, virtual
+service accounts) cannot use the provider yet; #229 tracks an access model for them.
+
 ## Registration
 
 `regsvr32 tsra_ksp.dll` registers the provider with CNG (`DllRegisterServer`);
