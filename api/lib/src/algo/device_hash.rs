@@ -55,6 +55,12 @@ impl HsmDeviceHashAlgo {
         }
     }
 
+    /// The device hash `hash`, whose SHAKE output length (if any) the
+    /// caller has kept within the device's range.
+    pub(crate) fn from_fn(hash: ddi::TborHashFn) -> Self {
+        Self { hash }
+    }
+
     /// SHAKE128 producing `output_len` bytes, computed on the device.
     /// Extended sessions only.
     ///

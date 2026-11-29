@@ -3,6 +3,7 @@
 
 //! Post-quantum algorithms with caller-held masked keys (TBOR sessions).
 
+mod mldsa_mu_tests;
 mod mldsa_tests;
 mod mlkem_tests;
 

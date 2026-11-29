@@ -80,5 +80,12 @@
 |            | encodes (PKCS#1 v1.5, or PSS with a device-drawn salt) on an     |
 |            | extended session (TBOR `RsaSign`); `HsmRsaHashSignAlgo` and      |
 |            | `HsmRsaSignAlgo` are unchanged (host-side hashing and padding)   |
+|            | Rust SDK only: ML-DSA and ML-KEM with caller-held masked keys    |
+|            | (`HsmMlDsaAlgo`, `HsmMlKemAlgo`, extended sessions);             |
+|            | `HsmMlDsaAlgo::mu`, `prehash_mu` and `internal_mu` compute the   |
+|            | ML-DSA message representative on the device (pure ML-DSA with a  |
+|            | context, HashML-DSA with SHA-256/384/512 or SHAKE128/256, and    |
+|            | the internal interface; `M'` of at most 3008 bytes) for          |
+|            | `HsmMlDsaAlgo::verify` under a caller-supplied public key        |
 
 \pagebreak
