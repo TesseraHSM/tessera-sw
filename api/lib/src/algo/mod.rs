@@ -42,6 +42,8 @@ mod ecc;
 mod hash;
 mod hmac;
 mod kdf;
+mod mldsa;
+mod mlkem;
 mod rsa;
 mod sealing;
 mod secret;
@@ -52,11 +54,22 @@ pub use ecc::*;
 pub use hash::*;
 pub use hmac::*;
 pub use kdf::*;
+pub use mldsa::*;
+pub use mlkem::*;
 pub use rsa::*;
 pub use sealing::*;
 pub use secret::*;
 
 use super::*;
+
+/// The post-quantum commands exist on TBOR sessions only.
+fn require_tbor(session: &HsmSession) -> HsmResult<()> {
+    if session.is_ex() {
+        Ok(())
+    } else {
+        Err(HsmError::UnsupportedApiRevision)
+    }
+}
 
 pub(crate) trait HsmKeyHandleDelOp: Copy + PartialEq {
     /// Deletes a key from the HSM with epoch-aware barrier protection.
