@@ -13,6 +13,7 @@ use common::*;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi::*;
 use tsra_ddi_mbor_test_helpers::helper_delete_key;
+use tsra_ddi_mbor_test_helpers::helper_kbkdf_derive_with_tag;
 use tsra_ddi_mbor_test_helpers::helper_key_properties;
 use tsra_ddi_mbor_types::*;
 
@@ -56,7 +57,7 @@ pub fn fuzz_ddi_kbkdf_counter_hmac_derive(input: FuzzInput) {
         }
     };
 
-    let mut cmdreq_data = input.cmdreq_data;
+    let cmdreq_data = input.cmdreq_data;
     let rev = Some(DdiApiRev { major: 1, minor: 0 });
     let mut key_id = cmdreq_data.key_id;
 
@@ -89,24 +90,19 @@ pub fn fuzz_ddi_kbkdf_counter_hmac_derive(input: FuzzInput) {
         Some(&effective_key_id),
     );
 
-    let resp = (|| {
-        cmdreq_data.key_id = key_id;
-        cmdreq_data.key_properties = key_props
-            .try_into()
-            .map_err(|_| DdiError::InvalidParameter)?;
-        dev.exec_op_mbor(
-            &DdiKbkdfCounterHmacDeriveCmdReq {
-                hdr: DdiReqHdr {
-                    op: DdiOp::KbkdfCounterHmacDerive,
-                    sess_id: Some(sess_id),
-                    rev,
-                },
-                data: cmdreq_data,
-                ext: None,
-            },
-            &mut None,
-        )
-    })();
+    let resp = helper_kbkdf_derive_with_tag(
+        &dev,
+        Some(sess_id),
+        rev,
+        key_id,
+        cmdreq_data.hash_algorithm,
+        cmdreq_data.label,
+        cmdreq_data.context,
+        cmdreq_data.key_type,
+        cmdreq_data.key_tag,
+        key_props,
+        cmdreq_data.key_length,
+    );
 
     if let Err(err) = &resp {
         if matches!(err, DdiError::DriverError(_)) {

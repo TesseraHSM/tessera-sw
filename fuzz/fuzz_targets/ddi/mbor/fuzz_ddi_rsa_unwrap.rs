@@ -22,6 +22,7 @@ use tsra_ddi_mbor_codec::MborByteArray;
 use tsra_ddi_mbor_test_helpers::helper_delete_key;
 use tsra_ddi_mbor_test_helpers::helper_get_unwrapping_key;
 use tsra_ddi_mbor_test_helpers::helper_key_properties;
+use tsra_ddi_mbor_test_helpers::helper_rsa_unwrap_with_tag;
 use tsra_ddi_mbor_types::*;
 
 /// Fuzz input for RSA Unwrap DDI op.
@@ -127,24 +128,18 @@ pub fn fuzz_ddi_rsa_unwrap(input: FuzzInput) {
 
     let key_props = helper_key_properties(input.key_usage, input.key_availability);
 
-    let resp = (|| {
-        cmdreq_data.key_id = key_id;
-        cmdreq_data.key_properties = key_props
-            .try_into()
-            .map_err(|_| DdiError::InvalidParameter)?;
-        dev.exec_op_mbor(
-            &DdiRsaUnwrapCmdReq {
-                hdr: DdiReqHdr {
-                    op: DdiOp::RsaUnwrap,
-                    sess_id: Some(sess_id),
-                    rev,
-                },
-                data: cmdreq_data,
-                ext: None,
-            },
-            &mut None,
-        )
-    })();
+    let resp = helper_rsa_unwrap_with_tag(
+        &dev,
+        Some(sess_id),
+        rev,
+        key_id,
+        cmdreq_data.wrapped_blob,
+        cmdreq_data.wrapped_blob_key_class,
+        cmdreq_data.wrapped_blob_padding,
+        cmdreq_data.wrapped_blob_hash_algorithm,
+        cmdreq_data.key_tag,
+        key_props,
+    );
 
     if let Ok(resp) = resp {
         let rsa_unwrapped_key_id = resp.data.key_id;

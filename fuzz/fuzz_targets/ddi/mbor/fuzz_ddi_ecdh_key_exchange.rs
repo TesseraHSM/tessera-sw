@@ -18,6 +18,7 @@ use tsra_ddi::*;
 use tsra_ddi_mbor_codec::MborByteArray;
 use tsra_ddi_mbor_test_helpers::helper_delete_key;
 use tsra_ddi_mbor_test_helpers::helper_ecc_generate_key_pair;
+use tsra_ddi_mbor_test_helpers::helper_ecdh_key_exchange_with_tag;
 use tsra_ddi_mbor_test_helpers::helper_key_properties;
 use tsra_ddi_mbor_types::*;
 
@@ -131,24 +132,16 @@ pub fn fuzz_ddi_ecdh_key_exchange(input: FuzzInput) {
         Some(&effective_priv_key_id),
     );
 
-    let resp = (|| {
-        cmdreq_data.priv_key_id = priv_key_id;
-        cmdreq_data.key_properties = key_props
-            .try_into()
-            .map_err(|_| DdiError::InvalidParameter)?;
-        dev.exec_op_mbor(
-            &DdiEcdhKeyExchangeCmdReq {
-                hdr: DdiReqHdr {
-                    op: DdiOp::EcdhKeyExchange,
-                    sess_id: Some(sess_id),
-                    rev,
-                },
-                data: cmdreq_data,
-                ext: None,
-            },
-            &mut None,
-        )
-    })();
+    let resp = helper_ecdh_key_exchange_with_tag(
+        &dev,
+        Some(sess_id),
+        rev,
+        priv_key_id,
+        cmdreq_data.pub_key_der,
+        cmdreq_data.key_tag,
+        cmdreq_data.key_type,
+        key_props,
+    );
 
     if let Err(err) = &resp {
         if matches!(err, DdiError::DriverError(_)) {
