@@ -1516,7 +1516,7 @@ impl From<u32> for TestDdiReqData {
     fn from(value: u32) -> Self {
         // convert the integer to an in-range index, to allow us to
         // deterministically-randomly select one of the enum values
-        let number_of_options: u32 = 18;
+        let number_of_options: u32 = 19;
         let idx: u32 = value % number_of_options;
 
         // match the index and return
@@ -1835,6 +1835,7 @@ pub fn fuzz_cmd_reqs(
         debug_println!(
             "--------------------------------------------------------------------------------"
         );
+        header.sess_id = Some(sess_id);
         let mut close_sess_flag = false;
         let mut cookie = None;
         match req_enum {
