@@ -1,0 +1,214 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
+//! Legacy (API revision 1.0) partitions: ID+PIN credentials and MBOR.
+//!
+//! Every process that opens the provider calls `HsmPartition::init` with the
+//! same machine credential and SDK resiliency enabled. The first call after
+//! a power cycle provisions the partition; later calls find the credential
+//! established and adopt the stored backup masking key, so keys masked
+//! before a device reset keep working.
+
+use std::sync::Arc;
+
+use tsra_api::*;
+use tsra_crypto::DerEccPublicKey;
+use tsra_crypto::EccPrivateKey;
+use tsra_crypto::EcdsaAlgo;
+use tsra_crypto::ExportableKey;
+use tsra_crypto::HashAlgo;
+use tsra_crypto::ImportableKey;
+use tsra_crypto::PrivateKey;
+use tsra_crypto::Signer;
+use zeroize::Zeroizing;
+
+use super::storage::FileStorage;
+use super::storage::MutexLock;
+use crate::config::Config;
+use crate::config::LegacyProvisioning;
+use crate::error::KspError;
+use crate::error::KspResult;
+use crate::win;
+
+/// The legacy API revision.
+pub const LEGACY_API_REV: HsmApiRev = HsmApiRev { major: 1, minor: 0 };
+
+/// Length of the stored `id || pin` credential.
+const CREDENTIAL_LEN: usize = 32;
+const CREDENTIAL_FILE: &str = "legacy-credentials.bin";
+/// Resiliency-storage entry holding the masked owner backup key.
+const MOBK_STORAGE_KEY: &str = "tsra_ksp.mobk";
+
+/// Signs the device PID key with the partition owner trust anchor (POTA).
+struct PotaEndorser {
+    private_key: Zeroizing<Vec<u8>>,
+    public_key_der: Vec<u8>,
+}
+
+impl PotaEndorser {
+    fn new(private_key: Zeroizing<Vec<u8>>) -> KspResult<Self> {
+        let key = EccPrivateKey::from_bytes(&private_key).map_err(|_| KspError::DeviceNotReady)?;
+        let public = key.public_key().map_err(|_| KspError::DeviceNotReady)?;
+        let len = public
+            .to_bytes(None)
+            .map_err(|_| KspError::DeviceNotReady)?;
+        let mut public_key_der = vec![0u8; len];
+        public
+            .to_bytes(Some(&mut public_key_der))
+            .map_err(|_| KspError::DeviceNotReady)?;
+        Ok(Self {
+            private_key,
+            public_key_der,
+        })
+    }
+
+    /// ECDSA-SHA384 over the uncompressed PID point `04 || x || y`.
+    fn endorse_pid(&self, pid_pub_key_der: &[u8]) -> HsmResult<HsmPotaEndorsementData> {
+        let pid =
+            DerEccPublicKey::from_der(pid_pub_key_der).map_err(|_| HsmError::InternalError)?;
+        let mut point = Vec::with_capacity(1 + pid.x().len() + pid.y().len());
+        point.push(0x04);
+        point.extend_from_slice(pid.x());
+        point.extend_from_slice(pid.y());
+        let key =
+            EccPrivateKey::from_bytes(&self.private_key).map_err(|_| HsmError::InternalError)?;
+        let mut algo = EcdsaAlgo::new(HashAlgo::sha384());
+        let signature =
+            Signer::sign_vec(&mut algo, &key, &point).map_err(|_| HsmError::InternalError)?;
+        Ok(HsmPotaEndorsementData::new(
+            &signature,
+            &self.public_key_der,
+        ))
+    }
+}
+
+impl PotaEndorsementCallback for PotaEndorser {
+    fn endorse(
+        &self,
+        _pota_pub_key_der: &[u8],
+        pid_pub_key_der: &[u8],
+        _pid_cert_chain_pem: &[u8],
+    ) -> HsmResult<HsmPotaEndorsementData> {
+        self.endorse_pid(pid_pub_key_der)
+    }
+}
+
+/// Supplies the stored masked owner backup key during recovery.
+struct StoredMobk(FileStorage);
+
+impl MobkProviderCallback for StoredMobk {
+    fn get_mobk(&self) -> HsmResult<Vec<u8>> {
+        self.0.read(MOBK_STORAGE_KEY)
+    }
+}
+
+/// Loads the machine credential, creating it on first use.
+fn credentials(config: &Config, lock: &MutexLock) -> KspResult<HsmCredentials> {
+    let raw = match &config.legacy.credentials {
+        Some(source) => source.load()?,
+        None => {
+            let path = config.state_dir.join(CREDENTIAL_FILE);
+            lock.with(|| -> KspResult<Zeroizing<Vec<u8>>> {
+                match win::read_regular_file(&path) {
+                    Ok(blob) => win::unprotect(&blob),
+                    Err(KspError::KeyNotFound) => {
+                        let mut fresh = Zeroizing::new(vec![0u8; CREDENTIAL_LEN]);
+                        tsra_crypto::Rng::rand_bytes(&mut fresh).map_err(|_| KspError::Internal)?;
+                        let protector = if win::create_tpm_protector_key().is_ok() {
+                            win::Protector::Tpm
+                        } else {
+                            win::Protector::Dpapi
+                        };
+                        let blob = win::protect(protector, &fresh)?;
+                        win::write_file_atomic(&path, &blob, u64::from(std::process::id()))?;
+                        Ok(fresh)
+                    }
+                    Err(err) => Err(err),
+                }
+            })??
+        }
+    };
+    if raw.len() != CREDENTIAL_LEN {
+        return Err(KspError::KeysetEntryBad);
+    }
+    Ok(HsmCredentials::new(&raw[..16], &raw[16..]))
+}
+
+/// Opens a legacy partition, provisioning or re-joining it, and a session.
+pub fn open(config: &Config, path: &str) -> KspResult<(HsmPartition, HsmSession)> {
+    win::ensure_private_dir(
+        &config.state_dir,
+        config.machine_state_sddl(),
+        config.machine_dir_owner,
+    )?;
+    let resiliency_dir = config.resiliency_dir();
+    win::ensure_private_dir(
+        &resiliency_dir,
+        config.machine_state_sddl(),
+        config.machine_dir_owner,
+    )?;
+    let storage = FileStorage::new(resiliency_dir);
+    let lock = Arc::new(MutexLock::new(&super::storage::lock_name(
+        &config.state_dir,
+    ))?);
+    let creds = credentials(config, &lock)?;
+
+    let partition = HsmPartitionManager::open_partition(path, LEGACY_API_REV)?;
+
+    let caller_source = matches!(
+        config.legacy.provisioning,
+        LegacyProvisioning::Caller { .. }
+    );
+    let (obk_config, pota, pota_callback, mobk_callback): (
+        _,
+        _,
+        Option<Box<dyn PotaEndorsementCallback>>,
+        Option<Box<dyn MobkProviderCallback>>,
+    ) = match &config.legacy.provisioning {
+        LegacyProvisioning::Tpm => (
+            HsmOwnerBackupKeyConfig::new(
+                HsmOwnerBackupKeySource::Tpm,
+                HsmOwnerBackupKey::default(),
+            ),
+            HsmPotaEndorsement::new(HsmPotaEndorsementSource::Tpm, None),
+            None,
+            None,
+        ),
+        LegacyProvisioning::Caller {
+            obk,
+            pota_private_key,
+        } => {
+            let backup_key = match storage.read(MOBK_STORAGE_KEY) {
+                Ok(mobk) => HsmOwnerBackupKey::from_masked_key(&mobk),
+                Err(_) => HsmOwnerBackupKey::from_obk(&obk.load()?),
+            };
+            let endorser = PotaEndorser::new(pota_private_key.load()?)?;
+            let pid = partition.pub_key()?;
+            let endorsement = endorser.endorse_pid(&pid)?;
+            (
+                HsmOwnerBackupKeyConfig::new(HsmOwnerBackupKeySource::Caller, backup_key),
+                HsmPotaEndorsement::new(HsmPotaEndorsementSource::Caller, Some(endorsement)),
+                Some(Box::new(endorser)),
+                Some(Box::new(StoredMobk(storage.clone()))),
+            )
+        }
+    };
+
+    let resiliency = HsmResiliencyConfig {
+        storage: Box::new(storage.clone()),
+        lock: lock.clone(),
+        pota_callback,
+        mobk_callback,
+    };
+    partition.init(creds, None, None, obk_config, pota, Some(resiliency))?;
+
+    if caller_source {
+        let mobk = partition.mobk_vec();
+        if !mobk.is_empty() {
+            storage.write(MOBK_STORAGE_KEY, &mobk)?;
+        }
+    }
+
+    let session = partition.open_session(LEGACY_API_REV, &creds, None)?;
+    Ok((partition, session))
+}

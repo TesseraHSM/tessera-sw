@@ -1,0 +1,145 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
+//! Windows implementations of the SDK resiliency traits.
+//!
+//! The SDK keeps partition recovery state (backup masking key, masked
+//! unwrapping key, restore epoch) through [`ResiliencyStorage`] and
+//! serializes recovery across processes with [`ResiliencyLock`]. Here the
+//! storage is one file per entry in the provider's private state directory
+//! and the lock is a named kernel mutex shared by every process on the host.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use tsra_api::HsmError;
+use tsra_api::HsmResult;
+use tsra_api::ResiliencyLock;
+use tsra_api::ResiliencyStorage;
+
+use crate::error::KspError;
+use crate::win;
+
+/// Resiliency entries stored as files named by the hex of their key.
+#[derive(Clone)]
+pub struct FileStorage {
+    dir: Arc<PathBuf>,
+}
+
+/// Longest storage key accepted (the SDK uses labels under 128 bytes).
+const MAX_STORAGE_KEY_LEN: usize = 255;
+
+impl FileStorage {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir: Arc::new(dir) }
+    }
+
+    fn path(&self, key: &str) -> HsmResult<PathBuf> {
+        if key.is_empty() || key.len() > MAX_STORAGE_KEY_LEN {
+            return Err(HsmError::InvalidArgument);
+        }
+        let mut name = String::with_capacity(key.len() * 2 + 4);
+        for b in key.bytes() {
+            name.push_str(&format!("{b:02x}"));
+        }
+        name.push_str(".bin");
+        Ok(self.dir.join(name))
+    }
+}
+
+impl ResiliencyStorage for FileStorage {
+    fn read(&self, key: &str) -> HsmResult<Vec<u8>> {
+        match win::read_regular_file(&self.path(key)?) {
+            Ok(data) => Ok(data),
+            Err(KspError::KeyNotFound) => Err(HsmError::NotFound),
+            Err(_) => Err(HsmError::InternalError),
+        }
+    }
+
+    fn write(&self, key: &str, data: &[u8]) -> HsmResult<()> {
+        let mut unique = [0u8; 8];
+        tsra_crypto::Rng::rand_bytes(&mut unique).map_err(|_| HsmError::RngError)?;
+        win::write_file_atomic(&self.path(key)?, data, u64::from_le_bytes(unique))
+            .map_err(|_| HsmError::InternalError)
+    }
+
+    fn clear(&self, key: &str) -> HsmResult<()> {
+        match std::fs::remove_file(self.path(key)?) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(HsmError::InternalError),
+        }
+    }
+}
+
+/// Cross-process resiliency lock backed by a named mutex.
+pub struct MutexLock(win::NamedMutex);
+
+impl MutexLock {
+    pub fn new(name: &str) -> Result<Self, KspError> {
+        win::NamedMutex::new(name).map(Self)
+    }
+
+    /// Runs `f` while holding the lock.
+    pub fn with<R>(&self, f: impl FnOnce() -> R) -> Result<R, KspError> {
+        self.0.lock()?;
+        let result = f();
+        self.0.unlock()?;
+        Ok(result)
+    }
+}
+
+impl ResiliencyLock for MutexLock {
+    fn lock(&self) -> HsmResult<()> {
+        self.0.lock().map_err(|_| HsmError::InternalError)
+    }
+
+    fn unlock(&self) -> HsmResult<()> {
+        self.0.unlock().map_err(|_| HsmError::InternalError)
+    }
+}
+
+/// Name of the host-wide lock guarding one state directory.
+pub fn lock_name(state_dir: &std::path::Path) -> String {
+    let normalized = state_dir.to_string_lossy().to_lowercase();
+    let digest =
+        tsra_crypto::Hasher::hash_vec(&mut tsra_crypto::HashAlgo::sha256(), normalized.as_bytes())
+            .unwrap_or_default();
+    let tag: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("Global\\TsraKspResiliency-{tag}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_storage_round_trip() {
+        let dir = std::env::temp_dir().join(format!("tsra_ksp_res_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let storage = FileStorage::new(dir.clone());
+        assert_eq!(storage.read("bmk"), Err(HsmError::NotFound));
+        storage.write("bmk", b"masked").expect("write");
+        assert_eq!(storage.read("bmk").expect("read"), b"masked");
+        storage.write("bmk", b"masked2").expect("overwrite");
+        assert_eq!(storage.read("bmk").expect("read"), b"masked2");
+        storage.clear("bmk").expect("clear");
+        storage.clear("bmk").expect("clear twice");
+        assert_eq!(storage.read("bmk"), Err(HsmError::NotFound));
+        assert!(storage.write("", b"x").is_err());
+        assert!(
+            storage.write("../../x", b"x").is_ok(),
+            "keys are hex-encoded, never paths"
+        );
+        assert!(!dir.parent().expect("parent").join("x").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lock_names_are_stable_and_distinct() {
+        let a = lock_name(std::path::Path::new(r"C:\ProgramData\A"));
+        assert_eq!(a, lock_name(std::path::Path::new(r"c:\programdata\a")));
+        assert_ne!(a, lock_name(std::path::Path::new(r"C:\ProgramData\B")));
+        assert!(a.starts_with("Global\\"));
+    }
+}
