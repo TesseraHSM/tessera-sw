@@ -80,12 +80,24 @@ impl MutexLock {
         win::NamedMutex::new(name).map(Self)
     }
 
-    /// Runs `f` while holding the lock.
+    /// Runs `f` while holding the lock. The lock is released even if `f`
+    /// panics: the FFI boundary catches panics, so the calling thread lives
+    /// on and would otherwise keep the host-wide mutex.
     pub fn with<R>(&self, f: impl FnOnce() -> R) -> Result<R, KspError> {
         self.0.lock()?;
-        let result = f();
-        self.0.unlock()?;
-        Ok(result)
+        let _held = Held(&self.0);
+        Ok(f())
+    }
+}
+
+/// Releases an acquired mutex when dropped, including during unwinding.
+struct Held<'a>(&'a win::NamedMutex);
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        if self.0.unlock().is_err() {
+            tracing::warn!("failed to release the resiliency lock");
+        }
     }
 }
 
@@ -141,5 +153,33 @@ mod tests {
         assert_eq!(a, lock_name(std::path::Path::new(r"c:\programdata\a")));
         assert_ne!(a, lock_name(std::path::Path::new(r"C:\ProgramData\B")));
         assert!(a.starts_with("Global\\"));
+    }
+
+    #[test]
+    fn lock_is_released_when_the_closure_panics() {
+        let name = format!(
+            "Local\\TsraKspLockTest-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        );
+        let lock = Arc::new(MutexLock::new(&name).expect("mutex"));
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            lock.with(|| -> u8 { panic!("the closure panics while holding the lock") })
+        }));
+        assert!(panicked.is_err());
+        // The mutex is reentrant for its owner, so acquire it from another thread.
+        let (sent, received) = std::sync::mpsc::channel();
+        let other = Arc::clone(&lock);
+        std::thread::spawn(move || {
+            let _ = sent.send(other.with(|| ()).is_ok());
+        });
+        assert_eq!(
+            received.recv_timeout(std::time::Duration::from_secs(10)),
+            Ok(true),
+            "another thread acquires the lock"
+        );
     }
 }
