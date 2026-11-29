@@ -4,6 +4,7 @@
 
 #[path = "../../common.rs"]
 mod common;
+use std::cell::RefCell;
 use std::net::TcpStream;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -71,13 +72,20 @@ fuzz_target!(|input: FuzzInput| -> Corpus {
     }
 
     // The former simulator dispatcher is now reached at the firmware SQE boundary.
-    static ENDPOINT: OnceLock<std::net::SocketAddr> = OnceLock::new();
-    let endpoint = ENDPOINT
-        .get_or_init(|| ddi_sock_server::spawn_loopback().expect("start isolated firmware server"));
-    let mut stream = TcpStream::connect(endpoint).expect("connect to firmware server");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(35)))
-        .expect("set response timeout");
+    // Reuse the connection: per-input connects exhaust ephemeral ports in TIME_WAIT.
+    thread_local! {
+        static STREAM: RefCell<TcpStream> = {
+            static ENDPOINT: OnceLock<std::net::SocketAddr> = OnceLock::new();
+            let endpoint = ENDPOINT.get_or_init(|| {
+                ddi_sock_server::spawn_loopback().expect("start isolated firmware server")
+            });
+            let stream = TcpStream::connect(endpoint).expect("connect to firmware server");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(35)))
+                .expect("set response timeout");
+            RefCell::new(stream)
+        };
+    }
     let session = input.session_info_request;
     let sqe = SqeBuilder::new()
         .cmd(CmdDword::new().with_op(OP_MBOR))
@@ -89,14 +97,16 @@ fuzz_target!(|input: FuzzInput| -> Corpus {
         )
         .session_id(session.session_id.unwrap_or_default())
         .build();
-    Request {
-        sqe: sqe.to_vec(),
-        payload: data,
-        oob_items: Vec::new(),
-        tail: Vec::new(),
-    }
-    .write_to(&mut stream)
-    .expect("submit firmware request");
-    let _ = Response::read_from(&mut stream).expect("firmware must return a response");
+    STREAM.with_borrow_mut(|stream| {
+        Request {
+            sqe: sqe.to_vec(),
+            payload: data,
+            oob_items: Vec::new(),
+            tail: Vec::new(),
+        }
+        .write_to(stream)
+        .expect("submit firmware request");
+        let _ = Response::read_from(stream).expect("firmware must return a response");
+    });
     Corpus::Keep
 });

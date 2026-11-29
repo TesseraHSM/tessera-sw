@@ -3,6 +3,7 @@
 
 #![no_main]
 
+use std::cell::RefCell;
 use std::net::TcpStream;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -77,20 +78,29 @@ fuzz_target!(|input: FuzzInput| {
     };
 
     // The server re-homes buffer addresses before dispatching to firmware.
-    static ENDPOINT: OnceLock<std::net::SocketAddr> = OnceLock::new();
-    let endpoint = ENDPOINT
-        .get_or_init(|| ddi_sock_server::spawn_loopback().expect("start isolated firmware server"));
-    let mut stream = TcpStream::connect(endpoint).expect("connect to firmware server");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(35)))
-        .expect("set response timeout");
-    Request {
-        sqe: sqe.encode().to_vec(),
-        payload: input.source,
-        oob_items: Vec::new(),
-        tail: Vec::new(),
+    // Reuse the connection: per-input connects exhaust ephemeral ports in TIME_WAIT.
+    thread_local! {
+        static STREAM: RefCell<TcpStream> = {
+            static ENDPOINT: OnceLock<std::net::SocketAddr> = OnceLock::new();
+            let endpoint = ENDPOINT.get_or_init(|| {
+                ddi_sock_server::spawn_loopback().expect("start isolated firmware server")
+            });
+            let stream = TcpStream::connect(endpoint).expect("connect to firmware server");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(35)))
+                .expect("set response timeout");
+            RefCell::new(stream)
+        };
     }
-    .write_to(&mut stream)
-    .expect("submit bulk request");
-    let _ = Response::read_from(&mut stream).expect("firmware must return a response");
+    STREAM.with_borrow_mut(|stream| {
+        Request {
+            sqe: sqe.encode().to_vec(),
+            payload: input.source,
+            oob_items: Vec::new(),
+            tail: Vec::new(),
+        }
+        .write_to(stream)
+        .expect("submit bulk request");
+        let _ = Response::read_from(stream).expect("firmware must return a response");
+    });
 });
