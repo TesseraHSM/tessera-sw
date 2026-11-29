@@ -106,7 +106,9 @@ fuzz_target!(|input: FuzzInput| -> Corpus {
         }
         .write_to(stream)
         .expect("submit firmware request");
-        let _ = Response::read_from(stream).expect("firmware must return a response");
+        let response = Response::read_from(stream).expect("firmware must return a response");
+        // TRANSPORT_HSM_ERROR in ddi/sock/server/src/lib.rs.
+        assert_ne!(response.status, 2, "firmware execution failed");
     });
     Corpus::Keep
 });
