@@ -13,8 +13,8 @@ use std::time::Duration;
 use arbitrary::Arbitrary;
 use libfuzzer_sys::*;
 use tsra_ddi_mbor_types::*;
-use tsra_ddi_sock_proto::*;
 use tsra_ddi_sock_proto::cmd::*;
+use tsra_ddi_sock_proto::*;
 
 use crate::common::get_rand_ddi_request;
 

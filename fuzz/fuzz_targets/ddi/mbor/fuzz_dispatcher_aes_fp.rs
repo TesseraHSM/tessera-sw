@@ -11,16 +11,16 @@ use std::net::TcpStream;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use libfuzzer_sys::*;
 use libfuzzer_sys::arbitrary::Arbitrary;
+use libfuzzer_sys::*;
 use tsra_cred_encrypt::DeviceCredKey;
 use tsra_crypto::*;
 use tsra_ddi_mbor_codec::*;
 use tsra_ddi_mbor_test_helpers::helper_key_properties;
 use tsra_ddi_mbor_types::*;
-use tsra_ddi_sock_proto::*;
 use tsra_ddi_sock_proto::bulk::*;
 use tsra_ddi_sock_proto::cmd::*;
+use tsra_ddi_sock_proto::*;
 use x509::*;
 
 struct Connection {
