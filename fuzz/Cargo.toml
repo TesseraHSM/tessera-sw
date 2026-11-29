@@ -23,6 +23,7 @@ tsra_fw_core_crypto_key_masking = { path = "../fw/core/crypto/key-masking" }
 tsra_session_ex_crypto = { path = "../crates/session_ex_crypto" }
 x509 = { path = "../crates/x509" }
 zerocopy = { features = ["derive"], version = "0.8.17" }
+rand.workspace = true
 
 # dependencies for fuzzing
 libfuzzer-sys = { features = ["arbitrary-derive"], version = "0.4" }
@@ -402,4 +403,109 @@ bench = false
 doc = false
 name = "fuzz_tbor_rsa_encrypt_decrypt"
 path = "fuzz_targets/ddi/tbor/fuzz_tbor_rsa_encrypt_decrypt.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_app_ops"
+path = "fuzz_targets/ddi/mbor/fuzz_app_ops.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_cmd_reqs"
+path = "fuzz_targets/ddi/mbor/fuzz_cmd_reqs.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_decoder"
+path = "fuzz_targets/ddi/mbor/fuzz_decoder.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_dispatcher"
+path = "fuzz_targets/ddi/mbor/fuzz_dispatcher.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_dispatcher_aes_fp"
+path = "fuzz_targets/ddi/mbor/fuzz_dispatcher_aes_fp.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_ddi_aes_encrypt_decrypt"
+path = "fuzz_targets/ddi/mbor/fuzz_ddi_aes_encrypt_decrypt.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_ddi_attest_key"
+path = "fuzz_targets/ddi/mbor/fuzz_ddi_attest_key.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_ddi_ecdh_key_exchange"
+path = "fuzz_targets/ddi/mbor/fuzz_ddi_ecdh_key_exchange.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_ddi_ecc_sign"
+path = "fuzz_targets/ddi/mbor/fuzz_ddi_ecc_sign.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_ddi_hmac"
+path = "fuzz_targets/ddi/mbor/fuzz_ddi_hmac.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_ddi_hkdf"
+path = "fuzz_targets/ddi/mbor/fuzz_ddi_hkdf.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_ddi_kbkdf"
+path = "fuzz_targets/ddi/mbor/fuzz_ddi_kbkdf.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_ddi_rsa_mod_exp"
+path = "fuzz_targets/ddi/mbor/fuzz_ddi_rsa_mod_exp.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_ddi_rsa_unwrap"
+path = "fuzz_targets/ddi/mbor/fuzz_ddi_rsa_unwrap.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "fuzz_ddi_establish_credential"
+path = "fuzz_targets/ddi/mbor/fuzz_ddi_establish_credential.rs"
 test = false
