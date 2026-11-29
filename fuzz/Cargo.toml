@@ -10,16 +10,20 @@ version = "0.0.0"
 cargo-fuzz = true
 
 [dependencies]
+arbitrary.workspace = true
 ddi_sock_server = { path = "../ddi/sock/server" }
-tsra_crypto = { path = "../crates/crypto" }
+rand.workspace = true
 tsra_cred_encrypt = { path = "../crates/cred_encrypt" }
+tsra_crypto = { path = "../crates/crypto" }
 tsra_ddi = { path = "../ddi/lib" }
 tsra_ddi_interface = { path = "../ddi/interface" }
-tsra_ddi_sock_proto = { path = "../ddi/sock/proto" }
 tsra_ddi_mbor_codec = { features = ["fuzzing"], path = "../ddi/mbor/codec" }
 tsra_ddi_mbor_test_helpers = { path = "../ddi/mbor/test_helpers" }
-tsra_ddi_mbor_test_hooks = { features = ["fuzzing"], path = "../api/ddi/mbor/test_hooks" }
+tsra_ddi_mbor_test_hooks = { features = [
+  "fuzzing",
+], path = "../api/ddi/mbor/test_hooks" }
 tsra_ddi_mbor_types = { features = ["fuzzing"], path = "../ddi/mbor/types" }
+tsra_ddi_sock_proto = { path = "../ddi/sock/proto" }
 tsra_ddi_tbor_codec = { path = "../ddi/tbor/codec" }
 tsra_ddi_tbor_test_harness = { path = "../crates/tbor_test_harness" }
 tsra_ddi_tbor_types = { path = "../ddi/tbor/types" }
@@ -27,8 +31,6 @@ tsra_fw_core_crypto_key_masking = { path = "../fw/core/crypto/key-masking" }
 tsra_session_ex_crypto = { path = "../crates/session_ex_crypto" }
 x509 = { path = "../crates/x509" }
 zerocopy = { features = ["derive"], version = "0.8.17" }
-rand.workspace = true
-arbitrary.workspace = true
 
 # dependencies for fuzzing
 libfuzzer-sys = { features = ["arbitrary-derive"], version = "0.4" }
