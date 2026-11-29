@@ -3,13 +3,13 @@
 
 //! Shared harness for the provider integration tests.
 //!
-//! Every test binary links a private in-process `ddi_sock_server`
-//! (`autostart-isolated`), which runs the real TSRA firmware core against
-//! the std PAL, so with `TSRA_TEST_ARGS=transport=sock` the suites need no
-//! device. Without it they run against hardware, but only the partition
-//! `TSRA_KSP_TEST_DEVICE` pins (see [`hardware`]). Tests drive the provider
-//! exactly as NCrypt does: through the function table returned by
-//! `GetKeyStorageInterface`.
+//! Every test binary links an in-process `ddi_sock_server` (`autostart`),
+//! which runs the real TSRA firmware core against the std PAL, so with
+//! `TSRA_TEST_ARGS=transport=sock` the suites need no device: each test
+//! process starts its own simulator. Without it they run against hardware,
+//! but only the partition `TSRA_KSP_TEST_DEVICE` pins (see [`hardware`]).
+//! Tests drive the provider exactly as NCrypt does: through the function
+//! table returned by `GetKeyStorageInterface`.
 //!
 //! One fixture configuration is installed per process, so the suites are
 //! correct both under `cargo nextest` (a process per test) and `cargo test`

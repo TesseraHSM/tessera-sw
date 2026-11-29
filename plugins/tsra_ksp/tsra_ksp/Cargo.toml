@@ -38,7 +38,7 @@ x509.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
-ddi_sock_server = { features = ["autostart-isolated"], workspace = true }
+ddi_sock_server = { features = ["autostart"], workspace = true }
 hex.workspace = true
 
 [lints]
