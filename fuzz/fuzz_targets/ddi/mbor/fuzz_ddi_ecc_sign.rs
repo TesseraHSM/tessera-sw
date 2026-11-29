@@ -9,14 +9,14 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use arbitrary::Arbitrary;
-use azihsm_ddi::*;
-use azihsm_ddi_test_helpers::helper_delete_key;
-use azihsm_ddi_test_helpers::helper_ecc_generate_key_pair;
-use azihsm_ddi_test_helpers::helper_ecc_sign;
-use azihsm_ddi_test_helpers::helper_key_properties;
-use azihsm_ddi_types::*;
 use common::*;
 use libfuzzer_sys::fuzz_target;
+use tsra_ddi::*;
+use tsra_ddi_mbor_test_helpers::helper_delete_key;
+use tsra_ddi_mbor_test_helpers::helper_ecc_generate_key_pair;
+use tsra_ddi_mbor_test_helpers::helper_ecc_sign;
+use tsra_ddi_mbor_test_helpers::helper_key_properties;
+use tsra_ddi_mbor_types::*;
 
 /// Fuzz input for ECC Sign DDI op.
 #[derive(Arbitrary, Debug)]
@@ -63,7 +63,7 @@ pub fn fuzz_ddi_ecc_sign(input: FuzzInput) {
     if input.use_valid_key_id {
         let key_props = helper_key_properties(DdiKeyUsage::SignVerify, input.key_availability);
         let key_resp =
-            helper_ecc_generate_key_pair(&dev, Some(sess_id), rev, input.curve, None, key_props);
+            helper_ecc_generate_key_pair(&dev, Some(sess_id), rev, input.curve, key_props);
 
         key_id = match key_resp {
             Ok(resp) => resp.data.private_key_id,

@@ -5,10 +5,10 @@
 
 // Imports
 use arbitrary::Arbitrary;
-use azihsm_ddi_types::DdiDecoder;
-use azihsm_ddi_types::DdiReqHdr;
 use libfuzzer_sys::Corpus;
 use libfuzzer_sys::fuzz_target;
+use tsra_ddi_mbor_types::DdiDecoder;
+use tsra_ddi_mbor_types::DdiReqHdr;
 
 #[path = "../../common.rs"]
 mod common;

@@ -9,12 +9,12 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use arbitrary::Arbitrary;
-use azihsm_ddi::*;
-use azihsm_ddi_test_helpers::helper_delete_key;
-use azihsm_ddi_test_helpers::helper_hmac;
-use azihsm_ddi_types::*;
 use common::*;
 use libfuzzer_sys::fuzz_target;
+use tsra_ddi::*;
+use tsra_ddi_mbor_test_helpers::helper_delete_key;
+use tsra_ddi_mbor_test_helpers::helper_hmac;
+use tsra_ddi_mbor_types::*;
 
 /// Fuzz input for HMAC DDI op.
 #[derive(Arbitrary, Debug)]
@@ -38,14 +38,6 @@ fuzz_target!(|input: FuzzInput| {
 });
 
 pub fn fuzz_ddi_hmac(input: FuzzInput) {
-    #[cfg(feature = "mock")]
-    if matches!(
-        input.hmac_key_type,
-        HmacKeyType::VarHmac256(_) | HmacKeyType::VarHmac384(_) | HmacKeyType::VarHmac512(_)
-    ) {
-        // Mock device doesnot support variable length HMAC key.
-        return;
-    }
     let ddi = DdiTest::default();
     let dev_infos = ddi.dev_info_list();
     if dev_infos.is_empty() {

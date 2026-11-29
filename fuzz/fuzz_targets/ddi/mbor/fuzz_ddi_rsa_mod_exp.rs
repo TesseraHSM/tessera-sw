@@ -9,16 +9,16 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use arbitrary::Arbitrary;
-use azihsm_ddi::*;
-use azihsm_ddi_mbor::MborByteArray;
-use azihsm_ddi_test_helpers::helper_delete_key;
-use azihsm_ddi_test_helpers::helper_rsa_mod_exp;
-use azihsm_ddi_types::*;
 use common::*;
 use libfuzzer_sys::fuzz_target;
-use rand::RngCore;
+use rand::Rng;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use tsra_ddi::*;
+use tsra_ddi_mbor_codec::MborByteArray;
+use tsra_ddi_mbor_test_helpers::helper_delete_key;
+use tsra_ddi_mbor_test_helpers::helper_rsa_mod_exp;
+use tsra_ddi_mbor_types::*;
 
 /// Fuzz input for RSA Mod Exp DDI op.
 #[derive(Arbitrary, Debug)]

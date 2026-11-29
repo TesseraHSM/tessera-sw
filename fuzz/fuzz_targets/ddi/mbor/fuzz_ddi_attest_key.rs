@@ -9,16 +9,16 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use arbitrary::Arbitrary;
-use azihsm_ddi::*;
-use azihsm_ddi_test_helpers::helper_aes_generate;
-use azihsm_ddi_test_helpers::helper_attest_key_cmd;
-use azihsm_ddi_test_helpers::helper_delete_key;
-use azihsm_ddi_test_helpers::helper_ecc_generate_key_pair;
-use azihsm_ddi_test_helpers::helper_get_unwrapping_key;
-use azihsm_ddi_test_helpers::helper_key_properties;
-use azihsm_ddi_types::*;
 use common::*;
 use libfuzzer_sys::fuzz_target;
+use tsra_ddi::*;
+use tsra_ddi_mbor_test_helpers::helper_aes_generate;
+use tsra_ddi_mbor_test_helpers::helper_attest_key_cmd;
+use tsra_ddi_mbor_test_helpers::helper_delete_key;
+use tsra_ddi_mbor_test_helpers::helper_ecc_generate_key_pair;
+use tsra_ddi_mbor_test_helpers::helper_get_unwrapping_key;
+use tsra_ddi_mbor_test_helpers::helper_key_properties;
+use tsra_ddi_mbor_types::*;
 
 #[derive(Arbitrary, Debug)]
 pub enum KeySource {
@@ -57,14 +57,6 @@ fuzz_target!(|input: FuzzInput| {
 });
 
 pub fn fuzz_ddi_attest_key(input: FuzzInput) {
-    #[cfg(feature = "mock")]
-    if matches!(
-        input.hmac_key_type,
-        HmacKeyType::VarHmac256(_) | HmacKeyType::VarHmac384(_) | HmacKeyType::VarHmac512(_)
-    ) {
-        // Mock device doesnot support variable length HMAC key.
-        return;
-    }
     let ddi = DdiTest::default();
     let dev_infos = ddi.dev_info_list();
     if dev_infos.is_empty() {
@@ -97,7 +89,6 @@ pub fn fuzz_ddi_attest_key(input: FuzzInput) {
                     Some(sess_id),
                     rev,
                     input.key_curve,
-                    None,
                     key_props,
                 );
                 match key_resp {
@@ -133,14 +124,8 @@ pub fn fuzz_ddi_attest_key(input: FuzzInput) {
             KeySource::GeneratedAesKey => {
                 let key_props =
                     helper_key_properties(DdiKeyUsage::EncryptDecrypt, input.key_availability);
-                let resp = helper_aes_generate(
-                    &dev,
-                    Some(sess_id),
-                    rev,
-                    input.aes_key_size,
-                    None,
-                    key_props,
-                );
+                let resp =
+                    helper_aes_generate(&dev, Some(sess_id), rev, input.aes_key_size, key_props);
                 match resp {
                     Ok(resp) => resp.data.key_id,
                     Err(err) => {

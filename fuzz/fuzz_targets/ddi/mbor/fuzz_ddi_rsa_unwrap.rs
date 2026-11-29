@@ -9,21 +9,20 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use arbitrary::Arbitrary;
-use azihsm_crypto::ExportableKey;
-use azihsm_crypto::KeyGenerationOp;
-use azihsm_crypto::RsaPrivateKey;
-use azihsm_ddi::*;
-use azihsm_ddi_mbor::MborByteArray;
-use azihsm_ddi_test_helpers::helper_delete_key;
-use azihsm_ddi_test_helpers::helper_get_unwrapping_key;
-use azihsm_ddi_test_helpers::helper_key_properties;
-use azihsm_ddi_test_helpers::helper_rsa_unwrap;
-use azihsm_ddi_types::*;
 use common::*;
 use libfuzzer_sys::fuzz_target;
-use rand::RngCore;
+use rand::Rng;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use tsra_crypto::ExportableKey;
+use tsra_crypto::KeyGenerationOp;
+use tsra_crypto::RsaPrivateKey;
+use tsra_ddi::*;
+use tsra_ddi_mbor_codec::MborByteArray;
+use tsra_ddi_mbor_test_helpers::helper_delete_key;
+use tsra_ddi_mbor_test_helpers::helper_get_unwrapping_key;
+use tsra_ddi_mbor_test_helpers::helper_key_properties;
+use tsra_ddi_mbor_types::*;
 
 /// Fuzz input for RSA Unwrap DDI op.
 #[derive(Arbitrary, Debug)]
@@ -128,18 +127,24 @@ pub fn fuzz_ddi_rsa_unwrap(input: FuzzInput) {
 
     let key_props = helper_key_properties(input.key_usage, input.key_availability);
 
-    let resp = helper_rsa_unwrap(
-        &dev,
-        Some(sess_id),
-        rev,
-        key_id,
-        cmdreq_data.wrapped_blob,
-        cmdreq_data.wrapped_blob_key_class,
-        cmdreq_data.wrapped_blob_padding,
-        cmdreq_data.wrapped_blob_hash_algorithm,
-        cmdreq_data.key_tag,
-        key_props,
-    );
+    let resp = (|| {
+        cmdreq_data.key_id = key_id;
+        cmdreq_data.key_properties = key_props
+            .try_into()
+            .map_err(|_| DdiError::InvalidParameter)?;
+        dev.exec_op_mbor(
+            &DdiRsaUnwrapCmdReq {
+                hdr: DdiReqHdr {
+                    op: DdiOp::RsaUnwrap,
+                    sess_id: Some(sess_id),
+                    rev,
+                },
+                data: cmdreq_data,
+                ext: None,
+            },
+            &mut None,
+        )
+    })();
 
     if let Ok(resp) = resp {
         let rsa_unwrapped_key_id = resp.data.key_id;

@@ -1,86 +1,96 @@
-// Copyright (C) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
 
 #![no_main]
 
-#[path = "../../common.rs"]
-mod common;
+use std::net::TcpStream;
+use std::sync::OnceLock;
+use std::time::Duration;
 
-use arbitrary::Arbitrary;
-use azihsm_ddi_sim::aesgcmxts::SessionAesGcmRequest;
-use azihsm_ddi_sim::aesgcmxts::SessionAesXtsRequest;
-use azihsm_ddi_sim::crypto::aes::AesMode;
-use azihsm_ddi_sim::dispatcher::Dispatcher;
-use libfuzzer_sys::Corpus;
+use libfuzzer_sys::arbitrary;
+use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
+use tsra_ddi_sock_proto::Request;
+use tsra_ddi_sock_proto::Response;
+use tsra_ddi_sock_proto::bulk::*;
 
-/// A small enum to differentiate between dispatching an AES-GCM request and an
-/// AES-XTS request.
-#[derive(Debug, Arbitrary, Clone)]
-enum FuzzAesType {
-    AesGcm,
-    AesXts,
-}
-
-/// A struct containing several fields to adjust the manner in which this fuzz
-/// target executes.
-#[derive(Debug, Arbitrary, Clone)]
+#[derive(Debug, Arbitrary)]
 struct FuzzInput {
-    /// Tells the test which type of AES fast-path operation to dispatch (GCM or
-    /// XTS).
-    aes_type: FuzzAesType,
-
-    /// Tells the test which AES mode to submit for the GCM/XTS request.
-    /// (Encrypt or decrypt)
-    aes_mode: AesMode,
-
-    /// Randomized AES-GCM request data.
-    gcm_request: SessionAesGcmRequest,
-
-    /// Randomized AES-XTS request data.
-    xts_request: SessionAesXtsRequest,
-
-    /// A vector of `Vec<u8>`, to be used as the source buffers to pass into
-    /// `Dispatcher::dispatch_fp_aes_gcm_encrypt_decrypt()` and
-    /// `Dispatcher::dispatch_fp_aes_xts_encrypt_decrypt()`.
-    source_buffers: Vec<Vec<u8>>,
-
-    /// A vector of `Vec<u8>`, to be used as the output buffers to pass into
-    /// `Dispatcher::dispatch_fp_aes_gcm_encrypt_decrypt()` and
-    /// `Dispatcher::dispatch_fp_aes_xts_encrypt_decrypt()`.
-    destination_buffers: Vec<Vec<u8>>,
+    xts: bool,
+    decrypt: bool,
+    session_id: u16,
+    short_app_id: u8,
+    key_id1: u32,
+    key_id2: u32,
+    data_unit: u8,
+    tweak: [u8; 16],
+    iv: [u8; 12],
+    tag: [u8; 16],
+    aad_len: u32,
+    aligned_aad_len: u32,
+    source: Vec<u8>,
+    destination_len: u16,
 }
 
-fuzz_target!(|input: FuzzInput| -> Corpus {
-    // create a mutable clone of the input object; some of the fields within
-    // need to be modified
-    let mut input = input.clone();
-
-    // create a new dispatcher object; return early on error
-    let new_dispatcher_result = Dispatcher::new(4);
-    if new_dispatcher_result.is_err() {
-        return Corpus::Keep;
+fuzz_target!(|input: FuzzInput| {
+    if input.source.len() > tsra_ddi_sock_proto::MAX_DMA_BUFFER as usize
+        || u32::from(input.destination_len) > tsra_ddi_sock_proto::MAX_DMA_BUFFER
+    {
+        return;
     }
-    let dispatcher = new_dispatcher_result.unwrap();
-
-    // dispatch either an AES-GCM or AES-XTS request
-    match input.aes_type {
-        FuzzAesType::AesGcm => {
-            let _result = dispatcher.dispatch_fp_aes_gcm_encrypt_decrypt(
-                input.aes_mode,
-                input.gcm_request,
-                input.source_buffers,
-                input.destination_buffers.as_mut_slice(),
-            );
-        }
-        FuzzAesType::AesXts => {
-            let _result = dispatcher.dispatch_fp_aes_xts_encrypt_decrypt(
-                input.aes_mode,
-                input.xts_request,
-                input.source_buffers,
-                input.destination_buffers.as_mut_slice(),
-            );
-        }
+    let params = if input.xts {
+        BulkParams::Xts(XtsParams {
+            dul: match input.data_unit % 4 {
+                0 => XtsDul::Full,
+                1 => XtsDul::B512,
+                2 => XtsDul::B4096,
+                _ => XtsDul::B8192,
+            },
+            key_id1: input.key_id1,
+            key_id2: input.key_id2,
+            tweak: input.tweak,
+        })
+    } else {
+        BulkParams::Gcm(GcmParams {
+            key_id: input.key_id1,
+            aad_len: input.aad_len,
+            aligned_aad_len: input.aligned_aad_len,
+            tag: input.tag,
+            iv: input.iv,
+            tail: None,
+        })
+    };
+    let sqe = BulkSqe {
+        dir: if input.decrypt {
+            BulkDir::Decrypt
+        } else {
+            BulkDir::Encrypt
+        },
+        cid: 0,
+        session_id: input.session_id,
+        short_app_id: input.short_app_id,
+        src_len: input.source.len() as u32,
+        src_addr: 0,
+        dst_len: u32::from(input.destination_len),
+        dst_addr: 0,
+        params,
     };
 
-    Corpus::Keep
+    // The server re-homes buffer addresses before dispatching to firmware.
+    static ENDPOINT: OnceLock<std::net::SocketAddr> = OnceLock::new();
+    let endpoint = ENDPOINT
+        .get_or_init(|| ddi_sock_server::spawn_loopback().expect("start isolated firmware server"));
+    let mut stream = TcpStream::connect(endpoint).expect("connect to firmware server");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(35)))
+        .expect("set response timeout");
+    Request {
+        sqe: sqe.encode().to_vec(),
+        payload: input.source,
+        oob_items: Vec::new(),
+        tail: Vec::new(),
+    }
+    .write_to(&mut stream)
+    .expect("submit bulk request");
+    let _ = Response::read_from(&mut stream).expect("firmware must return a response");
 });

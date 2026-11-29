@@ -18,8 +18,10 @@ use ddi_sock_server as _;
 use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::arbitrary::Unstructured;
-use rand::prelude::*;
-use session_parameter_encryption::DeviceCredentialEncryptionKey;
+use rand::Rng;
+use rand::RngExt;
+use rand::SeedableRng;
+use tsra_cred_encrypt::DeviceCredKey;
 use tsra_crypto::AesKey;
 use tsra_crypto::EcdsaAlgo;
 use tsra_crypto::EncryptOp;
@@ -38,8 +40,10 @@ use tsra_ddi::TsraDdi;
 use tsra_ddi::*;
 use tsra_ddi_interface::Ddi;
 use tsra_ddi_interface::DdiError;
-use tsra_ddi_mbor::MborByteArray;
-use tsra_ddi_sim::crypto::rand::rand_bytes;
+use tsra_ddi_mbor_codec::MborByteArray;
+use tsra_ddi_mbor_test_helpers::*;
+use tsra_ddi_mbor_test_hooks::*;
+use tsra_ddi_mbor_types::*;
 use tsra_ddi_tbor_codec::Encoder;
 use tsra_ddi_tbor_codec::Header;
 use tsra_ddi_tbor_codec::MAX_DATA_SIZE;
@@ -88,9 +92,6 @@ use tsra_ddi_tbor_types::TborSdCreateRemoteBackupReq;
 use tsra_ddi_tbor_types::TborSdSealingKeyGenReq;
 use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::*;
-use tsra_ddi_test_helpers::*;
-use tsra_ddi_test_hooks::*;
-use tsra_ddi_types::*;
 use x509::X509Certificate;
 use x509::X509CertificateOp;
 
@@ -1169,8 +1170,7 @@ pub fn helper_common_establish_credential_no_unwrap(
 
     // Establish credential
     let nonce = resp.data.nonce;
-    let param_encryption_key =
-        DeviceCredentialEncryptionKey::new(&resp.data.pub_key, nonce).unwrap();
+    let param_encryption_key = DeviceCredKey::new(&resp.data.pub_key, nonce).unwrap();
     let (establish_cred_encryption_key, ddi_public_key) = param_encryption_key
         .create_credential_key_from_der(&TEST_ECC_384_PRIVATE_KEY)
         .unwrap();
@@ -1180,11 +1180,13 @@ pub fn helper_common_establish_credential_no_unwrap(
 
     let masked_bk3 = helper_get_or_init_bk3(dev);
 
-    let get_cert_chain_info = tsra_ddi_test_helpers::helper_get_cert_chain_info(dev)?;
+    let get_cert_chain_info = tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(dev)?;
     // Get last cert
-    let cert_resp =
-        tsra_ddi_test_helpers::helper_get_certificate(dev, get_cert_chain_info.data.num_certs - 1)
-            .unwrap();
+    let cert_resp = tsra_ddi_mbor_test_helpers::helper_get_certificate(
+        dev,
+        get_cert_chain_info.data.num_certs - 1,
+    )
+    .unwrap();
     let cert = cert_resp.data.certificate.as_slice();
     let cert = X509Certificate::from_der(cert).map_err(|_| DdiError::InvalidParameter)?;
     let cert_pub_key_der = cert
@@ -1241,8 +1243,7 @@ pub fn helper_common_establish_credential(
 
     // Establish credential
     let nonce = resp.data.nonce;
-    let param_encryption_key =
-        DeviceCredentialEncryptionKey::new(&resp.data.pub_key, nonce).unwrap();
+    let param_encryption_key = DeviceCredKey::new(&resp.data.pub_key, nonce).unwrap();
     let (establish_cred_encryption_key, ddi_public_key) = param_encryption_key
         .create_credential_key_from_der(&TEST_ECC_384_PRIVATE_KEY)
         .unwrap();
@@ -1251,14 +1252,16 @@ pub fn helper_common_establish_credential(
         .unwrap();
 
     let mut bk3 = vec![0u8; 48];
-    rand_bytes(&mut bk3).unwrap();
+    tsra_crypto::Rng::rand_bytes(&mut bk3).unwrap();
     let masked_bk3 = helper_get_or_init_bk3(dev);
 
-    let get_cert_chain_info = tsra_ddi_test_helpers::helper_get_cert_chain_info(dev).unwrap();
+    let get_cert_chain_info = tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(dev).unwrap();
     // Get last cert
-    let cert_resp =
-        tsra_ddi_test_helpers::helper_get_certificate(dev, get_cert_chain_info.data.num_certs - 1)
-            .unwrap();
+    let cert_resp = tsra_ddi_mbor_test_helpers::helper_get_certificate(
+        dev,
+        get_cert_chain_info.data.num_certs - 1,
+    )
+    .unwrap();
     let cert = cert_resp.data.certificate.as_slice();
     let cert = X509Certificate::from_der(cert).unwrap();
     let cert_pub_key_der = cert.get_public_key_der().unwrap();
@@ -1327,8 +1330,7 @@ pub fn encrypt_userid_pin_for_establish_cred(
 
     let resp = dev.exec_op_mbor(&req, &mut cookie).unwrap();
     let nonce = resp.data.nonce;
-    let param_encryption_key =
-        DeviceCredentialEncryptionKey::new(&resp.data.pub_key, nonce).unwrap();
+    let param_encryption_key = DeviceCredKey::new(&resp.data.pub_key, nonce).unwrap();
     let (establish_cred_encryption_key, ddi_public_key) = param_encryption_key
         .create_credential_key_from_der(&TEST_ECC_384_PRIVATE_KEY)
         .unwrap();
@@ -1359,8 +1361,7 @@ pub fn encrypt_userid_pin_for_open_session(
 
     let resp = dev.exec_op_mbor(&req, &mut cookie).unwrap();
     let nonce = resp.data.nonce;
-    let param_encryption_key =
-        DeviceCredentialEncryptionKey::new(&resp.data.pub_key, nonce).unwrap();
+    let param_encryption_key = DeviceCredKey::new(&resp.data.pub_key, nonce).unwrap();
     let (establish_cred_encryption_key, ddi_public_key) = param_encryption_key
         .create_credential_key_from_der(&TEST_ECC_384_PRIVATE_KEY)
         .unwrap();
@@ -2219,8 +2220,9 @@ pub fn fuzz_cmd_reqs(
                 let cmdreq_result = get_rand_ddi_request_cmd!(DdiGetPrivKeyCmdReq, rng);
                 if let Some(mut cmdreq) = cmdreq_result {
                     if use_valid_header {
-                        header.op = DDI_OP_GET_PRIV_KEY;
+                        header.op = DDI_OP_TEST_ACTION;
                         cmdreq.hdr = header;
+                        cmdreq.data.action = DdiTestAction::GetPrivKey;
                     }
                     let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
@@ -2233,11 +2235,12 @@ pub fn fuzz_cmd_reqs(
                 }
             }
             TestDdiReqs::GetRngGenerate => {
-                let cmdreq_result = get_rand_ddi_request_cmd!(DdiGetRngGenerateCmdReq, rng);
+                let cmdreq_result = get_rand_ddi_request_cmd!(DdiGetRngCmdReq, rng);
                 if let Some(mut cmdreq) = cmdreq_result {
                     if use_valid_header {
-                        header.op = DDI_OP_GET_RANDOM_NUMBER;
+                        header.op = DDI_OP_TEST_ACTION;
                         cmdreq.hdr = header;
+                        cmdreq.data.action = DdiTestAction::GetRng;
                     }
                     let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
@@ -2343,7 +2346,7 @@ pub(crate) fn helper_set_sealed_bk3(
 
 pub(crate) fn helper_get_or_init_bk3(dev: &mut <DdiTest as Ddi>::Dev) -> MborByteArray<1024> {
     let mut bk3 = vec![0u8; 48];
-    rand::thread_rng().fill(&mut bk3[..]);
+    rand::rng().fill(&mut bk3[..]);
 
     // first check if sealed bk3 is already set. Assuming sealed bk3 = masked bk3
     let resp = helper_get_sealed_bk3(dev);
@@ -2389,7 +2392,6 @@ pub fn import_rsa_key(
         DdiKeyClass::Rsa,
         DdiRsaCryptoPadding::Oaep,
         DdiHashAlgorithm::Sha256,
-        None,
         key_props,
     )
     .ok()?;
@@ -2441,7 +2443,6 @@ pub fn helper_create_hmac_key(
         None,
         None,
         hmac_key_type_ddi, // Use the mapped HMAC key type
-        None,
         key_props,
         normalized_key_length, // Pass the normalized key length for variable-length HMAC keys
     );
@@ -2468,7 +2469,7 @@ pub fn create_secret_key(
     key_availability: DdiKeyAvailability,
 ) -> Result<u16, DdiError> {
     let (priv_key_id1, _, _, _, pub_key2, pub_key2_len) =
-        helper_create_ecc_key_pairs(dev, Some(sess_id), rev, key_curve, None);
+        helper_create_ecc_key_pairs(dev, Some(sess_id), rev, key_curve);
 
     // Match the secret key type to the curve
     let secret_key_type = match key_curve {
@@ -2486,7 +2487,6 @@ pub fn create_secret_key(
         Some(DdiApiRev { major: 1, minor: 0 }),
         priv_key_id1,
         MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
-        None,
         secret_key_type,
         key_props,
     );

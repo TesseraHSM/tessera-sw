@@ -9,18 +9,17 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use arbitrary::Arbitrary;
-use azihsm_ddi::*;
-use azihsm_ddi_mbor::MborByteArray;
-use azihsm_ddi_test_helpers::helper_delete_key;
-use azihsm_ddi_test_helpers::helper_ecc_generate_key_pair;
-use azihsm_ddi_test_helpers::helper_ecdh_key_exchange;
-use azihsm_ddi_test_helpers::helper_key_properties;
-use azihsm_ddi_types::*;
 use common::*;
 use libfuzzer_sys::fuzz_target;
-use rand::RngCore;
+use rand::Rng;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use tsra_ddi::*;
+use tsra_ddi_mbor_codec::MborByteArray;
+use tsra_ddi_mbor_test_helpers::helper_delete_key;
+use tsra_ddi_mbor_test_helpers::helper_ecc_generate_key_pair;
+use tsra_ddi_mbor_test_helpers::helper_key_properties;
+use tsra_ddi_mbor_types::*;
 
 /// Fuzz input for ECDH Key Exchange DDI op.
 #[derive(Arbitrary, Debug)]
@@ -77,7 +76,7 @@ pub fn fuzz_ddi_ecdh_key_exchange(input: FuzzInput) {
 
     if input.use_valid_key_id {
         let key_resp =
-            helper_ecc_generate_key_pair(&dev, Some(sess_id), rev, input.curve, None, key_props);
+            helper_ecc_generate_key_pair(&dev, Some(sess_id), rev, input.curve, key_props);
 
         priv_key_id = match key_resp {
             Ok(resp) => resp.data.private_key_id,
@@ -87,14 +86,8 @@ pub fn fuzz_ddi_ecdh_key_exchange(input: FuzzInput) {
         };
 
         if input.use_valid_pub_key_der {
-            let pub_key_resp = helper_ecc_generate_key_pair(
-                &dev,
-                Some(sess_id),
-                rev,
-                input.curve,
-                None,
-                key_props,
-            );
+            let pub_key_resp =
+                helper_ecc_generate_key_pair(&dev, Some(sess_id), rev, input.curve, key_props);
 
             // Extract both pub_key_der and the peer private key id from the same match,
             let (pub_key_der, peer_priv_id) = match pub_key_resp {
@@ -138,16 +131,24 @@ pub fn fuzz_ddi_ecdh_key_exchange(input: FuzzInput) {
         Some(&effective_priv_key_id),
     );
 
-    let resp = helper_ecdh_key_exchange(
-        &dev,
-        Some(sess_id),
-        rev,
-        priv_key_id,
-        cmdreq_data.pub_key_der,
-        cmdreq_data.key_tag,
-        cmdreq_data.key_type,
-        key_props,
-    );
+    let resp = (|| {
+        cmdreq_data.priv_key_id = priv_key_id;
+        cmdreq_data.key_properties = key_props
+            .try_into()
+            .map_err(|_| DdiError::InvalidParameter)?;
+        dev.exec_op_mbor(
+            &DdiEcdhKeyExchangeCmdReq {
+                hdr: DdiReqHdr {
+                    op: DdiOp::EcdhKeyExchange,
+                    sess_id: Some(sess_id),
+                    rev,
+                },
+                data: cmdreq_data,
+                ext: None,
+            },
+            &mut None,
+        )
+    })();
 
     if let Err(err) = &resp {
         if matches!(err, DdiError::DriverError(_)) {

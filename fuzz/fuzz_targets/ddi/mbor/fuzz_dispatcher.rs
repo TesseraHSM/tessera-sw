@@ -4,12 +4,21 @@
 
 #[path = "../../common.rs"]
 mod common;
+use std::net::TcpStream;
+use std::sync::OnceLock;
+use std::time::Duration;
+
 use arbitrary::Arbitrary;
-use azihsm_ddi_sim::dispatcher::Dispatcher;
-use azihsm_ddi_types::DdiReqHdr;
-use azihsm_ddi_types::SessionInfoRequest;
 use libfuzzer_sys::Corpus;
 use libfuzzer_sys::fuzz_target;
+use tsra_ddi_mbor_types::DdiReqHdr;
+use tsra_ddi_mbor_types::SessionInfoRequest;
+use tsra_ddi_sock_proto::Request;
+use tsra_ddi_sock_proto::Response;
+use tsra_ddi_sock_proto::cmd::CmdDword;
+use tsra_ddi_sock_proto::cmd::OP_MBOR;
+use tsra_ddi_sock_proto::cmd::SessionFlags;
+use tsra_ddi_sock_proto::cmd::SqeBuilder;
 
 use crate::common::get_rand_ddi_request;
 
@@ -49,44 +58,45 @@ struct FuzzInput {
 }
 
 fuzz_target!(|input: FuzzInput| -> Corpus {
-    // create a new dispatcher object; return early on error
-    let new_dispatcher_result = Dispatcher::new(4);
-    if new_dispatcher_result.is_err() {
-        return Corpus::Keep;
-    }
-    let dispatcher = new_dispatcher_result.unwrap();
-
-    // allocate a buffer to store the data returned by the dispatcher
-    let mut out_data = [0u8; 0x1000];
-
-    // if we're using random data for this run, all we need to do is pass the
-    // random data within the `SessionInfoRequest` object through to
-    // `Dispatcher::dispatch()`
-    if input.use_rand_data {
-        let _result = dispatcher.dispatch(
-            input.session_info_request,
-            input.rand_data.as_slice(),
-            &mut out_data,
-        );
+    let data = if input.use_rand_data {
+        input.rand_data
+    } else {
+        let Ok(data) = get_rand_ddi_request(input.request_header, input.request_seed) else {
+            return Corpus::Keep;
+        };
+        data
+    };
+    if data.len() > tsra_ddi_sock_proto::MAX_DMA_BUFFER as usize {
         return Corpus::Keep;
     }
 
-    // otherwise, we'll create an encode a valid request header and data object
-    // to send through `Dispatcher::dispatch()`. Randomly generate a DDI
-    // requeset object with the header and the random seed
-    let encode_result: Result<Vec<u8>, String> =
-        get_rand_ddi_request(input.request_header, input.request_seed);
-
-    // it's possible that the randomly-generated request object didn't produced
-    // an encoding error (one example: perhaps an invalid length was sepcified
-    // for an `MborByteArray`). If that's the case, we'll return early
-    if encode_result.is_err() {
-        return Corpus::Keep;
+    // The former simulator dispatcher is now reached at the firmware SQE boundary.
+    static ENDPOINT: OnceLock<std::net::SocketAddr> = OnceLock::new();
+    let endpoint = ENDPOINT
+        .get_or_init(|| ddi_sock_server::spawn_loopback().expect("start isolated firmware server"));
+    let mut stream = TcpStream::connect(endpoint).expect("connect to firmware server");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(35)))
+        .expect("set response timeout");
+    let session = input.session_info_request;
+    let sqe = SqeBuilder::new()
+        .cmd(CmdDword::new().with_op(OP_MBOR))
+        .buf_lens(data.len() as u32, 0x1000)
+        .session_flags(
+            SessionFlags::new()
+                .with_ctrl(session.session_control_kind.into())
+                .with_id_valid(session.session_id.is_some()),
+        )
+        .session_id(session.session_id.unwrap_or_default())
+        .build();
+    Request {
+        sqe: sqe.to_vec(),
+        payload: data,
+        oob_items: Vec::new(),
+        tail: Vec::new(),
     }
-
-    // otherwise, if encoding succeeded, extract the encoded data and pass it to
-    // the dispatcher for fuzzing
-    let data: Vec<u8> = encode_result.unwrap();
-    let _result = dispatcher.dispatch(input.session_info_request, data.as_slice(), &mut out_data);
+    .write_to(&mut stream)
+    .expect("submit firmware request");
+    let _ = Response::read_from(&mut stream).expect("firmware must return a response");
     Corpus::Keep
 });

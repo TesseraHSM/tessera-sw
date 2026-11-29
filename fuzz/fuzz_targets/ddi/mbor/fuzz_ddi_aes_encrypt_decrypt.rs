@@ -9,14 +9,14 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use arbitrary::Arbitrary;
-use azihsm_ddi::*;
-use azihsm_ddi_test_helpers::helper_aes_encrypt_decrypt;
-use azihsm_ddi_test_helpers::helper_aes_generate;
-use azihsm_ddi_test_helpers::helper_delete_key;
-use azihsm_ddi_test_helpers::helper_key_properties;
-use azihsm_ddi_types::*;
 use common::*;
 use libfuzzer_sys::fuzz_target;
+use tsra_ddi::*;
+use tsra_ddi_mbor_test_helpers::helper_aes_encrypt_decrypt;
+use tsra_ddi_mbor_test_helpers::helper_aes_generate;
+use tsra_ddi_mbor_test_helpers::helper_delete_key;
+use tsra_ddi_mbor_test_helpers::helper_key_properties;
+use tsra_ddi_mbor_types::*;
 
 /// Fuzz input for AES Encrypt/Decrypt DDI op.
 #[derive(Arbitrary, Debug)]
@@ -62,8 +62,7 @@ pub fn fuzz_ddi_aes_encrypt_decrypt(input: FuzzInput) {
 
     if input.use_valid_key_id {
         let key_props = helper_key_properties(DdiKeyUsage::EncryptDecrypt, input.key_availability);
-        let key_resp =
-            helper_aes_generate(&dev, Some(sess_id), rev, input.key_size, None, key_props);
+        let key_resp = helper_aes_generate(&dev, Some(sess_id), rev, input.key_size, key_props);
 
         key_id = match key_resp {
             Ok(resp) => resp.data.key_id,

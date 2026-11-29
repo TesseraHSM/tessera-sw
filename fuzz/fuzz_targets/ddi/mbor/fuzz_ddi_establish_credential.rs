@@ -9,16 +9,16 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use arbitrary::Arbitrary;
-use azihsm_crypto::EcdsaAlgo;
-use azihsm_crypto::HashAlgo;
-use azihsm_crypto::ImportableKey;
-use azihsm_crypto::Signer;
-use azihsm_ddi::*;
-use azihsm_ddi_mbor::MborByteArray;
-use azihsm_ddi_test_helpers::helper_establish_credential;
-use azihsm_ddi_types::*;
 use common::*;
 use libfuzzer_sys::fuzz_target;
+use tsra_crypto::EcdsaAlgo;
+use tsra_crypto::HashAlgo;
+use tsra_crypto::ImportableKey;
+use tsra_crypto::Signer;
+use tsra_ddi::*;
+use tsra_ddi_mbor_codec::MborByteArray;
+use tsra_ddi_mbor_test_helpers::helper_establish_credential;
+use tsra_ddi_mbor_types::*;
 use x509::X509Certificate;
 use x509::X509CertificateOp;
 
@@ -87,9 +87,9 @@ pub fn fuzz_ddi_establish_credential(input: FuzzInput) {
 
     if input.use_valid_pota_sig {
         let get_cert_chain_info =
-            azihsm_ddi_test_helpers::helper_get_cert_chain_info(&dev).unwrap();
+            tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(&dev).unwrap();
         // Get last cert
-        let cert_resp = azihsm_ddi_test_helpers::helper_get_certificate(
+        let cert_resp = tsra_ddi_mbor_test_helpers::helper_get_certificate(
             &dev,
             get_cert_chain_info.data.num_certs - 1,
         )
@@ -98,7 +98,7 @@ pub fn fuzz_ddi_establish_credential(input: FuzzInput) {
         let cert = cert_resp.data.certificate.as_slice();
         let cert = X509Certificate::from_der(cert).unwrap();
         let cert_pub_key_der = cert.get_public_key_der().unwrap();
-        let cert_pub_key_obj = azihsm_crypto::DerEccPublicKey::from_der(&cert_pub_key_der).unwrap();
+        let cert_pub_key_obj = tsra_crypto::DerEccPublicKey::from_der(&cert_pub_key_der).unwrap();
         let mut cert_pub_uncomp = vec![0x04u8];
         cert_pub_uncomp.extend_from_slice(cert_pub_key_obj.x());
         cert_pub_uncomp.extend_from_slice(cert_pub_key_obj.y());
@@ -106,7 +106,7 @@ pub fn fuzz_ddi_establish_credential(input: FuzzInput) {
         let mut ecdsa_algo = EcdsaAlgo::new(hash_algo);
 
         let pota_priv_key =
-            azihsm_crypto::EccPrivateKey::from_bytes(&TEST_POTA_ECC_PRIVATE_KEY).unwrap();
+            tsra_crypto::EccPrivateKey::from_bytes(&TEST_POTA_ECC_PRIVATE_KEY).unwrap();
 
         let sig_len =
             Signer::sign(&mut ecdsa_algo, &pota_priv_key, &cert_pub_uncomp, None).unwrap();
