@@ -47,11 +47,24 @@ pub struct HandleTable<T> {
     slots: RwLock<Slots<T>>,
 }
 
+/// Slot-index bits that set each table's namespace apart. Every table's salt
+/// carries its own `domain` in these bits, which the random part never
+/// touches, so a handle from another table decodes to a slot index of at
+/// least `1 << 30`, which no table ever holds (`MAX_LIVE_HANDLES`), whatever
+/// the system RNG returns.
+const DOMAIN_SHIFT: u32 = 30;
+const DOMAIN_MASK: u64 = 0b11 << DOMAIN_SHIFT;
+
 impl<T> HandleTable<T> {
-    /// Creates an empty table with a fresh random salt.
-    pub fn new() -> Self {
+    /// Creates an empty table with a fresh random salt in namespace `domain`
+    /// (1, 2 or 3; each table of the provider uses its own).
+    pub fn new(domain: u8) -> Self {
+        Self::with_salt(random_salt(), domain)
+    }
+
+    fn with_salt(random: u64, domain: u8) -> Self {
         Self {
-            salt: random_salt(),
+            salt: (random & !DOMAIN_MASK) | (u64::from(domain) << DOMAIN_SHIFT & DOMAIN_MASK),
             slots: RwLock::new(Slots {
                 entries: Vec::new(),
                 free: Vec::new(),
@@ -140,16 +153,11 @@ impl<T> HandleTable<T> {
     }
 }
 
-impl<T> Default for HandleTable<T> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 fn random_salt() -> u64 {
     let mut bytes = [0u8; 8];
-    // A failing system RNG leaves the salt fixed; validation still rejects
-    // stale and foreign handles, the salt only adds unpredictability.
+    // A failing system RNG leaves the random part zero; validation still
+    // rejects stale and foreign handles (the domain bits keep the tables
+    // apart), the random part only adds unpredictability.
     if tsra_crypto::Rng::rand_bytes(&mut bytes).is_err() {
         tracing::warn!("random handle salt unavailable");
     }
@@ -164,7 +172,7 @@ mod tests {
 
     #[test]
     fn insert_get_remove_round_trip() {
-        let table = HandleTable::new();
+        let table = HandleTable::new(1);
         let h = table.insert(Arc::new(7u32)).expect("insert");
         assert_ne!(h, 0);
         assert_eq!(*table.get(h).expect("get"), 7);
@@ -176,7 +184,7 @@ mod tests {
 
     #[test]
     fn stale_handle_is_rejected_after_slot_reuse() {
-        let table = HandleTable::new();
+        let table = HandleTable::new(1);
         let first = table.insert(Arc::new(1u32)).expect("insert");
         table.remove(first).expect("remove");
         let second = table.insert(Arc::new(2u32)).expect("insert");
@@ -187,8 +195,8 @@ mod tests {
 
     #[test]
     fn forged_and_foreign_handles_are_rejected() {
-        let a = HandleTable::new();
-        let b = HandleTable::<u32>::new();
+        let a = HandleTable::new(1);
+        let b = HandleTable::<u32>::new(2);
         let h = a.insert(Arc::new(1u32)).expect("insert");
         for forged in [0usize, 1, 2, usize::MAX, h ^ 1, h.wrapping_add(1 << 32)] {
             if forged != h {
@@ -199,8 +207,32 @@ mod tests {
     }
 
     #[test]
+    fn tables_stay_apart_whatever_the_random_salts() {
+        // Zero random parts (a failed system RNG), and parts that would
+        // cancel the domain bits if they reached them.
+        for random in [[0, 0, 0], [3 << 30, 0, 1 << 30], [u64::MAX; 3]] {
+            let providers = HandleTable::with_salt(random[0], 1);
+            let keys = HandleTable::with_salt(random[1], 2);
+            let secrets = HandleTable::with_salt(random[2], 3);
+            let p = providers.insert(Arc::new(1u32)).expect("provider");
+            let k = keys.insert(Arc::new(2u32)).expect("key");
+            let s = secrets.insert(Arc::new(3u32)).expect("secret");
+            for (table, own, foreign) in [
+                (&providers, p, [k, s]),
+                (&keys, k, [p, s]),
+                (&secrets, s, [p, k]),
+            ] {
+                assert!(table.get(own).is_ok());
+                for handle in foreign {
+                    assert_eq!(table.get(handle), Err(KspError::InvalidHandle));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn handles_are_unique_while_live() {
-        let table = HandleTable::new();
+        let table = HandleTable::new(1);
         let handles: HashSet<usize> = (0..1000)
             .map(|i| table.insert(Arc::new(i)).expect("insert"))
             .collect();
@@ -210,7 +242,7 @@ mod tests {
 
     #[test]
     fn concurrent_insert_get_remove() {
-        let table = Arc::new(HandleTable::new());
+        let table = Arc::new(HandleTable::new(1));
         let threads: Vec<_> = (0..8)
             .map(|t| {
                 let table = Arc::clone(&table);

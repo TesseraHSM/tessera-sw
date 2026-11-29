@@ -60,9 +60,9 @@ use crate::provider::Provider;
 use crate::provider::SecretObject;
 use crate::store;
 
-pub static PROVIDERS: LazyLock<HandleTable<Provider>> = LazyLock::new(HandleTable::new);
-pub static KEYS: LazyLock<HandleTable<KeyObject>> = LazyLock::new(HandleTable::new);
-pub static SECRETS: LazyLock<HandleTable<SecretObject>> = LazyLock::new(HandleTable::new);
+pub static PROVIDERS: LazyLock<HandleTable<Provider>> = LazyLock::new(|| HandleTable::new(1));
+pub static KEYS: LazyLock<HandleTable<KeyObject>> = LazyLock::new(|| HandleTable::new(2));
+pub static SECRETS: LazyLock<HandleTable<SecretObject>> = LazyLock::new(|| HandleTable::new(3));
 
 /// `AT_KEYEXCHANGE` / `AT_SIGNATURE` legacy key specs (accepted, ignored).
 const LEGACY_KEY_SPECS: [u32; 3] = [0, 1, 2];
