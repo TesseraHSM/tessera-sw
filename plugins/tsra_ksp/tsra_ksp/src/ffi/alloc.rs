@@ -227,8 +227,12 @@ mod tests {
                 operations: 1,
             },
         ];
-        let before = outstanding();
         let (ptr, count) = algorithm_names(&entries).expect("names");
+        let published = |p: *mut NCryptAlgorithmName| REGISTRY.lock().contains_key(&(p as usize));
+        assert!(
+            published(ptr),
+            "the block is registered for NCryptFreeBuffer"
+        );
         assert_eq!(count, 2);
         // SAFETY: the block holds `count` records.
         let records = unsafe { std::slice::from_raw_parts(ptr, count as usize) };
@@ -236,8 +240,8 @@ mod tests {
         assert_eq!(records[0].dwClass.0, 5);
         assert_eq!(read_wide(records[1].pszName), "AES");
         assert_eq!(records[1].dwAlgOperations.0, 1);
-        assert_eq!(outstanding(), before + 1);
         free(ptr.cast()).expect("free");
+        assert!(!published(ptr), "freeing unregisters the block");
         assert_eq!(free(ptr.cast()), Err(KspError::InvalidParameter));
     }
 
