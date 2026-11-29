@@ -7,8 +7,9 @@
 //! **masked** ECDH shared secret (from [`EcdhDerive`](super::ecdh_derive))
 //! via HKDF (RFC 5869: Extract-then-Expand), and return the derived key as
 //! a **masked** blob under the requested scope's masking key.  The input
-//! secret is unmasked **in place** in the request buffer (no scratch
-//! copy); its kind confirms it is an ECDH shared secret.  This is the TBOR
+//! secret is unmasked **in place** in the request buffer; API 1.2 and later
+//! stage a SEC 1 big-endian copy for derivation. Its kind confirms it is an
+//! ECDH shared secret. This is the TBOR
 //! analogue of MBOR `HkdfDerive`, re-masking the derived key instead of
 //! vaulting it.
 //!

@@ -134,6 +134,11 @@ impl TestCtx {
         self.dev.is_duo()
     }
 
+    /// TBOR API revision selected for this test device.
+    pub fn api_revision(&self) -> (u16, u16) {
+        self.dev.api_rev()
+    }
+
     /// DER partition-ID (leaf) certificate of cert slot 0, read over
     /// MBOR on Uno and TBOR on Duo.
     pub fn leaf_certificate(&self) -> DdiResult<Vec<u8>> {

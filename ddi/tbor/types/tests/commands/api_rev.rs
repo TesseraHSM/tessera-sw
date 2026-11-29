@@ -18,10 +18,10 @@ use tsra_ddi_tbor_types::tbor_int::U16;
 use tsra_ddi_tbor_types::TborApiRevReq;
 use tsra_ddi_tbor_types::TborStatus;
 
-/// The SDK API revision range the device model reports: Uno 1.0..=1.1,
+/// The SDK API revision range the device model reports: Uno 1.0..=1.2,
 /// Duo 2.0..=2.0.
 fn expected(ctx: &TestCtx) -> tsra_ddi_tbor_types::TborApiRevResp {
-    let (major, max_minor) = if ctx.is_duo() { (2, 0) } else { (1, 1) };
+    let (major, max_minor) = if ctx.is_duo() { (2, 0) } else { (1, 2) };
     tsra_ddi_tbor_types::TborApiRevResp {
         min_major: U16::new(major),
         min_minor: U16::new(0),
@@ -41,6 +41,35 @@ fn round_trip() {
         expected(&ctx),
         "firmware should report the model's SDK API revisions",
     );
+}
+
+#[test]
+fn selected_api_rev_matches_test_args() {
+    let ctx = TestCtx::new();
+    let selected = std::env::var("TSRA_TEST_ARGS").ok().and_then(|args| {
+        args.split(';').find_map(|pair| {
+            let (key, value) = pair.trim().split_once('=')?;
+            (key.trim() == "api_rev").then(|| value.trim().to_owned())
+        })
+    });
+
+    if let Some(value) = selected {
+        let (major, minor) = value
+            .split_once('_')
+            .expect("api_rev in TSRA_TEST_ARGS must use MAJOR_MINOR");
+        assert_eq!(
+            ctx.api_revision(),
+            (
+                major.parse().expect("api_rev major must be numeric"),
+                minor.parse().expect("api_rev minor must be numeric"),
+            ),
+        );
+    } else {
+        assert_eq!(
+            ctx.api_revision(),
+            if ctx.is_duo() { (2, 0) } else { (1, 1) },
+        );
+    }
 }
 
 /// `ApiRev` is stateless — repeated invocations on the same device

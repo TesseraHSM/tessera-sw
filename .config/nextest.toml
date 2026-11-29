@@ -58,6 +58,9 @@ default-filter = "not test(/^ddi_sock_server_tests::/)"
 [profile.ci-api-1-2.junit]
 path = "junit.xml"
 
+[profile.ci-tbor-kdf-1-2.junit]
+path = "junit.xml"
+
 [profile.ci-api-duo]
 default-filter = "not test(/^ddi_sock_server_tests::/)"
 

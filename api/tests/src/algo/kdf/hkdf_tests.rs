@@ -633,7 +633,7 @@ fn run_hkdf_sha1_matches_host(session: &HsmSession, curve: HsmEccCurve) {
         .expect("Failed to export host public key");
 
     let device_secret =
-        ecdh_derive_shared_secret_from_der(&session, &device_private, &host_public_der)
+        ecdh_derive_shared_secret_from_der(session, &device_private, &host_public_der)
             .expect("Failed to derive device ECDH secret");
     let device_public_der = device_public
         .pub_key_der_vec()
@@ -696,7 +696,7 @@ fn run_hkdf_sha1_matches_host(session: &HsmSession, curve: HsmEccCurve) {
             let mut hkdf = HsmHkdfAlgo::new(HsmHashAlgo::Sha1, salt, info)
                 .expect("Failed to create HKDF-SHA1 algorithm");
             let device_key =
-                derive_aes_key_from_shared_secret(&session, &mut hkdf, &device_secret, bits);
+                derive_aes_key_from_shared_secret(session, &mut hkdf, &device_secret, bits);
             let mut host_cipher = crypto::AesCbcAlgo::with_padding(&iv);
             let expected_ciphertext =
                 crypto::Encrypter::encrypt_vec(&mut host_cipher, &host_key, plaintext)
@@ -753,6 +753,32 @@ fn legacy_api_1_2_hkdf_matches_host_p521() {
         );
         let session =
             crate::utils::session::open_legacy_session_test_session_at_rev(&info.path, api_rev);
+        run_hkdf_sha1_matches_host(&session, HsmEccCurve::P521);
+    }
+}
+
+/// Verifies API 1.1 EX HKDF retains device-order ECDH input on P-521.
+#[test]
+fn ex_api_1_1_hkdf_matches_host_p521() {
+    if !crate::utils::session::api_rev_is(1, 2) {
+        return;
+    }
+
+    let _partition_guard = crate::utils::partition::PARTITION_LOCK.lock();
+    let api_rev = HsmApiRev { major: 1, minor: 1 };
+    let partitions = HsmPartitionManager::partition_info_list();
+    assert!(!partitions.is_empty(), "No partitions found.");
+    for info in partitions {
+        let range = info
+            .api_rev_range
+            .expect("Partition did not advertise an API revision range");
+        assert!(
+            range.min() <= api_rev && api_rev <= range.max(),
+            "API revision 1.1 is not supported by {range:?}"
+        );
+        let session =
+            crate::utils::session::open_ex_session_test_session_at_rev(&info.path, api_rev);
+        assert_eq!(session.api_rev(), api_rev);
         run_hkdf_sha1_matches_host(&session, HsmEccCurve::P521);
     }
 }

@@ -93,6 +93,10 @@ jobs:
       id: test-api-1-2
       run: cargo xtask precheck --nextest -p tsra_api_tests --transport sock --api-rev 1_2 --profile ci-api-1-2
       continue-on-error: true
+    - name: Run TBOR KDF tests at API revision 1.2 against sock
+      id: test-tbor-kdf-1-2
+      run: cargo xtask precheck --nextest -p tsra_ddi_tbor_types --transport sock --api-rev 1_2 --profile ci-tbor-kdf-1-2 --filter concat_kdf --filter hkdf_derive --filter selected_api_rev
+      continue-on-error: true
     - name: Run tsra_api_tests against Duo (API revision 2.0) over sock
       id: test-api-duo
       run: cargo xtask precheck --nextest -p tsra_api_tests --transport sock --api-rev 2_0 --profile ci-api-duo
@@ -101,7 +105,7 @@ jobs:
       id: nextest-report
       run: cargo xtask precheck --nextest-report
     - name: Fail if any tests failed
-      if: ${{ steps.test-api.outcome == 'failure' || steps.test-api-ex.outcome == 'failure' || steps.test-api-1-2.outcome == 'failure' || steps.test-api-duo.outcome == 'failure' }}
+      if: ${{ steps.test-api.outcome == 'failure' || steps.test-api-ex.outcome == 'failure' || steps.test-api-1-2.outcome == 'failure' || steps.test-tbor-kdf-1-2.outcome == 'failure' || steps.test-api-duo.outcome == 'failure' }}
       run: |
         echo "One or more tests failed."
         exit 1
@@ -212,6 +216,10 @@ jobs:
       id: test-api-1-2
       run: cargo xtask precheck --nextest -p tsra_api_tests --transport sock --api-rev 1_2 --profile ci-api-1-2
       continue-on-error: true
+    - name: Run TBOR KDF tests at API revision 1.2 against sock
+      id: test-tbor-kdf-1-2
+      run: cargo xtask precheck --nextest -p tsra_ddi_tbor_types --transport sock --api-rev 1_2 --profile ci-tbor-kdf-1-2 --filter concat_kdf --filter hkdf_derive --filter selected_api_rev
+      continue-on-error: true
     - name: Run tsra_api_tests against Duo (API revision 2.0) over sock
       id: test-api-duo
       run: cargo xtask precheck --nextest -p tsra_api_tests --transport sock --api-rev 2_0 --profile ci-api-duo
@@ -220,7 +228,7 @@ jobs:
       id: nextest-report
       run: cargo xtask precheck --nextest-report
     - name: Fail if any tests failed
-      if: ${{ steps.test-api.outcome == 'failure' || steps.test-api-ex.outcome == 'failure' || steps.test-api-1-2.outcome == 'failure' || steps.test-api-duo.outcome == 'failure' }}
+      if: ${{ steps.test-api.outcome == 'failure' || steps.test-api-ex.outcome == 'failure' || steps.test-api-1-2.outcome == 'failure' || steps.test-tbor-kdf-1-2.outcome == 'failure' || steps.test-api-duo.outcome == 'failure' }}
       run: |
         echo "One or more tests failed."
         exit 1

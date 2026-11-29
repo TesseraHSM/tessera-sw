@@ -139,7 +139,7 @@ where
 
         let (session_api, rev, session) = if api_rev_at_least(1, 1) {
             let rev = session_ex_revision(range);
-            let session = open_session_ex_test_session(&part_info.path, rev);
+            let session = open_ex_session_test_session_at_rev(&part_info.path, rev);
             ("session_ex", rev, session)
         } else {
             let rev = session_revision(range);
@@ -181,7 +181,7 @@ pub(crate) fn open_legacy_session_test_session_at_rev(
 }
 
 #[allow(clippy::expect_used)]
-fn open_session_ex_test_session(path: &str, rev: HsmApiRev) -> HsmSession {
+pub(crate) fn open_ex_session_test_session_at_rev(path: &str, rev: HsmApiRev) -> HsmSession {
     let part = HsmPartitionManager::open_partition(path, rev)
         .expect("Failed to open the partition for an open_session_ex test");
 
