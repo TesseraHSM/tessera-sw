@@ -112,6 +112,7 @@ pub fn fuzz_ddi_attest_key(input: FuzzInput) {
                 match import_rsa_key(
                     &dev,
                     sess_id,
+                    DdiKeyUsage::EncryptDecrypt,
                     input.key_availability,
                     rev,
                     input.key_size as u16,

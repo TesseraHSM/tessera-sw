@@ -2378,6 +2378,7 @@ pub(crate) fn helper_get_or_init_bk3(dev: &mut <DdiTest as Ddi>::Dev) -> MborByt
 pub fn import_rsa_key(
     dev: &<DdiTest as Ddi>::Dev,
     session_id: u16,
+    key_usage: DdiKeyUsage,
     key_availability: DdiKeyAvailability,
     rev: Option<DdiApiRev>,
     key_length: u16,
@@ -2391,7 +2392,7 @@ pub fn import_rsa_key(
     let private_key_der = private_key.to_vec().ok()?;
     let wrapped_blob = wrap_data(&unwrap_pub_key_der, private_key_der.as_slice())?;
 
-    let key_props = helper_key_properties(DdiKeyUsage::EncryptDecrypt, key_availability);
+    let key_props = helper_key_properties(key_usage, key_availability);
     let resp = helper_rsa_unwrap(
         dev,
         Some(session_id),

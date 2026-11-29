@@ -64,14 +64,20 @@ pub fn fuzz_ddi_rsa_mod_exp(input: FuzzInput) {
     let cmdreq_data = input.cmdreq_data;
     let rev = Some(DdiApiRev { major: 1, minor: 0 });
     let mut key_id = cmdreq_data.key_id;
+    let key_size = input.key_size as usize;
 
     if input.use_valid_key_id {
+        let key_usage = match cmdreq_data.op_type {
+            DdiRsaOpType::Sign => DdiKeyUsage::SignVerify,
+            _ => DdiKeyUsage::EncryptDecrypt,
+        };
         let key_resp = import_rsa_key(
             &dev,
             sess_id,
+            key_usage,
             input.key_availability,
             rev,
-            input.key_size as u16,
+            key_size as u16,
         );
 
         key_id = match key_resp {
@@ -86,7 +92,7 @@ pub fn fuzz_ddi_rsa_mod_exp(input: FuzzInput) {
         input.use_valid_key_id
     ));
     let mut rng = StdRng::seed_from_u64(input.rand_seed);
-    let mut y_buf = vec![0u8; 512];
+    let mut y_buf = vec![0u8; key_size];
     rng.fill_bytes(&mut y_buf);
 
     let y = MborByteArray::from_slice(&y_buf).expect("Failed to create y buffer");
