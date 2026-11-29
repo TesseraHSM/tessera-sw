@@ -1696,15 +1696,20 @@ pub fn fuzz_app_ops(ops: Vec<TestAppOps>) {
                     },
                     ext: None,
                 };
-                let mut cookie = None;
-                let resp = dev.exec_op_mbor(&req, &mut cookie);
+                // Only IOCTL limits each handle to one session. Socket connections
+                // allow multiple sessions, and this submission would consume the
+                // nonce needed by the secondary connection's request.
+                if !tsra_ddi::sock_selected() {
+                    let mut cookie = None;
+                    let resp = dev.exec_op_mbor(&req, &mut cookie);
 
-                assert!(resp.is_err(), "resp {:?}", resp);
+                    assert!(resp.is_err(), "resp {:?}", resp);
 
-                assert!(matches!(
-                    resp.unwrap_err(),
-                    DdiError::DdiStatus(DdiStatus::FileHandleSessionLimitReached)
-                ));
+                    assert!(matches!(
+                        resp.unwrap_err(),
+                        DdiError::DdiStatus(DdiStatus::FileHandleSessionLimitReached)
+                    ));
+                }
                 let mut cookie = None;
                 let _resp = file_handle.exec_op_mbor(&req, &mut cookie);
                 file_handles.push(Some(file_handle));
