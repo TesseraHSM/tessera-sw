@@ -5,6 +5,7 @@
 #[path = "../../common.rs"]
 mod common;
 
+use std::cell::OnceCell;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
@@ -42,11 +43,29 @@ pub fn fuzz_ddi_aes_encrypt_decrypt(input: FuzzInput) {
         panic!("No devices found");
     }
 
-    let mut dev = ddi
-        .open_dev(&dev_infos[0].path)
-        .expect("Failed to open device");
+    let mut dev = if ddi.transport() == Some(DdiTransport::Sock) {
+        // Clones share the cached connection, avoiding per-input TIME_WAIT sockets.
+        thread_local! {
+            static DEVICE: OnceCell<TsraDdiDev> = const { OnceCell::new() };
+        }
+        DEVICE.with(|device| {
+            device
+                .get_or_init(|| {
+                    ddi.open_dev(&dev_infos[0].path)
+                        .expect("Failed to open device")
+                })
+                .clone()
+        })
+    } else {
+        ddi.open_dev(&dev_infos[0].path)
+            .expect("Failed to open device")
+    };
 
-    cleanup(&ddi, &dev_infos[0].path, None);
+    if dev.transport() == DdiTransport::Sock {
+        cleanup_with_session(&dev, None);
+    } else {
+        cleanup(&ddi, &dev_infos[0].path, None);
+    }
     helper_common_establish_credential(&mut dev, TEST_CRED_ID, TEST_CRED_PIN);
 
     let sess_id = match helper_common_open_session(&mut dev) {
