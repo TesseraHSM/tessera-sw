@@ -40,6 +40,7 @@ const CREDENTIAL_FILE: &str = "legacy-credentials.bin";
 const MOBK_STORAGE_KEY: &str = "tsra_ksp.mobk";
 
 /// Signs the device PID key with the partition owner trust anchor (POTA).
+#[derive(Clone)]
 struct PotaEndorser {
     private_key: Zeroizing<Vec<u8>>,
     public_key_der: Vec<u8>,
@@ -154,61 +155,102 @@ pub fn open(config: &Config, path: &str) -> KspResult<(HsmPartition, HsmSession)
     let creds = credentials(config, &lock)?;
 
     let partition = HsmPartitionManager::open_partition(path, LEGACY_API_REV)?;
+    // Hold the host-wide lock from choosing the owner backup key through
+    // storing the masked key, so concurrent first opens see each other's
+    // result. The SDK takes the same lock, which is reentrant, inside `init`.
+    lock.with(|| init(config, &partition, creds, &storage, &lock))??;
 
-    let caller_source = matches!(
-        config.legacy.provisioning,
-        LegacyProvisioning::Caller { .. }
-    );
-    let (obk_config, pota, pota_callback, mobk_callback): (
-        _,
-        _,
-        Option<Box<dyn PotaEndorsementCallback>>,
-        Option<Box<dyn MobkProviderCallback>>,
-    ) = match &config.legacy.provisioning {
-        LegacyProvisioning::Tpm => (
-            HsmOwnerBackupKeyConfig::new(
-                HsmOwnerBackupKeySource::Tpm,
-                HsmOwnerBackupKey::default(),
-            ),
-            HsmPotaEndorsement::new(HsmPotaEndorsementSource::Tpm, None),
-            None,
-            None,
-        ),
-        LegacyProvisioning::Caller {
-            obk,
-            pota_private_key,
-        } => {
-            let backup_key = match storage.read(MOBK_STORAGE_KEY) {
-                Ok(mobk) => HsmOwnerBackupKey::from_masked_key(&mobk),
-                Err(_) => HsmOwnerBackupKey::from_obk(&obk.load()?),
-            };
-            let endorser = PotaEndorser::new(pota_private_key.load()?)?;
-            let pid = partition.pub_key()?;
-            let endorsement = endorser.endorse_pid(&pid)?;
-            (
-                HsmOwnerBackupKeyConfig::new(HsmOwnerBackupKeySource::Caller, backup_key),
-                HsmPotaEndorsement::new(HsmPotaEndorsementSource::Caller, Some(endorsement)),
-                Some(Box::new(endorser)),
-                Some(Box::new(StoredMobk(storage.clone()))),
-            )
-        }
-    };
+    let session = partition.open_session(LEGACY_API_REV, &creds, None)?;
+    Ok((partition, session))
+}
 
-    let resiliency = HsmResiliencyConfig {
+fn resiliency_config(
+    storage: &FileStorage,
+    lock: &Arc<MutexLock>,
+    pota_callback: Option<Box<dyn PotaEndorsementCallback>>,
+    mobk_callback: Option<Box<dyn MobkProviderCallback>>,
+) -> HsmResiliencyConfig {
+    HsmResiliencyConfig {
         storage: Box::new(storage.clone()),
         lock: lock.clone(),
         pota_callback,
         mobk_callback,
-    };
-    partition.init(creds, None, None, obk_config, pota, Some(resiliency))?;
-
-    if caller_source {
-        let mobk = partition.mobk_vec();
-        if !mobk.is_empty() {
-            storage.write(MOBK_STORAGE_KEY, &mobk)?;
-        }
     }
+}
 
-    let session = partition.open_session(LEGACY_API_REV, &creds, None)?;
-    Ok((partition, session))
+/// Initializes the partition, or joins it when an earlier open initialized
+/// it since the device last reset.
+fn init(
+    config: &Config,
+    partition: &HsmPartition,
+    creds: HsmCredentials,
+    storage: &FileStorage,
+    lock: &Arc<MutexLock>,
+) -> KspResult<()> {
+    let (obk, pota_private_key) = match &config.legacy.provisioning {
+        LegacyProvisioning::Tpm => {
+            partition.init(
+                creds,
+                None,
+                None,
+                HsmOwnerBackupKeyConfig::new(
+                    HsmOwnerBackupKeySource::Tpm,
+                    HsmOwnerBackupKey::default(),
+                ),
+                HsmPotaEndorsement::new(HsmPotaEndorsementSource::Tpm, None),
+                Some(resiliency_config(storage, lock, None, None)),
+            )?;
+            return Ok(());
+        }
+        LegacyProvisioning::Caller {
+            obk,
+            pota_private_key,
+        } => (obk, pota_private_key),
+    };
+    let endorser = PotaEndorser::new(pota_private_key.load()?)?;
+    let endorsement = endorser.endorse_pid(&partition.pub_key()?)?;
+    let init_with = |backup_key: HsmOwnerBackupKey| {
+        partition.init(
+            creds,
+            None,
+            None,
+            HsmOwnerBackupKeyConfig::new(HsmOwnerBackupKeySource::Caller, backup_key),
+            HsmPotaEndorsement::new(HsmPotaEndorsementSource::Caller, Some(endorsement.clone())),
+            Some(resiliency_config(
+                storage,
+                lock,
+                Some(Box::new(endorser.clone())),
+                Some(Box::new(StoredMobk(storage.clone()))),
+            )),
+        )
+    };
+
+    // `init_bk3` runs once per partition incarnation, and only that
+    // incarnation can unmask the masked key it returns. So offer the owner
+    // backup key first: after a cold reset or reallocation the stored masked
+    // key is stale, and the SDK would take its unmask failure for stale
+    // backup masking keys and delete them, orphaning every key masked so far.
+    match init_with(HsmOwnerBackupKey::from_obk(&obk.load()?)) {
+        Ok(()) => {
+            let mobk = partition.mobk_vec();
+            if !mobk.is_empty() {
+                storage.write(MOBK_STORAGE_KEY, &mobk)?;
+            }
+            Ok(())
+        }
+        Err(HsmError::Bk3AlreadyInitialized) => {
+            // An earlier open initialized this incarnation and, under the
+            // lock held here, stored its masked key.
+            let Ok(mobk) = storage.read(MOBK_STORAGE_KEY) else {
+                tracing::warn!(
+                    "the partition's backup key was initialized without storing its masked \
+                     key; reset the device"
+                );
+                return Err(KspError::DeviceNotReady);
+            };
+            init_with(HsmOwnerBackupKey::from_masked_key(&mobk))?;
+            Ok(())
+        }
+        Err(err) => Err(err.into()),
+    }
 }

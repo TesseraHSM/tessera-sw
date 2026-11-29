@@ -132,15 +132,25 @@ pub fn legacy() -> &'static Fixture {
                 config.state_dir = dir;
             }
         }
-        let fixture = Fixture {
-            mode: TestMode::Legacy,
-            fips: false,
-            state_dir: config.state_dir.clone(),
-            user_dir: config.user_key_dir.clone(),
-        };
-        testing::install(config);
-        fixture
+        install_legacy(config)
     })
+}
+
+/// Installs the legacy fixture once per process with its state under `root`,
+/// so a later process can reopen the same keys. Simulator only.
+pub fn legacy_in(root: &std::path::Path) -> &'static Fixture {
+    FIXTURE.get_or_init(|| install_legacy(base_config(TestMode::Legacy, root)))
+}
+
+fn install_legacy(config: TestConfig) -> Fixture {
+    let fixture = Fixture {
+        mode: TestMode::Legacy,
+        fips: false,
+        state_dir: config.state_dir.clone(),
+        user_dir: config.user_key_dir.clone(),
+    };
+    testing::install(config);
+    fixture
 }
 
 /// Installs the EX fixture once: on the simulator after provisioning it, on
