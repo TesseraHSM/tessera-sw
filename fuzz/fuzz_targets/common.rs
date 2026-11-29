@@ -1555,7 +1555,8 @@ macro_rules! get_rand_ddi_request_helper {
         let mut buf = vec![0u8; buf_size];
         $rng.fill_bytes(buf.as_mut_slice());
 
-        // derive the object via `Arbitrary`. If we received an error while
+        // `MborByteArray::arbitrary` bounds logical lengths to capacity.
+        // Derive the object via `Arbitrary`. If we received an error while
         // attempting to convert the object from arbitrary bytes into a struct,
         // return early
         let mut unstructured = Unstructured::new(buf.as_slice());
@@ -1568,7 +1569,8 @@ macro_rules! get_rand_ddi_request_helper {
         let obj: $type = arbitrary_result.unwrap();
 
         // encode the object, and the header and store it in a buffer
-        let mut result = vec![0u8; 1024];
+        // Include the request's array capacity plus room for MBOR/header overhead.
+        let mut result = vec![0u8; buf_size + 1024];
         let encode_result = DdiEncoder::encode_parts($hdr, obj, result.as_mut_slice(), true);
 
         // if encoding succeeded, cut the result buffer down to size and
@@ -1745,7 +1747,8 @@ macro_rules! get_rand_ddi_request_cmd {
         let mut buf = vec![0u8; buf_size];
         $rng.fill_bytes(buf.as_mut_slice());
 
-        // derive the object via `Arbitrary`; if the byte fail to parse into a
+        // `MborByteArray::arbitrary` bounds logical lengths to capacity.
+        // Derive the object via `Arbitrary`; if the bytes fail to parse into a
         // valid object (i.e.  `arbitrary()` fails), return `None` using the
         // `.ok()` method to convert from a `Result` to an `Option`
         let mut unstructured = Unstructured::new(buf.as_slice());
