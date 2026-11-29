@@ -371,6 +371,11 @@ fuzz_target!(|input: FuzzInput| {
         );
         let cqe = BulkCqe::decode(&encrypted.cqe.try_into().expect("bulk CQE"));
         assert!(cqe.is_success(), "valid AES encryption failed: {cqe:?}");
+        assert_eq!(
+            cqe.data_len as usize,
+            source.len(),
+            "AES encryption output length"
+        );
         assert_eq!(encrypted.payload.len(), source.len());
         valid.dir = BulkDir::Decrypt;
         if let BulkParams::Gcm(params) = &mut valid.params {
@@ -388,6 +393,11 @@ fuzz_target!(|input: FuzzInput| {
         );
         let cqe = BulkCqe::decode(&decrypted.cqe.try_into().expect("bulk CQE"));
         assert!(cqe.is_success(), "valid AES decryption failed: {cqe:?}");
+        assert_eq!(
+            cqe.data_len as usize,
+            source.len(),
+            "AES decryption output length"
+        );
         assert_eq!(decrypted.payload, source, "AES round trip");
     });
 });
