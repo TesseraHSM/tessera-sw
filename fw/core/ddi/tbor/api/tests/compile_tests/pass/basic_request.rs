@@ -1,5 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
+
+#![allow(clippy::unwrap_used)]
 // Valid: basic request with scalar fields.
 #![allow(unsafe_code)]
 use tsra_fw_ddi_tbor_api::tbor;
@@ -18,11 +20,11 @@ pub struct BasicReq {
 fn main() {
     let mut buf = [0u8; 64];
     let frame = BasicReq::encode(&mut buf, (1, 1))
-        .expect("basic request encoding should succeed")
+        .unwrap()
         .a(1)
-        .expect("a field should be available")
+        .unwrap()
         .b(2)
-        .expect("b field should be available")
+        .unwrap()
         .finish();
-    let _ = BasicReq::decode(brand(frame.as_bytes())).expect("basic request decoding should succeed");
+    let _ = BasicReq::decode(brand(frame.as_bytes())).unwrap();
 }

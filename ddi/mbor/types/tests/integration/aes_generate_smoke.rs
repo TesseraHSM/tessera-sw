@@ -40,7 +40,7 @@ fn test_aes_generate_smoke() {
                     key_size,
                     key_props,
                 )
-                .expect("DDI AES generate should succeed");
+                .unwrap();
 
                 assert_eq!(resp.hdr.op, DdiOp::AesGenerateKey);
                 assert_eq!(resp.hdr.status, DdiStatus::Success);

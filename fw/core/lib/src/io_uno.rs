@@ -673,14 +673,15 @@ fn classify_session_state(session_ctrl: HsmSessCtrl, state: HsmSessionState) -> 
 
 #[cfg(test)]
 mod session_gate_tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]
     fn flush_success_and_absent_session_report_closed_completion() {
         for sess_id in [0, 7, u16::MAX] {
             for result in [Ok(()), Err(HsmError::SessionNotFound)] {
-                let reply = flush_session_completion(sess_id, result)
-                    .expect("session completion flush should succeed");
+                let reply = flush_session_completion(sess_id, result).unwrap();
                 assert!(reply.resp.is_none());
                 assert!(!reply.ddi_failed);
                 assert_eq!(

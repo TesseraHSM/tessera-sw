@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+#![allow(clippy::unwrap_used)]
+
 //! Integration tests for the Duo `StdHsm`: TBOR exchanged over 32-dword
 //! Duo SQEs and 16-dword Duo CQEs.
 //!
@@ -48,8 +50,7 @@ unsafe impl Send for AlignedBuf {}
 impl AlignedBuf {
     #[allow(unsafe_code)]
     fn new(len: usize) -> Self {
-        let layout = std::alloc::Layout::from_size_align(len, 4096)
-            .expect("from size align operation should succeed");
+        let layout = std::alloc::Layout::from_size_align(len, 4096).unwrap();
         // SAFETY: layout is valid and all test callers request a nonzero size.
         let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
         assert!(!ptr.is_null());
@@ -79,8 +80,7 @@ impl AlignedBuf {
 impl Drop for AlignedBuf {
     #[allow(unsafe_code)]
     fn drop(&mut self) {
-        let layout = std::alloc::Layout::from_size_align(self.len, 4096)
-            .expect("from size align operation should succeed");
+        let layout = std::alloc::Layout::from_size_align(self.len, 4096).unwrap();
         // SAFETY: ptr is the live allocation owned by self, and layout matches
         // the layout used to allocate it. Drop deallocates it exactly once.
         unsafe { std::alloc::dealloc(self.ptr, layout) };
@@ -241,7 +241,7 @@ async fn concurrent_ios() {
         }));
     }
     for h in handles {
-        h.await.expect("h should be available");
+        h.await.unwrap();
     }
 }
 
@@ -257,7 +257,7 @@ async fn fifty_concurrent_ios() {
         }));
     }
     for h in handles {
-        h.await.expect("h should be available");
+        h.await.unwrap();
     }
 }
 

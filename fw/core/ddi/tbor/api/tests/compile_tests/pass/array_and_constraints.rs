@@ -1,5 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
+
+#![allow(clippy::unwrap_used)]
 // Valid: fixed-size array and length constraints.
 #![allow(unsafe_code)]
 use tsra_fw_ddi_tbor_api::tbor;
@@ -22,15 +24,15 @@ fn main() {
     let nonce = [0u8; 16];
     let mut buf = [0u8; 256];
     let frame = ArrayReq::encode(&mut buf, (1, 1))
-        .expect("array request encoding should succeed")
+        .unwrap()
         .nonce(&nonce)
-        .expect("nonce field should be available")
+        .unwrap()
         .tag(b"hello")
-        .expect("tag field should be available")
+        .unwrap()
         .payload(b"data")
-        .expect("payload field should be available")
+        .unwrap()
         .finish();
 
-    let view = ArrayReq::decode(brand(frame.as_bytes())).expect("array request decoding should succeed");
+    let view = ArrayReq::decode(brand(frame.as_bytes())).unwrap();
     let _n: &HsmDmaBuf = view.nonce(); // accessor returns &HsmDmaBuf uniformly
 }

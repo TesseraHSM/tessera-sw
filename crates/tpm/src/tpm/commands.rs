@@ -477,6 +477,7 @@ impl<T: RawTpm> TpmCommandExt for T {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
 
     #[test]
     fn vtpm_seal_unseal_basic() {
@@ -522,7 +523,7 @@ mod tests {
 
             let result = tpm.create_primary(Hierarchy::Null, primary_pub, &pcrs);
             assert!(result.is_ok());
-            let created_primary = result.expect("vtpm seal unseal basic result should succeed");
+            let created_primary = result.unwrap();
 
             // Test data to seal
             let test_data = b"This is secret data that should be sealed";
@@ -555,7 +556,7 @@ mod tests {
                 &[],
             );
             assert!(result.is_ok());
-            let sealed_object = result.expect("vtpm seal unseal basic result should succeed");
+            let sealed_object = result.unwrap();
 
             assert!(
                 !sealed_object.private.is_empty(),
@@ -588,12 +589,12 @@ mod tests {
                 &sealed_object.public,
             );
             assert!(result.is_ok());
-            let loaded_object = result.expect("vtpm seal unseal basic result should succeed");
+            let loaded_object = result.unwrap();
 
             // Now try to unseal the data
             let result = tpm.unseal(loaded_object.handle, &[]);
             assert!(result.is_ok());
-            let unsealed_data = result.expect("vtpm seal unseal basic result should succeed");
+            let unsealed_data = result.unwrap();
 
             assert_eq!(
                 unsealed_data, test_data,

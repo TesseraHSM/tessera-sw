@@ -50,7 +50,7 @@ fn test_aes_xts_encrypt_decrypt_multi_threaded_stress() {
             }
 
             for thread in threads {
-                thread.join().expect("worker join should succeed");
+                thread.join().unwrap();
             }
         },
     );
@@ -62,9 +62,7 @@ fn test_aes_xts_encrypt_decrypt_thread_fn(
     max_attempts: usize,
 ) {
     let ddi = DdiTest::default();
-    let dev = ddi
-        .open_dev(device_path.as_str())
-        .expect("device opening should succeed");
+    let dev = ddi.open_dev(device_path.as_str()).unwrap();
 
     let mut app_sess_id = None;
     let mut short_app_id = None;
@@ -86,8 +84,7 @@ fn test_aes_xts_encrypt_decrypt_thread_fn(
         );
         if resp.as_ref().is_err() {
             if matches!(
-                resp.as_ref()
-                    .expect_err("referenced value lookup should fail"),
+                resp.as_ref().unwrap_err(),
                 DdiError::DdiStatus(DdiStatus::NonceMismatch)
             ) {
                 continue;
@@ -96,7 +93,7 @@ fn test_aes_xts_encrypt_decrypt_thread_fn(
 
         assert!(resp.is_ok(), "resp {:?}", resp);
 
-        let resp = resp.expect("DDI response should succeed");
+        let resp = resp.unwrap();
 
         assert!(resp.hdr.sess_id.is_some());
         assert_eq!(resp.hdr.op, DdiOp::OpenSession);
@@ -108,16 +105,16 @@ fn test_aes_xts_encrypt_decrypt_thread_fn(
         break;
     }
 
-    let app_sess_id = app_sess_id.expect("app session ID should be available");
+    let app_sess_id = app_sess_id.unwrap();
 
-    let short_app_sess_id = short_app_id.expect("short app ID should be available");
+    let short_app_sess_id = short_app_id.unwrap();
 
     thread::sleep(std::time::Duration::from_secs(1));
 
     // generate AES 256 bulk key 1
     let resp = generate_aes_bulk_256_key(&dev, &app_sess_id, DdiAesKeySize::AesXtsBulk256);
     assert!(resp.is_ok(), "resp: {:?}", resp);
-    let resp = resp.expect("DDI response should succeed");
+    let resp = resp.unwrap();
 
     let key_id1_aes_bulk_256 = resp.data.bulk_key_id;
     assert!(key_id1_aes_bulk_256.is_some());
@@ -125,7 +122,7 @@ fn test_aes_xts_encrypt_decrypt_thread_fn(
     // generate AES 256 bulk key 2
     let resp = generate_aes_bulk_256_key(&dev, &app_sess_id, DdiAesKeySize::AesXtsBulk256);
     assert!(resp.is_ok(), "resp: {:?}", resp);
-    let resp = resp.expect("DDI response should succeed");
+    let resp = resp.unwrap();
 
     let key_id2_aes_bulk_256 = resp.data.bulk_key_id;
     assert!(key_id2_aes_bulk_256.is_some());
@@ -142,8 +139,8 @@ fn test_aes_xts_encrypt_decrypt_thread_fn(
     while Instant::now().duration_since(start_time).as_secs() < NUM_SECS {
         // setup params for encrypt operation
         let tsra_fp_xts_params = DdiAesXtsParams {
-            key_id1: key_id1_aes_bulk_256.expect("key id1 AES bulk 256 should be available") as u32,
-            key_id2: key_id2_aes_bulk_256.expect("key id2 AES bulk 256 should be available") as u32,
+            key_id1: key_id1_aes_bulk_256.unwrap() as u32,
+            key_id2: key_id2_aes_bulk_256.unwrap() as u32,
             data_unit_len: data_len,
             session_id: app_sess_id,
             short_app_id: short_app_sess_id,
@@ -154,7 +151,7 @@ fn test_aes_xts_encrypt_decrypt_thread_fn(
         let resp = dev.exec_op_fp_xts(DdiAesOp::Encrypt, tsra_fp_xts_params.clone(), data.clone());
 
         assert!(resp.is_ok(), "resp: {:?}", resp);
-        let encrypted_resp = resp.expect("DDI response should succeed");
+        let encrypted_resp = resp.unwrap();
 
         // ensure encrypted data length is the same as the original data
         // ensure encrypted data is different from original data
@@ -169,7 +166,7 @@ fn test_aes_xts_encrypt_decrypt_thread_fn(
         );
 
         assert!(resp.is_ok(), "resp: {:?}", resp);
-        let decrypted_resp = resp.expect("DDI response should succeed");
+        let decrypted_resp = resp.unwrap();
 
         assert_eq!(decrypted_resp.data.len(), data.len());
         assert_eq!(decrypted_resp.data, data);

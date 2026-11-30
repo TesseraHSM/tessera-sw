@@ -712,6 +712,8 @@ impl StdHsmPal {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use tokio::runtime::Handle;
     use tsra_crypto::ExportableKey;
 
@@ -1153,9 +1155,7 @@ mod tests {
     #[tokio::test]
     async fn wrong_root_length_rejected_in_use_mode() {
         for bad in [ROOT_LEN - 1, ROOT_LEN + 1, 0] {
-            let err = derive(&vec![0x5Au8; bad])
-                .await
-                .expect_err("derive operation should fail");
+            let err = derive(&vec![0x5Au8; bad]).await.unwrap_err();
             assert_eq!(err, HsmError::InvalidArg, "root len {bad} must be rejected");
         }
     }
@@ -1164,24 +1164,14 @@ mod tests {
     /// depend on whether `out` is `Some`, so query and use mode agree.
     #[tokio::test]
     async fn wrong_root_length_rejected_in_query_mode() {
-        assert_eq!(
-            query(ROOT_LEN - 1)
-                .await
-                .expect_err("size query should fail"),
-            HsmError::InvalidArg
-        );
-        assert_eq!(
-            query(ROOT_LEN + 1)
-                .await
-                .expect_err("size query should fail"),
-            HsmError::InvalidArg
-        );
+        assert_eq!(query(ROOT_LEN - 1).await.unwrap_err(), HsmError::InvalidArg);
+        assert_eq!(query(ROOT_LEN + 1).await.unwrap_err(), HsmError::InvalidArg);
     }
 
     /// Query mode reports the P-384 sizes a caller must allocate.
     #[tokio::test]
     async fn query_mode_reports_p384_sizes() {
-        let (priv_len, pub_len) = query(ROOT_LEN).await.expect("size query should succeed");
+        let (priv_len, pub_len) = query(ROOT_LEN).await.unwrap();
         assert_eq!(priv_len, ROOT_LEN);
         assert_eq!(pub_len, ROOT_LEN * 2);
     }
@@ -1193,12 +1183,8 @@ mod tests {
     #[tokio::test]
     async fn same_root_regenerates_same_keypair() {
         let root = [0xA5u8; ROOT_LEN];
-        let (priv_a, pub_a) = derive(&root)
-            .await
-            .expect("derive operation should succeed");
-        let (priv_b, pub_b) = derive(&root)
-            .await
-            .expect("derive operation should succeed");
+        let (priv_a, pub_a) = derive(&root).await.unwrap();
+        let (priv_b, pub_b) = derive(&root).await.unwrap();
 
         assert_eq!(priv_a, priv_b);
         assert_eq!(pub_a, pub_b);
@@ -1212,12 +1198,8 @@ mod tests {
     /// fanning per-partition keys out of `PartRoot`.
     #[tokio::test]
     async fn different_roots_give_different_keypairs() {
-        let (priv_a, pub_a) = derive(&[0xA5u8; ROOT_LEN])
-            .await
-            .expect("derive operation should succeed");
-        let (priv_b, pub_b) = derive(&[0x5Au8; ROOT_LEN])
-            .await
-            .expect("derive operation should succeed");
+        let (priv_a, pub_a) = derive(&[0xA5u8; ROOT_LEN]).await.unwrap();
+        let (priv_b, pub_b) = derive(&[0x5Au8; ROOT_LEN]).await.unwrap();
 
         assert_ne!(priv_a, priv_b);
         assert_ne!(pub_a, pub_b);
@@ -1227,30 +1209,19 @@ mod tests {
     async fn pairwise_tests_reject_mismatched_keys() {
         let (pal, _) = pal_and_io();
         for curve in [EccCurve::P256, EccCurve::P384, EccCurve::P521] {
-            let (private, public) = pal
-                .ecc
-                .gen_keypair(curve)
-                .await
-                .expect("key pair generation should succeed");
-            let (_, other_public) = pal
-                .ecc
-                .gen_keypair(curve)
-                .await
-                .expect("key pair generation should succeed");
+            let (private, public) = pal.ecc.gen_keypair(curve).await.unwrap();
+            let (_, other_public) = pal.ecc.gen_keypair(curve).await.unwrap();
             for pct in [HsmEccPct::SignVerify, HsmEccPct::KeyAgreement] {
                 let good_pct = match pct {
                     HsmEccPct::SignVerify => HsmEccPct::SignVerify,
                     HsmEccPct::KeyAgreement => HsmEccPct::KeyAgreement,
                     HsmEccPct::None => unreachable!(),
                 };
-                assert!(pal
-                    .ecc_pair_pct(&private, &public, good_pct)
-                    .await
-                    .expect("ECC pairwise consistency test should succeed"));
+                assert!(pal.ecc_pair_pct(&private, &public, good_pct).await.unwrap());
                 assert!(!pal
                     .ecc_pair_pct(&private, &other_public, pct)
                     .await
-                    .expect("ECC pairwise consistency test should succeed"));
+                    .unwrap());
             }
         }
     }
@@ -1261,29 +1232,23 @@ mod tests {
         let curve = EccCurve::P256;
         let mut scalar = [0u8; 32];
         scalar[31] = 1;
-        let private = EccPrivateKey::from_scalar(curve, &scalar)
-            .expect("ECC private key construction from scalar should succeed");
-        let public = private
-            .public_key()
-            .expect("public key extraction should succeed");
-        let (x, y) = public
-            .coord_vec()
-            .expect("coord vec operation should succeed");
+        let private = EccPrivateKey::from_scalar(curve, &scalar).unwrap();
+        let public = private.public_key().unwrap();
+        let (x, y) = public.coord_vec().unwrap();
         let mut negative_y =
             hex::decode("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff")
-                .expect("hex decoding should succeed");
+                .unwrap();
         let mut borrow = 0i16;
         for (out, &value) in negative_y.iter_mut().zip(y.iter()).rev() {
             let difference = i16::from(*out) - i16::from(value) - borrow;
             *out = difference as u8;
             borrow = i16::from(difference < 0);
         }
-        let negative = EccPublicKey::from_coordinates(curve, &x, &negative_y)
-            .expect("ECC public key construction from coordinates should succeed");
+        let negative = EccPublicKey::from_coordinates(curve, &x, &negative_y).unwrap();
         assert!(!pal
             .ecc_pair_pct(&private, &negative, HsmEccPct::KeyAgreement)
             .await
-            .expect("ECC pairwise consistency test should succeed"));
+            .unwrap());
     }
 
     #[tokio::test]
@@ -1294,22 +1259,20 @@ mod tests {
             let curve = HsmEccCurve::P384;
             let private = alloc
                 .dma_alloc(curve.wire_coord_len(StdHsmPal::ECC_COORD_PAD))
-                .expect("DMA buffer allocation should succeed");
+                .unwrap();
             let public = alloc
                 .dma_alloc(curve.wire_pub_key_len(StdHsmPal::ECC_COORD_PAD))
-                .expect("DMA buffer allocation should succeed");
+                .unwrap();
             private.fill(0xa5);
             public.fill(0xa5);
             let err = pal
                 .ecc_gen_keypair(&io, curve, HsmEccPct::SignVerify, Some((private, public)))
                 .await
-                .expect_err("ECC key pair generation should fail");
+                .unwrap_err();
             assert_eq!(err, HsmError::PctValidationEccGenKeyFailed);
             assert!(private.iter().all(|&b| b == 0xa5));
             assert!(public.iter().all(|&b| b == 0xa5));
-            let root = alloc
-                .dma_alloc(ROOT_LEN)
-                .expect("DMA buffer allocation should succeed");
+            let root = alloc.dma_alloc(ROOT_LEN).unwrap();
             root.fill(0x5a);
             let err = pal
                 .ecc_gen_keypair_from_root(
@@ -1320,7 +1283,7 @@ mod tests {
                     Some((private, public)),
                 )
                 .await
-                .expect_err("root-derived ECC key pair generation should fail");
+                .unwrap_err();
             assert_eq!(err, HsmError::PctValidationEccGenKeyFailed);
             assert!(private.iter().all(|&b| b == 0xa5));
             assert!(public.iter().all(|&b| b == 0xa5));

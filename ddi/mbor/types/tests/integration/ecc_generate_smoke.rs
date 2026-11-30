@@ -37,7 +37,7 @@ fn test_ecc_generate_smoke() {
                     curve,
                     key_props,
                 )
-                .expect("DDI ECC generate key pair should succeed");
+                .unwrap();
 
                 assert_eq!(resp.hdr.op, DdiOp::EccGenerateKeyPair);
                 assert_eq!(resp.hdr.status, DdiStatus::Success);

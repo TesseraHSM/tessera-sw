@@ -430,6 +430,8 @@ impl HsmMlKem for StdHsmPal {
 }
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use tokio::runtime::Handle;
     use tsra_crypto::HashAlgo;
     use tsra_crypto::Hasher;
@@ -626,12 +628,7 @@ mod tests {
     /// expressions; tests only.
     fn msg(msg_type: HsmMlDsaMsgType, message: &[u8], ctx: &[u8]) -> HsmMlDsaMsg<'static> {
         let data = dma(Vec::leak([ctx, message].concat()));
-        HsmMlDsaMsg::new(
-            msg_type,
-            u8::try_from(ctx.len()).expect("conversion to u8 should succeed"),
-            data,
-        )
-        .expect("HSM ML-DSA msg construction should succeed")
+        HsmMlDsaMsg::new(msg_type, u8::try_from(ctx.len()).unwrap(), data).unwrap()
     }
 
     #[tokio::test]
@@ -649,10 +646,8 @@ mod tests {
                 Some((dma_mut(&mut sk), dma_mut(&mut pk))),
             )
             .await
-            .expect("ML-DSA key pair generation should succeed");
-            let storage = pal
-                .dma_alloc(&io, sk_len + 17)
-                .expect("DMA buffer allocation should succeed");
+            .unwrap();
+            let storage = pal.dma_alloc(&io, sk_len + 17).unwrap();
             for prefix in [0, 17] {
                 let buffer = &mut storage[..sk_len + prefix];
                 buffer.fill(0xA5);
@@ -665,7 +660,7 @@ mod tests {
                     msg(HsmMlDsaMsgType::Pure, b"m", b"ctx"),
                 )
                 .await
-                .expect("in-place ML-DSA signing should succeed");
+                .unwrap();
                 assert!(pal
                     .mldsa_verify(
                         &io,
@@ -675,7 +670,7 @@ mod tests {
                         &buffer[..sig_len]
                     )
                     .await
-                    .expect("ML-DSA signature verification should succeed"));
+                    .unwrap());
             }
         }
 
@@ -684,11 +679,9 @@ mod tests {
             let (mut seed, mut keys) = ([0u8; MLKEM_SEED_LEN], vec![0u8; pk_len + sk_len]);
             mlkem_gen_keypair(&pal, &io, param_set, &mut seed, &mut keys)
                 .await
-                .expect("ML-KEM key pair generation should succeed");
+                .unwrap();
             let (pk, sk) = keys.split_at(pk_len);
-            let buffer = pal
-                .dma_alloc(&io, pk_len.max(ct_len))
-                .expect("DMA buffer allocation should succeed");
+            let buffer = pal.dma_alloc(&io, pk_len.max(ct_len)).unwrap();
             buffer[..pk_len].copy_from_slice(dma(pk));
             let mut ss = [0u8; SS_LEN];
             pal.mlkem_encaps_in_place(
@@ -698,7 +691,7 @@ mod tests {
                 dma_mut(&mut ss),
             )
             .await
-            .expect("in-place ML-KEM encapsulation should succeed");
+            .unwrap();
             let mut decaps = [0u8; SS_LEN];
             pal.mlkem_decaps(
                 &io,
@@ -708,7 +701,7 @@ mod tests {
                 Some(dma_mut(&mut decaps)),
             )
             .await
-            .expect("ML-KEM decapsulation should succeed");
+            .unwrap();
             assert_eq!(ss, decaps);
         }
     }
@@ -716,9 +709,7 @@ mod tests {
     #[tokio::test]
     async fn in_place_pqc_rejects_bad_buffer_lengths_without_writing() {
         let (pal, io) = pal_and_io();
-        let buffer = pal
-            .dma_alloc(&io, 5000)
-            .expect("DMA buffer allocation should succeed");
+        let buffer = pal.dma_alloc(&io, 5000).unwrap();
         buffer.fill(0x5a);
         for key_len in [0, 2559] {
             assert_eq!(
@@ -1294,14 +1285,11 @@ mod tests {
                 .and_then(|mut algo| Hasher::hash_vec(&mut algo, b"message"))
                 .expect("host mu");
             let expected = Signer::sign_vec(
-                &mut MlDsaAlgo::new(b"ctx")
-                    .expect("ML-DSA algorithm construction should succeed")
-                    .deterministic(),
-                &MlDsaPrivateKey::from_bytes(&sk)
-                    .expect("ML-DSA private key construction from bytes should succeed"),
+                &mut MlDsaAlgo::new(b"ctx").unwrap().deterministic(),
+                &MlDsaPrivateKey::from_bytes(&sk).unwrap(),
                 b"message",
             )
-            .expect("signature generation should succeed");
+            .unwrap();
 
             let inputs: [(HsmMlDsaMsgType, &[u8], &[u8]); 3] = [
                 (HsmMlDsaMsgType::Pure, b"message", b"ctx"),
@@ -1323,9 +1311,7 @@ mod tests {
                 assert_eq!(sig, expected, "{param_set:?}: {msg_type:?} signature");
             }
 
-            let buffer = pal
-                .dma_alloc(&io, sk_len)
-                .expect("DMA buffer allocation should succeed");
+            let buffer = pal.dma_alloc(&io, sk_len).unwrap();
             buffer.copy_from_slice(&sk);
             pal.mldsa_sign_in_place(
                 &io,
@@ -1481,9 +1467,7 @@ mod tests {
                 "{param_set:?}: pure signature failed verification over mu"
             );
 
-            let buffer = pal
-                .dma_alloc(&io, sk_len)
-                .expect("DMA buffer allocation should succeed");
+            let buffer = pal.dma_alloc(&io, sk_len).unwrap();
             buffer.copy_from_slice(&sk);
             pal.mldsa_sign_in_place(
                 &io,
@@ -1516,10 +1500,7 @@ mod tests {
     #[test]
     fn mldsa_msg_rejects_malformed_input() {
         let mu = [7u8; 65];
-        let mut phm = HsmHashAlgo::Sha256
-            .mldsa_oid()
-            .expect("mldsa OID operation should succeed")
-            .to_vec();
+        let mut phm = HsmHashAlgo::Sha256.mldsa_oid().unwrap().to_vec();
         phm.extend_from_slice(&[0u8; 32]);
         let cases: [(HsmMlDsaMsgType, u8, &[u8]); 7] = [
             (HsmMlDsaMsgType::ExternalMu, 0, &mu[..63]),
@@ -1538,8 +1519,7 @@ mod tests {
                 data.len()
             );
         }
-        let ok = HsmMlDsaMsg::new(HsmMlDsaMsgType::Pure, 3, dma(b"ctxmessage"))
-            .expect("HSM ML-DSA msg construction should succeed");
+        let ok = HsmMlDsaMsg::new(HsmMlDsaMsgType::Pure, 3, dma(b"ctxmessage")).unwrap();
         assert_eq!(
             (&**ok.ctx(), &**ok.message()),
             (&b"ctx"[..], &b"message"[..])
@@ -1566,10 +1546,7 @@ mod tests {
         .expect("gen_key");
 
         let algo = HsmHashAlgo::Sha256;
-        let mut phm = algo
-            .mldsa_oid()
-            .expect("mldsa OID operation should succeed")
-            .to_vec();
+        let mut phm = algo.mldsa_oid().unwrap().to_vec();
         phm.extend_from_slice(&[0u8; 32]);
         let mut sig = vec![0u8; sig_len];
         for input in [
@@ -1604,9 +1581,7 @@ mod tests {
                 Err(HsmError::UnsupportedCmd),
                 "{msg_type:?} verify"
             );
-            let buffer = pal
-                .dma_alloc(&io, sk_len)
-                .expect("DMA buffer allocation should succeed");
+            let buffer = pal.dma_alloc(&io, sk_len).unwrap();
             buffer.copy_from_slice(&sk);
             assert_eq!(
                 pal.mldsa_sign_in_place(
@@ -1759,7 +1734,7 @@ mod tests {
                     dma(&sig[..sig_len])
                 )
                 .await
-                .expect("ML-DSA signature verification should succeed"));
+                .unwrap());
         }
     }
 

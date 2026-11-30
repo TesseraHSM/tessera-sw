@@ -349,6 +349,8 @@ async fn gcm_sgl_scrub<S: GcmSglIo>(io: &mut S, len: usize) -> HsmResult<()> {
 }
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]
@@ -384,12 +386,10 @@ mod tests {
         let states = [[1u8; GCM_TAG_LEN], [2u8; GCM_TAG_LEN], [3u8; GCM_TAG_LEN]];
         let mut k = 0;
         for st in &states {
-            sgl_checkpoint(Pass::Verify, &mut cps, &mut k, st)
-                .expect("scatter-gather checkpoint should succeed");
+            sgl_checkpoint(Pass::Verify, &mut cps, &mut k, st).unwrap();
         }
         let mut k = 0;
-        sgl_checkpoint(Pass::Decrypt, &mut cps, &mut k, &states[0])
-            .expect("scatter-gather checkpoint should succeed");
+        sgl_checkpoint(Pass::Decrypt, &mut cps, &mut k, &states[0]).unwrap();
         assert_eq!(
             sgl_checkpoint(Pass::Decrypt, &mut cps, &mut k, &[9u8; GCM_TAG_LEN]),
             Err(HsmError::AesGcmDecryptTagDoesNotMatch)

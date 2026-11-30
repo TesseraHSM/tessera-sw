@@ -503,6 +503,8 @@ impl HsmRsa for StdHsmPal {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use tokio::runtime::Handle;
     use tsra_crypto::DecryptOp;
     use tsra_crypto::EncryptOp;
@@ -947,16 +949,12 @@ mod tests {
         let (reply_tx, _) = tokio::sync::oneshot::channel();
         let io = StdHsmIo::admin(HsmPartId::from(0u8), 0, reply_tx);
         pal.alloc_scoped_async(&io, async |alloc| {
-            let private = alloc
-                .dma_alloc(516)
-                .expect("DMA buffer allocation should succeed");
-            let public = alloc
-                .dma_alloc(512)
-                .expect("DMA buffer allocation should succeed");
+            let private = alloc.dma_alloc(516).unwrap();
+            let public = alloc.dma_alloc(512).unwrap();
             for pct in [HsmRsaPct::SignVerify, HsmRsaPct::EncryptDecrypt] {
                 pal.rsa_gen_keypair(&io, HsmRsaKey::Rsa2048Priv, pct, Some((private, public)))
                     .await
-                    .expect("RSA key pair generation should succeed");
+                    .unwrap();
             }
             private.fill(0xa5);
             public.fill(0xa5);
@@ -965,7 +963,7 @@ mod tests {
                 assert_eq!(
                     pal.rsa_gen_keypair(&io, HsmRsaKey::Rsa2048Priv, pct, Some((private, public)))
                         .await
-                        .expect_err("RSA key pair generation should fail"),
+                        .unwrap_err(),
                     HsmError::RsaGenerateError
                 );
                 assert!(private.iter().all(|&b| b == 0xa5));
@@ -978,7 +976,7 @@ mod tests {
                 Some((private, public)),
             )
             .await
-            .expect("RSA key pair generation should succeed");
+            .unwrap();
         })
         .await;
     }

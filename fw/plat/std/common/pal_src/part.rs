@@ -1835,6 +1835,8 @@ impl StdHsmPal {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[tokio::test]
@@ -2009,7 +2011,7 @@ mod tests {
                     &mut public,
                 )
                 .await
-                .expect_err("internal ECC-384 key creation should fail"),
+                .unwrap_err(),
                 error
             );
         }
@@ -2116,15 +2118,12 @@ mod tests {
             e.prop_get_scalar(HsmPartPropId::MK_KEY_ID),
             Err(HsmError::PartPropNotFound)
         ));
-        e.prop_set_scalar(HsmPartPropId::MK_KEY_ID, 0x4242)
-            .expect("scalar property update should succeed");
+        e.prop_set_scalar(HsmPartPropId::MK_KEY_ID, 0x4242).unwrap();
         assert_eq!(
-            e.prop_get_scalar(HsmPartPropId::MK_KEY_ID)
-                .expect("scalar property retrieval should succeed"),
+            e.prop_get_scalar(HsmPartPropId::MK_KEY_ID).unwrap(),
             0x4242u32
         );
-        e.prop_clear(HsmPartPropId::MK_KEY_ID)
-            .expect("property removal should succeed");
+        e.prop_clear(HsmPartPropId::MK_KEY_ID).unwrap();
         assert!(matches!(
             e.prop_get_scalar(HsmPartPropId::MK_KEY_ID),
             Err(HsmError::PartPropNotFound)
@@ -2134,19 +2133,14 @@ mod tests {
     #[test]
     fn scalar_state_round_trip() {
         let mut e = fresh_entry();
-        assert_eq!(
-            e.prop_get_scalar(HsmPartPropId::PART_STATE)
-                .expect("scalar property retrieval should succeed"),
-            0
-        ); // Unallocated
-           // The generic prop setter is a raw mechanism: any valid state byte
-           // is written directly (transition policy lives in
-           // `part_state::part_set_state`, exercised by the PartInit emu tests).
+        assert_eq!(e.prop_get_scalar(HsmPartPropId::PART_STATE).unwrap(), 0); // Unallocated
+                                                                              // The generic prop setter is a raw mechanism: any valid state byte
+                                                                              // is written directly (transition policy lives in
+                                                                              // `part_state::part_set_state`, exercised by the PartInit emu tests).
         e.prop_set_scalar(HsmPartPropId::PART_STATE, HsmPartState::Enabled as u32)
-            .expect("scalar property update should succeed");
+            .unwrap();
         assert_eq!(
-            e.prop_get_scalar(HsmPartPropId::PART_STATE)
-                .expect("scalar property retrieval should succeed"),
+            e.prop_get_scalar(HsmPartPropId::PART_STATE).unwrap(),
             HsmPartState::Enabled as u32
         );
         // An invalid state byte is still rejected.
@@ -2164,10 +2158,9 @@ mod tests {
         // four provisioning fields — the gate moved to the upper-layer
         // `part_state::part_set_state` (covered by the PartInit emu tests).
         e.prop_set_scalar(HsmPartPropId::PART_STATE, HsmPartState::Initializing as u32)
-            .expect("scalar property update should succeed");
+            .unwrap();
         assert_eq!(
-            e.prop_get_scalar(HsmPartPropId::PART_STATE)
-                .expect("scalar property retrieval should succeed"),
+            e.prop_get_scalar(HsmPartPropId::PART_STATE).unwrap(),
             HsmPartState::Initializing as u32
         );
     }
@@ -2180,14 +2173,13 @@ mod tests {
         // enforced above the PAL); the undo log relies on this to restore a
         // prior state on rollback.
         e.prop_set_scalar(HsmPartPropId::PART_STATE, HsmPartState::Disabled as u32)
-            .expect("scalar property update should succeed");
+            .unwrap();
         assert_eq!(
-            e.prop_get_scalar(HsmPartPropId::PART_STATE)
-                .expect("scalar property retrieval should succeed"),
+            e.prop_get_scalar(HsmPartPropId::PART_STATE).unwrap(),
             HsmPartState::Disabled as u32
         );
         e.prop_set_scalar(HsmPartPropId::PART_STATE, HsmPartState::Allocated as u32)
-            .expect("scalar property update should succeed");
+            .unwrap();
     }
 
     #[test]
@@ -2199,14 +2191,12 @@ mod tests {
         ));
         let payload = [0xABu8; POLICY_HASH_LEN];
         e.prop_set_bytes(HsmPartPropId::POLICY_HASH, &payload)
-            .expect("byte property update should succeed");
+            .unwrap();
         assert_eq!(
-            e.prop_get_bytes(HsmPartPropId::POLICY_HASH)
-                .expect("byte property retrieval should succeed"),
+            e.prop_get_bytes(HsmPartPropId::POLICY_HASH).unwrap(),
             &payload[..]
         );
-        e.prop_clear(HsmPartPropId::POLICY_HASH)
-            .expect("property removal should succeed");
+        e.prop_clear(HsmPartPropId::POLICY_HASH).unwrap();
         assert!(matches!(
             e.prop_get_bytes(HsmPartPropId::POLICY_HASH),
             Err(HsmError::PartPropNotFound)
@@ -2218,14 +2208,12 @@ mod tests {
         let mut e = fresh_entry();
         let payload = [0x12u8; 40];
         e.prop_set_bytes(HsmPartPropId::SEALED_BK3, &payload)
-            .expect("byte property update should succeed");
+            .unwrap();
         assert_eq!(
-            e.prop_get_bytes(HsmPartPropId::SEALED_BK3)
-                .expect("byte property retrieval should succeed"),
+            e.prop_get_bytes(HsmPartPropId::SEALED_BK3).unwrap(),
             &payload[..]
         );
-        e.prop_clear(HsmPartPropId::SEALED_BK3)
-            .expect("property removal should succeed");
+        e.prop_clear(HsmPartPropId::SEALED_BK3).unwrap();
         assert!(matches!(
             e.prop_get_bytes(HsmPartPropId::SEALED_BK3),
             Err(HsmError::PartPropNotFound)
@@ -2245,18 +2233,14 @@ mod tests {
             *b = (i as u8) | 0x80;
         }
         e.prop_set_bytes(HsmPartPropId::CREDENTIAL, &payload_a)
-            .expect("byte property update should succeed");
-        e.prop_clear(HsmPartPropId::CREDENTIAL)
-            .expect("property removal should succeed");
+            .unwrap();
+        e.prop_clear(HsmPartPropId::CREDENTIAL).unwrap();
         e.prop_set_bytes(HsmPartPropId::CREDENTIAL, &payload_b)
-            .expect("byte property update should succeed");
-        let stored = e
-            .prop_get_bytes(HsmPartPropId::CREDENTIAL)
-            .expect("byte property retrieval should succeed");
+            .unwrap();
+        let stored = e.prop_get_bytes(HsmPartPropId::CREDENTIAL).unwrap();
         assert_eq!(stored, &payload_b[..]);
         // Clear zeroes the full 32 B blob.
-        e.prop_clear(HsmPartPropId::CREDENTIAL)
-            .expect("property removal should succeed");
+        e.prop_clear(HsmPartPropId::CREDENTIAL).unwrap();
         assert!(matches!(
             e.prop_get_bytes(HsmPartPropId::CREDENTIAL),
             Err(HsmError::PartPropNotFound)
@@ -2269,7 +2253,7 @@ mod tests {
         let mut e = fresh_entry();
         let payload = [0x5Au8; 32];
         e.prop_set_bytes(HsmPartPropId::CREDENTIAL, &payload)
-            .expect("byte property update should succeed");
+            .unwrap();
         // Second set without an intervening clear is rejected.
         assert!(matches!(
             e.prop_set_bytes(HsmPartPropId::CREDENTIAL, &payload),
@@ -2305,13 +2289,11 @@ mod tests {
     fn psk_get_returns_default_when_absent() {
         let e = fresh_entry();
         assert_eq!(
-            e.prop_get_bytes(HsmPartPropId::PSK_CO)
-                .expect("byte property retrieval should succeed"),
+            e.prop_get_bytes(HsmPartPropId::PSK_CO).unwrap(),
             DEFAULT_PSK_CO.as_slice()
         );
         assert_eq!(
-            e.prop_get_bytes(HsmPartPropId::PSK_CU)
-                .expect("byte property retrieval should succeed"),
+            e.prop_get_bytes(HsmPartPropId::PSK_CU).unwrap(),
             DEFAULT_PSK_CU.as_slice()
         );
     }
@@ -2324,18 +2306,16 @@ mod tests {
         entry.state = HsmPartState::Allocated;
         entry.res_mask = 1;
         entry.vault = KeyVault::new(1);
-        pal.part_enable_internal(0)
-            .await
-            .expect("internal partition enabling should succeed");
+        pal.part_enable_internal(0).await.unwrap();
 
         for round in 0..2u8 {
             let entry = &mut pal.table_mut().entries[0];
             entry
                 .prop_set_bytes(HsmPartPropId::PSK_CO, &[0xA1 + round; PSK_LEN])
-                .expect("byte property update should succeed");
+                .unwrap();
             entry
                 .prop_set_bytes(HsmPartPropId::PSK_CU, &[0xB1 + round; PSK_LEN])
-                .expect("byte property update should succeed");
+                .unwrap();
 
             // The PSKs are not migrated, and a disable drops them too: an NSSR
             // or a disable and re-enable returns them to their defaults, as on
@@ -2345,24 +2325,17 @@ mod tests {
                     .await
                     .expect("internal partition migration should succeed");
             } else {
-                pal.part_disable_internal(0)
-                    .expect("internal partition disabling should succeed");
-                pal.part_enable_internal(0)
-                    .await
-                    .expect("internal partition enabling should succeed");
+                pal.part_disable_internal(0).unwrap();
+                pal.part_enable_internal(0).await.unwrap();
             }
             let entry = &pal.table().entries[0];
             assert_eq!(entry.state, HsmPartState::Enabled);
             assert_eq!(
-                entry
-                    .prop_get_bytes(HsmPartPropId::PSK_CO)
-                    .expect("byte property retrieval should succeed"),
+                entry.prop_get_bytes(HsmPartPropId::PSK_CO).unwrap(),
                 DEFAULT_PSK_CO.as_slice()
             );
             assert_eq!(
-                entry
-                    .prop_get_bytes(HsmPartPropId::PSK_CU)
-                    .expect("byte property retrieval should succeed"),
+                entry.prop_get_bytes(HsmPartPropId::PSK_CU).unwrap(),
                 DEFAULT_PSK_CU.as_slice()
             );
         }
@@ -2370,12 +2343,11 @@ mod tests {
         let entry = &mut pal.table_mut().entries[0];
         entry
             .prop_set_bytes(HsmPartPropId::PSK_CO, &[0xA3; PSK_LEN])
-            .expect("byte property update should succeed");
+            .unwrap();
         entry
             .prop_set_bytes(HsmPartPropId::PSK_CU, &[0xB3; PSK_LEN])
-            .expect("byte property update should succeed");
-        pal.part_free_internal(0)
-            .expect("internal partition release should succeed");
+            .unwrap();
+        pal.part_free_internal(0).unwrap();
         let entry = &pal.table().entries[0];
         assert_eq!(entry.state, HsmPartState::Unallocated);
         assert!(entry.psk_co.is_none());
@@ -2434,16 +2406,14 @@ mod tests {
         let mut e = fresh_entry();
         // Reads via scalar widening (Bool maps to 0/1 in prop_get_scalar).
         assert_eq!(
-            e.prop_get_scalar(HsmPartPropId::BK3_INITIALIZED)
-                .expect("scalar property retrieval should succeed"),
+            e.prop_get_scalar(HsmPartPropId::BK3_INITIALIZED).unwrap(),
             0
         );
         // First true write succeeds.
         e.prop_set_scalar(HsmPartPropId::BK3_INITIALIZED, 1)
-            .expect("scalar property update should succeed");
+            .unwrap();
         assert_eq!(
-            e.prop_get_scalar(HsmPartPropId::BK3_INITIALIZED)
-                .expect("scalar property retrieval should succeed"),
+            e.prop_get_scalar(HsmPartPropId::BK3_INITIALIZED).unwrap(),
             1
         );
         assert!(e.bk3_initialized);
@@ -2462,14 +2432,9 @@ mod tests {
     #[test]
     fn sd_initialized_one_shot_claim_and_undo_clear() {
         let mut e = fresh_entry();
-        assert_eq!(
-            e.prop_get_scalar(HsmPartPropId::SD_INITIALIZED)
-                .expect("scalar property retrieval should succeed"),
-            0
-        );
+        assert_eq!(e.prop_get_scalar(HsmPartPropId::SD_INITIALIZED).unwrap(), 0);
         // First true write (the atomic claim) succeeds.
-        e.prop_set_scalar(HsmPartPropId::SD_INITIALIZED, 1)
-            .expect("scalar property update should succeed");
+        e.prop_set_scalar(HsmPartPropId::SD_INITIALIZED, 1).unwrap();
         assert!(e.sd_initialized);
         // Re-asserting true fails the one-shot race.
         assert!(matches!(
@@ -2478,12 +2443,10 @@ mod tests {
         ));
         // Unlike BK3, clearing to false IS permitted so the TBOR undo log
         // can roll the claim back on a failed command.
-        e.prop_set_scalar(HsmPartPropId::SD_INITIALIZED, 0)
-            .expect("scalar property update should succeed");
+        e.prop_set_scalar(HsmPartPropId::SD_INITIALIZED, 0).unwrap();
         assert!(!e.sd_initialized);
         // After a rollback the claim can be re-made.
-        e.prop_set_scalar(HsmPartPropId::SD_INITIALIZED, 1)
-            .expect("scalar property update should succeed");
+        e.prop_set_scalar(HsmPartPropId::SD_INITIALIZED, 1).unwrap();
         assert!(e.sd_initialized);
     }
 
@@ -2505,7 +2468,7 @@ mod tests {
         e.session_enc_pub_key[1] = 0x5A;
         let got = e
             .prop_get_bytes(HsmPartPropId::SESSION_ENC_ECC_PUB_KEY)
-            .expect("byte property retrieval should succeed");
+            .unwrap();
         assert_eq!(got.len(), 96);
         assert_eq!(got[1], 0x5A);
     }
@@ -2516,7 +2479,7 @@ mod tests {
         e.establish_cred_pub_key[95] = 0x77;
         let got = e
             .prop_get_bytes(HsmPartPropId::ESTABLISH_CRED_ECC_PUB_KEY)
-            .expect("byte property retrieval should succeed");
+            .unwrap();
         assert_eq!(got.len(), 96);
         assert_eq!(got[95], 0x77);
     }
@@ -2530,14 +2493,12 @@ mod tests {
         ));
         let payload = [0x9Eu8; 48];
         e.prop_set_bytes(HsmPartPropId::BK3_SESSION, &payload)
-            .expect("byte property update should succeed");
+            .unwrap();
         assert_eq!(
-            e.prop_get_bytes(HsmPartPropId::BK3_SESSION)
-                .expect("byte property retrieval should succeed"),
+            e.prop_get_bytes(HsmPartPropId::BK3_SESSION).unwrap(),
             &payload[..]
         );
-        e.prop_clear(HsmPartPropId::BK3_SESSION)
-            .expect("property removal should succeed");
+        e.prop_clear(HsmPartPropId::BK3_SESSION).unwrap();
         assert!(matches!(
             e.prop_get_bytes(HsmPartPropId::BK3_SESSION),
             Err(HsmError::PartPropNotFound)
@@ -2548,9 +2509,7 @@ mod tests {
 
     #[test]
     fn bk3_session_marked_sensitive_in_catalogue() {
-        let meta = HsmPartPropId::BK3_SESSION
-            .meta()
-            .expect("metadata lookup should succeed");
+        let meta = HsmPartPropId::BK3_SESSION.meta().unwrap();
         assert!(meta.sensitive);
     }
 }

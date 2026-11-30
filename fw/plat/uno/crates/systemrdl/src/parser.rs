@@ -1710,6 +1710,8 @@ pub fn parse(input: &str) -> std::result::Result<Root, anyhow::Error> {
 
 #[cfg(test)]
 mod test {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]
@@ -1717,7 +1719,7 @@ mod test {
         let tokens = tokens
             .parse("1'b1 & 4'h2")
             .map_err(|e| anyhow::format_err!("{e}"))
-            .expect("mapped error result should succeed");
+            .unwrap();
         println!("tokens: {:?}", tokens);
         let tokens = Tokens::new(&tokens);
         let result = constant_expr
@@ -1726,7 +1728,7 @@ mod test {
                 let t = &e.input()[0];
                 anyhow::format_err!("Error parsing input at: `{}` token: {:?}", t.raw, t.kind)
             })
-            .expect("mapped error result should succeed");
+            .unwrap();
 
         println!("{:?}", result);
     }
@@ -1740,7 +1742,7 @@ mod test {
         } mcu;"#,
         );
         println!("{:?}", result);
-        result.expect("test addr map result should succeed");
+        result.unwrap();
     }
 
     #[test]
@@ -1755,7 +1757,7 @@ mod test {
           "#,
         );
         println!("{:?}", result);
-        result.expect("test mcu map result should succeed");
+        result.unwrap();
     }
 
     #[test]
@@ -1788,7 +1790,7 @@ mod test {
                     field {encode=mode_t;} MODE = 4'hf;
                 } MODE @0x1000;
             } my_addrmap;"#;
-        let result = parse(input).expect("message parsing should succeed");
+        let result = parse(input).unwrap();
         println!("{:?}", result);
     }
 }

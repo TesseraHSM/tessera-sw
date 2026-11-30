@@ -39,9 +39,7 @@ impl ThreadSessionInfo {
         credential_lock: &Arc<RwLock<()>>,
         thread_id: usize,
     ) -> Result<Self, DdiError> {
-        let dev = ddi
-            .open_dev(dev_path)
-            .expect("device opening should succeed");
+        let dev = ddi.open_dev(dev_path).unwrap();
 
         let _lock = credential_lock.write();
         info!(
@@ -69,7 +67,7 @@ impl ThreadSessionInfo {
             pub_key,
         )?;
 
-        let session_id = resp.hdr.sess_id.expect("session ID should be available");
+        let session_id = resp.hdr.sess_id.unwrap();
         let session_bmk = resp.data.bmk_session.as_slice().to_vec();
         info!(
             "Thread {}: Successfully opened session with ID {}",
@@ -181,11 +179,9 @@ fn test_live_migration_sim_minimum() {
     }
 
     for dev_info in dev_infos.iter() {
-        let dev = ddi
-            .open_dev(&dev_info.path)
-            .expect("device opening should succeed");
+        let dev = ddi.open_dev(&dev_info.path).unwrap();
 
-        dev.erase().expect("erase operation should succeed")
+        dev.erase().unwrap()
     }
 }
 
@@ -230,7 +226,7 @@ fn test_live_migration_sim_basic() {
             assert!(resp.is_err(), "Should fail after migration");
             assert!(
                 matches!(
-                    resp.expect_err("DDI response should fail"),
+                    resp.unwrap_err(),
                     DdiError::DdiStatus(DdiStatus::SessionNeedsRenegotiation)
                 ),
                 "Should get SessionNeedsRenegotiation error."
@@ -267,7 +263,7 @@ fn test_live_migration_sim_basic() {
                 "Reopen session should succeed: {:?}",
                 reopen_resp
             );
-            let reopened_session = reopen_resp.expect("DDI reopen response should succeed");
+            let reopened_session = reopen_resp.unwrap();
             assert_eq!(
                 reopened_session.data.sess_id, session_id,
                 "Reopened session should have same ID"
@@ -354,7 +350,7 @@ fn test_live_migration_two_sessions() {
             let session_seed1 = setup_res.random_seed;
 
             // Create a new device handle for session 2
-            let dev2 = ddi.open_dev(path).expect("device opening should succeed");
+            let dev2 = ddi.open_dev(path).unwrap();
 
             let (encrypted_credential2, pub_key2) = encrypt_userid_pin_for_open_session(
                 &dev2,
@@ -371,8 +367,8 @@ fn test_live_migration_two_sessions() {
                 pub_key2,
             );
             assert!(resp2.is_ok(), "Failed to open second session: {:?}", resp2);
-            let resp2 = resp2.expect("resp2 should be available");
-            let session_id2 = resp2.hdr.sess_id.expect("session ID should be available");
+            let resp2 = resp2.unwrap();
+            let session_id2 = resp2.hdr.sess_id.unwrap();
             let session_bmk2 = resp2.data.bmk_session.as_slice().to_vec();
             let session_seed2 = TEST_SESSION_SEED;
 
@@ -443,18 +439,12 @@ fn test_live_migration_two_sessions() {
 
             // Verify both sessions have the same IDs
             assert_eq!(
-                reopen_resp1
-                    .expect("reopen resp1 should be available")
-                    .data
-                    .sess_id,
+                reopen_resp1.unwrap().data.sess_id,
                 session_id1,
                 "Reopened session 1 should have same ID"
             );
             assert_eq!(
-                reopen_resp2
-                    .expect("reopen resp2 should be available")
-                    .data
-                    .sess_id,
+                reopen_resp2.unwrap().data.sess_id,
                 session_id2,
                 "Reopened session 2 should have same ID"
             );
@@ -473,9 +463,7 @@ fn test_live_migration_zero_sessions() {
     }
 
     for dev_info in dev_infos.iter() {
-        let mut dev = ddi
-            .open_dev(&dev_info.path)
-            .expect("device opening should succeed");
+        let mut dev = ddi.open_dev(&dev_info.path).unwrap();
 
         // Don't open any sessions, just establish credentials
         let _ = helper_common_establish_credential_no_unwrap(&mut dev, TEST_CRED_ID, TEST_CRED_PIN);
@@ -589,7 +577,7 @@ fn test_close_session_after_live_migration_sim() {
             // Otherwise, verify it fails with SessionNeedsRenegotiation and perform reopen
             assert!(
                 matches!(
-                    resp.expect_err("DDI response should fail"),
+                    resp.unwrap_err(),
                     DdiError::DdiStatus(DdiStatus::SessionNeedsRenegotiation)
                 ),
                 "Expected SessionNeedsRenegotiation error after LM"
@@ -655,7 +643,7 @@ fn test_live_migration_reopen_new_device_handle() {
             );
 
             // Create a new device handle
-            let mut new_dev = ddi.open_dev(path).expect("device opening should succeed");
+            let mut new_dev = ddi.open_dev(path).unwrap();
 
             let _ = helper_common_establish_credential_no_unwrap(
                 &mut new_dev,
@@ -750,7 +738,7 @@ fn test_live_migration_repeated_cycles() {
                     reopen_resp
                 );
 
-                let reopened_session = reopen_resp.expect("DDI reopen response should succeed");
+                let reopened_session = reopen_resp.unwrap();
                 assert_eq!(
                     reopened_session.data.sess_id, session_id,
                     "Reopened session should have same ID on cycle {}",
@@ -793,9 +781,7 @@ fn test_live_migration_concurrent_shared_session() {
     let dev_info = &dev_infos[0];
 
     // Setup: Create device and establish initial session
-    let mut dev = ddi
-        .open_dev(&dev_info.path)
-        .expect("device opening should succeed");
+    let mut dev = ddi.open_dev(&dev_info.path).unwrap();
 
     // Initialize and open session
     let setup_res = common_setup_for_lm(&mut dev, &ddi, &dev_info.path);
@@ -955,12 +941,12 @@ fn test_live_migration_concurrent_shared_session() {
     }
 
     // Wait for migration thread to complete
-    let migration_result = migration_thread.join().expect("worker join should succeed");
+    let migration_result = migration_thread.join().unwrap();
 
     // Wait for all key threads to complete
     let mut key_results = Vec::new();
     for (i, key_thread) in key_threads.into_iter().enumerate() {
-        let result = key_thread.join().expect("worker join should succeed");
+        let result = key_thread.join().unwrap();
         key_results.push((i + 1, result));
     }
 
@@ -996,9 +982,7 @@ fn test_live_migration_concurrent_separate_sessions() {
     let dev_info = &dev_infos[0];
 
     // Create a main device handle for credential establishment
-    let mut main_dev = ddi
-        .open_dev(&dev_info.path)
-        .expect("device opening should succeed");
+    let mut main_dev = ddi.open_dev(&dev_info.path).unwrap();
 
     // Setup for live migration
     let setup_res = common_setup_for_lm(&mut main_dev, &ddi, &dev_info.path);
@@ -1123,9 +1107,7 @@ fn test_live_migration_concurrent_separate_sessions() {
     }
 
     // Create a single migration device for triggering migrations
-    let mut migration_dev = ddi
-        .open_dev(&dev_info.path)
-        .expect("device opening should succeed");
+    let mut migration_dev = ddi.open_dev(&dev_info.path).unwrap();
 
     let barrier = Arc::new(Barrier::new(1 + NUM_SESSION_THREADS)); // 1 migration thread + session threads
 
@@ -1208,12 +1190,12 @@ fn test_live_migration_concurrent_separate_sessions() {
         }
 
         // Wait for migration thread to complete
-        let migration_result = migration_thread.join().expect("worker join should succeed");
+        let migration_result = migration_thread.join().unwrap();
 
         // Wait for all session threads to complete
         let mut all_session_results = Vec::new();
         for (i, session_thread) in session_threads.into_iter().enumerate() {
-            let result = session_thread.join().expect("worker join should succeed");
+            let result = session_thread.join().unwrap();
             all_session_results.push((i + 2, result)); // Thread IDs start from 2
         }
 

@@ -119,7 +119,7 @@ fn test_rsa_unwrap_tampered_blob_smoke() {
             // as the unwrap-specific `RsaUnwrapAesUnwrapFailed`.
             assert!(
                 matches!(
-                    resp.expect_err("DDI response should fail"),
+                    resp.unwrap_err(),
                     DdiError::DdiStatus(DdiStatus::RsaUnwrapAesUnwrapFailed)
                 ),
                 "tampered blob should surface as RsaUnwrapAesUnwrapFailed",
@@ -352,7 +352,7 @@ fn test_rsa_unwrap_oversized_kek_smoke() {
 
             assert!(
                 matches!(
-                    resp.expect_err("DDI response should fail"),
+                    resp.unwrap_err(),
                     DdiError::DdiStatus(DdiStatus::RsaUnwrapInvalidKek)
                 ),
                 "oversized KEK should surface as RsaUnwrapInvalidKek on firmware",
