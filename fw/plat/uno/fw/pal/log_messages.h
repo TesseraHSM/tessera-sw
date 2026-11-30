@@ -20,7 +20,6 @@
 #ifndef TSRA_LOG_MESSAGES_H
 #define TSRA_LOG_MESSAGES_H
 
-/* Provisional until the decoder and HSP owners allocate the values. */
 #define TSRA_LOG_COMPONENT_CORE 0xF9
 #define TSRA_LOG_COMPONENT_UNO 0xFA
 

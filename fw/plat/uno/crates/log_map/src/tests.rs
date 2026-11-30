@@ -44,7 +44,7 @@ fn used(map: &Map) -> BTreeSet<String> {
 }
 
 #[test]
-fn components_have_provisional_values_and_route_by_path() {
+fn components_have_fixed_values_and_route_by_path() {
     assert_eq!(Component::Core.value(), 0xF9);
     assert_eq!(Component::Uno.value(), 0xFA);
     assert_eq!(Component::from_name("core"), Some(Component::Core));

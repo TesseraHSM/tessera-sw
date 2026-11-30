@@ -123,7 +123,6 @@ const PREAMBLE: &str = "/*
 #ifndef TSRA_LOG_MESSAGES_H
 #define TSRA_LOG_MESSAGES_H
 
-/* Provisional until the decoder and HSP owners allocate the values. */
 ";
 
 /// Writes the decoder header for a map. `used` holds the token symbols that

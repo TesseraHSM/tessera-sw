@@ -74,8 +74,7 @@ impl Component {
     /// Every component, in the decoder header's order.
     pub const ALL: [Component; 2] = [Component::Core, Component::Uno];
 
-    /// The descriptor's component byte. Both values are provisional until
-    /// the decoder and HSP owners allocate them.
+    /// The descriptor's component byte.
     pub const fn value(self) -> u8 {
         match self {
             Component::Core => 0xF9,
