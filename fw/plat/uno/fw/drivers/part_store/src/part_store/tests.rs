@@ -35,12 +35,26 @@ fn buf(bytes: &[u8]) -> &HsmDmaBuf {
     unsafe { HsmDmaBuf::from_raw(bytes) }
 }
 
+/// A test pattern with a different value in every byte (`start`,
+/// `start + 1`, ...), so a reversed, swapped or offset copy fails the
+/// comparison that a repeated-byte pattern would pass. `const`, so each
+/// pattern is built at compile time.
+const fn pattern<const N: usize>(start: u8) -> [u8; N] {
+    let mut bytes = [0u8; N];
+    let mut i = 0;
+    while i < N {
+        bytes[i] = start.wrapping_add(i as u8);
+        i += 1;
+    }
+    bytes
+}
+
 #[test]
 fn disable_zeroizes_psks_and_default_baking_restores_bootstrap() {
     let p = Partition(14);
     p.reset();
     p.bake_default_psks();
-    let guid = [0x4Du8; GUID_LEN];
+    let guid: [u8; GUID_LEN] = const { pattern(0x40) };
     p.set_vm_launch_guid(&guid);
 
     for round in 0..2u8 {
@@ -235,8 +249,8 @@ fn preserves_provisioning_and_clears_tenant_state() {
 fn clear_identity_zeros_id_handle_and_reserved_bytes() {
     let pid = 9usize;
 
-    let id = [0x5Au8; ID_LEN];
-    let priv_key = [0x3Cu8; ID_PRIV_LEN];
+    let id: [u8; ID_LEN] = const { pattern(0x10) };
+    let priv_key: [u8; ID_PRIV_LEN] = const { pattern(0x80) };
 
     {
         let mut p = Partition(pid);
@@ -287,11 +301,11 @@ fn clear_identity_zeros_id_handle_and_reserved_bytes() {
 #[test]
 fn dropping_id_key_handle_keeps_stored_identity() {
     let pid = 16usize;
-    let id = [0x6Bu8; ID_LEN];
-    let priv_key = [0x2Du8; ID_PRIV_LEN];
+    let id: [u8; ID_LEN] = const { pattern(0x20) };
+    let priv_key: [u8; ID_PRIV_LEN] = const { pattern(0xB0) };
 
     {
-        let mut p = Partition(pid);
+        let p = Partition(pid);
         p.set_id(buf(&id)).unwrap();
         p.set_id_priv_key(buf(&priv_key)).unwrap();
         p.set_id_valid(true);

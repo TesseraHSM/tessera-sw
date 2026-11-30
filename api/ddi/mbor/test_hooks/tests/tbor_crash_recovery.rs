@@ -11,8 +11,7 @@
 //! partition is `Enabled` with its identity kept and can be provisioned again.
 //!
 //! Behaviour on this firmware:
-//! - Requires a **physical** device; the socket simulator and virtual devices
-//!   are skipped.
+//! - Requires a device (PF or VF); the socket simulator is skipped.
 //! - Requires firmware built with `tsra_test_hooks`; otherwise `TriggerCrash`
 //!   returns [`DdiStatus::UnsupportedCmd`] and the case is skipped.
 //! - The crash is sent as an MBOR `TestAction` on a TBOR CU session, through
@@ -58,9 +57,6 @@ const RECOVERY_SETTLE: Duration = Duration::from_secs(10);
 
 /// Upper bound on the whole recovery, generous for slow or busy hosts.
 const RECOVERY_TIMEOUT: Duration = Duration::from_secs(120);
-
-/// `PartInfo` device kind reported by physical firmware.
-const DEVICE_KIND_PHYSICAL: u8 = 2;
 
 /// `HsmPartState::Enabled` wire discriminant.
 const PART_STATE_ENABLED: u8 = 2;
@@ -168,11 +164,6 @@ fn crash_and_recover(stage: Stage) {
     }
     let _hardware_test_lock = HardwareTestLock::acquire();
     let ctx = TestCtx::new();
-
-    if part_info(&ctx, "before crash").device_kind != DEVICE_KIND_PHYSICAL {
-        println!("Skipped TBOR crash test for virtual device.");
-        return;
-    }
 
     // Provision through TBOR with a rotated CO session. The driver allows one
     // open session per file handle, so close CO before opening the CU session
