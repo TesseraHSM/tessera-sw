@@ -739,12 +739,31 @@ pub(crate) async fn dispatch<'p, P: HsmPal>(
             if needs_cross_check && u16::from(sess_id) != sqe_session_id {
                 return Err(HsmError::InvalidArg);
             }
+
+            // A migration marks surviving sessions `NeedsRenegotiation`
+            // (see `StdHsm::part_migrate`) without wiping their slot:
+            // the session still "exists", but its captured auth binding,
+            // selected API revision, and PSK material all still reflect
+            // the pre-migration enable-time state that migration just
+            // regenerated/reset to defaults. Checking this up front, for
+            // every in-session op except close, means the API-revision
+            // cross-check and auth-binding validation below never see a
+            // stale session and misreport a spurious `UnsupportedRevision`
+            // or generic `SessionAuthFailure` — both indistinguishable from
+            // a genuinely bad request. Close is exempted (the existing
+            // `stale_close` bypass below) so a caller can still clean up
+            // a stale session without reopening it first.
+            let is_renego = is_in_session(opcode)
+                && matches!(
+                    pal.session_state(io, sess_id),
+                    HsmSessionState::NeedsRenegotiation
+                );
+            if is_renego && opcode != opcode::SESSION_CLOSE {
+                return Err(HsmError::SessionNeedsRenegotiation);
+            }
+
             if needs_cross_check {
-                let stale_close = opcode == opcode::SESSION_CLOSE
-                    && matches!(
-                        pal.session_state(io, sess_id),
-                        HsmSessionState::NeedsRenegotiation
-                    );
+                let stale_close = opcode == opcode::SESSION_CLOSE && is_renego;
                 if !stale_close {
                     let selected = pal.session_api_revision(io, sess_id)?;
                     if api_rev != (selected.major, selected.minor) {
