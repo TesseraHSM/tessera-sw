@@ -11,12 +11,13 @@ use xshell::cmd;
 
 use crate::Xtask;
 use crate::XtaskCtx;
+use crate::NIGHTLY_TOOLCHAIN;
 
 /// Xtask to run fuzz build
 #[derive(Parser)]
 #[clap(about = "Run fuzz build")]
 pub struct FuzzBuild {
-    /// Override toolchain to use for fuzz build (defaults to RUST_TOOLCHAIN or nightly-2026-11-17)
+    /// Override toolchain to use for fuzz build (defaults to RUST_TOOLCHAIN or the pinned nightly)
     #[clap(long)]
     pub toolchain: Option<String>,
 }
@@ -56,5 +57,5 @@ impl Xtask for FuzzBuild {
 fn resolve_toolchain(explicit: Option<String>, environment: Option<String>) -> String {
     explicit
         .or(environment)
-        .unwrap_or_else(|| "nightly-2026-11-17".to_string())
+        .unwrap_or_else(|| NIGHTLY_TOOLCHAIN.to_string())
 }

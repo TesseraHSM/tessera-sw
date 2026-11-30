@@ -27,6 +27,7 @@ use crate::setup::Setup;
 use crate::validate_members::ValidateMembers;
 use crate::Xtask;
 use crate::XtaskCtx;
+use crate::NIGHTLY_TOOLCHAIN;
 
 #[derive(Parser, Debug, Clone, Default)]
 struct Stage {
@@ -427,7 +428,7 @@ impl Xtask for Precheck {
 
         if stage.fuzz_build && !cfg!(target_os = "windows") {
             FuzzBuild {
-                toolchain: Some("nightly-2026-11-17".to_string()),
+                toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
             }
             .run(ctx.clone())?;
         }
