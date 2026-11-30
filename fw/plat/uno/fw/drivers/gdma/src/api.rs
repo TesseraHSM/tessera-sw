@@ -260,6 +260,9 @@ impl<const DEPTH: usize, const TAGS: usize> GdmaDriver<DEPTH, TAGS> {
         if src_ifc.is_invalid_host() || dst_ifc.is_invalid_host() {
             return Err(GdmaError::INVALID_HOST_IFC);
         }
+        // After validation, so the injected zero length reaches the hardware.
+        #[cfg(feature = "test_hooks")]
+        let dst_len = crate::test_hooks::sq_dst_len(dst_len, dst_ifc);
 
         self.state.with(|s| {
             if s.tag_free == 0 {

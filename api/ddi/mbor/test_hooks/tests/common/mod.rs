@@ -17,6 +17,9 @@
 // Links the in-process socket server started before `main`.
 use std::fs;
 use std::panic::AssertUnwindSafe;
+use std::thread;
+use std::time::Duration;
+use std::time::Instant;
 
 use ddi_sock_server as _;
 use fs2::FileExt;
@@ -305,5 +308,41 @@ pub fn is_unsupported_cmd(err: &DdiError) -> bool {
         true
     } else {
         false
+    }
+}
+
+/// Time to leave the device alone after an injected fault, so no command is
+/// sent while the driver's health monitor runs the Level-2 abort.
+pub const RECOVERY_SETTLE: Duration = Duration::from_secs(10);
+
+/// Upper bound on the whole recovery, generous for slow hosts and VMs.
+pub const RECOVERY_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Wait for the firmware and driver to recover from an injected fault.
+///
+/// The fault, the SP reset and the driver's abort and Disable/Enable finish
+/// at their own pace, so poll rather than sleep a fixed time. Both key
+/// queries read the partition identity key from the vault, which the fault
+/// erased until Enable restores it; whichever applies to the current
+/// credential state (`GetSessionEncryptionKey` once a credential exists,
+/// `GetEstablishCredEncryptionKey` before) succeeds once the device is back.
+/// A non-fatal fault passes on the first poll.
+pub fn wait_for_recovery(dev: &<DdiTest as Ddi>::Dev) {
+    const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
+    let start = Instant::now();
+    thread::sleep(RECOVERY_SETTLE);
+    loop {
+        let session_key = helper_get_session_encryption_key(dev, None, Some(REV));
+        if session_key.is_ok()
+            || helper_get_establish_cred_encryption_key(dev, None, Some(REV)).is_ok()
+        {
+            return;
+        }
+        assert!(
+            start.elapsed() < RECOVERY_TIMEOUT,
+            "device not recovered after {RECOVERY_TIMEOUT:?}; last error: {:?}",
+            session_key.err()
+        );
+        thread::sleep(Duration::from_secs(1));
     }
 }

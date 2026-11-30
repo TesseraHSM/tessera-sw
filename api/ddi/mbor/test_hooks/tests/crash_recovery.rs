@@ -25,9 +25,6 @@
 
 mod common;
 
-use std::thread;
-use std::time::Duration;
-
 use common::*;
 use test_with_tracing::test;
 use tsra_ddi::*;
@@ -39,9 +36,6 @@ use tsra_ddi_mbor_test_hooks::TestActionRequest;
 use tsra_ddi_mbor_types::*;
 
 const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
-
-/// Seconds to wait for the firmware and driver to recover after a crash.
-const RECOVERY_WAIT_SECS: u64 = 10;
 
 fn close_setup_session(dev: &<DdiTest as Ddi>::Dev, session_id: u16) {
     let resp = helper_close_session(dev, Some(session_id), Some(REV));
@@ -334,7 +328,7 @@ fn trigger_crash(
     );
 
     // Wait for the firmware and driver to recover.
-    thread::sleep(Duration::from_secs(RECOVERY_WAIT_SECS));
+    wait_for_recovery(&dev);
 
     // Closing the crashed session should still succeed (same as LM).
     let resp = helper_close_session(&dev, Some(session_id), Some(REV));

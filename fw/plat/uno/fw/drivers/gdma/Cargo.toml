@@ -23,5 +23,10 @@ tsra_fw_uno_drivers_nvic = { workspace = true }
 tsra_fw_uno_error = { workspace = true }
 tsra_fw_uno_reg_soc = { workspace = true }
 
+[features]
+default = []
+# GDMA error injection for test-hook builds. Never enable in production.
+test_hooks = []
+
 [lints]
 workspace = true
