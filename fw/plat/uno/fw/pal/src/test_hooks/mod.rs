@@ -75,6 +75,8 @@ mod test_action;
 mod trigger_crash;
 #[cfg(feature = "tsra_test_hooks")]
 mod trigger_ecc_error;
+#[cfg(feature = "tsra_test_hooks")]
+mod trigger_gdma_error;
 
 use common::ReqHdr;
 use tsra_fw_ddi_mbor::MborDecode;

@@ -37,6 +37,8 @@ use super::raw_key_import;
 use super::trigger_crash;
 #[cfg(feature = "tsra_test_hooks")]
 use super::trigger_ecc_error;
+#[cfg(feature = "tsra_test_hooks")]
+use super::trigger_gdma_error;
 use crate::UnoHsmIo;
 use crate::pal::UnoHsmPal;
 
@@ -72,6 +74,9 @@ enum SupportedTestAction {
     /// Clear the partition's stored user credential.
     #[cfg(feature = "tsra_test_hooks")]
     ClearUserCredentials = 18,
+    /// Inject a GDMA error into the next transfer.
+    #[cfg(feature = "tsra_test_hooks")]
+    TriggerGdmaError = 21,
     /// Read back private key material.
     #[cfg(feature = "fips_validation_hooks")]
     GetPrivKey = 25,
@@ -107,6 +112,10 @@ impl TryFrom<u32> for SupportedTestAction {
         #[cfg(feature = "tsra_test_hooks")]
         if value == Self::ClearUserCredentials as u32 {
             return Ok(Self::ClearUserCredentials);
+        }
+        #[cfg(feature = "tsra_test_hooks")]
+        if value == Self::TriggerGdmaError as u32 {
+            return Ok(Self::TriggerGdmaError);
         }
         #[cfg(feature = "fips_validation_hooks")]
         if value == Self::GetPrivKey as u32 {
@@ -159,6 +168,15 @@ pub(super) async fn dispatch<'p>(
                 .await
                 .map(|never| match never {})
         }
+        #[cfg(feature = "tsra_test_hooks")]
+        SupportedTestAction::TriggerGdmaError => trigger_gdma_error::dispatch(
+            pal,
+            io,
+            hdr,
+            decoder,
+            selector.request_field_count,
+            request_len,
+        ),
         #[cfg(feature = "fips_validation_hooks")]
         SupportedTestAction::GetPrivKey => {
             let payload = decode_payload_bytes(decoder, selector.request_field_count, request_len)?;

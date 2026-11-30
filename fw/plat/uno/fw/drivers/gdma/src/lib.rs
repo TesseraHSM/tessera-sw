@@ -36,9 +36,13 @@
 mod api;
 mod config;
 mod error;
+#[cfg(feature = "test_hooks")]
+mod test_hooks;
 mod types;
 
 pub use api::*;
 pub use config::*;
 pub use error::*;
+#[cfg(feature = "test_hooks")]
+pub use test_hooks::*;
 pub use types::*;
