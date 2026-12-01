@@ -502,6 +502,9 @@ struct BcpState {
     slots: [Slot; IDS],
     /// Detached commands done, by ID, for [`BcpDriver::take_detached`].
     detached_done: u64,
+    /// Commands holding a second key (XTS), by ID: their release wipes
+    /// both of the ID's key-vault slots, any other's only the first.
+    two_keys: u64,
     /// The DFL element [`write_dfl`] builds before writing it out: words it
     /// does not set stay zero, so a command need not clear it first.
     dfl: [u32; DFL_DWORDS],
@@ -550,6 +553,7 @@ impl BcpDriver {
                     detached: None,
                 }),
                 detached_done: 0,
+                two_keys: 0,
                 dfl: [0; DFL_DWORDS],
             }),
         }
@@ -959,6 +963,7 @@ fn start(s: &mut BcpState, cmd: &Cmd<'_>, detached: Option<u16>) -> HsmResult<Op
     load_key(key_slot(id, 0), cmd.key1);
     if let Some(key2) = cmd.key2 {
         load_key(key_slot(id, 1), key2);
+        s.two_keys |= 1 << id;
     }
     write_dfl(&mut s.dfl, id, cmd);
     submit(s, id, cmd.len, cmd.process_type, cmd.dul, cmd.if_sel);
@@ -1050,7 +1055,10 @@ fn release(s: &mut BcpState, id: usize) -> GcmCompletion {
     };
     slot.tag = [0; BCP_TAG_LEN];
     s.reserved -= usize::from(slot.chunks);
-    clear_key(id);
+    clear_key(key_slot(id, 0));
+    if s.two_keys & (1 << id) != 0 {
+        clear_second_key(s, id);
+    }
     s.free |= 1 << id;
     if s.stalled && s.free == ALL_FREE {
         // The engine reported every command in flight before its reset was
@@ -1323,10 +1331,18 @@ fn load_key(slot: usize, key: &[u8]) {
     }
 }
 
-/// Wipe the vault slots of command `id`.
-fn clear_key(id: usize) {
-    for i in 0..KEYS_PER_ID * KEY_WORDS {
-        BCP.key_vault[key_slot(id, 0) * KEY_WORDS + i].set(0);
+/// Wipe the second key-vault slot of command `id`, an XTS command's.
+#[cold]
+#[inline(never)]
+fn clear_second_key(s: &mut BcpState, id: usize) {
+    s.two_keys &= !(1 << id);
+    clear_key(key_slot(id, 1));
+}
+
+/// Wipe key-vault slot `slot`.
+fn clear_key(slot: usize) {
+    for i in 0..KEY_WORDS {
+        BCP.key_vault[slot * KEY_WORDS + i].set(0);
     }
 }
 
