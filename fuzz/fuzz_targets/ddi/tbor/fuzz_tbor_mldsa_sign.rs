@@ -527,7 +527,7 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
         Expected::Reject(status) => {
             let err = result.expect_err("invalid ML-DSA sign unexpectedly succeeded");
             if !active || req.session_id != sid {
-                assertions::assert_session_rejects(&err, status);
+                assertions::assert_session_rejects(&err, ctx.device_status(&request, status));
             } else {
                 assertions::assert_fw_rejects(&err, status);
             }
