@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 #![allow(clippy::collapsible_if, clippy::collapsible_match)]
+#![allow(clippy::unwrap_used)]
 
 //! Register code generator.
 //!
@@ -59,9 +60,9 @@ pub(crate) fn run_rustfmt(code: &str) -> String {
     child
         .stdin
         .as_mut()
-        .expect("mutable value should be present")
+        .unwrap()
         .write_all(code.as_bytes())
-        .expect("complete buffer write should succeed");
+        .unwrap();
 
     match child.wait_with_output() {
         Ok(output) if output.status.success() => {

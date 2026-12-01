@@ -52,7 +52,7 @@ pub fn cleanup(
     path: &str,
     _setup_session_id: Option<u16>,
 ) {
-    let resp = simulator_factory_reset(&ddi.open_dev(path).expect("device opening should succeed"));
+    let resp = simulator_factory_reset(&ddi.open_dev(path).unwrap());
     assert!(resp.is_ok(), "resp {:?}", resp);
 }
 
