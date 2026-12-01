@@ -28,8 +28,8 @@ pub struct RequestView<'a> {
 }
 
 /// What a successful [`RequestView::parse`] read and validated, kept so a
-/// later decode of the same message can skip both: see
-/// [`RequestView::from_head`].
+/// later decode of the same, unchanged message can skip validating it
+/// again: see [`RequestView::from_head`].
 #[derive(Clone, Copy, Debug)]
 pub struct RequestHead {
     head: [u32; HEAD_WORDS],
@@ -99,15 +99,19 @@ impl<'a> RequestView<'a> {
         }
     }
 
-    /// A view of `buf` from an earlier parse's `head`, without reading or
-    /// validating again what that parse kept: the header and the TOC entries
-    /// up to [`TOC_CACHED`], which the view reads from the head. Entries past
-    /// them are read out of `buf`, which may have changed since, so they are
-    /// validated again. When `buf` is not the storage that parse saw, a full
-    /// [`parse()`](Self::parse).
+    /// A view of `buf` from an earlier parse's `head`. When `buf` is the
+    /// storage that parse saw and still starts with the words it validated
+    /// (the header and the TOC entries up to [`TOC_CACHED`]), those are not
+    /// validated again, only the TOC entries past them; otherwise `buf` is
+    /// parsed in full ([`parse()`](Self::parse)). Either way every TOC entry
+    /// is valid as `buf` holds it, which the views built on this one, and
+    /// the mutable decode, read it from.
     #[inline]
     pub fn from_head(buf: &'a HsmDmaBuf, head: &RequestHead) -> Result<Self, HsmError> {
-        if buf.as_ptr() as usize != head.addr || buf.len() != head.len {
+        if buf.as_ptr() as usize != head.addr
+            || buf.len() != head.len
+            || buf.read_head_words().0 != head.head
+        {
             return Self::parse(buf);
         }
         let view = Self {
