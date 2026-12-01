@@ -69,15 +69,16 @@ pub(crate) mod sd_restore_local_backup;
 pub(crate) mod sd_restore_peer_backup;
 pub(crate) mod sd_restore_remote_backup;
 pub(crate) mod sd_sealing_key_gen;
+pub(crate) mod sd_transfer;
 pub(crate) mod session_close;
 pub(crate) mod session_open_finish;
 pub(crate) mod session_open_init;
 pub(crate) mod unwrap_key;
 pub(crate) mod verify_key;
 
+use tsra_fw_ddi_tbor::RequestHead;
 use tsra_fw_ddi_tbor::RequestView;
 use tsra_fw_ddi_tbor::ResponseEncoder;
-use tsra_fw_ddi_tbor::TocEntry;
 use tsra_fw_ddi_tbor_types::HashAlgo;
 use tsra_fw_hsm_pal_traits::HsmCmdBuf;
 use tsra_fw_hsm_pal_traits::HsmDmaBuf;
@@ -358,42 +359,35 @@ pub(crate) mod opcode {
     /// `MlDsaGenerateKey` — generate an ML-DSA (FIPS 204) keypair and
     /// return the private half **masked**, plus the public key.
     ///
-    /// TEMPORARY: currently dispatched out of session for hardware
-    /// bring-up, and served by a stub that decodes and rejects rather
-    /// than generating a key.  See [`super::mldsa_generate_key`].
+    /// In-session; see [`super::mldsa_generate_key`].
     pub(crate) const MLDSA_GENERATE_KEY: u8 = 0x26;
 
     /// `MlDsaSign` — sign a message with a caller-held masked ML-DSA key.
     ///
-    /// TEMPORARY: dispatched out of session for hardware bring-up, like
-    /// `MLDSA_GENERATE_KEY`.  See [`super::mldsa_sign`].
+    /// In-session; see [`super::mldsa_sign`].
     pub(crate) const MLDSA_SIGN: u8 = 0x27;
 
     /// `MlDsaVerify` — verify a signature under a supplied public key.
     ///
-    /// TEMPORARY: dispatched out of session for hardware bring-up, like the
-    /// other PQC opcodes.  See [`super::mldsa_verify`].
+    /// In-session; see [`super::mldsa_verify`].
     pub(crate) const MLDSA_VERIFY: u8 = 0x28;
 
     /// `MlKemGenerateKey` — generate an ML-KEM key pair and return the
     /// decapsulation key **masked**, plus the encapsulation key.
     ///
-    /// TEMPORARY: dispatched out of session for hardware bring-up, like the
-    /// other PQC opcodes.  See [`super::mlkem_generate_key`].
+    /// In-session; see [`super::mlkem_generate_key`].
     pub(crate) const MLKEM_GENERATE_KEY: u8 = 0x29;
 
     /// `MlKemEncapsulate` — encapsulate to an ML-KEM public key, returning
     /// the ciphertext and the shared secret **masked**.
     ///
-    /// TEMPORARY: dispatched out of session for hardware bring-up, like the
-    /// other PQC opcodes.  See [`super::mlkem_encapsulate`].
+    /// In-session; see [`super::mlkem_encapsulate`].
     pub(crate) const MLKEM_ENCAPSULATE: u8 = 0x2A;
 
     /// `MlKemDecapsulate` — decapsulate a ciphertext with a caller-held
     /// masked ML-KEM key, returning the shared secret **masked**.
     ///
-    /// TEMPORARY: dispatched out of session for hardware bring-up, like the
-    /// other PQC opcodes.  See [`super::mlkem_decapsulate`].
+    /// In-session; see [`super::mlkem_decapsulate`].
     pub(crate) const MLKEM_DECAPSULATE: u8 = 0x2B;
 
     /// `AesGcmEncryptDecrypt` — AES-256-GCM over OOB in / out SGL blocks
@@ -550,6 +544,48 @@ fn resolve_masking_key<'p, P: HsmPal>(
     }
 }
 
+/// A TBOR request's exchange buffer, with the head of the core's parse of
+/// the request: handlers decode the request from that head rather than
+/// read and validate its frame again. Everything else goes through the
+/// [`HsmCmdBuf`] it derefs to.
+///
+/// The head lives in the IO's scratch heap, not in the exchange: every IO
+/// task's state holds an exchange, so each byte here costs one per task.
+pub(crate) struct TborExchange<'a> {
+    buf: HsmCmdBuf<'a>,
+    head: &'a RequestHead,
+}
+
+impl<'a> TborExchange<'a> {
+    pub(crate) fn new(buf: HsmCmdBuf<'a>, head: &'a RequestHead) -> Self {
+        Self { buf, head }
+    }
+
+    /// The request, and the head to decode it from.
+    pub(crate) fn request_and_head(&self) -> (&HsmDmaBuf, &RequestHead) {
+        (self.buf.request(), self.head)
+    }
+
+    /// The request for writing, and the head to decode it from.
+    pub(crate) fn request_mut_and_head(&mut self) -> (&mut HsmDmaBuf, &RequestHead) {
+        (self.buf.request_mut(), self.head)
+    }
+}
+
+impl<'a> core::ops::Deref for TborExchange<'a> {
+    type Target = HsmCmdBuf<'a>;
+
+    fn deref(&self) -> &HsmCmdBuf<'a> {
+        &self.buf
+    }
+}
+
+impl core::ops::DerefMut for TborExchange<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.buf
+    }
+}
+
 /// Dispatch a parsed TBOR request to its handler.
 ///
 /// All handlers return a response length in the exchange. On failure (unknown
@@ -688,13 +724,14 @@ pub(crate) fn exchange_capacity(opcode: u8, request_len: usize, host_capacity: u
 pub(crate) async fn dispatch<'p, P: HsmPal>(
     pal: &'p P,
     io: &P::Io,
-    cmd_buf: &mut HsmCmdBuf<'_>,
+    cmd_buf: &mut TborExchange<'_>,
     opcode: u8,
     sqe_session_id: u16,
     body_sess_id: Option<HsmSessId>,
     undo: &mut UndoLog<'p>,
 ) -> HsmResult<DispatchResult> {
-    let api_rev = tsra_fw_ddi_tbor::api_rev_from_header(cmd_buf.request())?;
+    // From the request's parse, rather than out of DMA memory again.
+    let api_rev = cmd_buf.request_and_head().1.api_rev();
     validate_api_rev::<P>(api_rev)?;
 
     // Reject unknown opcodes with the canonical error *before*
@@ -1124,13 +1161,18 @@ pub(crate) fn peek_session_id(view: &RequestView<'_>) -> Option<HsmSessId> {
 }
 
 fn extract_session_id(view: &RequestView<'_>) -> HsmResult<HsmSessId> {
+    use tsra_fw_ddi_tbor::toc::raw_toc_entry_type;
+    use tsra_fw_ddi_tbor::toc::raw_toc_inline_u16;
+
+    // The entries' types are all it needs: no other entry is decoded.
     let mut found: Option<u16> = None;
-    for entry in view.toc_iter() {
-        if let TocEntry::SessionId(id) = entry {
+    for i in 0..view.toc_count() {
+        let word = view.toc_word(i);
+        if raw_toc_entry_type(word) == tsra_fw_ddi_tbor::TocType::SessionId as u8 {
             if found.is_some() {
                 return Err(HsmError::DdiDecodeFailed);
             }
-            found = Some(id);
+            found = Some(raw_toc_inline_u16(word));
         }
     }
     found.map(HsmSessId::from).ok_or(HsmError::DdiDecodeFailed)
@@ -1198,7 +1240,9 @@ mod tests {
             .unwrap()
             .finish()
             .len();
-        let mut cmd_buf = HsmCmdBuf::new(dma(&mut storage), len, 32).unwrap();
+        let cmd_buf = HsmCmdBuf::new(dma(&mut storage), len, 32).unwrap();
+        let head = RequestView::parse(cmd_buf.request()).unwrap().head();
+        let mut cmd_buf = TborExchange::new(cmd_buf, &head);
         let len = api_rev::handle::<UnoRevs>(&mut cmd_buf).unwrap();
         let bytes = cmd_buf.response(len).unwrap();
         assert_eq!(bytes.as_ptr(), address);
@@ -1208,6 +1252,24 @@ mod tests {
              minor: tsra_fw_ddi_tbor_types::tbor_int::U16| (major.get(), minor.get());
         assert_eq!(rev(response.min_major(), response.min_minor()), (1, 0));
         assert_eq!(rev(response.max_major(), response.max_minor()), (1, 1));
+    }
+
+    #[test]
+    fn body_session_id_needs_exactly_one_entry() {
+        let session_id = |ids: &[u16]| {
+            let mut storage = [0; 64];
+            let mut enc = tsra_fw_ddi_tbor::RequestEncoder::new(&mut storage, (1, 1), 0x18)
+                .uint8(5)
+                .unwrap();
+            for &id in ids {
+                enc = enc.session_id(id).unwrap().uint8(6).unwrap();
+            }
+            let len = enc.finish().unwrap().len();
+            extract_session_id(&RequestView::parse(dma(&mut storage[..len])).unwrap())
+        };
+        assert_eq!(session_id(&[7]), Ok(HsmSessId::from(7)));
+        assert_eq!(session_id(&[]), Err(HsmError::DdiDecodeFailed));
+        assert_eq!(session_id(&[7, 7]), Err(HsmError::DdiDecodeFailed));
     }
 
     #[test]
