@@ -167,6 +167,10 @@ pub struct TsraIoctlHeader {
     rsvd: u32,
 }
 
+/// Application-chosen tag stamped on every IOCTL request, surfaced back by
+/// the driver in diagnostics.
+const APP_CMD_ID: u32 = 0xCD1D_DEAD;
+
 #[repr(u16)]
 pub enum TsraCpCmdSet {
     Generic = 0,
@@ -293,10 +297,13 @@ struct TborSecureCmd {
     transport: TborTransport,
 }
 
+/// IOCTL sequence for `TSRA_CTRL_PATH_ENCRYPT_DECRYPT` (sealed TBOR transport).
+const TSRA_HSM_IOC_SEQ_TBOR_SECURE: u8 = 0x08;
+
 ioctl_readwrite!(
     tsra_ctrl_path_encrypt_decrypt_ioctl,
     b'B',
-    0x08,
+    TSRA_HSM_IOC_SEQ_TBOR_SECURE,
     TborSecureCmd
 );
 
@@ -1048,7 +1055,7 @@ impl DdiNixDev {
         //       TsraCpGenericCmd payload; may be wrapped in
         //       TsraCpDataXferCmd below). ─────────────────────────
         let mut inner = TsraCpGenericCmd::default();
-        inner.hdr.app_cmd_id = 0xCD1DDEAD;
+        inner.hdr.app_cmd_id = APP_CMD_ID;
         inner.hdr.timeout = 100; // ms
 
         // The Rust field `rsvd1` aliases the driver UAPI's
@@ -1270,7 +1277,7 @@ impl DdiDev for DdiNixDev {
         }
 
         cmd.hdr.ioctl_data_size = mem::size_of::<TsraCpGenericCmd>() as u32;
-        cmd.hdr.app_cmd_id = 0xCD1DDEAD;
+        cmd.hdr.app_cmd_id = APP_CMD_ID;
         cmd.hdr.timeout = 100; // in ms
 
         cmd.in_data.command_set = TsraCpCmdSet::Generic;
@@ -1443,7 +1450,7 @@ impl DdiDev for DdiNixDev {
         let mut cmd = TsraFpCmd::default();
 
         cmd.hdr.ioctl_data_size = mem::size_of::<TsraFpCmd>() as u32;
-        cmd.hdr.app_cmd_id = 0xCD1DDEAD;
+        cmd.hdr.app_cmd_id = APP_CMD_ID;
         cmd.hdr.timeout = 100; // in ms
 
         // Extract the aad
@@ -1648,7 +1655,7 @@ impl DdiDev for DdiNixDev {
         let mut cmd = TsraFpCmd::default();
 
         cmd.hdr.ioctl_data_size = mem::size_of::<TsraFpCmd>() as u32;
-        cmd.hdr.app_cmd_id = 0xCD1DDEAD;
+        cmd.hdr.app_cmd_id = APP_CMD_ID;
         cmd.hdr.timeout = 100; // in ms
 
         let xts_dul = xts_params.data_unit_len;
@@ -1790,7 +1797,7 @@ impl DdiDev for DdiNixDev {
         let mut cmd = ResetDeviceData::default();
 
         cmd.hdr.ioctl_data_size = mem::size_of::<ResetDeviceData>() as u32;
-        cmd.hdr.app_cmd_id = 0xCD1DDEAD;
+        cmd.hdr.app_cmd_id = APP_CMD_ID;
         cmd.hdr.timeout = 100; // in ms
 
         cmd.rst_in_data = ResetDeviceIoctlInData {
