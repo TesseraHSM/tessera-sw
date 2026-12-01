@@ -220,6 +220,16 @@ pub(crate) static NEG_PCT_RSA_2048_N: [u8; 256] = [
     0x22, 0x74, 0xfb, 0x26, 0xa4, 0xeb, 0x70, 0xf2, 0x92, 0x37, 0x96, 0xe9, 0x93, 0x6f, 0x74, 0xbe,
 ];
 
+/// Substitute RSA public exponent `e`, 65537, 4 bytes, little-endian like the
+/// PAL's public key `n ‖ e`.
+///
+/// With [`NEG_PCT_RSA_2048_N`] it encrypts the PCT's fixed test value to a
+/// 2046-bit ciphertext, which is below every full-width RSA-2048 modulus. So
+/// the decryption accepts it and the PCT fails as a mismatch whatever the
+/// key's own exponent; with a small one such as `e = 3`, the ciphertext could
+/// exceed the key's modulus and the decryption would reject it instead.
+pub(crate) static NEG_PCT_RSA_E: [u8; 4] = [0x01, 0x00, 0x01, 0x00];
+
 /// Returns the substitute public key for `curve`, in the PAL ECC wire format.
 pub(crate) fn neg_pct_ecc_pub(curve: HsmEccCurve) -> &'static [u8] {
     match curve {
@@ -348,9 +358,9 @@ impl UnoHsmPal {
     /// What `UnoHsmPal::unwrapping_key_pct` runs in these builds: the same
     /// RSA-2048 encrypt/decrypt test, against the `n ‖ e` that `key` stores.
     /// When the requesting IO's partition is armed for
-    /// [`NegPctKind::UnwrappingKey`]
-    /// and its count is used up, `n` is replaced with a substitute modulus,
-    /// so the round trip no longer returns its input and the test fails.
+    /// [`NegPctKind::UnwrappingKey`] and its count is used up, `n` and `e` are
+    /// replaced with a substitute public key, so the round trip no longer
+    /// returns its input and the test fails.
     ///
     /// # Returns
     ///
@@ -365,10 +375,14 @@ impl UnoHsmPal {
             let pub_len = self.rsa_priv_pub_key(io, key, None)?;
             let pub_key = scratch(alloc, pub_len)?;
             self.rsa_priv_pub_key(io, key, Some(&mut *pub_key))?;
-            if let Some(n) = pub_key.get_mut(..NEG_PCT_RSA_2048_N.len())
+            // Check the layout before consuming the arm, so an unexpected one
+            // leaves it armed.
+            if pub_key.len() == NEG_PCT_RSA_2048_N.len() + NEG_PCT_RSA_E.len()
                 && self.neg_pct_fire(io.pid(), NegPctKind::UnwrappingKey)
             {
+                let (n, e) = pub_key.split_at_mut(NEG_PCT_RSA_2048_N.len());
                 n.copy_from_slice(&NEG_PCT_RSA_2048_N);
+                e.copy_from_slice(&NEG_PCT_RSA_E);
             }
             rsa_pct(
                 self,
