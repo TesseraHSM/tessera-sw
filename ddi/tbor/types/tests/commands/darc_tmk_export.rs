@@ -479,7 +479,8 @@ fn darc_tmk_export_multiple_targets_roundtrip() {
     assert!(imported_b.iter().any(|&b| b != 0));
 }
 
-/// Rejects duplicate OOB certificate indexes in the target chain.
+/// Rejects a duplicated root descriptor that would make the DATA trust
+/// anchor the HPKE recipient.
 #[test]
 fn darc_tmk_export_rejects_duplicate_cert_descriptors() {
     let ready = sd_initialized_session_with_data();
@@ -488,12 +489,29 @@ fn darc_tmk_export_rejects_duplicate_cert_descriptors() {
         build_valid_export(&ready, &ready.data, &target.pub_raw, gen_masked_tmk(&ready));
     let der = chain.der_items();
 
-    // Both descriptors now point at the same OOB certificate.
-    req.target_cert_chain[1].index = req.target_cert_chain[0].index;
-    assert!(
-        ready.ctx.tbor_oob(&req, &der).is_err(),
-        "duplicate certificate indexes should not form a valid target chain"
-    );
+    // Copy the whole root descriptor (index and length) so the OOB length
+    // check passes and the chain walk sees root → root.
+    req.target_cert_chain[1] = req.target_cert_chain[0];
+    ready
+        .ctx
+        .expect_fw_reject_oob(&req, &der, TborStatus::X509NotEndEntity);
+}
+
+/// Rejects the DATA root supplied twice under distinct OOB indexes, so
+/// unique indexes alone cannot make the trust anchor the HPKE recipient.
+#[test]
+fn darc_tmk_export_rejects_trust_anchor_as_recipient() {
+    let ready = sd_initialized_session_with_data();
+    let target = mint_kex(&ready);
+    let (mut req, chain) =
+        build_valid_export(&ready, &ready.data, &target.pub_raw, gen_masked_tmk(&ready));
+    let root = chain.root_der.as_slice();
+
+    req.target_cert_chain[1] = req.target_cert_chain[0];
+    req.target_cert_chain[1].index = 1;
+    ready
+        .ctx
+        .expect_fw_reject_oob(&req, &[root, root], TborStatus::X509NotEndEntity);
 }
 
 /// Rejects a target chain with reversed certificate order.

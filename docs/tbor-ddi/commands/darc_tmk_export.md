@@ -29,7 +29,9 @@ Handler flow:
 2. Verify `SHA-384(policy)` equals the partition's bound `policy_hash`,
    then validate `target_cert_chain` (read out of band) anchored to the
    policy `data_spki_thumbprint`, recovering the terminal certificate's public key
-   as the HPKE receiver key `RcvrPub`.
+   as the HPKE receiver key `RcvrPub`. The terminal certificate must be an
+   end-entity certificate, so the DATA root (or any other CA) cannot itself
+   be the recipient.
 3. Unmask `masked_tmk` to the 32-byte TMK (its masked-key kind must be
    `DarcTmk` and the plaintext exactly 32 bytes).
 4. Build the canonical DARC header with source PID and recipient key IDs,
@@ -94,6 +96,7 @@ Carries only `sealed_tmk`; no detached report is returned.
 | `InvalidArg` | The partition is not `Initialized`, the security domain is not initialized, the policy hash mismatches, the policy carries no `data_spki_thumbprint` anchor, the cert chain is missing/not DATA-anchored, or the unmasked TMK is not 32 bytes |
 | `UnsupportedKeyScope` | The security-domain masking key (SDMK) is not provisioned yet |
 | `UnsupportedKeyType` | `masked_tmk` is not a `DarcTmk` masked key |
+| `X509NotEndEntity` | The target chain's terminal certificate is a CA, for example the DATA root repeated as the recipient |
 | `DdiDecodeFailed` | Malformed request body |
 
 ## See also

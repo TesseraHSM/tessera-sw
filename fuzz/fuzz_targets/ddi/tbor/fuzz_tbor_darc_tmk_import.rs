@@ -328,8 +328,9 @@ fn sealed_outcome(original: &[u8], changed: &[u8]) -> Expected {
 
 /// Classify descriptor changes referencing the two authentic baseline certificates.
 ///
-/// Length mismatches fail before DER parsing. Repeating the root can validate
-/// as a chain, but recovers the CA rather than the operation-report signer.
+/// Length mismatches fail before DER parsing. A chain ending in the root
+/// (alone or repeated) ends in a CA, which cannot be the end-entity
+/// operation-report signer.
 fn descriptor_outcome(import: &Import, original_items: &[Vec<u8>]) -> Expected {
     let descriptors = &import.req.remote_cert_chain;
     if !(1..=3).contains(&descriptors.len()) {
@@ -356,14 +357,11 @@ fn descriptor_outcome(import: &Import, original_items: &[Vec<u8>]) -> Expected {
     if !roots[0] {
         return Expected::Reject(TborStatus::X509NotSelfSigned);
     }
-    if roots.len() == 1 {
-        return Expected::Reject(TborStatus::InvalidArg);
-    }
     if roots.len() == 3 {
         return Expected::Reject(TborStatus::X509NotCa);
     }
-    if roots[1] {
-        Expected::Reject(TborStatus::InvalidArg)
+    if roots[roots.len() - 1] {
+        Expected::Reject(TborStatus::X509NotEndEntity)
     } else {
         Expected::Success
     }

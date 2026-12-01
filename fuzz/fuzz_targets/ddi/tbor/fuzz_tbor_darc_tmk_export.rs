@@ -507,7 +507,8 @@ fn mutate_request(
                 .resize(count, req.target_cert_chain[0]);
             expected = match count {
                 2 => Expected::Success,
-                1 => Expected::Reject(TborStatus::InvalidArg),
+                // The lone root is a CA, not an end-entity recipient.
+                1 => Expected::Reject(TborStatus::X509NotEndEntity),
                 _ => Expected::Reject(TborStatus::TborInvalidFixedLength),
             };
         }

@@ -395,8 +395,8 @@ async fn rsa_cases<P: HsmPal>(pal: &P, io: &P::Io) {
             hash: HsmHashAlgo::Sha384,
             salt_len: 20,
         });
-        let root_cert = certificate(b"root", b"root", root.spki(), &root, algo, true);
-        walk(pal, io, &[root_cert], None, false)
+        let self_signed = certificate(b"root", b"root", root.spki(), &root, algo, false);
+        walk(pal, io, &[self_signed], None, false)
             .await
             .expect("RSA leaf and default salt");
     }
@@ -922,6 +922,36 @@ async fn rejection_cases<P: HsmPal>(pal: &P, io: &P::Io) {
     .await;
 }
 
+async fn end_entity_cases<P: HsmPal>(pal: &P, io: &P::Io) {
+    let algo = SigAlgo::EcdsaSha384;
+    let anchor_key = TestKey::ec();
+    let root = certificate(b"root", b"root", anchor_key.spki(), &anchor_key, algo, true);
+    let anchor: [u8; SPKI_THUMBPRINT_LEN] =
+        Hasher::hash_vec(&mut HashAlgo::sha384(), &anchor_key.spki())
+            .expect("SPKI thumbprint")
+            .try_into()
+            .expect("SHA-384 length");
+    let sub_ca = certificate(
+        b"sub",
+        b"root",
+        TestKey::ec().spki(),
+        &anchor_key,
+        algo,
+        true,
+    );
+    for (certs, chain_anchor) in [
+        (vec![root.clone(), root.clone()], Some(&anchor)),
+        (vec![root.clone(), sub_ca], Some(&anchor)),
+        (vec![root], None),
+    ] {
+        assert_eq!(
+            walk(pal, io, &certs, chain_anchor, false).await,
+            Err(HsmError::X509NotEndEntity),
+            "end-entity chain accepted a CA terminal certificate"
+        );
+    }
+}
+
 macro_rules! platform_tests {
     ($name:ident, $platform:ident) => {
         mod $name {
@@ -957,6 +987,7 @@ macro_rules! platform_tests {
                     5 => profile_key_usage_cases(&pal, &io, false).await,
                     6 => profile_key_usage_cases(&pal, &io, true).await,
                     8 => zero_copy_cases(&pal, &io).await,
+                    9 => end_entity_cases(&pal, &io).await,
                     _ => rejection_cases(&pal, &io).await,
                 }
                 pal.drop_io(io).await.expect("drop IO");
@@ -1008,6 +1039,10 @@ macro_rules! platform_tests {
             #[test]
             fn zero_copy_varied_certificate_sizes() {
                 check(8);
+            }
+            #[test]
+            fn ca_terminal_rejected_in_end_entity_chain() {
+                check(9);
             }
         }
     };
