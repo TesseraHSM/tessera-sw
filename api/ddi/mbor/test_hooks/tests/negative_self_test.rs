@@ -11,7 +11,7 @@
 //! `bulk_crypto` and on the HSM otherwise. All other IDs run on the HSM.
 //!
 //! Behaviour on this firmware:
-//! - Requires a **physical** device; virtual/mock devices are skipped.
+//! - Requires a **hardware** device; the socket transport (std) is skipped.
 //! - Requires firmware built with `tsra_test_hooks`; otherwise the request
 //!   returns [`DdiStatus::UnsupportedCmd`] and the case is skipped.
 //! - With `fips_validation_hooks` (on both CP cores) the selected self-test
@@ -89,8 +89,8 @@ fn send_negative_self_test(device_path: String, test_id: u32) {
     let ddi = DdiTest::default();
     let mut dev = ddi.open_dev(device_path.as_str()).unwrap();
 
-    if get_device_kind(&mut dev) == DdiDeviceKind::Virtual {
-        println!("Periodic self-test is only supported on a physical device; skipping.");
+    if tsra_ddi::sock_selected() {
+        println!("Periodic self-test is only supported on a hardware device; skipping.");
         return;
     }
 
