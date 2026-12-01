@@ -111,6 +111,19 @@ pub(crate) fn sign_transfer_envelope(
     signed.into_writer()
 }
 
+/// Byte range of the binary transfer envelope (the COSE payload) inside a
+/// [`sign_transfer_envelope`] fixture.
+pub(crate) fn transfer_payload_range(signed: &[u8]) -> core::ops::Range<usize> {
+    let body = signed.strip_prefix(&[0xD2]).expect("COSE_Sign1 tag");
+    let mut decoder = minicbor::Decoder::new(body);
+    assert_eq!(decoder.array().expect("COSE_Sign1 array"), Some(4));
+    decoder.bytes().expect("protected header");
+    decoder.map().expect("unprotected header");
+    let len = decoder.bytes().expect("payload").len();
+    let end = 1 + decoder.position();
+    end - len..end
+}
+
 /// AEAD envelope component lengths.
 pub(crate) const ENVELOPE_HEADER_LEN: usize = tsra_crypto::aead_envelope::HEADER_LEN;
 

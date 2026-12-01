@@ -23,6 +23,9 @@
 //! * Default-PSK gate → `DefaultPskMustRotate` (dispatcher, pre-handler).
 //! * Wrong masked-key kind (an `SdSealing` key) → `UnsupportedKeyType`.
 //! * Tampered envelope/report or substituted recipient -> `InvalidArg`.
+//! * Re-signed HPKE encapsulation, ciphertext, or tag tampering → the
+//!   point-prefix `InvalidArg`, `EccPointValidationFailed`, or
+//!   `AesGcmDecryptTagDoesNotMatch`.
 //! * A generic public-key report cannot replace an operation report.
 //! * `policy` hash mismatch → `InvalidArg`.
 //! * Sender chain not anchored to the policy POTA → `InvalidArg`.
@@ -64,6 +67,7 @@ use tsra_ddi_tbor_types::SEALED_TMK_LEN;
 use tsra_ddi_tbor_types::TMK_LEN;
 
 use crate::commands::common::assert_masked_key_layout_rejected;
+use crate::commands::common::transfer_payload_range;
 use crate::commands::part_init::mach_seed;
 use crate::commands::part_init::perturb_policy_info;
 use crate::commands::sd_create_remote_backup::backing_part_policy;
@@ -77,6 +81,23 @@ const SCOPE_LOCAL: u8 = 0b011;
 
 /// P-384 coordinate length.
 const COORD_LEN: usize = 48;
+
+/// DARC transfer header built by [`seal_tmk`]: 17 bytes of magic, version,
+/// and kind fields, then the SHA-384 source and recipient key IDs.
+const TRANSFER_HEADER_LEN: usize = 17 + 2 * 48;
+
+/// Offset of the HPKE encapsulated key (`0x04 ‖ X ‖ Y`) in the transfer
+/// payload.
+const ENC_OFFSET: usize = TRANSFER_HEADER_LEN;
+
+/// Offset of the HPKE ciphertext in the transfer payload.
+const CIPHERTEXT_OFFSET: usize = ENC_OFFSET + 1 + 2 * COORD_LEN;
+
+/// Offset of the AES-256-GCM tag in the transfer payload.
+const TAG_OFFSET: usize = CIPHERTEXT_OFFSET + TMK_LEN;
+
+/// AES-256-GCM tag length.
+const TAG_LEN: usize = 16;
 
 /// A partition whose security domain has been initialized, plus the exact
 /// policy image the handler will re-verify.
@@ -216,6 +237,17 @@ pub(crate) fn build_valid_import(
     anchor_ca: &CaKey,
     tmk: &[u8; TMK_LEN],
 ) -> (TborDarcTmkImportReq, GeneratedChain) {
+    let (req, chain, _) = build_valid_import_with_signer(ready, anchor_ca, tmk);
+    (req, chain)
+}
+
+/// [`build_valid_import`], also returning the synthetic PID key that signed
+/// `sealed_tmk` so a test can re-sign a modified envelope.
+fn build_valid_import_with_signer(
+    ready: &SdReady,
+    anchor_ca: &CaKey,
+    tmk: &[u8; TMK_LEN],
+) -> (TborDarcTmkImportReq, GeneratedChain, EccPrivateKey) {
     let ctx = &ready.ctx;
 
     // Receiver: mint a DARC key-exchange key; keep its masked blob (the
@@ -264,7 +296,26 @@ pub(crate) fn build_valid_import(
         sealed_tmk,
         remote_cert_chain,
     };
-    (req, chain)
+    (req, chain, sk_s)
+}
+
+/// Re-sign `sealed` after `mutate` edits its transfer payload, so the
+/// change passes the outer signature and reaches HPKE validation.
+fn resign_sealed_tmk(
+    sealed: &[u8; SEALED_TMK_LEN],
+    signer: &EccPrivateKey,
+    mutate: impl FnOnce(&mut [u8]),
+) -> [u8; SEALED_TMK_LEN] {
+    let mut payload = sealed[transfer_payload_range(sealed)].to_vec();
+    assert_eq!(
+        payload.len(),
+        TAG_OFFSET + TAG_LEN,
+        "DARC transfer payload layout"
+    );
+    mutate(&mut payload);
+    crate::commands::common::sign_transfer_envelope(&payload, signer)
+        .try_into()
+        .expect("signed TMK length")
 }
 
 /// A masked key of the wrong kind is rejected with `UnsupportedKeyType`.
@@ -301,8 +352,9 @@ fn darc_tmk_import_rejects_tampered_sealed_tmk() {
     let ctx = &ready.ctx;
     let (mut req, chain) = build_valid_import(&ready, &ready.pota, &[0x5Au8; TMK_LEN]);
 
-    // Flip a byte in the ciphertext region (past the 97-byte `enc`).
-    req.sealed_tmk[SEALED_TMK_LEN - 1] ^= 0xFF;
+    // Flip a ciphertext byte inside the signed payload without re-signing.
+    let payload = transfer_payload_range(&req.sealed_tmk);
+    req.sealed_tmk[payload.start + CIPHERTEXT_OFFSET] ^= 0xFF;
 
     ctx.expect_fw_reject_oob(&req, &chain.der_items(), TborStatus::InvalidArg);
 }
@@ -508,21 +560,30 @@ fn darc_tmk_import_rejects_zeroed_masked_kex_key() {
 }
 
 /// Tampering with the encapsulated HPKE public key must not allow an
-/// unauthenticated TMK to be imported.
+/// unauthenticated TMK to be imported. Each mutation is re-signed, so it
+/// reaches the envelope parser or HPKE decapsulation instead of failing the
+/// outer signature.
 #[test]
 fn darc_tmk_import_rejects_tampered_hpke_encapsulation() {
     let ready = sd_initialized_session();
+    let (req, chain, signer) =
+        build_valid_import_with_signer(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+    let der = chain.der_items();
 
-    let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
-
-    for offset in [0usize, 1, COORD_LEN, 2 * COORD_LEN] {
+    for (offset, status) in [
+        // SEC1 uncompressed-point prefix.
+        (0, TborStatus::InvalidArg),
+        // First and last bytes of X and Y leave the point off the curve.
+        (1, TborStatus::EccPointValidationFailed),
+        (COORD_LEN, TborStatus::EccPointValidationFailed),
+        (COORD_LEN + 1, TborStatus::EccPointValidationFailed),
+        (2 * COORD_LEN, TborStatus::EccPointValidationFailed),
+    ] {
         let mut bad = req.clone();
-        bad.sealed_tmk[offset] ^= 0x01;
-
-        assert!(
-            ready.ctx.tbor_oob(&bad, &chain.der_items()).is_err(),
-            "tampered encapsulation at offset {offset} must fail",
-        );
+        bad.sealed_tmk = resign_sealed_tmk(&req.sealed_tmk, &signer, |payload| {
+            payload[ENC_OFFSET + offset] ^= 0x01;
+        });
+        ready.ctx.expect_fw_reject_oob(&bad, &der, status);
     }
 }
 
@@ -776,27 +837,30 @@ fn darc_tmk_import_rejects_corrupted_certificate_der() {
     }
 }
 
-/// Any mutated HPKE ciphertext or authentication tag must fail import.
+/// Any mutated HPKE ciphertext or authentication tag must fail import. Each
+/// mutation is re-signed, so it reaches AES-GCM opening instead of failing
+/// the outer signature.
 #[test]
 fn darc_tmk_import_rejects_ciphertext_and_tag_mutations() {
     let ready = sd_initialized_session();
-    let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+    let (req, chain, signer) =
+        build_valid_import_with_signer(&ready, &ready.pota, &[0x5A; TMK_LEN]);
     let der = chain.der_items();
-    let ciphertext_start = 1 + 2 * COORD_LEN;
 
     for offset in [
-        ciphertext_start,
-        ciphertext_start + TMK_LEN / 2,
-        ciphertext_start + TMK_LEN - 1,
-        SEALED_TMK_LEN - 16,
-        SEALED_TMK_LEN - 1,
+        CIPHERTEXT_OFFSET,
+        CIPHERTEXT_OFFSET + TMK_LEN / 2,
+        CIPHERTEXT_OFFSET + TMK_LEN - 1,
+        TAG_OFFSET,
+        TAG_OFFSET + TAG_LEN - 1,
     ] {
         let mut bad = req.clone();
-        bad.sealed_tmk[offset] ^= 0x01;
-        assert!(
-            ready.ctx.tbor_oob(&bad, &der).is_err(),
-            "HPKE ciphertext/tag mutation at offset {offset} must be rejected",
-        );
+        bad.sealed_tmk = resign_sealed_tmk(&req.sealed_tmk, &signer, |payload| {
+            payload[offset] ^= 0x01;
+        });
+        ready
+            .ctx
+            .expect_fw_reject_oob(&bad, &der, TborStatus::AesGcmDecryptTagDoesNotMatch);
     }
 }
 
