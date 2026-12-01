@@ -10,10 +10,13 @@ use common::EccCurve;
 use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
+use tsra_crypto::aead_envelope::AeadAlg;
 use tsra_crypto::aead_envelope::HEADER_LEN;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
+
+const GCM_NONCE_LEN: usize = 12;
 
 #[derive(Arbitrary, Debug, Clone, Copy)]
 enum Hash {
@@ -123,7 +126,7 @@ fuzz_target!(|input: FuzzInput| {
         let mut masked_key = generated.masked_key.clone();
         let mut packed = packed_input(input.curve, &digest_wire, &signature);
         let mut hash_algo = input.hash.selector();
-        let mut envelope_mutation_is_ignored = false;
+        let mut expect_success = matches!(input.mutation, Mutation::Valid);
 
         match input.mutation {
             Mutation::Valid => {}
@@ -173,6 +176,9 @@ fuzz_target!(|input: FuzzInput| {
             }
             Mutation::Envelope => {
                 let at = usize::from(input.index) % masked_key.len();
+                expect_success = (HEADER_LEN + GCM_NONCE_LEN
+                    ..HEADER_LEN + AeadAlg::AesGcm256.iv_len())
+                    .contains(&at);
                 masked_key[at] ^= 1;
                 // Unmasking uses only the first 12 bytes of the 16-byte IV slot.
                 envelope_mutation_is_ignored = (HEADER_LEN + 12..HEADER_LEN + 16).contains(&at);
@@ -188,7 +194,7 @@ fuzz_target!(|input: FuzzInput| {
         let result = ctx.tbor(&req);
         match (result, input.mutation) {
             (Err(err @ DdiError::DriverError(_)), _) => panic!("Crash Detected: {err}"),
-            (Ok(_), Mutation::Valid) => {}
+            (Ok(_), _) if expect_success => {}
             (
                 Err(DdiError::TborStatus(TborStatus::EccVerifyFailed)),
                 Mutation::R | Mutation::S | Mutation::Digest,
@@ -197,8 +203,7 @@ fuzz_target!(|input: FuzzInput| {
                 Err(DdiError::TborStatus(TborStatus::InvalidArg)),
                 Mutation::Hash | Mutation::Length | Mutation::Padding,
             ) => {}
-            (Ok(_), Mutation::Envelope) if envelope_mutation_is_ignored => {}
-            (Err(_), Mutation::Envelope) if !envelope_mutation_is_ignored => {}
+            (Err(_), Mutation::Envelope) if !expect_success => {}
             (Ok(_), mutation) => panic!("invalid EccVerify request succeeded: {mutation:?}"),
             (Err(err), mutation) => {
                 panic!("unexpected EccVerify rejection for {mutation:?}: {err}")
