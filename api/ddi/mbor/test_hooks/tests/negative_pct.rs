@@ -36,7 +36,7 @@
 //! `debuglogread`, then reload the driver before running anything else.
 //!
 //! Behaviour on this firmware:
-//! - Requires a **physical** device; virtual and mock devices are skipped.
+//! - Requires hardware; skipped on the socket simulator.
 //! - Requires firmware built with both `tsra_test_hooks` and
 //!   `fips_validation_hooks`; otherwise arming returns
 //!   [`DdiStatus::UnsupportedCmd`] and the test is skipped.
@@ -75,115 +75,85 @@ const UNWRAPPING_KEY_RETRY: Duration = Duration::from_secs(2);
 /// ECC key generation with a sign/verify key, P-256.
 #[test]
 fn ecc_keygen_p256_sign_pct_failure() {
-    ddi_dev_test(
-        common_setup,
-        common_cleanup,
-        |dev, _ddi, _path, session_id| {
-            ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P256, DdiKeyUsage::SignVerify);
-        },
-    );
+    neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
+        ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P256, DdiKeyUsage::SignVerify);
+    });
 }
 
 /// ECC key generation with a sign/verify key, P-384.
 #[test]
 fn ecc_keygen_p384_sign_pct_failure() {
-    ddi_dev_test(
-        common_setup,
-        common_cleanup,
-        |dev, _ddi, _path, session_id| {
-            ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P384, DdiKeyUsage::SignVerify);
-        },
-    );
+    neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
+        ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P384, DdiKeyUsage::SignVerify);
+    });
 }
 
 /// ECC key generation with a sign/verify key, P-521.
 #[test]
 fn ecc_keygen_p521_sign_pct_failure() {
-    ddi_dev_test(
-        common_setup,
-        common_cleanup,
-        |dev, _ddi, _path, session_id| {
-            ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P521, DdiKeyUsage::SignVerify);
-        },
-    );
+    neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
+        ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P521, DdiKeyUsage::SignVerify);
+    });
 }
 
 /// ECC key generation with a key-agreement (ECDH) key, P-256.
 #[test]
 fn ecc_keygen_p256_ecdh_pct_failure() {
-    ddi_dev_test(
-        common_setup,
-        common_cleanup,
-        |dev, _ddi, _path, session_id| {
-            ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P256, DdiKeyUsage::Derive);
-        },
-    );
+    neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
+        ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P256, DdiKeyUsage::Derive);
+    });
 }
 
 /// ECC key generation with a key-agreement (ECDH) key, P-384.
 #[test]
 fn ecc_keygen_p384_ecdh_pct_failure() {
-    ddi_dev_test(
-        common_setup,
-        common_cleanup,
-        |dev, _ddi, _path, session_id| {
-            ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P384, DdiKeyUsage::Derive);
-        },
-    );
+    neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
+        ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P384, DdiKeyUsage::Derive);
+    });
 }
 
 /// ECC key generation with a key-agreement (ECDH) key, P-521.
 #[test]
 fn ecc_keygen_p521_ecdh_pct_failure() {
-    ddi_dev_test(
-        common_setup,
-        common_cleanup,
-        |dev, _ddi, _path, session_id| {
-            ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P521, DdiKeyUsage::Derive);
-        },
-    );
+    neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
+        ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P521, DdiKeyUsage::Derive);
+    });
 }
 
 /// The partition's RSA unwrapping key, tested again when the host next asks
 /// for it.
 #[test]
 fn unwrapping_key_pct_failure_on_get_unwrapping_key() {
-    ddi_dev_test(
-        common_setup,
-        common_cleanup,
-        |dev, _ddi, _path, session_id| {
-            if !is_physical(dev)
-                || !arm(dev, session_id, DdiTestActionNegativePctKind::UnwrappingKey)
+    neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
+        if !arm(dev, session_id, DdiTestActionNegativePctKind::UnwrappingKey) {
+            return;
+        }
+
+        // Until the SP has published the key, the firmware reports it pending.
+        // The first request after that runs the key's PCT and fails.
+        let deadline = Instant::now() + UNWRAPPING_KEY_WAIT;
+        let resp = loop {
+            let resp = helper_get_unwrapping_key(dev, Some(session_id), Some(REV));
+            if !matches!(
+                resp,
+                Err(DdiError::DdiStatus(DdiStatus::PendingKeyGeneration))
+            ) || Instant::now() >= deadline
             {
-                return;
+                break resp;
             }
+            thread::sleep(UNWRAPPING_KEY_RETRY);
+        };
+        expect_pct_halt(resp, "GetUnwrappingKey");
 
-            // Until the SP has published the key, the firmware reports it pending.
-            // The first request after that runs the key's PCT and fails.
-            let deadline = Instant::now() + UNWRAPPING_KEY_WAIT;
-            let resp = loop {
-                let resp = helper_get_unwrapping_key(dev, Some(session_id), Some(REV));
-                if !matches!(
-                    resp,
-                    Err(DdiError::DdiStatus(DdiStatus::PendingKeyGeneration))
-                ) || Instant::now() >= deadline
-                {
-                    break resp;
-                }
-                thread::sleep(UNWRAPPING_KEY_RETRY);
-            };
-            expect_pct_halt(resp, "GetUnwrappingKey");
-
-            verify_recovery(dev, session_id);
-        },
-    );
+        verify_recovery(dev, session_id);
+    });
 }
 
 /// The partition identity key, regenerated by an NSSR.
 #[test]
 #[ignore = "needs manual intervention: the NSSR halt leaves the driver detached; reload the driver after the test"]
 fn partition_id_key_pct_failure_on_nssr() {
-    ddi_dev_test(common_setup, nssr_cleanup, |dev, ddi, path, session_id| {
+    neg_pct_test(nssr_cleanup, |dev, ddi, path, session_id| {
         nssr_pct_failure(
             dev,
             ddi,
@@ -198,7 +168,7 @@ fn partition_id_key_pct_failure_on_nssr() {
 #[test]
 #[ignore = "needs manual intervention: the NSSR halt leaves the driver detached; reload the driver after the test"]
 fn establish_cred_key_pct_failure_on_nssr() {
-    ddi_dev_test(common_setup, nssr_cleanup, |dev, ddi, path, session_id| {
+    neg_pct_test(nssr_cleanup, |dev, ddi, path, session_id| {
         nssr_pct_failure(
             dev,
             ddi,
@@ -213,7 +183,7 @@ fn establish_cred_key_pct_failure_on_nssr() {
 #[test]
 #[ignore = "needs manual intervention: the NSSR halt leaves the driver detached; reload the driver after the test"]
 fn session_enc_key_pct_failure_on_nssr() {
-    ddi_dev_test(common_setup, nssr_cleanup, |dev, ddi, path, session_id| {
+    neg_pct_test(nssr_cleanup, |dev, ddi, path, session_id| {
         nssr_pct_failure(
             dev,
             ddi,
@@ -232,7 +202,7 @@ fn ecc_keygen_pct_failure(
     curve: DdiEccCurve,
     usage: DdiKeyUsage,
 ) {
-    if !is_physical(dev) || !arm(dev, session_id, DdiTestActionNegativePctKind::EccKeyGen) {
+    if !arm(dev, session_id, DdiTestActionNegativePctKind::EccKeyGen) {
         return;
     }
 
@@ -266,7 +236,7 @@ fn nssr_pct_failure(
     session_id: u16,
     kind: DdiTestActionNegativePctKind,
 ) {
-    if !is_physical(dev) || !arm(dev, session_id, kind) {
+    if !arm(dev, session_id, kind) {
         // Skipped before any NSSR: undo `common_setup` as a normal test would.
         common_cleanup(dev, ddi, path, Some(session_id));
         return;
@@ -294,13 +264,20 @@ fn nssr_cleanup(
 ) {
 }
 
-/// Whether `dev` is a physical device; prints why the test is skipped if not.
-fn is_physical(dev: &mut <DdiTest as Ddi>::Dev) -> bool {
-    let physical = get_device_kind(dev) == DdiDeviceKind::Physical;
-    if !physical {
-        println!("Negative PCT tests require a physical device; skipping.");
+/// Runs a negative PCT test on hardware through [`ddi_dev_test`].
+///
+/// Skipped on the socket simulator, before anything opens the device: the
+/// firmware reports every device as physical, so the transport, not the
+/// device kind, is what tells hardware from the simulator.
+fn neg_pct_test(
+    cleanup: fn(&mut <DdiTest as Ddi>::Dev, &DdiTest, &str, Option<u16>),
+    test: fn(&mut <DdiTest as Ddi>::Dev, &DdiTest, &str, u16),
+) {
+    if tsra_ddi::sock_selected() {
+        println!("Negative PCT tests need hardware; skipping on the socket simulator.");
+        return;
     }
-    physical
+    ddi_dev_test(common_setup, cleanup, test);
 }
 
 /// Arms the partition so that the next PCT of `kind` fails.
