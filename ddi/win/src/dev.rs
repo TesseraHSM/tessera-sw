@@ -39,6 +39,7 @@ use winapi::um::ioapiset::GetOverlappedResult;
 use winapi::um::minwinbase::OVERLAPPED;
 use winapi::um::winbase::FILE_FLAG_OVERLAPPED;
 use winapi::um::winioctl::CTL_CODE;
+use winapi::um::winioctl::FILE_DEVICE_CRYPT_PROVIDER;
 use winapi::um::winioctl::FILE_READ_ACCESS;
 use winapi::um::winioctl::FILE_WRITE_ACCESS;
 use winapi::um::winioctl::METHOD_BUFFERED;
@@ -60,6 +61,14 @@ const TSRA_IOCTL_CONTROL_PATH_CMD_DATA_XFER: u32 = 0x202;
 /// Secure transport extensions; require a driver implementing the ABI in README.md.
 const TSRA_IOCTL_CONTROL_PATH_TBOR_SECURE: u32 = 0x203;
 const TSRA_IOCTL_CONTROL_PATH_TBOR_SECURE_DATA_XFER: u32 = 0x204;
+/// IOCTL function code used to query static device information.
+pub const TSRA_IOCTL_QUERY_DEVICE_INFO: u32 = 0x400;
+/// Application-chosen tag stamped on every control-path (session/MBOR/TBOR
+/// OOB) IOCTL request, surfaced back by the driver in diagnostics.
+const APP_CMD_ID_CONTROL_PATH: u32 = 0xCD1D_DEAD;
+/// Application-chosen tag stamped on every fast-path (GCM/XTS/erase) IOCTL
+/// request, surfaced back by the driver in diagnostics.
+const APP_CMD_ID_FAST_PATH: u32 = 0xCD1D_DEAE;
 /// Maximum number of OOB buffers accepted by the data-transfer IOCTL.
 ///
 /// This application-facing limit determines the IOCTL buffer layout and must
@@ -869,7 +878,7 @@ impl DdiWinDev {
 
     fn submit_ioctl<T, U>(&self, function: u32, input: &T, output: &mut U) -> DdiResult<u32> {
         let ioctl_code = CTL_CODE(
-            0x3F,
+            FILE_DEVICE_CRYPT_PROVIDER,
             function,
             METHOD_BUFFERED,
             FILE_READ_ACCESS | FILE_WRITE_ACCESS,
@@ -964,7 +973,7 @@ impl DdiWinDev {
         let mut response = if op == 1 { vec![0u8; 8192] } else { Vec::new() };
         let mut input = TborSecureIoctlIndata::default();
         input.generic.ioctl_hdr.ioctl_data_size = mem::size_of::<TborSecureIoctlIndata>() as u32;
-        input.generic.ioctl_hdr.app_cmd_id = 0xCD1DDEAD;
+        input.generic.ioctl_hdr.app_cmd_id = APP_CMD_ID_CONTROL_PATH;
         input.generic.ioctl_hdr.timeout = 100;
         input.generic.opc = 2;
         input.generic.session_control = SessionControlFlags::new()
@@ -1124,7 +1133,7 @@ impl DdiDev for DdiWinDev {
 
         ioctl_in_buffer.ioctl_hdr.ioctl_data_size =
             mem::size_of::<TsraCpGenericIoctlIndata>() as u32;
-        ioctl_in_buffer.ioctl_hdr.app_cmd_id = 0xCD1DDEAD;
+        ioctl_in_buffer.ioctl_hdr.app_cmd_id = APP_CMD_ID_CONTROL_PATH;
         ioctl_in_buffer.ioctl_hdr.timeout = 100; // in ms
         ioctl_in_buffer.ioctl_hdr.flags = 0;
 
@@ -1161,8 +1170,8 @@ impl DdiDev for DdiWinDev {
         }
 
         let ioctl_code: DWORD = CTL_CODE(
-            0x3F,
-            0x201,
+            FILE_DEVICE_CRYPT_PROVIDER,
+            TSRA_IOCTL_CONTROL_PATH_CMD_SESSION,
             METHOD_BUFFERED,
             FILE_READ_ACCESS | FILE_WRITE_ACCESS,
         );
@@ -1342,7 +1351,7 @@ impl DdiDev for DdiWinDev {
         };
         let generic = &mut ioctl_in_buffer.generic;
         generic.ioctl_hdr.ioctl_data_size = ioctl_input_size as u32;
-        generic.ioctl_hdr.app_cmd_id = 0xCD1DDEAD;
+        generic.ioctl_hdr.app_cmd_id = APP_CMD_ID_CONTROL_PATH;
         generic.ioctl_hdr.timeout = 100; // in ms
         generic.ioctl_hdr.flags = 0;
 
@@ -1373,7 +1382,7 @@ impl DdiDev for DdiWinDev {
 
         // -- 3. Issue the ioctl (overlapped, same as MBOR) ----------------
         let ioctl_code: DWORD = CTL_CODE(
-            0x3F,
+            FILE_DEVICE_CRYPT_PROVIDER,
             if use_data_xfer {
                 TSRA_IOCTL_CONTROL_PATH_CMD_DATA_XFER
             } else {
@@ -1551,7 +1560,7 @@ impl DdiDev for DdiWinDev {
         let ioctl_out_buffer = TsraFpIoctlOutData::default();
 
         ioctl_in_buffer.ioctl_hdr.ioctl_data_size = mem::size_of::<TsraFpIoctlIndata>() as u32;
-        ioctl_in_buffer.ioctl_hdr.app_cmd_id = 0xCD1DDEAE;
+        ioctl_in_buffer.ioctl_hdr.app_cmd_id = APP_CMD_ID_FAST_PATH;
         ioctl_in_buffer.ioctl_hdr.timeout = 100; // in ms
         ioctl_in_buffer.ioctl_hdr.flags = 0;
 
@@ -1598,7 +1607,7 @@ impl DdiDev for DdiWinDev {
 
         ioctl_in_buffer.cypher = TSRA_FP_IOCTL_AES_CYPHER_GCM;
         let ioctl_code = CTL_CODE(
-            0x3F,
+            FILE_DEVICE_CRYPT_PROVIDER,
             TSRA_FP_IOCTL_CODE_GCM,
             METHOD_BUFFERED,
             FILE_READ_ACCESS | FILE_WRITE_ACCESS,
@@ -1849,7 +1858,7 @@ impl DdiDev for DdiWinDev {
         }
 
         ioctl_in_buffer.ioctl_hdr.ioctl_data_size = mem::size_of::<TsraFpIoctlIndata>() as u32;
-        ioctl_in_buffer.ioctl_hdr.app_cmd_id = 0xCD1DDEAE;
+        ioctl_in_buffer.ioctl_hdr.app_cmd_id = APP_CMD_ID_FAST_PATH;
         ioctl_in_buffer.ioctl_hdr.timeout = 100; // in ms
         ioctl_in_buffer.ioctl_hdr.flags = 0;
 
@@ -1863,7 +1872,7 @@ impl DdiDev for DdiWinDev {
 
         ioctl_in_buffer.cypher = TSRA_FP_IOCTL_AES_CYPHER_XTS; /* xts */
         let ioctl_code = CTL_CODE(
-            0x3F,
+            FILE_DEVICE_CRYPT_PROVIDER,
             TSRA_FP_IOCTL_CODE_XTS,
             METHOD_BUFFERED,
             FILE_READ_ACCESS | FILE_WRITE_ACCESS,
@@ -2027,7 +2036,7 @@ impl DdiDev for DdiWinDev {
         let ioctl_in_buffer = ResetDeviceInData {
             ioctl_hdr: TsraIoctlHeader {
                 ioctl_data_size: mem::size_of::<ResetDeviceInData>() as u32,
-                app_cmd_id: 0xCD1DDEAE,
+                app_cmd_id: APP_CMD_ID_FAST_PATH,
                 timeout: 100, // in ms
                 flags: 0,
             },
@@ -2048,7 +2057,7 @@ impl DdiDev for DdiWinDev {
         overlapped.hEvent = event.handle();
 
         let ioctl_code = CTL_CODE(
-            0x3F,
+            FILE_DEVICE_CRYPT_PROVIDER,
             TSRA_IOCTL_RESET_DEVICE,
             METHOD_BUFFERED,
             FILE_READ_ACCESS | FILE_WRITE_ACCESS,
