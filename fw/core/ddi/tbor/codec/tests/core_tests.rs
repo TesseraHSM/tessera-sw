@@ -448,10 +448,7 @@ fn from_head_reuses_a_parse_only_for_its_storage() {
 
     let view = RequestView::from_head(brand(msg), &head).unwrap();
     assert_eq!(view.opcode(), 0x0A);
-    match view.toc_entry(1) {
-        TocEntry::Buffer(data) => assert_eq!(data, b"Hello"),
-        other => panic!("expected Buffer, got {:?}", other),
-    }
+    assert!(matches!(view.toc_entry(1), TocEntry::Buffer(data) if data == b"Hello"));
 
     // Any other storage is parsed in full: a copy elsewhere, or a prefix.
     let mut copy = msg.to_vec();
