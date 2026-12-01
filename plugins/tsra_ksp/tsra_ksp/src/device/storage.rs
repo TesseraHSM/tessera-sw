@@ -74,8 +74,8 @@ impl ResiliencyStorage for FileStorage {
     /// Keeps the entry and fails (see [`FileStorage`]).
     fn clear(&self, key: &str) -> HsmResult<()> {
         tracing::warn!(key, "kept a resiliency entry the SDK asked to delete");
-        // The SDK clears entries only after this error, so reporting it
-        // again ends initialization or recovery, neither of which retries it.
+        // The SDK clears entries only after this error. Initialization
+        // doesn't retry it, and each recovery retry fails the same way.
         Err(HsmError::MaskedKeyDecodeFailed)
     }
 }
