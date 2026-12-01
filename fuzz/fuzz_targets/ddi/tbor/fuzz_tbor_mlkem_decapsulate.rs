@@ -603,7 +603,7 @@ fn check_result(
         }
         Expected::Session(status) => {
             let err = result.expect_err("invalid session unexpectedly accepted");
-            assertions::assert_session_rejects(&err, status);
+            assertions::assert_session_rejects(&err, ctx.device_status(req, status));
         }
         Expected::Status(status) => {
             let err = result.expect_err("invalid decapsulation unexpectedly succeeded");
