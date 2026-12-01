@@ -757,6 +757,12 @@ TEST_F(tsra_hmac_keygen, unwrap_legacy_rev_1_1)
         return;
     }
     const bool legacy_supported = api_rev_at_most(1, 1);
+    // At API 1.2 the fixtures provision only `open_session_ex` partitions, so no legacy
+    // credential exists; the Rust test covers legacy sessions at 1.2.
+    if (!legacy_supported && !api_rev_at_least(2, 0))
+    {
+        return;
+    }
     part_list_.for_each_part([&](std::vector<tsra_char> &path) {
         if (!legacy_supported)
         {
