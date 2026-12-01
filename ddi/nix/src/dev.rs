@@ -171,6 +171,13 @@ pub struct TsraIoctlHeader {
 /// the driver in diagnostics.
 const APP_CMD_ID: u32 = 0xCD1D_DEAD;
 
+/// SQE opcode that routes the command through the firmware's TBOR
+/// dispatcher (see `fw/core/lib/src/op.rs::OP_TBOR`).
+const OP_TBOR: u16 = 2;
+
+/// Timeout (in milliseconds) applied to all driver IOCTLs.
+const TSRA_IOCTL_TIMEOUT_MS: u32 = 100;
+
 #[repr(u16)]
 pub enum TsraCpCmdSet {
     Generic = 0,
@@ -205,7 +212,11 @@ struct SessionControlFlags {
 #[repr(C)]
 pub struct TsraCpGenericIoctlIndata {
     context: u64,
-    rsvd1: u16,
+    /// SQE opcode. Driver UAPI field `opc` (`tsra_cp_generic_ioctl_indata::opc`
+    /// in `tsra_hsm_dev_ioctl.h`) — not actually reserved, despite the
+    /// `ddi/win` equivalent field being named `opc` while this one was
+    /// historically mis-transcribed as `rsvd1`.
+    opc: u16,
     command_set: TsraCpCmdSet,
     rsvd2: u8,
     src_length: u32,
@@ -222,7 +233,7 @@ impl Default for TsraCpGenericIoctlIndata {
     fn default() -> Self {
         Self {
             context: 0,
-            rsvd1: 0,
+            opc: 0,
             command_set: TsraCpCmdSet::Generic,
             rsvd2: 0,
             src_length: 0,
@@ -302,7 +313,7 @@ const TSRA_HSM_IOC_SEQ_TBOR_SECURE: u8 = 0x08;
 
 ioctl_readwrite!(
     tsra_ctrl_path_encrypt_decrypt_ioctl,
-    b'B',
+    TSRA_HSM_IOC_MAGIC,
     TSRA_HSM_IOC_SEQ_TBOR_SECURE,
     TborSecureCmd
 );
@@ -937,7 +948,11 @@ impl DdiNixDev {
         oob: &[OobRaw],
         submit: impl FnOnce(&mut TborSecureCmd) -> nix::Result<i32>,
     ) -> DdiResult<(Vec<u8>, DdiTransportSeal)> {
-        if payload.len() > 8192
+        /// Maximum payload/response size accepted by the sealed TBOR
+        /// transport IOCTL.
+        const MAX_SECURE_PAYLOAD_LEN: usize = 8192;
+
+        if payload.len() > MAX_SECURE_PAYLOAD_LEN
             || (op == 1 && payload.is_empty())
             || !matches!(op, 0..=2)
             || (op != 1 && (!payload.is_empty() || !oob.is_empty()))
@@ -948,13 +963,28 @@ impl DdiNixDev {
                     || item.len > TSRA_MAX_DATA_XFER_PER_BUFFER as usize
             })
         {
+            tracing::warn!(
+                op,
+                payload_length = payload.len(),
+                oob_len = oob.len(),
+                "Invalid secure IOCTL request"
+            );
             return Err(DdiError::InvalidParameter);
         }
-        let mut response = if op == 1 { vec![0u8; 8192] } else { Vec::new() };
+        let mut response = if op == 1 {
+            vec![0u8; MAX_SECURE_PAYLOAD_LEN]
+        } else {
+            Vec::new()
+        };
         let mut cmd = TborSecureCmd::default();
         cmd.generic.hdr.ioctl_data_size = mem::size_of::<TborSecureCmd>() as u32;
-        cmd.generic.hdr.timeout = 100;
-        cmd.generic.in_data.rsvd1 = 2;
+        cmd.generic.hdr.timeout = TSRA_IOCTL_TIMEOUT_MS;
+        // The driver hard-requires `opc == 2` for this secure/encrypted
+        // TBOR ioctl too (see `tsra_hsm_gen2_validate_secure_cmd`'s
+        // `generic->in.opc != 2` check), so this reuses the same
+        // OP_TBOR constant as the plain TBOR path rather than a distinct
+        // value.
+        cmd.generic.in_data.opc = OP_TBOR;
         cmd.generic.in_data.session_control_flags = SessionControlFlags::new()
             .with_kind(3)
             .with_session_id_is_valid(true);
@@ -1014,10 +1044,6 @@ impl DdiNixDev {
         req: &T,
         oob: &[OobRaw],
     ) -> DdiResult<T::OpResp> {
-        /// SQE opcode that routes the command through the firmware's
-        /// TBOR dispatcher (see `fw/core/lib/src/op.rs::OP_TBOR`).
-        const OP_TBOR: u16 = 2;
-
         // Determine whether this TBOR call needs to route through
         // the driver's Large-Data-Transfer path.
         // When `oob` is non-empty, the driver
@@ -1056,12 +1082,11 @@ impl DdiNixDev {
         //       TsraCpDataXferCmd below). ─────────────────────────
         let mut inner = TsraCpGenericCmd::default();
         inner.hdr.app_cmd_id = APP_CMD_ID;
-        inner.hdr.timeout = 100; // ms
+        inner.hdr.timeout = TSRA_IOCTL_TIMEOUT_MS;
 
-        // The Rust field `rsvd1` aliases the driver UAPI's
-        // `__u16 opc` field. OP_TBOR routes the request through
-        // `handle_tbor_op` instead of `handle_mbor_op`.
-        inner.in_data.rsvd1 = OP_TBOR;
+        // OP_TBOR routes the request through `handle_tbor_op` instead
+        // of `handle_mbor_op`.
+        inner.in_data.opc = OP_TBOR;
         // `command_set` (`sqe.cmd.set` on the wire) selects between
         // the legacy session flow (`Generic == 0x0`) and the new
         // Large-Data-Transfer flow (`0x1`). Firmware uses this to
@@ -1278,7 +1303,7 @@ impl DdiDev for DdiNixDev {
 
         cmd.hdr.ioctl_data_size = mem::size_of::<TsraCpGenericCmd>() as u32;
         cmd.hdr.app_cmd_id = APP_CMD_ID;
-        cmd.hdr.timeout = 100; // in ms
+        cmd.hdr.timeout = TSRA_IOCTL_TIMEOUT_MS;
 
         cmd.in_data.command_set = TsraCpCmdSet::Generic;
 
@@ -1451,7 +1476,7 @@ impl DdiDev for DdiNixDev {
 
         cmd.hdr.ioctl_data_size = mem::size_of::<TsraFpCmd>() as u32;
         cmd.hdr.app_cmd_id = APP_CMD_ID;
-        cmd.hdr.timeout = 100; // in ms
+        cmd.hdr.timeout = TSRA_IOCTL_TIMEOUT_MS;
 
         // Extract the aad
         let aad = gcm_params.aad.unwrap_or_default();
@@ -1656,7 +1681,7 @@ impl DdiDev for DdiNixDev {
 
         cmd.hdr.ioctl_data_size = mem::size_of::<TsraFpCmd>() as u32;
         cmd.hdr.app_cmd_id = APP_CMD_ID;
-        cmd.hdr.timeout = 100; // in ms
+        cmd.hdr.timeout = TSRA_IOCTL_TIMEOUT_MS;
 
         let xts_dul = xts_params.data_unit_len;
         // map the caller provided data unit length to ioctl encoding
@@ -1798,7 +1823,7 @@ impl DdiDev for DdiNixDev {
 
         cmd.hdr.ioctl_data_size = mem::size_of::<ResetDeviceData>() as u32;
         cmd.hdr.app_cmd_id = APP_CMD_ID;
-        cmd.hdr.timeout = 100; // in ms
+        cmd.hdr.timeout = TSRA_IOCTL_TIMEOUT_MS;
 
         cmd.rst_in_data = ResetDeviceIoctlInData {
             abort_type: AbortType::AppLevelTwoNssr as u32,
