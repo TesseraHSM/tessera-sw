@@ -7,7 +7,8 @@
 //! unwrapping key, restore epoch) through [`ResiliencyStorage`] and
 //! serializes recovery across processes with [`ResiliencyLock`]. Here the
 //! storage is one file per entry in the provider's private state directory
-//! and the lock is a named kernel mutex shared by every process on the host.
+//! and the lock is a named kernel mutex shared by every process that may use
+//! that directory.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -84,8 +85,8 @@ impl ResiliencyStorage for FileStorage {
 pub struct MutexLock(win::NamedMutex);
 
 impl MutexLock {
-    pub fn new(name: &str) -> Result<Self, KspError> {
-        win::NamedMutex::new(name).map(Self)
+    pub fn new(name: &str, owners: win::OwnerPolicy) -> Result<Self, KspError> {
+        win::NamedMutex::new(name, owners).map(Self)
     }
 
     /// Runs `f` while holding the lock. The lock is released even if `f`
@@ -172,7 +173,10 @@ mod tests {
                 .map(|d| d.as_nanos())
                 .unwrap_or_default()
         );
-        let lock = Arc::new(MutexLock::new(&name).expect("mutex"));
+        let lock = Arc::new(
+            MutexLock::new(&name, win::OwnerPolicy::SystemAdministratorsOrCurrentUser)
+                .expect("mutex"),
+        );
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             lock.with(|| -> u8 { panic!("the closure panics while holding the lock") })
         }));

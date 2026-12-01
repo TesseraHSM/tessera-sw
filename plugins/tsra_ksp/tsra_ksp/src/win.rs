@@ -13,7 +13,9 @@
 //! - crash-safe file replacement;
 //! - secret protection at rest: TPM-bound (an RSA-OAEP key resident in the
 //!   Microsoft Platform Crypto Provider) or DPAPI machine scope;
-//! - a cross-process named mutex;
+//! - a cross-process named mutex that only SYSTEM, Administrators and, for
+//!   per-user state, the calling user can open, and that is refused when
+//!   another account created it;
 //! - registry and FIPS-policy queries.
 
 #![allow(unsafe_code)]
@@ -26,20 +28,26 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::E_ACCESSDENIED;
+use windows::Win32::Foundation::ERROR_INVALID_OWNER;
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Foundation::HLOCAL;
 use windows::Win32::Foundation::LocalFree;
 use windows::Win32::Foundation::WAIT_ABANDONED;
 use windows::Win32::Foundation::WAIT_OBJECT_0;
+use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 use windows::Win32::Security::Authorization::GetNamedSecurityInfoW;
+use windows::Win32::Security::Authorization::GetSecurityInfo;
 use windows::Win32::Security::Authorization::SDDL_REVISION_1;
 use windows::Win32::Security::Authorization::SE_FILE_OBJECT;
+use windows::Win32::Security::Authorization::SE_KERNEL_OBJECT;
 use windows::Win32::Security::Cryptography::*;
 use windows::Win32::Security::*;
 use windows::Win32::Storage::FileSystem::CreateDirectoryW;
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+use windows::Win32::Storage::FileSystem::READ_CONTROL;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::CreateMutexExW;
@@ -55,6 +63,7 @@ use windows::Win32::UI::Shell::FOLDERID_ProgramData;
 use windows::Win32::UI::Shell::KF_FLAG_DEFAULT;
 use windows::Win32::UI::Shell::SHGetKnownFolderPath;
 use windows::core::GUID;
+use windows::core::HRESULT;
 use windows::core::HSTRING;
 use windows::core::PCWSTR;
 use windows::core::PWSTR;
@@ -189,9 +198,7 @@ fn check_owner(dir: &Path, owners: OwnerPolicy) -> KspResult<()> {
     if status != ERROR_SUCCESS {
         return Err(KspError::Permission);
     }
-    let allowed = is_well_known(owner, WinLocalSystemSid)
-        || is_well_known(owner, WinBuiltinAdministratorsSid)
-        || (owners == OwnerPolicy::SystemAdministratorsOrCurrentUser && is_current_user(owner));
+    let allowed = owner_allowed(owner, owners);
     // SAFETY: `sd` was allocated by GetNamedSecurityInfoW.
     unsafe { LocalFree(Some(HLOCAL(sd.0))) };
     if allowed {
@@ -200,6 +207,13 @@ fn check_owner(dir: &Path, owners: OwnerPolicy) -> KspResult<()> {
         tracing::error!(path = %dir.display(), "refusing directory with an untrusted owner");
         Err(KspError::Permission)
     }
+}
+
+/// Whether `owner` may own state under `owners`.
+fn owner_allowed(owner: PSID, owners: OwnerPolicy) -> bool {
+    is_well_known(owner, WinLocalSystemSid)
+        || is_well_known(owner, WinBuiltinAdministratorsSid)
+        || (owners == OwnerPolicy::SystemAdministratorsOrCurrentUser && is_current_user(owner))
 }
 
 fn is_well_known(sid: PSID, kind: WELL_KNOWN_SID_TYPE) -> bool {
@@ -216,11 +230,30 @@ fn is_well_known(sid: PSID, kind: WELL_KNOWN_SID_TYPE) -> bool {
 }
 
 fn is_current_user(sid: PSID) -> bool {
+    // SAFETY: both SIDs are valid.
+    with_current_user_sid(|user| unsafe { EqualSid(sid, user) }.is_ok()).unwrap_or(false)
+}
+
+/// The calling user's SID in string form (`S-1-5-...`).
+fn current_user_sid_string() -> KspResult<String> {
+    with_current_user_sid(|user| {
+        let mut text = PWSTR::null();
+        // SAFETY: `user` is a valid SID; `text` is freed below.
+        unsafe { ConvertSidToStringSidW(user, &mut text) }.map_err(|_| KspError::Internal)?;
+        // SAFETY: on success `text` is a NUL-terminated string.
+        let result = unsafe { text.to_string() }.map_err(|_| KspError::Internal);
+        // SAFETY: ConvertSidToStringSidW allocated `text` with LocalAlloc.
+        unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
+        result
+    })?
+}
+
+/// Calls `f` with the calling process's user SID.
+fn with_current_user_sid<R>(f: impl FnOnce(PSID) -> R) -> KspResult<R> {
     let mut token = HANDLE::default();
     // SAFETY: the pseudo-handle of the current process is always valid.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
-        return false;
-    }
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
+        .map_err(|_| KspError::Internal)?;
     let mut buf = vec![0u64; 64];
     let mut len = 0u32;
     // SAFETY: `buf` holds `buf.len() * 8` bytes, 8-byte aligned.
@@ -234,15 +267,15 @@ fn is_current_user(sid: PSID) -> bool {
         )
     }
     .is_ok();
-    let equal = ok && {
-        // SAFETY: on success the buffer starts with a TOKEN_USER.
-        let user = unsafe { &*(buf.as_ptr().cast::<TOKEN_USER>()) };
-        // SAFETY: both SIDs are valid.
-        unsafe { EqualSid(sid, user.User.Sid) }.is_ok()
-    };
     // SAFETY: `token` was opened above.
     let _ = unsafe { CloseHandle(token) };
-    equal
+    if !ok {
+        return Err(KspError::Internal);
+    }
+    // SAFETY: on success the buffer starts with a TOKEN_USER whose SID
+    // points into the buffer.
+    let user = unsafe { &*(buf.as_ptr().cast::<TOKEN_USER>()) };
+    Ok(f(user.User.Sid))
 }
 
 // ---------------------------------------------------------------------------
@@ -492,7 +525,13 @@ fn tpm_crypt(input: &[u8], encrypt: bool) -> KspResult<Zeroizing<Vec<u8>>> {
 // Cross-process mutex
 // ---------------------------------------------------------------------------
 
-/// A named, cross-process mutex usable by every authenticated user.
+/// A named, cross-process mutex that only trusted accounts can open or own.
+///
+/// Any account may create a mutex under `Global\`, and whoever holds it
+/// blocks every other caller indefinitely. So the DACL grants only SYSTEM,
+/// Administrators and, for per-user state, the calling user; and a mutex
+/// that already exists is refused unless such an account owns it, so an
+/// account that created it first makes callers fail instead of wait.
 pub struct NamedMutex(HANDLE);
 
 // SAFETY: a mutex handle may be used from any thread.
@@ -500,16 +539,26 @@ unsafe impl Send for NamedMutex {}
 // SAFETY: waits and releases are thread-safe kernel operations.
 unsafe impl Sync for NamedMutex {}
 
-const MUTEX_SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x100001;;;AU)";
+/// SDDL of machine-wide mutexes. The explicit owner is the same whether
+/// SYSTEM or an administrator creates the mutex, whatever the default owner
+/// of objects that administrators create.
+const MACHINE_MUTEX_SDDL: &str = "O:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)";
 
 impl NamedMutex {
-    /// Opens or creates `name`.
-    pub fn new(name: &str) -> KspResult<Self> {
+    /// Opens or creates `name`, accepting the owners `owners` allows.
+    pub fn new(name: &str, owners: OwnerPolicy) -> KspResult<Self> {
+        let sddl = match owners {
+            OwnerPolicy::SystemOrAdministrators => MACHINE_MUTEX_SDDL.to_owned(),
+            OwnerPolicy::SystemAdministratorsOrCurrentUser => {
+                let user = current_user_sid_string()?;
+                format!("O:{user}D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{user})")
+            }
+        };
         let mut sd = PSECURITY_DESCRIPTOR::default();
         // SAFETY: valid SDDL; `sd` is freed below.
         unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                &HSTRING::from(MUTEX_SDDL),
+                &HSTRING::from(sddl),
                 SDDL_REVISION_1,
                 &mut sd,
                 None,
@@ -521,20 +570,35 @@ impl NamedMutex {
             lpSecurityDescriptor: sd.0,
             bInheritHandle: false.into(),
         };
-        // SAFETY: valid attributes and name. Only the rights needed to wait
-        // and release are requested, which the DACL grants every
-        // authenticated user, so later opens by other accounts succeed.
+        // SAFETY: valid attributes and name. READ_CONTROL lets the owner be
+        // checked below.
         let handle = unsafe {
             CreateMutexExW(
                 Some(&attrs),
                 &HSTRING::from(name),
                 0,
-                (SYNCHRONIZATION_SYNCHRONIZE | MUTEX_MODIFY_STATE).0,
+                (SYNCHRONIZATION_SYNCHRONIZE | MUTEX_MODIFY_STATE).0 | READ_CONTROL.0,
             )
         };
         // SAFETY: `sd` was allocated by the conversion above.
         unsafe { LocalFree(Some(HLOCAL(sd.0))) };
-        handle.map(Self).map_err(|_| KspError::Fail)
+        let mutex = Self(handle.map_err(|err| {
+            tracing::error!(name, %err, "can't open or create the mutex");
+            // Denied by an existing mutex's DACL, or unable to assign the
+            // owner: the caller isn't trusted.
+            if err.code() == E_ACCESSDENIED
+                || err.code() == HRESULT::from_win32(ERROR_INVALID_OWNER.0)
+            {
+                KspError::Permission
+            } else {
+                KspError::Fail
+            }
+        })?);
+        if !object_owner_allowed(mutex.0, owners) {
+            tracing::error!(name, "refusing a mutex with an untrusted owner");
+            return Err(KspError::Permission);
+        }
+        Ok(mutex)
     }
 
     /// Blocks until the calling thread owns the mutex.
@@ -563,6 +627,33 @@ impl Drop for NamedMutex {
         // SAFETY: the handle is owned and closed once.
         let _ = unsafe { CloseHandle(self.0) };
     }
+}
+
+/// Whether the kernel object behind `handle`, which has READ_CONTROL, is
+/// owned per `owners`.
+fn object_owner_allowed(handle: HANDLE, owners: OwnerPolicy) -> bool {
+    let mut owner = PSID::default();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: `handle` is live; `owner` points into `sd`, freed below.
+    let status = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            Some(&mut sd),
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return false;
+    }
+    let allowed = owner_allowed(owner, owners);
+    // SAFETY: `sd` was allocated by GetSecurityInfo.
+    unsafe { LocalFree(Some(HLOCAL(sd.0))) };
+    allowed
 }
 
 // ---------------------------------------------------------------------------
@@ -777,9 +868,10 @@ mod tests {
     #[test]
     fn named_mutex_excludes_across_handles() {
         let name = format!("Local\\tsra_ksp_test_{}", std::process::id());
-        let a = std::sync::Arc::new(NamedMutex::new(&name).expect("mutex"));
+        let owners = OwnerPolicy::SystemAdministratorsOrCurrentUser;
+        let a = std::sync::Arc::new(NamedMutex::new(&name, owners).expect("mutex"));
         a.lock().expect("lock");
-        let b = NamedMutex::new(&name).expect("mutex");
+        let b = NamedMutex::new(&name, owners).expect("mutex");
         let (tx, rx) = std::sync::mpsc::channel();
         let waiter = std::thread::spawn(move || {
             b.lock().expect("lock b");
@@ -795,6 +887,38 @@ mod tests {
         rx.recv_timeout(std::time::Duration::from_secs(5))
             .expect("acquired after release");
         waiter.join().expect("join");
+    }
+
+    #[test]
+    fn named_mutex_refuses_an_untrusted_owner() {
+        let name = format!("Local\\tsra_ksp_owner_test_{}", std::process::id());
+        // The calling user owns it, as an unprivileged account that created
+        // the machine-wide mutex first would.
+        let first = NamedMutex::new(&name, OwnerPolicy::SystemAdministratorsOrCurrentUser)
+            .expect("created by the calling user");
+        assert_eq!(
+            NamedMutex::new(&name, OwnerPolicy::SystemOrAdministrators).err(),
+            Some(KspError::Permission)
+        );
+        NamedMutex::new(&name, OwnerPolicy::SystemAdministratorsOrCurrentUser)
+            .expect("per-user state accepts the calling user");
+        drop(first);
+    }
+
+    #[test]
+    fn machine_mutex_is_owned_by_administrators() {
+        let name = format!("Local\\tsra_ksp_machine_test_{}", std::process::id());
+        match NamedMutex::new(&name, OwnerPolicy::SystemOrAdministrators) {
+            // SYSTEM and elevated administrators (as on CI) may assign the
+            // Administrators group as owner.
+            Ok(mutex) => assert!(object_owner_allowed(
+                mutex.0,
+                OwnerPolicy::SystemOrAdministrators
+            )),
+            // Elsewhere Administrators is a deny-only group, so it can't be
+            // the owner and the caller isn't trusted.
+            Err(err) => assert_eq!(err, KspError::Permission),
+        }
     }
 
     #[test]

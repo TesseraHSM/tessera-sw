@@ -149,9 +149,10 @@ pub fn open(config: &Config, path: &str) -> KspResult<(HsmPartition, HsmSession)
         config.machine_dir_owner,
     )?;
     let storage = FileStorage::new(resiliency_dir);
-    let lock = Arc::new(MutexLock::new(&super::storage::lock_name(
-        &config.state_dir,
-    ))?);
+    let lock = Arc::new(MutexLock::new(
+        &super::storage::lock_name(&config.state_dir),
+        config.machine_dir_owner,
+    )?);
     let creds = credentials(config, &lock)?;
 
     let partition = HsmPartitionManager::open_partition(path, LEGACY_API_REV)?;

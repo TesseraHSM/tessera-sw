@@ -204,12 +204,14 @@ pub fn name_label(name: &str, machine: bool) -> KspResult<Vec<u8>> {
 pub struct KeyStore {
     dir: PathBuf,
     machine: bool,
+    /// Who may own the directory and its lock.
+    owners: win::OwnerPolicy,
 }
 
 impl KeyStore {
     /// Opens the store for a scope, creating its directory if needed.
     pub fn open(config: &Config, machine: bool) -> KspResult<Self> {
-        let dir = if machine {
+        let (dir, owners) = if machine {
             win::ensure_private_dir(
                 &config.state_dir,
                 config.machine_state_sddl(),
@@ -217,17 +219,18 @@ impl KeyStore {
             )?;
             let dir = config.machine_key_dir();
             win::ensure_private_dir(&dir, config.machine_keys_sddl(), config.machine_dir_owner)?;
-            dir
+            (dir, config.machine_dir_owner)
         } else {
             let dir = config.user_key_dir()?;
-            win::ensure_private_dir(
-                &dir,
-                win::USER_SDDL,
-                win::OwnerPolicy::SystemAdministratorsOrCurrentUser,
-            )?;
-            dir
+            let owners = win::OwnerPolicy::SystemAdministratorsOrCurrentUser;
+            win::ensure_private_dir(&dir, win::USER_SDDL, owners)?;
+            (dir, owners)
         };
-        Ok(Self { dir, machine })
+        Ok(Self {
+            dir,
+            machine,
+            owners,
+        })
     }
 
     /// The file stem identifying `name` (also its "Unique Name").
@@ -246,7 +249,7 @@ impl KeyStore {
     fn lock(&self) -> KspResult<win::NamedMutex> {
         let digest = sha256(&[self.dir.to_string_lossy().to_lowercase().as_bytes()]);
         let tag: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
-        win::NamedMutex::new(&format!("Global\\TsraKspStore-{tag}"))
+        win::NamedMutex::new(&format!("Global\\TsraKspStore-{tag}"), self.owners)
     }
 
     /// Loads the record for `name`.
