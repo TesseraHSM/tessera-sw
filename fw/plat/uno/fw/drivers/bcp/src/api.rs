@@ -576,7 +576,7 @@ impl BcpDriver {
     ) -> impl Future<Output = HsmResult<GcmCompletion>> + 'a {
         CmdFuture {
             bcp: self,
-            cmd: Cmd::local(req),
+            cmd: req,
             id: None,
         }
     }
@@ -621,11 +621,11 @@ impl BcpDriver {
     ///
     /// [`take_detached`]: Self::take_detached
     pub fn gcm_detached(&self, req: GcmRequest<'_>, cookie: u16) -> HsmResult<()> {
-        let cmd = Cmd::local(req)?;
-        self.state.with(|s| match start(s, &cmd, Some(cookie))? {
-            Some(_) => Ok(()),
-            None => Err(BcpError::BUSY),
-        })
+        self.state
+            .with(|s| match start_gcm(s, &req, Some(cookie))? {
+                Some(_) => Ok(()),
+                None => Err(BcpError::BUSY),
+            })
     }
 
     /// Whether a valid command over `len` bytes would start now: the engine
@@ -726,7 +726,9 @@ enum Aux<'a> {
     },
 }
 
-/// A validated command, as the DFL element and SQEs carry it.
+/// A validated XTS or host command, as the DFL element and SQEs carry it.
+/// A GCM command on GSRAM buffers is submitted straight from its request
+/// (see [`start_gcm`]).
 struct Cmd<'a> {
     process_type: u8,
     /// XTS data unit length encoding.
@@ -743,36 +745,8 @@ struct Cmd<'a> {
 }
 
 impl<'a> Cmd<'a> {
-    /// A GCM command on GSRAM buffers, described by data-block descriptors
+    /// An XTS command on GSRAM buffers, described by data-block descriptors
     /// over the SoC interface.
-    fn local(req: GcmRequest<'a>) -> HsmResult<Self> {
-        validate(&req)?;
-        let (src, len) = req.data.src();
-        let (dst, _) = req.data.dst();
-        let process_type = match req.op {
-            BcpOp::Encrypt => PROCESS_GCM_ENCRYPT,
-            BcpOp::Decrypt => PROCESS_GCM_ENCRYPT + 1,
-        };
-        Ok(Self {
-            process_type,
-            dul: 0,
-            key1: req.key,
-            key2: None,
-            len,
-            src: data_block(src, len),
-            dst: data_block(dst, len),
-            if_sel: 0,
-            aux: Aux::Gcm {
-                iv: req.iv,
-                aad_len: req.aad_len,
-                unpadded_aad_len: req.unpadded_aad_len,
-                tag: (req.op == BcpOp::Decrypt).then_some(req.tag),
-            },
-        })
-    }
-
-    /// An XTS command on GSRAM buffers, described as in
-    /// [`local`](Self::local).
     fn local_xts(req: XtsRequest<'a>) -> HsmResult<Self> {
         let (src, len) = req.data.src();
         let (dst, dst_len) = req.data.dst();
@@ -873,19 +847,45 @@ fn data_block(addr: u32, len: usize) -> [u8; 16] {
     d
 }
 
+/// What a [`CmdFuture`] submits at its first poll: a GCM request on GSRAM
+/// buffers, or a built XTS or host command, or why it is invalid.
+trait Start: Unpin {
+    /// Submit the command as [`start`] does, for a task to await.
+    fn start(&self, s: &mut BcpState) -> HsmResult<Option<usize>>;
+}
+
+impl Start for GcmRequest<'_> {
+    #[inline(always)]
+    fn start(&self, s: &mut BcpState) -> HsmResult<Option<usize>> {
+        start_gcm(s, self, None)
+    }
+}
+
+impl Start for HsmResult<Cmd<'_>> {
+    #[inline(always)]
+    fn start(&self, s: &mut BcpState) -> HsmResult<Option<usize>> {
+        self.as_ref()
+            .map_err(|e| *e)
+            .and_then(|cmd| start(s, cmd, None))
+    }
+}
+
 /// The future [`BcpDriver::gcm`], [`BcpDriver::xts`] and [`BcpDriver::host`]
 /// return. It owns its command from submission until the completion is
 /// consumed, so that dropping it mid-flight can wait for the engine before
 /// the buffers go.
-struct CmdFuture<'a> {
+///
+/// A GCM future holds its request rather than a [`Cmd`], which is too big
+/// to move into an awaiting task's state without a call to `memcpy`.
+struct CmdFuture<'a, R> {
     bcp: &'a BcpDriver,
-    /// The command, or why it is invalid.
-    cmd: HsmResult<Cmd<'a>>,
+    /// The command to submit.
+    cmd: R,
     /// Command ID while submitted and not yet consumed.
     id: Option<usize>,
 }
 
-impl Future for CmdFuture<'_> {
+impl<R: Start> Future for CmdFuture<'_, R> {
     type Output = HsmResult<GcmCompletion>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
@@ -894,12 +894,7 @@ impl Future for CmdFuture<'_> {
         bcp.state.with(|s| {
             let id = match this.id {
                 Some(id) => id,
-                None => match this
-                    .cmd
-                    .as_ref()
-                    .map_err(|e| *e)
-                    .and_then(|cmd| start(s, cmd, None))
-                {
+                None => match this.cmd.start(s) {
                     Err(e) => return Poll::Ready(Err(e)),
                     Ok(None) => {
                         s.id_waiters.register(cx.waker());
@@ -926,39 +921,85 @@ impl Future for CmdFuture<'_> {
     }
 }
 
-impl Drop for CmdFuture<'_> {
+impl<R> Drop for CmdFuture<'_, R> {
     /// Dropped with its command in flight, and the caller is about to free
     /// the command's buffers: wait for the engine to finish with them (or
     /// to be reset past the command's deadline), then release the command.
     /// While a reset cannot be confirmed this waits on, since returning
     /// would hand the caller buffers the engine may still use.
     fn drop(&mut self) {
-        let Some(id) = self.id.take() else {
-            return;
-        };
-        while !self.bcp.state.with(|s| s.slots[id].done) {
-            self.bcp.wake();
+        if let Some(id) = self.id.take() {
+            abandon(self.bcp, id);
         }
-        self.bcp.state.with(|s| {
-            release(s, id);
-        });
     }
+}
+
+/// The wait of a [`CmdFuture`] dropped with command `id` in flight, out of
+/// line: one copy for every kind of command, off the path of the futures
+/// that complete.
+#[inline(never)]
+fn abandon(bcp: &BcpDriver, id: usize) {
+    while !bcp.state.with(|s| s.slots[id].done) {
+        bcp.wake();
+    }
+    bcp.state.with(|s| {
+        release(s, id);
+    });
 }
 
 /// Take a command ID for `cmd` and submit it, if an ID is free and the
 /// command's chunks fit the SQE budget; `Ok(None)` if not, for the caller
 /// to wait or give up. A `detached` command's completion goes to
 /// [`BcpDriver::take_detached`], with that cookie, rather than to a waker.
+#[inline(always)]
+fn start(s: &mut BcpState, cmd: &Cmd<'_>, detached: Option<u16>) -> HsmResult<Option<usize>> {
+    let Some(id) = take_id(s, cmd.len, detached)? else {
+        return Ok(None);
+    };
+    load_key(key_slot(id, 0), cmd.key1);
+    if let Some(key2) = cmd.key2 {
+        load_key(key_slot(id, 1), key2);
+    }
+    write_dfl(&mut s.dfl, id, cmd);
+    submit(s, id, cmd.len, cmd.process_type, cmd.dul, cmd.if_sel);
+    Ok(Some(id))
+}
+
+/// [`start`] for a GCM command on GSRAM buffers, built straight from its
+/// request: the commands of every sealed request, which building a [`Cmd`]
+/// would cost a call and a copy each.
 ///
 /// Inlined, with its steps, into its two callers: out of line, each step
 /// costs a call and reloads the request from memory, three times per
 /// sealed request.
 #[inline(always)]
-fn start(s: &mut BcpState, cmd: &Cmd<'_>, detached: Option<u16>) -> HsmResult<Option<usize>> {
+fn start_gcm(
+    s: &mut BcpState,
+    req: &GcmRequest<'_>,
+    detached: Option<u16>,
+) -> HsmResult<Option<usize>> {
+    validate(req)?;
+    let (src, len) = req.data.src();
+    let (dst, _) = req.data.dst();
+    let Some(id) = take_id(s, len, detached)? else {
+        return Ok(None);
+    };
+    load_key(key_slot(id, 0), req.key);
+    write_dfl_gcm(&mut s.dfl, id, req, src, dst, len);
+    let process_type = PROCESS_GCM_ENCRYPT + u8::from(req.op == BcpOp::Decrypt);
+    submit(s, id, len, process_type, 0, 0);
+    Ok(Some(id))
+}
+
+/// Take a command ID for a command over `len` bytes, bringing the engine up
+/// first if it is down; `Ok(None)` if no ID is free or the command's chunks
+/// do not fit the SQE budget.
+#[inline(always)]
+fn take_id(s: &mut BcpState, len: usize, detached: Option<u16>) -> HsmResult<Option<usize>> {
     if s.stalled {
         return Err(BcpError::TIMEOUT);
     }
-    let chunks = cmd.len.div_ceil(BCP_CHUNK_LEN);
+    let chunks = len.div_ceil(BCP_CHUNK_LEN);
     if s.free == 0 || s.reserved + chunks > SQE_BUDGET {
         return Ok(None);
     }
@@ -980,13 +1021,6 @@ fn start(s: &mut BcpState, cmd: &Cmd<'_>, detached: Option<u16>) -> HsmResult<Op
     slot.chunks = chunks as u8;
     slot.detached = detached;
     s.reserved += chunks;
-
-    load_key(key_slot(id, 0), cmd.key1);
-    if let Some(key2) = cmd.key2 {
-        load_key(key_slot(id, 1), key2);
-    }
-    write_dfl(&mut s.dfl, id, cmd);
-    submit(s, id, cmd);
     Ok(Some(id))
 }
 
@@ -1419,23 +1453,60 @@ fn write_dfl(dw: &mut [u32; DFL_DWORDS], id: usize, cmd: &Cmd<'_>) {
             aad_len,
             unpadded_aad_len,
             tag,
-        } => {
-            dw[17] = key_slot(id, 0) as u32;
-            dw[18] = unpadded_aad_len as u32;
-            match tag {
-                Some(tag) => put_bytes(dw, 19, tag),
-                None => dw[19..23].fill(0),
-            }
-            put_bytes(dw, 23, iv);
-            dw[26] = aad_len as u32;
-        }
+        } => put_gcm_input(dw, id, iv, aad_len, unpadded_aad_len, tag),
         Aux::Xts { tweak } => {
             dw[17..19].fill(0);
             put_bytes(dw, DFL_CRYPTO_IN_DW as usize, tweak);
             dw[23..27].fill(0);
         }
     }
+    flush_dfl(dw, id);
+}
 
+/// [`write_dfl`] for a GCM command on GSRAM buffers, `len` bytes at `src`
+/// and at `dst`, each described by a data-block descriptor (see
+/// [`data_block`]).
+#[inline(always)]
+fn write_dfl_gcm(
+    dw: &mut [u32; DFL_DWORDS],
+    id: usize,
+    req: &GcmRequest<'_>,
+    src: u32,
+    dst: u32,
+    len: usize,
+) {
+    let len = len as u32;
+    let block = u32::from(SGL_TYPE_DATA_BLOCK) << 28;
+    dw[6..16].copy_from_slice(&[len, src, 0, len, block, len, dst, 0, len, block]);
+    let tag = (req.op == BcpOp::Decrypt).then_some(req.tag);
+    put_gcm_input(dw, id, req.iv, req.aad_len, req.unpadded_aad_len, tag);
+    flush_dfl(dw, id);
+}
+
+/// The GCM crypto input of command `id` (DW17-26): its key slot, unpadded
+/// AAD length, expected tag (zero on an encrypt), IV and padded AAD length.
+#[inline(always)]
+fn put_gcm_input(
+    dw: &mut [u32; DFL_DWORDS],
+    id: usize,
+    iv: &[u8; BCP_IV_LEN],
+    aad_len: usize,
+    unpadded_aad_len: usize,
+    tag: Option<&[u8; BCP_TAG_LEN]>,
+) {
+    dw[17] = key_slot(id, 0) as u32;
+    dw[18] = unpadded_aad_len as u32;
+    match tag {
+        Some(tag) => put_bytes(dw, 19, tag),
+        None => dw[19..23].fill(0),
+    }
+    put_bytes(dw, 23, iv);
+    dw[26] = aad_len as u32;
+}
+
+/// Write `dw` out as the DFL element of command `id`.
+#[inline(always)]
+fn flush_dfl(dw: &[u32; DFL_DWORDS], id: usize) {
     // Burst-write the element: the ring sits in memory the CPU writes
     // uncached, one bus transaction per store, while a store-multiple
     // writes several words in one.
@@ -1537,16 +1608,16 @@ fn write_sqe(idx: usize, dw: [u32; 4]) {
     }
 }
 
-/// Queue command `id`: one SQE per [`BCP_CHUNK_LEN`] chunk of its
-/// source, the first NEW and the last LAST, as the FP firmware chunked
-/// host commands. Later chunks carry only their byte count in DW1; the
-/// engine keeps the rest from the first.
+/// Queue command `id` over `len` bytes: one SQE per [`BCP_CHUNK_LEN`]
+/// chunk of its source, the first NEW and the last LAST, as the FP firmware
+/// chunked host commands. Later chunks carry only their byte count in DW1;
+/// the engine keeps the rest, `process_type` and the XTS data unit length
+/// `dul`, from the first. `if_sel` selects the interface of every access.
 #[inline(always)]
-fn submit(s: &mut BcpState, id: usize, cmd: &Cmd<'_>) {
-    let len = cmd.len;
+fn submit(s: &mut BcpState, id: usize, len: usize, process_type: u8, dul: u8, if_sel: u8) {
     // The interface select of the source / destination descriptors and
     // data, one byte each.
-    let dw3 = u32::from(cmd.if_sel) * 0x0101_0101;
+    let dw3 = u32::from(if_sel) * 0x0101_0101;
     let mut off = 0;
     while off < len {
         let chunk = (len - off).min(BCP_CHUNK_LEN);
@@ -1566,9 +1637,9 @@ fn submit(s: &mut BcpState, id: usize, cmd: &Cmd<'_>) {
             .with_dfl_num(0);
         let dw1 = if first {
             SqeDw1::new()
-                .with_process_type(cmd.process_type)
+                .with_process_type(process_type)
                 .with_sgl(true)
-                .with_xts_data_unit_len(cmd.dul)
+                .with_xts_data_unit_len(dul)
         } else {
             SqeDw1::new()
         }
