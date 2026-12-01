@@ -353,7 +353,7 @@ fn reopen<'ctx>(
         common::FuzzRole::Co => &ROTATED_CO_PSK,
         common::FuzzRole::Cu => &ROTATED_CU_PSK,
     };
-    let options = SessionOpenInitOptions::new(role.psk_id(), role.session_type()).with_psk(psk);
+    let options = SessionOpenInitOptions::new(role.psk_id(), role.suite()).with_psk(psk);
     let pending = ctx
         .session_open_init_with_options(options)
         .expect("replacement session init");
