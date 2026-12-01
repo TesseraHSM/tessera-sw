@@ -414,7 +414,7 @@ impl HsmSessionManager for UnoHsmPal {
                 .get(..4)
                 .ok_or(HsmError::InvalidArg)?,
             HsmSessionState::Active => {
-                let blob = self.vault_key(io, table.physical_id(id)?)?;
+                let blob = Self::session_key_static(io, table.physical_id(id)?)?;
                 if blob.len() != SESSION_EX_BLOB_SIZE {
                     return Err(HsmError::InvalidPermissions);
                 }
@@ -520,7 +520,7 @@ impl HsmSessionManager for UnoHsmPal {
     fn session_masking_key(&self, io: &UnoHsmIo, id: HsmSessId) -> HsmResult<&HsmDmaBuf> {
         let table = SessionStore::partition(io.pid())?;
         let physical_id = table.physical_id(id)?;
-        let blob = self.vault_key(io, physical_id)?;
+        let blob = Self::session_key_static(io, physical_id)?;
         // The masking key follows `api_rev` in a legacy MBOR `Session`
         // blob (80 B `aes32 ‖ hmac48` cbc key), or `api_rev ‖ param_key`
         // in a `SessionEx` blob (32 B AES-256-GCM aead key); pick the
@@ -569,7 +569,7 @@ impl HsmSessionManager for UnoHsmPal {
                 (blob, off)
             }
             HsmSessionState::Active => {
-                let blob = self.session_key_blob(io, table.physical_id(id)?)?;
+                let blob = Self::session_key_static(io, table.physical_id(id)?)?;
                 if blob.len() != SESSION_EX_BLOB_SIZE {
                     return Err(HsmError::InvalidPermissions);
                 }
