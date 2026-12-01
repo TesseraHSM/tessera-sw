@@ -107,6 +107,9 @@ against about 2 ms for a first open.
 
 ## Limitations
 
+- In EX mode, persisted keys don't survive a device reset (power cycle, NSSR or migration)
+  yet: the reset wipes the partition-local masking key, and `tsra_ksp_admin` doesn't keep the
+  backup that would restore it (#231). Legacy-mode keys survive resets.
 - The provider talks to a partition through the crypto (VF driver) interface; the PF
   management driver alone exposes none.
 - RSA keys can be imported (plain or wrapped to the built-in unwrap key) but not generated.
