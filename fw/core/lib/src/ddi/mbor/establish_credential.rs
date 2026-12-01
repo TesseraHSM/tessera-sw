@@ -216,17 +216,15 @@ pub(crate) async fn establish_credential<'p, P: HsmPal>(
         }
         Err(e) => return Err(e),
     }
-    undo.push_prop_restore_absent_best_effort(HsmPartPropId::CREDENTIAL)?;
-    undo.push_prop_restore_absent_best_effort(HsmPartPropId::MK_KEY_ID)?;
+    undo.push_prop_restore_absent(HsmPartPropId::CREDENTIAL)?;
+    undo.push_prop_restore_absent(HsmPartPropId::MK_KEY_ID)?;
     if unwrapping_key_id.is_some() {
         match prior_unwrapping_key {
-            Some(key) => undo.push_prop_restore_scalar_best_effort(
+            Some(key) => undo.push_prop_restore_scalar(
                 HsmPartPropId::RSA_UNWRAPPING_KEY_ID,
                 u32::from(u16::from(key)),
             )?,
-            None => {
-                undo.push_prop_restore_absent_best_effort(HsmPartPropId::RSA_UNWRAPPING_KEY_ID)?
-            }
+            None => undo.push_prop_restore_absent(HsmPartPropId::RSA_UNWRAPPING_KEY_ID)?,
         }
     }
     // Compose `id ‖ pin` into a 32 B HsmDmaBuf for the property setter.

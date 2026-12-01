@@ -32,8 +32,6 @@
 //! restore a property) must succeed → a failure **poisons** the partition;
 //! finalising *physical cleanup* (zeroise) that fails leaves only a benign
 //! orphan → **best-effort** + reclaim by the recovery sweep.
-//! Session reopen and credential-provisioning cleanup are explicit
-//! best-effort exceptions.
 
 #![no_std]
 // The narrow `UndoVerbs` adapter mirrors the PAL's own `async fn` vault
@@ -80,8 +78,7 @@ pub const UNDO_LOG_SIZE: usize = MAX_UNDO_ACTIONS * ENTRY_SIZE + UNDO_ARENA;
 
 // ── `tag` byte encoding ──────────────────────────────────────────────
 //
-//   bits[2:0] kind   bits[4:3] mode (PropRestore only)   bit[5] best-effort
-//   bits[7:6] spare
+//   bits[2:0] kind   bits[4:3] mode (PropRestore only)   bits[7:5] spare
 const KIND_MASK: u8 = 0b0000_0111;
 const KIND_VAULT_CREATE: u8 = 0;
 const KIND_VAULT_DISABLE: u8 = 1;
@@ -90,9 +87,6 @@ const KIND_SESSION_DESTROY: u8 = 3;
 const KIND_SESSION_CLOSE: u8 = 4;
 const KIND_SESSION_AUTH: u8 = 5;
 const KIND_SESSION_REOPEN: u8 = 6;
-
-/// Overrides an entry's default undo policy with [`FailurePolicy::BestEffort`].
-const FLAG_BEST_EFFORT: u8 = 1 << 5;
 
 const MODE_SHIFT: u8 = 3;
 const MODE_MASK: u8 = 0b0000_0011;
@@ -237,10 +231,9 @@ fn unpack_bytes_handle(handle: u32) -> (usize, usize) {
 /// One rule decides it: failures of operations that *restore logical
 /// consistency* (re-enable, prop restore) poison; failures of *physical
 /// cleanup* (zeroise/delete of already-removed material) are best-effort.
-/// Session reopen and credential-provisioning cleanup are also best-effort.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FailurePolicy {
-    /// Log and continue.
+    /// Benign orphan → log and continue; reclaimed by the recovery sweep.
     BestEffort,
     /// In-memory state is now incoherent → fail closed (poison).
     Poison,
@@ -374,19 +367,6 @@ impl<'a> UndoLog<'a> {
         self.push_entry(UndoEntry::session_destroy(id))
     }
 
-    /// Record a successful recreation of an existing session.
-    ///
-    /// Undo deletes its new backing key and restores NeedsRenegotiation,
-    /// retaining the logical ID. Commit keeps the recreated session.
-    pub fn push_session_rollback_reopen(&mut self, id: HsmSessId) -> HsmResult<()> {
-        self.push_entry(UndoEntry {
-            tag: KIND_SESSION_REOPEN | FLAG_BEST_EFFORT,
-            aux: 0,
-            id: u16::from(id),
-            data: 0,
-        })
-    }
-
     /// Record a session **close** whose teardown waits for the completion.
     ///
     /// undo → keep the session; commit → destroy it.  Deferring the destroy
@@ -396,7 +376,10 @@ impl<'a> UndoLog<'a> {
         self.push_entry(UndoEntry::session_close(id))
     }
 
-    /// Restore a failed recovery handshake to its reserved stale slot.
+    /// Record a recreation of an existing session's slot.
+    ///
+    /// undo → delete its new backing key and restore NeedsRenegotiation,
+    /// retaining the logical ID; commit → keep the recreated session.
     pub fn push_session_reopen(&mut self, id: HsmSessId) -> HsmResult<()> {
         self.push_entry(UndoEntry {
             tag: KIND_SESSION_REOPEN,
@@ -437,24 +420,6 @@ impl<'a> UndoLog<'a> {
     /// undo → write `prior` back (raw, overwriting); commit → keep.
     pub fn push_prop_restore_scalar(&mut self, id: HsmPartPropId, prior: u32) -> HsmResult<()> {
         self.push_entry(UndoEntry::prop_restore_scalar(id, prior))
-    }
-
-    /// Restore an absent provisioning property without poisoning on cleanup failure.
-    pub fn push_prop_restore_absent_best_effort(&mut self, id: HsmPartPropId) -> HsmResult<()> {
-        let mut entry = UndoEntry::prop_restore_absent(id);
-        entry.tag |= FLAG_BEST_EFFORT;
-        self.push_entry(entry)
-    }
-
-    /// Restore a prior provisioning scalar without poisoning on cleanup failure.
-    pub fn push_prop_restore_scalar_best_effort(
-        &mut self,
-        id: HsmPartPropId,
-        prior: u32,
-    ) -> HsmResult<()> {
-        let mut entry = UndoEntry::prop_restore_scalar(id, prior);
-        entry.tag |= FLAG_BEST_EFFORT;
-        self.push_entry(entry)
     }
 
     /// Record a byte property's **prior bytes** (copied into the arena).
@@ -511,7 +476,7 @@ impl<'a> UndoLog<'a> {
             i -= 1;
             let entry = self.entry_at(i);
             if self.undo_one(&entry, verbs, io).await.is_err()
-                && undo_policy(&entry) == FailurePolicy::Poison
+                && undo_policy(entry.kind()) == FailurePolicy::Poison
             {
                 outcome = WalkOutcome::Poisoned;
             }
@@ -599,13 +564,8 @@ impl<'a> UndoLog<'a> {
 /// Failure policy for the **undo** (failure-path) side of an action.
 ///
 /// Commit-side failures are uniformly [`FailurePolicy::BestEffort`].
-fn undo_policy(entry: &UndoEntry) -> FailurePolicy {
-    // MBOR ReopenSession and credential-provisioning cleanup opt out of
-    // poisoning, even when deleting a backing key fails first.
-    if entry.tag & FLAG_BEST_EFFORT != 0 {
-        return FailurePolicy::BestEffort;
-    }
-    match entry.kind() {
+fn undo_policy(kind: u8) -> FailurePolicy {
+    match kind {
         // undo = delete the freshly-created key; a failure orphans a key
         // that was never observable → benign.
         KIND_VAULT_CREATE => FailurePolicy::BestEffort,
@@ -1086,20 +1046,20 @@ mod tests {
         let io = FakeIo::default();
         log!(commit_log);
         commit_log
-            .push_prop_restore_absent_best_effort(HsmPartPropId::CREDENTIAL)
+            .push_prop_restore_absent(HsmPartPropId::CREDENTIAL)
             .unwrap();
         commit_log
-            .push_prop_restore_scalar_best_effort(HsmPartPropId::RSA_UNWRAPPING_KEY_ID, 7)
+            .push_prop_restore_scalar(HsmPartPropId::RSA_UNWRAPPING_KEY_ID, 7)
             .unwrap();
         assert_eq!(run_commit(commit_log, &m, &io), WalkOutcome::Ok);
         assert_eq!(m.count(), 0);
 
         log!(undo_log);
         undo_log
-            .push_prop_restore_absent_best_effort(HsmPartPropId::CREDENTIAL)
+            .push_prop_restore_absent(HsmPartPropId::CREDENTIAL)
             .unwrap();
         undo_log
-            .push_prop_restore_scalar_best_effort(HsmPartPropId::RSA_UNWRAPPING_KEY_ID, 7)
+            .push_prop_restore_scalar(HsmPartPropId::RSA_UNWRAPPING_KEY_ID, 7)
             .unwrap();
         assert_eq!(run_undo(undo_log, &m, &io), WalkOutcome::Ok);
         m.assert_rec(0, OP_SET_U16, HsmPartPropId::RSA_UNWRAPPING_KEY_ID.raw(), 7);
@@ -1107,25 +1067,19 @@ mod tests {
     }
 
     #[test]
-    fn failed_provisioning_property_cleanup_continues_without_poisoning() {
+    fn failed_prop_restore_poisons_and_walk_continues() {
         let m = MockVerbs::new();
         m.fail_prop_restore.set(true);
         let io = FakeIo::default();
         log!(log);
         log.push_vault_create(key(5)).unwrap();
-        log.push_prop_restore_absent_best_effort(HsmPartPropId::CREDENTIAL)
+        log.push_prop_restore_absent(HsmPartPropId::CREDENTIAL)
             .unwrap();
-        log.push_prop_restore_scalar_best_effort(HsmPartPropId::RSA_UNWRAPPING_KEY_ID, 7)
+        log.push_prop_restore_scalar(HsmPartPropId::RSA_UNWRAPPING_KEY_ID, 7)
             .unwrap();
-        assert_eq!(run_undo(log, &m, &io), WalkOutcome::Ok);
+        assert_eq!(run_undo(log, &m, &io), WalkOutcome::Poisoned);
         assert_eq!(m.count(), 3);
         m.assert_rec(2, OP_DELETE, 5, 0);
-
-        log!(strict_log);
-        strict_log
-            .push_prop_restore_absent(HsmPartPropId::CREDENTIAL)
-            .unwrap();
-        assert_eq!(run_undo(strict_log, &m, &io), WalkOutcome::Poisoned);
     }
 
     #[test]
@@ -1162,31 +1116,26 @@ mod tests {
         let m = MockVerbs::new();
         let io = FakeIo::default();
         log!(commit_log);
-        commit_log
-            .push_session_rollback_reopen(HsmSessId::from(7))
-            .unwrap();
+        commit_log.push_session_reopen(HsmSessId::from(7)).unwrap();
         assert_eq!(run_commit(commit_log, &m, &io), WalkOutcome::Ok);
         assert_eq!(m.count(), 0);
 
         log!(undo_log);
-        undo_log
-            .push_session_rollback_reopen(HsmSessId::from(7))
-            .unwrap();
+        undo_log.push_session_reopen(HsmSessId::from(7)).unwrap();
         assert_eq!(run_undo(undo_log, &m, &io), WalkOutcome::Ok);
         assert_eq!(m.count(), 1);
         m.assert_rec(0, OP_SESSION_ROLLBACK_REOPEN, 7, 0);
     }
 
     #[test]
-    fn failed_reopen_inverse_does_not_poison_or_stop_undo() {
+    fn failed_reopen_inverse_poisons_and_walk_continues() {
         let m = MockVerbs::new();
         m.fail_session_rollback_reopen.set(true);
         let io = FakeIo::default();
         log!(log);
         log.push_vault_create(HsmKeyId::from(2)).unwrap();
-        log.push_session_rollback_reopen(HsmSessId::from(3))
-            .unwrap();
-        assert_eq!(run_undo(log, &m, &io), WalkOutcome::Ok);
+        log.push_session_reopen(HsmSessId::from(3)).unwrap();
+        assert_eq!(run_undo(log, &m, &io), WalkOutcome::Poisoned);
         assert_eq!(m.count(), 2);
         m.assert_rec(0, OP_SESSION_ROLLBACK_REOPEN, 3, 0);
         m.assert_rec(1, OP_DELETE, 2, 0);
