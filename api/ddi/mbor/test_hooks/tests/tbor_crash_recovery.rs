@@ -18,11 +18,15 @@
 //!   the same device handle that owns that session.
 //! - Holds the test-hook suite's cross-process lock, so it never resets or
 //!   crashes the device under another test-hook binary.
+//! - A failure fails only its own test; cleanup of an injected crash is
+//!   attempted first.
 
 #![allow(clippy::unwrap_used)]
 
 mod common;
 
+use std::cell::Cell;
+use std::panic::AssertUnwindSafe;
 use std::thread;
 use std::time::Duration;
 use std::time::Instant;
@@ -82,8 +86,9 @@ fn part_policy(pota: &PotaFixture) -> Vec<u8> {
 }
 
 fn part_info(ctx: &TestCtx, context: &str) -> TborPartInfoResp {
-    ctx.tbor(&TborPartInfoReq::new())
-        .unwrap_or_else(|e| panic!("{context}: PartInfo failed: {e:?}"))
+    let info = ctx.tbor(&TborPartInfoReq::new());
+    assert!(info.is_ok(), "{context}: PartInfo failed: {info:?}");
+    info.unwrap()
 }
 
 /// Lifecycle stage the partition is provisioned to before the crash.
@@ -110,13 +115,12 @@ fn provision_partition(
         Stage::Enabled => PART_STATE_ENABLED,
         Stage::PartInit | Stage::PartFinal => {
             let policy = part_policy(pota);
-            let init = ctx
-                .part_init(session, &mach_seed(), &policy)
-                .unwrap_or_else(|e| panic!("{context}: PartInit failed: {e:?}"));
+            let init = ctx.part_init(session, &mach_seed(), &policy);
+            assert!(init.is_ok(), "{context}: PartInit failed: {init:?}");
             if let Stage::PartFinal = stage {
-                let chain = pota.chain_for(&pta_pub_from_csr(&init.pta_csr));
-                ctx.part_final(session, &policy, &[], &chain.der_items())
-                    .unwrap_or_else(|e| panic!("{context}: PartFinal failed: {e:?}"));
+                let chain = pota.chain_for(&pta_pub_from_csr(&init.unwrap().pta_csr));
+                let fin = ctx.part_final(session, &policy, &[], &chain.der_items());
+                assert!(fin.is_ok(), "{context}: PartFinal failed: {fin:?}");
                 PART_STATE_INITIALIZED
             } else {
                 PART_STATE_INITIALIZING
@@ -137,19 +141,27 @@ fn provision_partition(
 /// So a successful `PartInfo` reporting `Enabled` marks the end of recovery,
 /// even when the partition was already `Enabled` before the crash.
 fn wait_for_recovery(ctx: &TestCtx) -> TborPartInfoResp {
+    let result = poll_recovered(ctx);
+    assert!(result.is_ok(), "{}", result.unwrap_err());
+    result.unwrap()
+}
+
+/// Non-panicking body of [`wait_for_recovery`], also used by cleanup.
+fn poll_recovered(ctx: &TestCtx) -> Result<TborPartInfoResp, String> {
     let start = Instant::now();
     thread::sleep(RECOVERY_SETTLE);
     loop {
         let info = ctx.tbor(&TborPartInfoReq::new());
         if let Ok(info) = &info {
             if info.part_state == PART_STATE_ENABLED {
-                return *info;
+                return Ok(*info);
             }
         }
-        assert!(
-            start.elapsed() < RECOVERY_TIMEOUT,
-            "partition not recovered after {RECOVERY_TIMEOUT:?}; last PartInfo: {info:?}",
-        );
+        if start.elapsed() >= RECOVERY_TIMEOUT {
+            return Err(format!(
+                "partition not recovered after {RECOVERY_TIMEOUT:?}; last PartInfo: {info:?}"
+            ));
+        }
         thread::sleep(Duration::from_secs(1));
     }
 }
@@ -157,6 +169,13 @@ fn wait_for_recovery(ctx: &TestCtx) -> TborPartInfoResp {
 /// Crash the Admin core with the partition provisioned to `stage`, then
 /// confirm it recovers to `Enabled` with the same identity, and that the host
 /// can provision it again and open CO and CU sessions.
+///
+/// Runs the test body under `catch_unwind`, attempts cleanup of an injected
+/// crash, then re-raises the original failure. Not cleaned up here:
+/// - Bootstrap sessions: closed by their `SessionGuard` on unwind; a pending
+///   handshake is released by the next test's NSSR.
+/// - Open CO/CU sessions: the next test opens fresh ones after its NSSR.
+/// - A device that does not recover: later tests fail for that reason.
 fn crash_and_recover(stage: Stage) {
     if tsra_ddi::sock_selected() {
         println!("Skipped TBOR crash test on the socket simulator.");
@@ -165,18 +184,50 @@ fn crash_and_recover(stage: Stage) {
     let _hardware_test_lock = HardwareTestLock::acquire();
     let ctx = TestCtx::new();
 
+    // CU session that may carry a crash; set before `TriggerCrash` is sent.
+    let crashed_cu = Cell::new(None);
+
+    let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        crash_and_recover_body(&ctx, stage, &crashed_cu);
+    }));
+
+    // Cleanup: wait for recovery, then release the crashed CU slot. Failures
+    // are reported, not raised, so the original failure is kept.
+    if let Some(id) = crashed_cu.get() {
+        match poll_recovered(&ctx) {
+            Err(e) => eprintln!("cleanup: {e}; crashed CU {id} not released"),
+            Ok(_) => {
+                let close = ctx.tbor(&TborSessionClosePlainReq { session_id: id });
+                if close.is_err() {
+                    eprintln!("cleanup: crashed CU {id} close failed: {close:?}");
+                }
+            }
+        }
+    }
+
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+/// The checks of [`crash_and_recover`].
+fn crash_and_recover_body(ctx: &TestCtx, stage: Stage, crashed_cu: &Cell<Option<u16>>) {
     // Provision through TBOR with a rotated CO session. The driver allows one
     // open session per file handle, so close CO before opening the CU session
     // used to inject the crash.
     let pota = PotaFixture::generate();
-    let co = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
-    provision_partition(&ctx, &co, &pota, stage, "before crash");
-    let before = part_info(&ctx, "before crash");
-    ctx.session_close(co.session_id)
-        .unwrap_or_else(|e| panic!("before crash: CO session close failed: {e:?}"));
-    let cu = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
+    let co = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
+    provision_partition(ctx, &co, &pota, stage, "before crash");
+    let before = part_info(ctx, "before crash");
+    let close = ctx.session_close(co.session_id);
+    assert!(
+        close.is_ok(),
+        "before crash: CO session close failed: {close:?}"
+    );
+    let cu = bootstrap_rotated_cu(ctx, &ROTATED_CU_PSK);
 
     // Inject the crash through the handle that owns the CU session.
+    crashed_cu.set(Some(cu.session_id));
     let resp = helper_test_action_cmd(
         ctx.dev(),
         cu.session_id,
@@ -187,8 +238,9 @@ fn crash_and_recover(stage: Stage) {
     );
     if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &resp {
         println!("TriggerCrash for Admin not supported by this firmware; skipping.");
-        ctx.session_close(cu.session_id)
-            .unwrap_or_else(|e| panic!("skip: CU session close failed: {e:?}"));
+        crashed_cu.set(None);
+        let close = ctx.session_close(cu.session_id);
+        assert!(close.is_ok(), "skip: CU session close failed: {close:?}");
         return;
     }
     assert!(
@@ -198,7 +250,7 @@ fn crash_and_recover(stage: Stage) {
 
     // The partition must be back to Enabled, ready to be provisioned again,
     // with its identity kept.
-    let after = wait_for_recovery(&ctx);
+    let after = wait_for_recovery(ctx);
     assert_eq!(
         after.pid, before.pid,
         "after recovery: partition ID must be unchanged"
@@ -211,25 +263,38 @@ fn crash_and_recover(stage: Stage) {
     // Recovery's Disable leaves the crashed CU slot renegotiating, which
     // keeps it reserved across NSSR; release it with the plaintext close
     // (a protected close is rejected for a renegotiating slot).
-    ctx.tbor(&TborSessionClosePlainReq {
+    let close = ctx.tbor(&TborSessionClosePlainReq {
         session_id: cu.session_id,
-    })
-    .unwrap_or_else(|e| panic!("after recovery: crashed CU session close failed: {e:?}"));
+    });
+    assert!(
+        close.is_ok(),
+        "after recovery: crashed CU session close failed: {close:?}"
+    );
+    crashed_cu.set(None);
 
-    ctx.cert_chain_info()
-        .unwrap_or_else(|e| panic!("after recovery: GetCertChainInfo failed: {e:?}"));
+    let chain_info = ctx.cert_chain_info();
+    assert!(
+        chain_info.is_ok(),
+        "after recovery: GetCertChainInfo failed: {chain_info:?}"
+    );
 
     // Repeat the full host provisioning flow on the recovered partition. The
     // driver allows one open session per file handle, so close CO before
     // opening CU.
-    let co = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
-    provision_partition(&ctx, &co, &pota, Stage::PartFinal, "after recovery");
-    ctx.session_close(co.session_id)
-        .unwrap_or_else(|e| panic!("after recovery: CO session close failed: {e:?}"));
+    let co = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
+    provision_partition(ctx, &co, &pota, Stage::PartFinal, "after recovery");
+    let close = ctx.session_close(co.session_id);
+    assert!(
+        close.is_ok(),
+        "after recovery: CO session close failed: {close:?}"
+    );
 
-    let cu = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
-    ctx.session_close(cu.session_id)
-        .unwrap_or_else(|e| panic!("after recovery: CU session close failed: {e:?}"));
+    let cu = bootstrap_rotated_cu(ctx, &ROTATED_CU_PSK);
+    let close = ctx.session_close(cu.session_id);
+    assert!(
+        close.is_ok(),
+        "after recovery: CU session close failed: {close:?}"
+    );
 }
 
 /// Crash on an `Enabled` partition (no TBOR provisioning).
