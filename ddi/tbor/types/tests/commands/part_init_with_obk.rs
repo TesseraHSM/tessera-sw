@@ -11,10 +11,10 @@
 //! masking key after a reset.
 //!
 //! The MOBK is minted by MBOR `InitBk3`, so every test returns early on a
-//! Duo, which has no MBOR.  A device reset (`erase`) stands in for NSSR: the
-//! host keeps only the BK3 plaintext, the POTA key and the `local_mk_backup`,
-//! and mints a fresh MOBK (bound to the new `BK_BOOT`) and a fresh
-//! endorsement (the identity key is regenerated) for each new incarnation.
+//! Duo, which has no MBOR.  `InitBk3` is one-shot: an NSSR (`erase`) keeps
+//! the partition's BK3 initialized and its `BK_BOOT`, so the host keeps the
+//! MOBK, the POTA key and the `local_mk_backup`, and after the reset only
+//! re-endorses the regenerated identity key.
 //!
 //! Coverage:
 //! * Happy path — provisions the partition; the Ephemeral and Local masking
@@ -80,8 +80,8 @@ fn endorse(ctx: &TestCtx, pota: &CaKey) -> PotaEndorsement {
     PotaEndorsement::sign(pota, &info.pid_pub_key)
 }
 
-/// The OBK inputs of the current device incarnation: the MOBK from MBOR
-/// `InitBk3` (one-shot per incarnation) and `pota`'s endorsement.
+/// The OBK inputs: the MOBK from MBOR `InitBk3` (one-shot, even across NSSR)
+/// and `pota`'s endorsement of the current partition identity.
 fn obk_inputs(ctx: &TestCtx, pota: &CaKey) -> (Vec<u8>, PotaEndorsement) {
     let mobk = ctx.init_bk3(&BK3).expect("InitBk3");
     (mobk, endorse(ctx, pota))
@@ -183,9 +183,9 @@ fn part_init_with_obk_restore_continues_the_local_key() {
 
     ctx.session_close(session.session_id)
         .expect("close the CO session");
-    ctx.erase().expect("erase stands in for NSSR");
+    ctx.erase().expect("NSSR");
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
-    let (mobk, endorsement) = obk_inputs(&ctx, &pota);
+    let endorsement = endorse(&ctx, &pota);
     provision(&ctx, &session, &mobk, &endorsement, &backup);
 
     let restored = mac(&ctx, session.session_id, &masked_key).expect("MAC after the restore");
@@ -206,9 +206,9 @@ fn part_init_with_obk_without_a_backup_mints_a_new_local_key() {
 
     ctx.session_close(session.session_id)
         .expect("close the CO session");
-    ctx.erase().expect("erase stands in for NSSR");
+    ctx.erase().expect("NSSR");
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
-    let (mobk, endorsement) = obk_inputs(&ctx, &pota);
+    let endorsement = endorse(&ctx, &pota);
     provision(&ctx, &session, &mobk, &endorsement, &[]);
 
     let result = mac(&ctx, session.session_id, &masked_key);
@@ -232,9 +232,9 @@ fn part_init_with_obk_restore_is_bound_to_the_backup_and_the_pota() {
 
     ctx.session_close(session.session_id)
         .expect("close the CO session");
-    ctx.erase().expect("erase stands in for NSSR");
+    ctx.erase().expect("NSSR");
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
-    let (mobk, endorsement) = obk_inputs(&ctx, &pota);
+    let endorsement = endorse(&ctx, &pota);
 
     let err = ctx
         .part_init_with_obk(&session, &mobk, &endorsement, &backup[1..])

@@ -11,9 +11,9 @@
 //! `InitBk3`, so these run on Uno-class backends (TBOR at API revision 1.1,
 //! with MBOR) and return early otherwise.
 //!
-//! A raw OBK is masked on first use — `InitBk3` is a one-shot per partition
-//! incarnation — so every case that reaches the device uses the raw OBK at
-//! most once per incarnation, and the retry presents the returned MOBK.
+//! A raw OBK is masked on first use. The one-shot `InitBk3` state survives
+//! NSSR, so retries and restores present the returned MOBK instead of
+//! masking the raw OBK again.
 
 use tsra_api::*;
 
@@ -88,15 +88,17 @@ fn part_init_with_obk_restores_from_the_previous_backup() {
         .expect("first provisioning");
     drop(session);
 
-    // A reset stands in for NSSR: the identity is regenerated, so the new
-    // incarnation re-endorses it and masks the same OBK again.
+    // NSSR regenerates the identity but preserves BK3 initialization.
+    // Reuse the MOBK and re-endorse the new identity.
     part.reset().expect("reset the partition");
     let session = open_rotated_co_session(&part, rev);
-    let (obk_config, pota) = caller_inputs(&part);
+    let (_, pota) = caller_inputs(&part);
+    let obk_config = mobk_config(&first.mobk);
 
     let restored = session
         .part_init_with_obk(&obk_config, &pota, Some(&first.local_mk_backup))
         .expect("restore from the previous backup");
+    assert_eq!(restored.mobk, first.mobk);
     assert_eq!(restored.local_mk_backup.len(), LOCAL_MK_BACKUP_LEN);
 }
 
