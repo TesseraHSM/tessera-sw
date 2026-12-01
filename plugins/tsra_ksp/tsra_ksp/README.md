@@ -110,6 +110,17 @@ against about 2 ms for a first open.
 - In EX mode, persisted keys don't survive a device reset (power cycle, NSSR or migration)
   yet: the reset wipes the partition-local masking key, and `tsra_ksp_admin` doesn't keep the
   backup that would restore it (#231). Legacy-mode keys survive resets.
+- In legacy mode, the provider never lets the SDK delete its stored backup keys. The SDK
+  deletes them whenever the partition can't unmask them, which loses every key (#228).
+  Instead, opens fail with `NTE_DEVICE_NOT_READY` and the provider logs why:
+  - An open stopped after initializing a new partition incarnation's owner backup key but
+    before storing its masked form (caller-supplied key only). Power-cycle the device.
+  - The owner backup key, the POTA key or the firmware's security version changed since the
+    backups were stored. Restore what changed, or, to start over without the keys the
+    backups protect, delete `<state dir>\Resiliency` and power-cycle the device.
+- In legacy mode, a process that has the provider open when the device power-cycles or the
+  partition is reallocated fails every operation until it restarts (#231). Live migration
+  is handled.
 - The provider talks to a partition through the crypto (VF driver) interface; the PF
   management driver alone exposes none.
 - RSA keys can be imported (plain or wrapped to the built-in unwrap key) but not generated.

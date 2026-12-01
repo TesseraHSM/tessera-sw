@@ -142,6 +142,15 @@ pub fn legacy_in(root: &std::path::Path) -> &'static Fixture {
     FIXTURE.get_or_init(|| install_legacy(base_config(TestMode::Legacy, root)))
 }
 
+/// [`legacy_in`] with another owner backup key.
+pub fn legacy_in_with_obk(root: &std::path::Path, obk: &[u8]) -> &'static Fixture {
+    FIXTURE.get_or_init(|| {
+        let mut config = base_config(TestMode::Legacy, root);
+        config.legacy_obk = obk.to_vec();
+        install_legacy(config)
+    })
+}
+
 fn install_legacy(config: TestConfig) -> Fixture {
     let fixture = Fixture {
         mode: TestMode::Legacy,

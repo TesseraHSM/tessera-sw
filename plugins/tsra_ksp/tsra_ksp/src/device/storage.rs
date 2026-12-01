@@ -21,6 +21,14 @@ use crate::error::KspError;
 use crate::win;
 
 /// Resiliency entries stored as files named by the hex of their key.
+///
+/// Entries are never deleted. When the device can't unmask a key passed to
+/// `EstablishCredential`, the SDK takes the stored backup masking and
+/// unwrapping keys to be stale, deletes them and provisions a new masking
+/// key, which orphans every key masked under the old one. But the device
+/// fails the same way for a masked owner backup key from an earlier
+/// partition incarnation, or after the owner backup key or POTA key changed.
+/// Keeping the entries leaves those keys recoverable.
 #[derive(Clone)]
 pub struct FileStorage {
     dir: Arc<PathBuf>,
@@ -63,12 +71,12 @@ impl ResiliencyStorage for FileStorage {
             .map_err(|_| HsmError::InternalError)
     }
 
+    /// Keeps the entry and fails (see [`FileStorage`]).
     fn clear(&self, key: &str) -> HsmResult<()> {
-        match std::fs::remove_file(self.path(key)?) {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(_) => Err(HsmError::InternalError),
-        }
+        tracing::warn!(key, "kept a resiliency entry the SDK asked to delete");
+        // The SDK clears entries only after this error, so reporting it
+        // again ends initialization or recovery, neither of which retries it.
+        Err(HsmError::MaskedKeyDecodeFailed)
     }
 }
 
@@ -135,9 +143,8 @@ mod tests {
         assert_eq!(storage.read("bmk").expect("read"), b"masked");
         storage.write("bmk", b"masked2").expect("overwrite");
         assert_eq!(storage.read("bmk").expect("read"), b"masked2");
-        storage.clear("bmk").expect("clear");
-        storage.clear("bmk").expect("clear twice");
-        assert_eq!(storage.read("bmk"), Err(HsmError::NotFound));
+        assert_eq!(storage.clear("bmk"), Err(HsmError::MaskedKeyDecodeFailed));
+        assert_eq!(storage.read("bmk").expect("kept"), b"masked2");
         assert!(storage.write("", b"x").is_err());
         assert!(
             storage.write("../../x", b"x").is_ok(),

@@ -189,18 +189,19 @@ fn init(
 ) -> KspResult<()> {
     let (obk, pota_private_key) = match &config.legacy.provisioning {
         LegacyProvisioning::Tpm => {
-            partition.init(
-                creds,
-                None,
-                None,
-                HsmOwnerBackupKeyConfig::new(
-                    HsmOwnerBackupKeySource::Tpm,
-                    HsmOwnerBackupKey::default(),
-                ),
-                HsmPotaEndorsement::new(HsmPotaEndorsementSource::Tpm, None),
-                Some(resiliency_config(storage, lock, None, None)),
-            )?;
-            return Ok(());
+            return partition
+                .init(
+                    creds,
+                    None,
+                    None,
+                    HsmOwnerBackupKeyConfig::new(
+                        HsmOwnerBackupKeySource::Tpm,
+                        HsmOwnerBackupKey::default(),
+                    ),
+                    HsmPotaEndorsement::new(HsmPotaEndorsementSource::Tpm, None),
+                    Some(resiliency_config(storage, lock, None, None)),
+                )
+                .map_err(|err| backups_kept(config, err));
         }
         LegacyProvisioning::Caller {
             obk,
@@ -228,8 +229,7 @@ fn init(
     // `init_bk3` runs once per partition incarnation, and only that
     // incarnation can unmask the masked key it returns. So offer the owner
     // backup key first: after a cold reset or reallocation the stored masked
-    // key is stale, and the SDK would take its unmask failure for stale
-    // backup masking keys and delete them, orphaning every key masked so far.
+    // key is stale.
     match init_with(HsmOwnerBackupKey::from_obk(&obk.load()?)) {
         Ok(()) => {
             let mobk = partition.mobk_vec();
@@ -240,17 +240,43 @@ fn init(
         }
         Err(HsmError::Bk3AlreadyInitialized) => {
             // An earlier open initialized this incarnation and, under the
-            // lock held here, stored its masked key.
+            // lock held here, stored its masked key, unless it stopped in
+            // between and left none or one from an earlier incarnation.
             let Ok(mobk) = storage.read(MOBK_STORAGE_KEY) else {
                 tracing::warn!(
                     "the partition's backup key was initialized without storing its masked \
-                     key; reset the device"
+                     key; power-cycle the device"
                 );
                 return Err(KspError::DeviceNotReady);
             };
-            init_with(HsmOwnerBackupKey::from_masked_key(&mobk))?;
-            Ok(())
+            match init_with(HsmOwnerBackupKey::from_masked_key(&mobk)) {
+                Err(HsmError::MaskedKeyDecodeFailed) => {
+                    tracing::warn!(
+                        "the partition can't unmask the stored masked owner backup key or \
+                         backup keys, most likely because an earlier open stopped before \
+                         storing its masked key; kept them; power-cycle the device"
+                    );
+                    Err(KspError::DeviceNotReady)
+                }
+                result => Ok(result?),
+            }
         }
-        Err(err) => Err(err.into()),
+        Err(err) => Err(backups_kept(config, err)),
     }
+}
+
+/// Maps the error the SDK returns after [`FileStorage`] refused to delete
+/// backup keys that the partition can't unmask under the current owner
+/// backup key.
+fn backups_kept(config: &Config, err: HsmError) -> KspError {
+    if !matches!(err, HsmError::MaskedKeyDecodeFailed) {
+        return err.into();
+    }
+    tracing::warn!(
+        dir = %config.resiliency_dir().display(),
+        "the partition can't unmask the stored backup keys, so they were kept: restore the \
+         owner backup key, POTA key and firmware they were stored under, or, to start over \
+         without the keys they protect, delete them and power-cycle the device"
+    );
+    KspError::DeviceNotReady
 }
