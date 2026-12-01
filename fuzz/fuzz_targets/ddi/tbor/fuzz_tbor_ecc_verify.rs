@@ -180,8 +180,6 @@ fuzz_target!(|input: FuzzInput| {
                     ..HEADER_LEN + AeadAlg::AesGcm256.iv_len())
                     .contains(&at);
                 masked_key[at] ^= 1;
-                // Unmasking uses only the first 12 bytes of the 16-byte IV slot.
-                envelope_mutation_is_ignored = (HEADER_LEN + 12..HEADER_LEN + 16).contains(&at);
             }
         }
 

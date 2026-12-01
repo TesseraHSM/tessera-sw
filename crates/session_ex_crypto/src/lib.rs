@@ -29,6 +29,8 @@
 //! `tsra_api`. Callers map [`SessionExCryptoError`] onto their own error
 //! domain at the boundary.
 
+#![feature(atomic_try_update)]
+
 use core::sync::atomic::AtomicU64;
 use core::sync::atomic::Ordering;
 
