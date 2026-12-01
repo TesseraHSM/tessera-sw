@@ -117,20 +117,23 @@ fn trigger_gdma_error(device_path: String, gdma_error_type: DdiTestActionGDMAErr
         return;
     }
 
-    // The reply's own GDMA transfer carries the injected error.
-    assert!(
-        resp.is_err(),
-        "TriggerGdmaError unexpectedly succeeded: {resp:?}"
-    );
-    // The failed data-structure transfer surfaces as the DMA transaction
-    // error, as on the reference firmware.
-    if gdma_error_type == DdiTestActionGDMAErrorType::GdmaDataStructureErrorBit {
-        assert!(
-            matches!(resp, Err(DdiError::DdiError(198))),
-            "data-structure error must return DdiError(198): {resp:?}"
-        );
-    }
+    // The reply's own GDMA transfer carries the injected error. Accept only
+    // the outcome a real injection produces; any other error means nothing
+    // was injected. The failed data-structure transfer surfaces as the DMA
+    // transaction error, as on the reference firmware; a data-access error
+    // does too, unless the reset aborts the IO first.
     println!("TriggerGdmaError {gdma_error_type:?} returned {resp:?}");
+    let dma_error = matches!(resp, Err(DdiError::DdiError(198)));
+    let aborted = matches!(resp, Err(DdiError::DriverError(DriverError::IoAborted)));
+    let expected = match gdma_error_type {
+        DdiTestActionGDMAErrorType::GdmaDataStructureErrorBit => dma_error,
+        DdiTestActionGDMAErrorType::GdmaDataAccessErrorBit => dma_error || aborted,
+        _ => aborted,
+    };
+    assert!(
+        expected,
+        "TriggerGdmaError {gdma_error_type:?} returned an unexpected result: {resp:?}"
+    );
 
     // Wait for the firmware and driver to recover.
     wait_for_recovery(&dev);
