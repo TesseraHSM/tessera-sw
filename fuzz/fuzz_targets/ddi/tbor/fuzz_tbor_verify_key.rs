@@ -524,7 +524,7 @@ fn check_result(
 fn default_psk_case(ctx: &TestCtx, input: &Input<'_>) {
     let role = input.role();
     let session = ctx
-        .open_session(role.psk_id(), role.session_type())
+        .open_session(role.psk_id(), role.suite())
         .expect("default-PSK fixture session");
     let req = TborVerifyKeyReq {
         session_id: session.session_id(),
