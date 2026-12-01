@@ -247,6 +247,8 @@ impl<'a> MborDecoder<'a> {
     #[allow(unsafe_code)]
     #[cfg(not(feature = "array"))]
     fn addr(&self) -> *const u8 {
+        // SAFETY: The cursor starts at zero and advances only after bounds checks,
+        // so the result is within the buffer allocation or one byte past its end.
         unsafe { self.buffer.as_ptr().add(self.pos) }
     }
 

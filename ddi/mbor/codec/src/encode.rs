@@ -151,6 +151,8 @@ impl<const N: usize> MborEncode for MborPaddedByteArray<'_, N> {
         if data_ptr.is_null() {
             encoder.skip(self.0.len())
         } else {
+            // SAFETY: data_ptr is non-null here. The backing storage owner must
+            // keep len() bytes initialized and readable throughout this copy.
             let data = unsafe { core::slice::from_raw_parts(data_ptr, self.0.len()) };
             encoder.encode(data)
         }
@@ -194,6 +196,8 @@ impl MborEncoder<'_> {
     #[allow(unsafe_code)]
     #[cfg(not(feature = "array"))]
     fn addr(&self) -> *const u8 {
+        // SAFETY: The cursor starts at zero and advances only after bounds checks,
+        // so the result is within the buffer allocation or one byte past its end.
         unsafe { self.buffer.as_ptr().add(self.pos) }
     }
 
