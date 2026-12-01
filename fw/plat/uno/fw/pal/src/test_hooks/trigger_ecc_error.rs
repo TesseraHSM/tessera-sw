@@ -195,10 +195,14 @@ mod gsram {
         "",
         // fn(errinj: *mut u32, value: u32, target: *mut u32)
         // Set the D1TCM flip mask, store a word, clear the mask, read it back.
+        // Interrupts stay masked while the flip mask is set, so no exception
+        // frame or ISR write lands on the DTCM stack with bad ECC.
         ".global uno_gsram_dtcm_ecc_inject",
         ".type uno_gsram_dtcm_ecc_inject, %function",
         ".thumb_func",
         "uno_gsram_dtcm_ecc_inject:",
+        "    mrs r12, PRIMASK",
+        "    cpsid i",
         "    str r1, [r0]",
         "    dsb sy",
         "    movs r3, #0xff",
@@ -207,6 +211,7 @@ mod gsram {
         "    movs r3, #0",
         "    str r3, [r0]",
         "    dsb sy",
+        "    msr PRIMASK, r12",
         "    ldr r3, [r2]",
         "    dsb sy",
         "    bx lr",

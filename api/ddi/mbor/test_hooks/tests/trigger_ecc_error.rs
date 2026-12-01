@@ -140,10 +140,12 @@ fn trigger_ecc_error(
         return;
     }
 
-    // A real injection never returns a success CQE — the op aborts or times out.
+    // A real injection resets the device, so the driver aborts the op. Any
+    // other result means nothing was injected.
+    println!("TriggerEccError {ecc_error_type:?} returned {resp:?}");
     assert!(
-        resp.is_err(),
-        "TriggerEccError unexpectedly succeeded: {resp:?}"
+        matches!(resp, Err(DdiError::DriverError(DriverError::IoAborted))),
+        "TriggerEccError must abort the IO: {resp:?}"
     );
 
     // Wait for the firmware and driver to recover.
