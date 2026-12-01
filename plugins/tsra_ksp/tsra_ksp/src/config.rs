@@ -194,6 +194,17 @@ pub fn set_override(config: Option<Config>) {
     *OVERRIDE.write() = config;
 }
 
+/// Changes the installed override in place, keeping its generation, as
+/// editing the registry does: the process keeps its device connection.
+pub fn edit_override(edit: impl FnOnce(&mut Config)) {
+    let mut slot = OVERRIDE.write();
+    if let Some(current) = slot.as_ref() {
+        let mut config = Config::clone(current);
+        edit(&mut config);
+        *slot = Some(Arc::new(config));
+    }
+}
+
 fn parse_mode(value: Option<String>) -> KspResult<ModePreference> {
     match value.as_deref() {
         None => Ok(ModePreference::Auto),

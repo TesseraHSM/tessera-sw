@@ -147,7 +147,7 @@ pub fn set_provider_property(
 /// the device, which answers whether its KDFs read the standard Z.
 fn policy_for(provider: &Provider) -> (Vec<Policy>, Option<Arc<Device>>) {
     match provider.device() {
-        Ok(device) => (vec![device.policy()], Some(device)),
+        Ok(device) => (vec![device.policy(&provider.config)], Some(device)),
         Err(_) => (
             vec![
                 Policy {
@@ -171,7 +171,7 @@ pub fn is_alg_supported(handle: usize, algorithm: &str, flags: u32) -> KspResult
     let standard_z = |kdf| device.as_ref().is_some_and(|d| d.standard_z(kdf));
     let supported = match (Algorithm::parse(algorithm), Kdf::parse(algorithm)) {
         (Some(alg), _) => match &device {
-            Some(device) => device.supports(alg),
+            Some(device) => device.supports(&provider.config, alg),
             None => policies.iter().any(|p| p.supports(alg)),
         },
         (None, Some(kdf)) => policies
@@ -199,7 +199,10 @@ pub fn enum_algorithms(
     let standard_z = |kdf| device.as_ref().is_some_and(|d| d.standard_z(kdf));
     for policy in policies {
         for alg in policy.enumerate(operations) {
-            if device.as_ref().is_some_and(|d| !d.supports(alg)) {
+            if device
+                .as_ref()
+                .is_some_and(|d| !d.supports(&provider.config, alg))
+            {
                 continue;
             }
             if !entries.iter().any(|e| e.name == alg.name()) {
@@ -474,7 +477,7 @@ pub fn sign_hash(
     let ready = key.ready()?;
     require_usage(&ready, ALLOW_SIGNING_FLAG)?;
     check_external_mu(&ready.material, flags)?;
-    let policy = key.device.policy();
+    let policy = key.policy();
     match &*ready.material {
         Material::Ecc(m) => {
             require_no_padding(&padding)?;
@@ -532,7 +535,7 @@ pub fn verify_signature(
         Material::Rsa(m) => {
             // Keys stay single-purpose: a decryption key verifies nothing.
             require_usage(&ready, ALLOW_SIGNING_FLAG)?;
-            let padding = rsa_sign_padding(&padding, hash, key.device.policy())?;
+            let padding = rsa_sign_padding(&padding, hash, key.policy())?;
             m.verify(padding, hash, signature)?
         }
         Material::MlDsa(m) => {
@@ -675,14 +678,14 @@ pub fn crypt(
         Material::Aes(m) => {
             require_usage(&ready, ALLOW_DECRYPT_FLAG)?;
             let sym = *ready.sym.read();
-            let spec = aes_spec(m, sym, key.device.policy(), args)?;
+            let spec = aes_spec(m, sym, key.policy(), args)?;
             let needed = AesMaterial::output_len(&spec, input.len(), encrypt)?;
             out.fill(needed, |buf| m.crypt(spec, input, buf, encrypt))
         }
         Material::Rsa(m) => {
             // Encryption too: a signing key is never used for encryption.
             require_usage(&ready, ALLOW_DECRYPT_FLAG)?;
-            let padding = rsa_enc_padding(args, key.device.policy())?;
+            let padding = rsa_enc_padding(args, key.policy())?;
             if encrypt {
                 out.fill(m.size(), |buf| m.encrypt(&padding, input, buf))
             } else {
@@ -883,7 +886,11 @@ fn import_public(provider: &Provider, blob_type: &str, data: &[u8]) -> KspResult
         if blob.magic != ML_DSA_PUBLIC_MAGIC || blob.key.len() != set.public_key_len() {
             return Err(KspError::BadData);
         }
-        if !provider.device()?.policy().supports(Algorithm::MlDsa) {
+        if !provider
+            .device()?
+            .policy(&provider.config)
+            .supports(Algorithm::MlDsa)
+        {
             return Err(KspError::NotSupported);
         }
         (
@@ -897,7 +904,10 @@ fn import_public(provider: &Provider, blob_type: &str, data: &[u8]) -> KspResult
         if blob.magic != ML_KEM_PUBLIC_MAGIC || blob.key.len() != set.public_key_len() {
             return Err(KspError::BadData);
         }
-        if !provider.device()?.supports(Algorithm::MlKem) {
+        if !provider
+            .device()?
+            .supports(&provider.config, Algorithm::MlKem)
+        {
             return Err(KspError::NotSupported);
         }
         (
@@ -949,7 +959,7 @@ fn import_masked(
 ) -> KspResult<KeyObject> {
     let device = provider.device()?;
     let blob = MaskedKeyBlob::decode(data)?;
-    if blob.mode != device.mode || !device.supports(blob.algorithm) {
+    if blob.mode != device.mode || !device.supports(&provider.config, blob.algorithm) {
         return Err(KspError::NotSupported);
     }
     // A shared secret lasts only as long as the HSM session: never persisted.
@@ -1045,17 +1055,13 @@ pub fn import_key(
             import::parse_wrapped(hint.ok_or(KspError::InvalidParameter)?, data)?
         }
         BLOB_PRIVATE_KEY => {
-            let fips = provider.device()?.policy().fips;
-            import::parse(private_blob_type(data)?, data, hint, fips)?
+            import::parse(private_blob_type(data)?, data, hint, provider.config.fips)?
         }
         BLOB_RSA_PRIVATE
         | BLOB_RSA_FULL_PRIVATE
         | BLOB_PKCS8_PRIVATE
         | BLOB_ECC_PRIVATE
-        | BLOB_CIPHER_KEY => {
-            let fips = provider.device()?.policy().fips;
-            import::parse(blob_type, data, hint, fips)?
-        }
+        | BLOB_CIPHER_KEY => import::parse(blob_type, data, hint, provider.config.fips)?,
         _ => return Err(KspError::BadType),
     };
     let key = KeyObject::new_import(
@@ -1214,7 +1220,10 @@ pub fn derive_key(
     // release key material from the HSM.
     let kdf = Kdf::parse(kdf).ok_or(KspError::NotSupported)?;
     let device = &secret.device;
-    if !device.policy().supports_kdf(kdf, || device.standard_z(kdf)) {
+    if !device
+        .policy(&provider.config)
+        .supports_kdf(kdf, || device.standard_z(kdf))
+    {
         return Err(KspError::NotSupported);
     }
     derive_to_blob(device, &secret.secret, kdf, params, out)
@@ -1239,7 +1248,7 @@ pub fn key_derivation(
         return Err(KspError::NotSupported);
     };
     require_usage(&ready, ALLOW_KEY_AGREEMENT_FLAG)?;
-    if !key.device.policy().supports(key.algorithm) {
+    if !key.policy().supports(key.algorithm) {
         return Err(KspError::NotSupported);
     }
     derive_to_blob(&key.device, &secret.secret, kdf, params, out)

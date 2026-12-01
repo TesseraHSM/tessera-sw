@@ -79,6 +79,7 @@ use tsra_ddi::Ddi as _;
 use tsra_ddi::DdiDev as _;
 use tsra_ksp::testing;
 use windows::Win32::Foundation::NTE_DEVICE_NOT_READY;
+use windows::Win32::Foundation::NTE_NOT_SUPPORTED;
 
 const NULL: *const c_void = std::ptr::null();
 const LEGACY_REV: HsmApiRev = HsmApiRev { major: 1, minor: 0 };
@@ -182,6 +183,18 @@ fn keys_survive_a_power_cycle_under_an_open_provider() {
         return;
     }
     run_phases("tsra_ksp_power_cycle", &["power_cycle_while_open"]);
+}
+
+/// A process keeps its device connection when settings read from the
+/// registry change. A changed FIPS policy must still apply to provider
+/// handles opened afterwards; handles opened before keep the setting they
+/// read.
+#[test]
+fn fips_setting_applies_to_new_provider_handles() {
+    if !ddi_sock_server::autostarted() {
+        return;
+    }
+    run_phases("tsra_ksp_fips_change", &["fips_change"]);
 }
 
 #[test]
@@ -337,6 +350,27 @@ fn power_cycle_while_open() {
         .expect("earlier signature verifies");
     let fresh = key.sign(NULL, &digest, 0).expect("sign");
     key.verify(NULL, &digest, &fresh, 0).expect("verify");
+}
+
+#[test]
+#[ignore = "phase of the multi-process tests, which run it"]
+fn fips_change() {
+    let Some(root) = phase_root() else {
+        return;
+    };
+    common::legacy_in(&root);
+    let sha1 = sha(20, b"fips change");
+    let before = Provider::open();
+    let key = before.generate("ECDSA_P256", None, 0).expect("create");
+    key.sign(NULL, &sha1, 0)
+        .expect("outside the FIPS policy, legacy partitions sign SHA-1 digests");
+
+    testing::set_fips(true);
+    let after = Provider::open();
+    let fips_key = after.generate("ECDSA_P256", None, 0).expect("create");
+    assert_eq!(fips_key.sign(NULL, &sha1, 0).err(), Some(NTE_NOT_SUPPORTED));
+    key.sign(NULL, &sha1, 0)
+        .expect("a handle opened before the change keeps its setting");
 }
 
 /// The simulator's device, to migrate or power-cycle its partition.

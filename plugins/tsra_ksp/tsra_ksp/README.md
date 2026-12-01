@@ -37,6 +37,11 @@ NCrypt caller, so only processes running as SYSTEM or as an elevated administrat
 the device. Non-elevated applications and service accounts (IIS application pools, virtual
 service accounts) cannot use the provider yet; #229 tracks an access model for them.
 
+The provider reads the configuration each time a provider handle is opened, but a process
+keeps its first HSM connection. A FIPS-policy change applies to provider handles opened
+after it, and to keys they open or create. A change to any other setting takes effect when
+the process restarts.
+
 ## Registration
 
 `regsvr32 tsra_ksp.dll` registers the provider with CNG (`DllRegisterServer`);

@@ -46,6 +46,7 @@ use crate::algorithms::ChainingMode;
 use crate::algorithms::Curve;
 use crate::algorithms::MlDsaSet;
 use crate::algorithms::MlKemSet;
+use crate::algorithms::Policy;
 use crate::cng::*;
 use crate::config::Config;
 use crate::device::Device;
@@ -336,6 +337,13 @@ impl KeyObject {
         self.builtin
     }
 
+    /// The capability policy for this key: its connection's session mode
+    /// under the FIPS setting of the provider handle that opened or created
+    /// it.
+    pub fn policy(&self) -> Policy {
+        self.device.policy(&self.config)
+    }
+
     /// A key awaiting finalization (`NCryptCreatePersistedKey`).
     pub fn new_pending(
         provider_id: u64,
@@ -345,7 +353,7 @@ impl KeyObject {
         name: Option<KeyName>,
         overwrite: bool,
     ) -> KspResult<Self> {
-        if !device.can_generate(algorithm) {
+        if !device.can_generate(&config, algorithm) {
             return Err(KspError::NotSupported);
         }
         if let Some(name) = &name {
@@ -421,7 +429,7 @@ impl KeyObject {
         let label = self.label()?;
         let material = match &pending.import {
             Some(plain) => {
-                let policy = self.device.policy();
+                let policy = self.policy();
                 if !policy.can_import(self.algorithm) {
                     return Err(KspError::NotSupported);
                 }
@@ -469,7 +477,7 @@ impl KeyObject {
 
     /// Generates a new key in the HSM from the pending properties.
     fn generate(&self, pending: &Pending, label: &[u8]) -> KspResult<Material> {
-        let policy = self.device.policy();
+        let policy = self.policy();
         let session = &self.device.session;
         Ok(match self.algorithm {
             Algorithm::Ecdsa(_) | Algorithm::Ecdh(_) => {
@@ -540,7 +548,7 @@ impl KeyObject {
         overwrite: bool,
     ) -> KspResult<Self> {
         let algorithm = plain.algorithm();
-        if !device.policy().can_import(algorithm) {
+        if !device.policy(&config).can_import(algorithm) {
             return Err(KspError::NotSupported);
         }
         if let Some(name) = &name {
@@ -635,7 +643,7 @@ impl KeyObject {
             return Err(KspError::NotSupported);
         }
         let algorithm = Algorithm::parse(&record.algorithm).ok_or(KspError::KeysetEntryBad)?;
-        if !device.supports(algorithm) {
+        if !device.supports(&config, algorithm) {
             return Err(KspError::NotSupported);
         }
         let cache_key = cache::CacheKey::new(&device, machine, name)?;
@@ -879,7 +887,7 @@ impl KeyObject {
                     if (mode == ChainingMode::Gcm) != (flavor == AesFlavor::Gcm) {
                         return Err(KspError::NotSupported);
                     }
-                    if !self.device.policy().supports_chaining(mode) {
+                    if !self.policy().supports_chaining(mode) {
                         return Err(KspError::NotSupported);
                     }
                     ready.sym.write().chaining_mode = mode;
@@ -956,7 +964,7 @@ impl KeyObject {
                 PROP_CHAINING_MODE if alg == Algorithm::Aes => {
                     let mode = ChainingMode::parse(&decode_str(input)?)
                         .ok_or(KspError::InvalidParameter)?;
-                    if !self.device.policy().supports_chaining(mode) {
+                    if !self.policy().supports_chaining(mode) {
                         return Err(KspError::NotSupported);
                     }
                     pending.sym.chaining_mode = mode;

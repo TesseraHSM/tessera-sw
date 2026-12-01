@@ -7,7 +7,10 @@
 //! partitions and sessions are thread-safe, so concurrent NCrypt calls share
 //! them without a provider-level lock, and a process never consumes more
 //! than one device session. The connection is opened lazily on first use
-//! and replaced when the configuration changes.
+//! and replaced when an installed configuration changes. Settings read from
+//! the registry keep the connection until the process restarts, so the
+//! connection holds no policy: each provider handle applies the FIPS setting
+//! it read when it was opened.
 
 mod ex;
 mod legacy;
@@ -41,7 +44,6 @@ pub struct Device {
     pub partition: HsmPartition,
     pub session: HsmSession,
     pub path: String,
-    pub fips: bool,
     generation: u64,
     unwrapping: OnceLock<(HsmRsaPrivateKey, HsmRsaPublicKey)>,
     kdf_input: OnceLock<KdfInput>,
@@ -49,24 +51,26 @@ pub struct Device {
 }
 
 impl Device {
-    /// The capability policy for this connection.
-    pub fn policy(&self) -> Policy {
+    /// The capability policy for this connection under `config`, the
+    /// configuration of the provider handle asking.
+    pub fn policy(&self, config: &Config) -> Policy {
         Policy {
             mode: self.mode,
-            fips: self.fips,
+            fips: config.fips,
         }
     }
 
-    /// Whether keys of `alg` can be used on this connection: the policy's
-    /// answer and, for ML-KEM, whether the firmware's shared secrets derive
-    /// keys.
-    pub fn supports(&self, alg: Algorithm) -> bool {
-        self.policy().supports(alg) && (alg != Algorithm::MlKem || self.kem_derivable())
+    /// Whether keys of `alg` can be used on this connection under `config`:
+    /// the policy's answer and, for ML-KEM, whether the firmware's shared
+    /// secrets derive keys.
+    pub fn supports(&self, config: &Config, alg: Algorithm) -> bool {
+        self.policy(config).supports(alg) && (alg != Algorithm::MlKem || self.kem_derivable())
     }
 
-    /// Whether keys of `alg` can be generated on this connection.
-    pub fn can_generate(&self, alg: Algorithm) -> bool {
-        self.policy().can_generate(alg) && (alg != Algorithm::MlKem || self.kem_derivable())
+    /// Whether keys of `alg` can be generated on this connection under
+    /// `config`.
+    pub fn can_generate(&self, config: &Config, alg: Algorithm) -> bool {
+        self.policy(config).can_generate(alg) && (alg != Algorithm::MlKem || self.kem_derivable())
     }
 
     /// Whether ML-KEM shared secrets derive keys, probed once per EX
@@ -208,7 +212,6 @@ fn open(config: &Config) -> KspResult<Device> {
         partition,
         session,
         path: info.path,
-        fips: config.fips,
         generation: config.generation,
         unwrapping: OnceLock::new(),
         kdf_input: OnceLock::new(),

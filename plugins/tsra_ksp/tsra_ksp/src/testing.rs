@@ -104,6 +104,13 @@ pub fn uninstall() {
     config::set_override(None);
 }
 
+/// Changes the FIPS setting the way editing the registry does: the process
+/// keeps its device connection, and provider handles opened afterwards apply
+/// the new setting.
+pub fn set_fips(fips: bool) {
+    config::edit_override(|config| config.fips = fips);
+}
+
 /// The provider's function table, as `GetKeyStorageInterface` returns it.
 pub fn function_table() -> &'static KeyStorageFunctionTable {
     &FUNCTION_TABLE
