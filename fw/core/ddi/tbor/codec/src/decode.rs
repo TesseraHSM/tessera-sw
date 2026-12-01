@@ -84,7 +84,7 @@ impl<'a> RequestView<'a> {
         let data_size = buf.len() - view.data_start();
 
         // Validate all known offset/length TOC entries.
-        validate_toc_entries(|i| view.toc_word(i), toc_count, data_size)?;
+        validate_toc_entries(|i| view.toc_word(i), 0..toc_count, data_size)?;
 
         Ok(view)
     }
@@ -100,19 +100,26 @@ impl<'a> RequestView<'a> {
     }
 
     /// A view of `buf` from an earlier parse's `head`, without reading or
-    /// validating the message again; when `buf` is not the storage that
-    /// parse saw, a full [`parse()`](Self::parse).
-    ///
-    /// The message must be unchanged since that parse.
+    /// validating again what that parse kept: the header and the TOC entries
+    /// up to [`TOC_CACHED`], which the view reads from the head. Entries past
+    /// them are read out of `buf`, which may have changed since, so they are
+    /// validated again. When `buf` is not the storage that parse saw, a full
+    /// [`parse()`](Self::parse).
     #[inline]
     pub fn from_head(buf: &'a HsmDmaBuf, head: &RequestHead) -> Result<Self, HsmError> {
         if buf.as_ptr() as usize != head.addr || buf.len() != head.len {
             return Self::parse(buf);
         }
-        Ok(Self {
+        let view = Self {
             buf,
             head: head.head,
-        })
+        };
+        validate_toc_entries(
+            |i| view.toc_word(i),
+            TOC_CACHED..view.toc_count(),
+            view.data_size(),
+        )?;
+        Ok(view)
     }
 
     /// Header byte `i`.
@@ -251,7 +258,7 @@ impl<'a> ResponseView<'a> {
 
         validate_toc_entries(
             |i| read_toc_word(buf, RESP_HEADER_LEN, i),
-            toc_count,
+            0..toc_count,
             data_size,
         )?;
 
@@ -356,17 +363,17 @@ impl<'a> ResponseView<'a> {
 
 // ── Shared validation ──────────────────────────────────────────────────
 
-/// Validate all TOC entries for structural correctness.
+/// Validate TOC entries `entries` for structural correctness.
 ///
 /// For known offset/length types (2, 5, 6, 7): checks offset+length ≤ data_size.
 /// For fixed-size types: checks uint32 length == 4, uint64 length == 8.
 /// Unknown types (8–63) are silently skipped.
 fn validate_toc_entries(
     toc_word: impl Fn(usize) -> u32,
-    toc_count: usize,
+    entries: core::ops::Range<usize>,
     data_size: usize,
 ) -> Result<(), HsmError> {
-    for i in 0..toc_count {
+    for i in entries {
         let word = toc_word(i);
         let entry_type = raw_toc_entry_type(word);
 
