@@ -242,7 +242,7 @@ fn check_request(ctx: &TestCtx, req: &TborMlDsaVerifyReq, bound_session: Option<
         }
         (Expected::Reject(status), Err(err)) => {
             if bound_session != Some(req.session_id) {
-                assert_session_rejects(&err, status);
+                assert_session_rejects(&err, ctx.device_status(req, status));
             } else {
                 assert_fw_rejects(&err, status);
             }
