@@ -162,45 +162,34 @@ impl Xtask for Setup {
             let _ = cmd!(sh, "cargo clippy --version").quiet().run();
         }
 
-        // Add Fmt
-        let add_fmt = rustup_component_add::RustupComponentAdd {
-            component: "rustfmt".to_string(),
-            toolchain: Some("nightly".to_string()), // Use nightly toolchain by default
-        };
-        // ignore failure in adding Fmt
-        if add_fmt.run(ctx.clone()).is_ok() {
-            // Check Fmt version
-            let _ = cmd!(sh, "cargo +nightly fmt --version").quiet().run();
-        }
-
-        // Add Clippy (firmware nightly)
+        // Add Clippy (pinned nightly)
         let add_clippy = rustup_component_add::RustupComponentAdd {
             component: "clippy".to_string(),
             toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
         };
-        // ignore failure in adding Clippy (firmware nightly)
+        // ignore failure in adding Clippy (pinned nightly)
         if add_clippy.run(ctx.clone()).is_ok() {
-            // Check Clippy (firmware nightly) version
+            // Check Clippy (pinned nightly) version
             let _ = cmd!(sh, "cargo {toolchain} clippy --version").quiet().run();
         }
 
-        // Add Fmt (firmware nightly)
+        // Add Fmt (pinned nightly)
         let add_fmt = rustup_component_add::RustupComponentAdd {
             component: "rustfmt".to_string(),
             toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
         };
-        // ignore failure in adding Fmt (firmware nightly)
+        // ignore failure in adding Fmt (pinned nightly)
         if add_fmt.run(ctx.clone()).is_ok() {
-            // Check Fmt (firmware nightly) version
+            // Check Fmt (pinned nightly) version
             let _ = cmd!(sh, "cargo {toolchain} fmt --version").quiet().run();
         }
 
-        // Add rust-src (firmware nightly)
+        // Add rust-src (pinned nightly)
         let add_rust_src = rustup_component_add::RustupComponentAdd {
             component: "rust-src".to_string(),
             toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
         };
-        // ignore failure in adding rust-src (firmware nightly)
+        // ignore failure in adding rust-src (pinned nightly)
         if add_rust_src.run(ctx.clone()).is_ok() {
             let _ = cmd!(sh, "rustup {toolchain} component list --installed")
                 .quiet()
