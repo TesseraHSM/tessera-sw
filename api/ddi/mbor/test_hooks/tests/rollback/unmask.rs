@@ -16,10 +16,11 @@
 //! 5. Encrypt and decrypt with retained and recovered outputs, then delete all
 //!    outputs and the source key, even if an assertion panics.
 
-use crate::common::*;
-use crate::helper;
 use test_with_tracing::test;
 use tsra_ddi_mbor_types::*;
+
+use crate::common::*;
+use crate::helper;
 
 #[test]
 fn test_unmask_with_rollback_after_exhaust_keys() {

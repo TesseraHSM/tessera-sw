@@ -22,12 +22,13 @@
 
 use std::panic::AssertUnwindSafe;
 
-use crate::common::*;
-use crate::helper;
 use test_with_tracing::test;
 use tsra_ddi::Ddi;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_types::*;
+
+use crate::common::*;
+use crate::helper;
 
 fn open_fresh(dev: &<DdiTest as Ddi>::Dev) -> Result<DdiOpenSessionCmdResp, DdiError> {
     let (credential, public) =

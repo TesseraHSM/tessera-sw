@@ -14,10 +14,11 @@
 //! 5. Encrypt and decrypt with the retained and recovered keys, then delete all
 //!    generated keys. Deletion is also attempted if an assertion panics.
 
-use crate::common::*;
-use crate::helper;
 use test_with_tracing::test;
 use tsra_ddi_mbor_types::*;
+
+use crate::common::*;
+use crate::helper;
 
 #[test]
 fn test_aes_generate_with_rollback_after_exhaust_keys() {

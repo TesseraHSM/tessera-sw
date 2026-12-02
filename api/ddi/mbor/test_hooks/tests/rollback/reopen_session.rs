@@ -23,8 +23,6 @@
 
 use std::panic::AssertUnwindSafe;
 
-use crate::common::*;
-use crate::helper;
 use test_with_tracing::test;
 use tsra_cred_encrypt::DeviceCredKey;
 use tsra_ddi::Ddi;
@@ -32,6 +30,9 @@ use tsra_ddi::DdiDev;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_codec::MborByteArray;
 use tsra_ddi_mbor_types::*;
+
+use crate::common::*;
+use crate::helper;
 
 fn establish_with_bmk(
     dev: &<DdiTest as Ddi>::Dev,
