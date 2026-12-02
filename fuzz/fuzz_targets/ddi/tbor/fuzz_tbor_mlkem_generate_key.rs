@@ -28,19 +28,31 @@ enum FixtureState {
     SecurityDomain,
 }
 
-/// Eight-byte corpus layout: scenario, fixture, role, controls (u8 each),
-/// session id (little-endian u16), scope, and key kind (u8 each).
+/// Isolated mutations and combined faults start from a valid request.
+#[derive(Arbitrary, Debug, Clone, Copy, PartialEq, Eq)]
+enum Scenario {
+    Valid,
+    NamedScope,
+    ArbitraryScope,
+    InvalidKind,
+    ArbitraryKind,
+    MismatchedSession,
+    ArbitrarySession,
+    ClosedSession,
+    DefaultPsk,
+    ScopeAndKind,
+    Combined,
+}
+
+/// Fixture, role, and controls vary independently of the named scenario.
 ///
-/// Scenarios modulo 16: 0..=5 valid, 6 named scope, 7 raw scope, 8 invalid
-/// kind boundary, 9 raw kind, 10 mismatched id, 11 boundary/raw id, 12 closed
-/// session, 13 default PSK, 14 raw scope/kind, and 15 all raw request fields.
 /// Fixture modulo 16: 0..=12 pre-final, 13..=14 finalized, 15 security domain.
 /// Role parity selects CO/CU. Controls select boundaries, optional combined
 /// faults in closed/default sessions, and a functional check when divisible
 /// by 16. Default-PSK scenarios always use an unprovisioned fixture.
 #[derive(Arbitrary, Debug)]
 struct FuzzInput {
-    scenario: u8,
+    scenario: Scenario,
     fixture: u8,
     role: u8,
     controls: u8,
@@ -52,7 +64,7 @@ struct FuzzInput {
 impl FuzzInput {
     /// Favor cheap pre-final sessions without coupling provisioning to scope.
     fn fixture_state(&self) -> FixtureState {
-        if self.scenario % 16 == 13 {
+        if self.scenario == Scenario::DefaultPsk {
             return FixtureState::BeforeFinal;
         }
         match self.fixture % 16 {
@@ -81,10 +93,10 @@ impl FuzzInput {
             scope: scopes[usize::from(self.scope) % available],
             key_kind: params[usize::from(self.key_kind % 3)].key_kind,
         };
-        match self.scenario % 16 {
-            6 => req.scope = common::derive_valid_key_scope(self.scope),
-            7 => req.scope = self.scope,
-            8 => {
+        match self.scenario {
+            Scenario::NamedScope => req.scope = common::derive_valid_key_scope(self.scope),
+            Scenario::ArbitraryScope => req.scope = self.scope,
+            Scenario::InvalidKind => {
                 req.key_kind = [
                     0,
                     MLKEM_KEY_KIND_512_SEED - 1,
@@ -92,9 +104,9 @@ impl FuzzInput {
                     u8::MAX,
                 ][usize::from(self.controls % 4)];
             }
-            9 => req.key_kind = self.key_kind,
-            10 => req.session_id ^= 1u16 << (self.session_id % 16),
-            11 => {
+            Scenario::ArbitraryKind => req.key_kind = self.key_kind,
+            Scenario::MismatchedSession => req.session_id ^= 1u16 << (self.session_id % 16),
+            Scenario::ArbitrarySession => {
                 req.session_id = match self.controls % 8 {
                     0 => 0,
                     1 => 1,
@@ -104,21 +116,21 @@ impl FuzzInput {
                     _ => self.session_id,
                 };
             }
-            12 | 13 if self.controls & 1 != 0 => {
+            Scenario::ClosedSession | Scenario::DefaultPsk if self.controls & 1 != 0 => {
                 req.scope = self.scope;
                 req.key_kind = self.key_kind;
                 if self.controls & 2 != 0 {
                     req.session_id = self.session_id;
                 }
             }
-            14 | 15 => {
+            Scenario::ScopeAndKind | Scenario::Combined => {
                 req.scope = self.scope;
                 req.key_kind = self.key_kind;
-                if self.scenario % 16 == 15 {
+                if self.scenario == Scenario::Combined {
                     req.session_id = self.session_id;
                 }
             }
-            _ => {}
+            Scenario::Valid | Scenario::ClosedSession | Scenario::DefaultPsk => {}
         }
         req
     }
@@ -135,7 +147,7 @@ fn open_session<'a>(
     } else {
         common::FuzzRole::Cu
     };
-    if input.scenario % 16 == 13 {
+    if input.scenario == Scenario::DefaultPsk {
         return ctx
             .open_session(role.psk_id(), role.suite())
             .expect("open default-PSK session");
@@ -270,8 +282,8 @@ fuzz_target!(|input: FuzzInput| {
         let fixture = input.fixture_state();
         let session = open_session(ctx, &input, fixture);
         let active_id = session.session_id();
-        let closed = input.scenario % 16 == 12;
-        let default_psk = input.scenario % 16 == 13;
+        let closed = input.scenario == Scenario::ClosedSession;
+        let default_psk = input.scenario == Scenario::DefaultPsk;
         let live_session = if closed {
             session.close().expect("close session before negative test");
             None
