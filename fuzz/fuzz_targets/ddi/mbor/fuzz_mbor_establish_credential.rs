@@ -153,7 +153,10 @@ pub fn fuzz_ddi_establish_credential(input: FuzzInput) {
     );
 
     if let Err(err) = &resp {
-        if matches!(err, DdiError::DriverError(_)) {
+        if matches!(
+            err,
+            DdiError::DriverError(_) | DdiError::DdiError(2) | DdiError::IoError(_)
+        ) {
             panic!("Crash Detected: {}", err);
         } else {
             debug_print_control_flags(&format!("Other error detected: {}", err));

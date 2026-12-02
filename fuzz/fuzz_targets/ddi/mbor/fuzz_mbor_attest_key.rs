@@ -162,8 +162,6 @@ pub fn fuzz_ddi_attest_key(input: FuzzInput) {
         "Input use_valid_key_id: {}, key_source: {:?}",
         input.use_valid_key_id, input.key_source
     ));
-    let report_data = cmdreq_data.report_data.data_take();
-
     static FUZZ_DDI_ATTEST_KEY_INVOCATION: AtomicUsize = AtomicUsize::new(0);
     let invocation = FUZZ_DDI_ATTEST_KEY_INVOCATION.fetch_add(1, Ordering::SeqCst) + 1;
     let effective_key_id = format!("Effective key_id: {:?}", key_id);
@@ -175,7 +173,20 @@ pub fn fuzz_ddi_attest_key(input: FuzzInput) {
         Some(&effective_key_id),
     );
 
-    let resp = helper_attest_key_cmd(&dev, Some(sess_id), rev, report_data, key_id);
+    let req = DdiAttestKeyCmdReq {
+        hdr: DdiReqHdr {
+            op: DdiOp::AttestKey,
+            sess_id: Some(sess_id),
+            rev,
+        },
+        data: DdiAttestKeyReq {
+            key_id,
+            report_data: cmdreq_data.report_data,
+        },
+        ext: None,
+    };
+    let mut cookie = None;
+    let resp = dev.exec_op_mbor(&req, &mut cookie);
 
     if let Err(err) = &resp {
         if matches!(err, DdiError::DriverError(_)) {
