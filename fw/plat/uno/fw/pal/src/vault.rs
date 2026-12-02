@@ -43,6 +43,8 @@
 
 use core::cell::Cell;
 
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_hsm_bulk::BulkKeyAvailability;
 use tsra_fw_hsm_pal_traits::HsmAlloc;
 use tsra_fw_hsm_pal_traits::HsmDmaBuf;
 use tsra_fw_hsm_pal_traits::HsmError;
@@ -114,7 +116,7 @@ fn blob_ref(table: usize, off: usize, len: usize) -> &'static HsmDmaBuf {
     unsafe { HsmDmaBuf::from_raw(core::slice::from_raw_parts(addr as *const u8, len)) }
 }
 
-/// A bulk key's material, for a bulk IO.
+/// A bulk key's material, kind, and validated availability, for a bulk IO.
 ///
 /// Checks that `bulk_id` names a live key of one of the `accept` kinds and, for
 /// a session-bound key, that `session_id` (from the bulk submission entry)
@@ -130,20 +132,20 @@ pub(crate) fn bulk_vault_key(
     bulk_id: u32,
     session_id: u16,
     accept: &[HsmVaultKeyKind],
-) -> HsmResult<(&'static HsmDmaBuf, HsmVaultKeyKind)> {
+) -> HsmResult<(&'static HsmDmaBuf, HsmVaultKeyKind, BulkKeyAvailability)> {
     let key_id = HsmKeyId::from(u16::try_from(bulk_id).map_err(|_| HsmError::KeyNotFound)?);
     let v = vault(io);
     let kind = v.key_kind(key_id)?;
     if !accept.contains(&kind) {
         return Err(HsmError::InvalidKeyType);
     }
-    if v.key_session(key_id)?
-        .is_some_and(|bound| bound != session_id)
-    {
-        return Err(HsmError::SessionNotFound);
-    }
-    let (table, off, len) = v.key_location(key_id)?;
-    Ok((blob_ref(table, off, len), kind))
+    let ((table, off, len), session) = v.key_location_and_session(key_id)?;
+    let availability = match session {
+        None => BulkKeyAvailability::App,
+        Some(bound) if bound == session_id => BulkKeyAvailability::Session,
+        Some(_) => return Err(HsmError::SessionNotFound),
+    };
+    Ok((blob_ref(table, off, len), kind, availability))
 }
 
 impl UnoHsmPal {
