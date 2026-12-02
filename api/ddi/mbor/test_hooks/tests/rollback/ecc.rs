@@ -16,14 +16,10 @@
 //! 5. Sign a digest with the retained key to check it survived rollback.
 //! 6. Delete every generated key, also attempting cleanup if an assertion panics.
 
-#[allow(clippy::unwrap_used)]
-mod common;
-#[path = "helper/rollback.rs"]
-mod rollback;
-
 use std::panic::AssertUnwindSafe;
 
-use common::*;
+use crate::common::*;
+use crate::helper;
 use test_with_tracing::test;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_codec::MborByteArray;
@@ -35,7 +31,7 @@ fn test_ecc_generate_with_rollback_after_exhaust_keys() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !rollback::rollback_hooks_supported(dev, session_id) {
+            if !helper::rollback_hooks_supported(dev, session_id) {
                 return;
             }
             let rev = Some(DdiApiRev { major: 1, minor: 0 });
@@ -55,7 +51,7 @@ fn test_ecc_generate_with_rollback_after_exhaust_keys() {
                 for _ in 0..=u16::MAX {
                     match generate(dev) {
                         Ok(resp) => keys.push(resp.data.private_key_id),
-                        Err(err) if rollback::vault_full(&err) => {
+                        Err(err) if helper::vault_full(&err) => {
                             full = true;
                             break;
                         }
@@ -73,7 +69,7 @@ fn test_ecc_generate_with_rollback_after_exhaust_keys() {
                     .expect("free one ECC allocation");
                 keys.pop();
 
-                rollback::arm_io_failure(dev, session_id);
+                helper::arm_io_failure(dev, session_id);
 
                 let failed = generate(dev);
                 if let Ok(resp) = &failed {
@@ -92,7 +88,7 @@ fn test_ecc_generate_with_rollback_after_exhaust_keys() {
                     keys.push(resp.data.private_key_id);
                 }
                 assert!(
-                    full_again.as_ref().is_err_and(rollback::vault_full),
+                    full_again.as_ref().is_err_and(helper::vault_full),
                     "Expected exactly one reclaimed allocation, got {full_again:?}"
                 );
 

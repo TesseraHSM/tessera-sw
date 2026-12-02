@@ -16,12 +16,8 @@
 //! 5. Encrypt and decrypt with retained and recovered outputs, then delete all
 //!    outputs and the source key, even if an assertion panics.
 
-#[allow(clippy::unwrap_used)]
-mod common;
-#[path = "helper/rollback.rs"]
-mod rollback;
-
-use common::*;
+use crate::common::*;
+use crate::helper;
 use test_with_tracing::test;
 use tsra_ddi_mbor_types::*;
 
@@ -32,7 +28,7 @@ fn test_unmask_with_rollback_after_exhaust_keys() {
         common_cleanup,
         |dev, _ddi, _path, session_id| {
             let rev = Some(DdiApiRev { major: 1, minor: 0 });
-            rollback::check_key_rollback(
+            helper::check_key_rollback(
                 dev,
                 session_id,
                 |dev, keys| {
@@ -45,7 +41,7 @@ fn test_unmask_with_rollback_after_exhaust_keys() {
                     )
                     .expect("generate masked input key");
                     keys.push(original.data.key_id);
-                    rollback::assert_aes_key(dev, session_id, original.data.key_id);
+                    helper::assert_aes_key(dev, session_id, original.data.key_id);
                     original.data.masked_key
                 },
                 |dev, masked| {

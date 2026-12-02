@@ -15,15 +15,11 @@
 //! 5. Encrypt and decrypt with the retained and recovered AES keys, then delete
 //!    all output keys, also attempting cleanup if an assertion panics.
 
-#[allow(clippy::unwrap_used)]
-mod common;
-#[path = "helper/rollback.rs"]
-mod rollback;
-
 use std::time::Duration;
 use std::time::Instant;
 
-use common::*;
+use crate::common::*;
+use crate::helper;
 use test_with_tracing::test;
 use tsra_crypto::*;
 use tsra_ddi::DdiError;
@@ -37,7 +33,7 @@ fn test_rsa_unwrap_with_rollback_after_exhaust_keys() {
         common_cleanup,
         |dev, _ddi, _path, session_id| {
             let rev = Some(DdiApiRev { major: 1, minor: 0 });
-            rollback::check_key_rollback(
+            helper::check_key_rollback(
                 dev,
                 session_id,
                 |dev, _keys| {

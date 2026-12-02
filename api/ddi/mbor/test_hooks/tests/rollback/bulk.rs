@@ -26,16 +26,12 @@
 //! 7. Delete output and input keys and close the verification session. Cleanup
 //!    is also attempted when an assertion panics.
 
-#[allow(clippy::unwrap_used)]
-mod common;
-#[path = "helper/rollback.rs"]
-mod rollback;
-
 use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 use std::time::Instant;
 
-use common::*;
+use crate::common::*;
+use crate::helper;
 use test_with_tracing::test;
 use tsra_crypto::*;
 use tsra_ddi::Ddi;
@@ -94,7 +90,7 @@ fn check_bulk_cases(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str, 
         .expect("open bulk verification session");
     let session_id = opened.data.sess_id;
     let short_app_id = opened.data.short_app_id;
-    if !rollback::rollback_hooks_supported(&mut bulk_dev, session_id) {
+    if !helper::rollback_hooks_supported(&mut bulk_dev, session_id) {
         helper_close_session(&bulk_dev, Some(session_id), rev).expect("close bulk session");
         return;
     }
@@ -105,7 +101,7 @@ fn check_bulk_cases(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str, 
             DdiAesKeySize::AesXtsBulk256,
         ] {
             let kind: DdiKeyType = size.try_into().ok().expect("bulk key type");
-            rollback::check_key_rollback_with_verify(
+            helper::check_key_rollback_with_verify(
                 &mut bulk_dev,
                 session_id,
                 |dev, keys| {
@@ -168,7 +164,7 @@ fn prepare_input(
     let (key_id, blob) = match op {
         DdiOp::AesGenerateKey => (0, empty),
         DdiOp::HkdfDerive | DdiOp::KbkdfCounterHmacDerive => {
-            (rollback::kdf_input(dev, session_id, keys), empty)
+            (helper::kdf_input(dev, session_id, keys), empty)
         }
         DdiOp::UnmaskKey => {
             let original = helper_aes_generate(dev, Some(session_id), rev, size, bulk_properties())

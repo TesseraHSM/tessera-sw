@@ -15,12 +15,8 @@
 //! 5. Encrypt and decrypt with the retained and recovered AES keys, then delete
 //!    outputs, the input secret, and input key pairs, even on assertion failure.
 
-#[allow(clippy::unwrap_used)]
-mod common;
-#[path = "helper/rollback.rs"]
-mod rollback;
-
-use common::*;
+use crate::common::*;
+use crate::helper;
 use test_with_tracing::test;
 use tsra_ddi_mbor_codec::MborByteArray;
 use tsra_ddi_mbor_types::*;
@@ -31,10 +27,10 @@ fn test_kbkdf_with_rollback_after_exhaust_keys() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            rollback::check_key_rollback(
+            helper::check_key_rollback(
                 dev,
                 session_id,
-                |dev, keys| rollback::kdf_input(dev, session_id, keys),
+                |dev, keys| helper::kdf_input(dev, session_id, keys),
                 |dev, key_id| {
                     helper_kbkdf_derive(
                         dev,

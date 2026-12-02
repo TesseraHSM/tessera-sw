@@ -20,14 +20,10 @@
 //! 6. Delete the baseline key and close opened sessions, also attempting cleanup
 //!    if an assertion panics.
 
-#[allow(clippy::unwrap_used)]
-mod common;
-#[path = "helper/rollback.rs"]
-mod rollback;
-
 use std::panic::AssertUnwindSafe;
 
-use common::*;
+use crate::common::*;
+use crate::helper;
 use test_with_tracing::test;
 use tsra_ddi::Ddi;
 use tsra_ddi::DdiError;
@@ -51,7 +47,7 @@ fn test_open_session_with_rollback_after_exhaust_sessions() {
         common_setup,
         common_cleanup,
         |dev, ddi, path, session_id| {
-            if !rollback::rollback_hooks_supported(dev, session_id) {
+            if !helper::rollback_hooks_supported(dev, session_id) {
                 return;
             }
             let rev = Some(DdiApiRev { major: 1, minor: 0 });
@@ -92,7 +88,7 @@ fn test_open_session_with_rollback_after_exhaust_sessions() {
                     }
                 }
                 let exhaustion = exhaustion.expect("sessions must reach a capacity limit");
-                let baseline_capacity = rollback::measure_aes_capacity(dev, session_id);
+                let baseline_capacity = helper::measure_aes_capacity(dev, session_id);
                 let (released_dev, released_id) = sessions.last().expect("reclaimable session");
                 helper_close_session(released_dev, Some(*released_id), rev)
                     .expect("free one session and its backing key");
@@ -107,7 +103,7 @@ fn test_open_session_with_rollback_after_exhaust_sessions() {
                     TEST_SESSION_SEED,
                 );
                 let nonce = credential.nonce;
-                rollback::arm_io_failure(dev, session_id);
+                helper::arm_io_failure(dev, session_id);
                 let failed =
                     helper_open_session(target_dev, None, rev, credential.clone(), public.clone());
                 if let Ok(resp) = &failed {
@@ -147,17 +143,17 @@ fn test_open_session_with_rollback_after_exhaust_sessions() {
                         Err(DdiError::DdiStatus(status)) if *status == exhaustion => true,
                         Err(err) =>
                             exhaustion != DdiStatus::VaultSessionLimitReached
-                                && rollback::vault_full(err),
+                                && helper::vault_full(err),
                         Ok(_) => false,
                     },
                     "Expected exactly one reclaimed session, got {full_again:?}"
                 );
                 assert_eq!(
-                    rollback::measure_aes_capacity(dev, session_id),
+                    helper::measure_aes_capacity(dev, session_id),
                     baseline_capacity,
                     "rollback must also reclaim the session's backing vault allocation"
                 );
-                rollback::assert_aes_key(
+                helper::assert_aes_key(
                     dev,
                     session_id,
                     baseline_key.expect("existing session AES key"),

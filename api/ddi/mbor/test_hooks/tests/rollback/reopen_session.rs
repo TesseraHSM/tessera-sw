@@ -21,14 +21,10 @@
 //!    Require a successful reopen with that original ID and a nonempty BMK.
 //! 6. Close remaining sessions, also attempting cleanup if an assertion panics.
 
-#[allow(clippy::unwrap_used)]
-mod common;
-#[path = "helper/rollback.rs"]
-mod rollback;
-
 use std::panic::AssertUnwindSafe;
 
-use common::*;
+use crate::common::*;
+use crate::helper;
 use test_with_tracing::test;
 use tsra_cred_encrypt::DeviceCredKey;
 use tsra_ddi::Ddi;
@@ -109,7 +105,7 @@ fn test_reopen_session_with_rollback_after_migration() {
                 let first = helper_open_session(dev, None, rev, credential, public)
                     .expect("open control session");
                 first_id = Some(first.data.sess_id);
-                if !rollback::rollback_hooks_supported(dev, first.data.sess_id) {
+                if !helper::rollback_hooks_supported(dev, first.data.sess_id) {
                     return;
                 }
                 let (credential, public) = encrypt_userid_pin_for_open_session(
@@ -153,7 +149,7 @@ fn test_reopen_session_with_rollback_after_migration() {
                 );
                 let nonce = credential.nonce;
                 // The armed failure is consumed by the partition's next IO.
-                rollback::arm_io_failure(dev, first.data.sess_id);
+                helper::arm_io_failure(dev, first.data.sess_id);
                 let failed = helper_reopen_session(
                     &dev2,
                     second.data.sess_id,
