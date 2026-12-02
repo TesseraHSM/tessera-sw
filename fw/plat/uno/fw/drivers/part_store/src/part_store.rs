@@ -152,10 +152,13 @@ impl TryFrom<u8> for UnwrappingKeySlot {
     }
 }
 
-/// Bytes in each of a [`Shadow`]'s first two runs of slot fields: `state ‖
-/// generation ‖ res_mask`, and the key handles followed by `valid_flags`
-/// and `session_meta`.
+/// Bytes in a [`Shadow`]'s first run of slot fields: `state ‖ generation ‖
+/// res_mask`.
 const SHADOW_RUN: usize = 24;
+
+/// Bytes in its second run: the key handles followed by `valid_flags`,
+/// `session_meta` and `transport_epoch`.
+const SHADOW_TAIL_RUN: usize = 28;
 
 /// Words of a [`Shadow`]'s third run, the session table: its 18 bytes and
 /// the two SP gate bytes after them, which are never read from the shadow.
@@ -163,7 +166,7 @@ const SESSION_WORDS: usize = SESSION_TABLE_LEN.div_ceil(4);
 
 /// Words in a [`Shadow`], and where its session-table run starts.
 const SHADOW_WORDS: usize = SESSION_WORD0 + SESSION_WORDS;
-const SESSION_WORD0: usize = 2 * SHADOW_RUN / 4;
+const SESSION_WORD0: usize = (SHADOW_RUN + SHADOW_TAIL_RUN) / 4;
 
 /// Where each [`Shadow`] run starts in [`Storage`].
 const SHADOW_HEAD: usize = offset_of!(Storage, state);
@@ -172,8 +175,9 @@ const SHADOW_SESSION: usize = offset_of!(Storage, session_table);
 
 /// A partition slot's DTCM state:
 /// - a copy of its small, read-mostly fields (lifecycle state, generation,
-///   resource mask, key handles, presence flags, and the session table and
-///   metadata), which nearly every command reads, an in-session one several
+///   resource mask, key handles, presence flags, the session table and
+///   metadata, and the session transport epoch every sealed reply reads),
+///   which nearly every command reads, an in-session one several
 ///   times, and the HSM would otherwise read from GSRAM uncached, a load at
 ///   a time. Loaded on first use. Only fields written solely through
 ///   [`Partition`]'s setters or a [`SessionFieldMut`], never through a
@@ -263,7 +267,7 @@ const fn shadow_word(off: usize) -> (usize, u32) {
 const fn shadow_word_off(i: usize) -> usize {
     if i < SHADOW_RUN / 4 {
         SHADOW_HEAD + 4 * i
-    } else if i < 2 * SHADOW_RUN / 4 {
+    } else if i < SESSION_WORD0 {
         SHADOW_TAIL + 4 * i - SHADOW_RUN
     } else {
         SHADOW_SESSION + 4 * (i - SESSION_WORD0)
@@ -581,15 +585,16 @@ impl PartStore {
     /// message counters. Saturates at `u16::MAX`, after which
     /// [`Partition::transport_epoch`] reports exhaustion.
     pub fn bump_transport_epochs() {
-        for idx in 0..NUM_PARTITIONS {
+        for (idx, shadow) in SHADOWS.iter().enumerate() {
             let slot = Partition(idx).slot_ptr();
             // SAFETY: the index is in range, keeping the slot within the
             // partition-store GSRAM region; boot runs before any task, so
-            // nothing else accesses the slot. `transport_epoch` is not
-            // shadowed, so the shadow caches need no invalidation.
+            // nothing else accesses the slot.
             let epoch = unsafe { &mut (*slot).transport_epoch };
             let next = u16::from_le_bytes(*epoch).saturating_add(1);
             *epoch = next.to_le_bytes();
+            // The shadow holds the epoch: forget it, as `slot_mut` does.
+            shadow.clear();
         }
     }
 }
@@ -1810,7 +1815,10 @@ impl Partition {
     /// saturated and no fresh sequence numbers remain.
     #[inline(never)]
     pub fn transport_epoch(self) -> Option<u16> {
-        let epoch = u16::from_le_bytes(self.slot().transport_epoch);
+        // Odd-aligned, so it spans two shadow words (in GSRAM, an unaligned
+        // load split in two).
+        let off = offset_of!(Storage, transport_epoch);
+        let epoch = u16::from_le_bytes([self.shadow_byte(off), self.shadow_byte(off + 1)]);
         (epoch != u16::MAX).then_some(epoch)
     }
 }
