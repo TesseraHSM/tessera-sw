@@ -5,7 +5,7 @@ use tsra_fw_uno_reg_soc::gdma::regs::GdmaRegs;
 use tsra_fw_uno_reg_soc::gdma::*;
 
 #[test]
-fn error_injection_register_offsets_match_reference() {
+fn error_injection_register_offsets() {
     assert_eq!(GDMA_BASE, 0xA000_0000);
     assert_eq!(core::mem::offset_of!(GdmaRegs, irq_enable), 0x484);
     assert_eq!(core::mem::offset_of!(GdmaRegs, ds_err_en), 0x490);
@@ -14,7 +14,7 @@ fn error_injection_register_offsets_match_reference() {
 }
 
 #[test]
-fn error_injection_bits_match_reference() {
+fn error_injection_bits() {
     assert_eq!(DS_ERR_EN::LEN_MISMATCH_EN::SET.value, 1 << 8);
     assert_eq!(DP_ERR_CTL::DQ_AXIS_ERR_R_EN::SET.value, 1 << 2);
     assert_eq!(DP_ERR_CTL::CQ_AXIS_ERR_W_EN::SET.value, 1 << 3);

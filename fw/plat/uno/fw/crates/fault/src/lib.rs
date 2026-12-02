@@ -60,9 +60,9 @@
 //! trampoline (`drivers/pac` `__INTERRUPTS[89]`) that captures *this* core's
 //! dump when a peer core signals a crash. The remaining exception handlers
 //! (`MemManagement` and other peripheral-error ISRs) are wired in later units
-//! of the crash-recovery port. TCM errors use the reference's separate fatal
-//! handling path: CP1 monitors CP0 DTCM and its own ITCM, then waits for SP
-//! recovery while quenching any wakeup1 notification.
+//! of the crash-recovery port. TCM errors use a separate fatal handling path:
+//! CP1 monitors CP0 DTCM and its own ITCM, then waits for SP recovery while
+//! quenching any wakeup1 notification.
 
 #![no_std]
 #![allow(unsafe_code)]
@@ -151,9 +151,9 @@ fn tcm_error_handler(irq: Interrupt) -> ! {
         FailureCode::DoubleBitErr as u32
     );
 
-    // Match the reference firmware: do not save a dump or notify peers from
-    // this path. SP recovery can fire wakeup1 while this ISR cannot return to
-    // its receiver, so disarm the timer here to prevent it from re-firing.
+    // Do not save a dump or notify peers from this path. SP recovery can fire
+    // wakeup1 while this ISR cannot return to its receiver, so disarm the
+    // timer here to prevent it from re-firing.
     loop {
         if Nvic::is_pending(Interrupt::TCON_WAKEUP1) {
             Tcon::disable_wakeup_timer1();
