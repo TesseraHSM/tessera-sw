@@ -242,6 +242,10 @@ opt-level = 3
 [profile.release.package.tsra_fw_uno_pal]
 opt-level = 3
 
+# Every TBOR request is parsed, and then decoded from that parse, here.
+[profile.release.package.tsra_fw_ddi_tbor]
+opt-level = 3
+
 [profile.dev]
 codegen-units = 1
 debug = true
