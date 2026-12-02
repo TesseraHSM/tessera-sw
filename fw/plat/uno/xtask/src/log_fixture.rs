@@ -443,7 +443,7 @@ impl Xtask for LogFixture {
         let elf = Elf::read(&fixture.elf())?;
         anyhow::ensure!(
             !in_loaded_section(&elf, TEXT_ONLY)? && !has_symbol(&elf, TEXT_ONLY_VALUE),
-            "the image with debug-log output keeps a text-only line or evaluates its value"
+            "the image without text output keeps the error_uart! line or evaluates its value"
         );
 
         log::info!("--- reading an image fails when a token's row has another number or is gone");

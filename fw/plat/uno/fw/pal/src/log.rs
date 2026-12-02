@@ -35,7 +35,9 @@ impl RingMemory for GsramRing {
     fn read(&mut self, word: Word) -> u32 {
         // SAFETY: `word` is a word of the ring, whose slot index the log
         // ring crate checked against `SLOTS`, so the address is an aligned
-        // word in GSRAM. No reference into the ring exists.
+        // word in GSRAM. `IoGsramRegs` covers the ring's words only as
+        // `RW<u32>` cells, so a reference to it doesn't conflict with this
+        // volatile access.
         unsafe { core::ptr::read_volatile(Self::address(word)) }
     }
 

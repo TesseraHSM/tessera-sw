@@ -78,7 +78,9 @@ default = []
 # addition to the silicon boot_handshake::set_boot_status(Run). Hosts
 # that cannot snoop semihosting (e.g. production) should disable this
 # feature — boot_handshake alone is sufficient. The FIPS error state then
-# also exits through semihosting instead of signalling the SP.
+# also exits through semihosting instead of signalling the SP, and the
+# debug-log sink skips its boot reset, so it drops every record and never
+# accesses the GSRAM ring.
 semihosting = [
   "dep:tsra_fw_uno_drivers_semihosting",
   "tsra_fw_uno_fault/semihosting",

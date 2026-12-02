@@ -113,8 +113,9 @@ fn main() -> ! {
     // which reading the image must reject.
     #[cfg(fail_case = "text_hook")]
     core::hint::black_box(__hsm_trace_emit as fn(u8, &str, core::fmt::Arguments<'_>));
-    // Text output prints this line; debug-log output compiles it to nothing,
-    // and doesn't evaluate its value (TEXT_ONLY in xtask/src/log_fixture.rs).
+    // Text output from a Uno trace crate `level-*` feature prints this line;
+    // without one, it compiles to nothing and doesn't evaluate its value
+    // (TEXT_ONLY in xtask/src/log_fixture.rs).
     error_uart!(
         "fixture",
         Code(0x5c),

@@ -43,21 +43,28 @@
 //! peer core, so a record written before the crash, such as the
 //! pre-operational self-test's, comes first.
 //!
-//! Two limits remain. A fault while the panic's or the explicit crash's
+//! Four limits remain. A fault while the panic's or the explicit crash's
 //! record is written, such as a bus error in the ring, enters the HardFault
 //! handler, which saves its own dump over the first one: the dump then shows
 //! a HardFault in the ring writer instead of the first crash. A fault inside
 //! the HardFault handler locks the core up instead, so the HardFault's dump
-//! stays. And a stack overflow is best effort: `cortex-m-rt` enters the
+//! stays. A stack overflow is best effort: `cortex-m-rt` enters the
 //! HardFault handler on the stack that overflowed, so the handler, the dump,
-//! and the record all run on it.
+//! and the record all run on it. A HardFault or NMI taken while any code
+//! writes a record finds the sink busy, so its record is dropped and counted
+//! in RAM, though a HardFault still saves its dump. And logging first costs
+//! the FIPS error-state paths their dump in two cases: a fault in the
+//! record's write enters the HardFault handler, which saves its own dump
+//! instead; and with UART output, a UART lock that a stopped core holds
+//! stops the path after the record, before its dump, the peer notification,
+//! and the error bit.
 //!
 //! Each handler logs at error level with an exception-specific `HsmError`
 //! code — [`HsmError::Panic`], [`HsmError::HardFault`],
 //! [`HsmError::UnexpectedException`], or [`HsmError::ExplicitCrash`] — so
 //! fault output is greppable by code and exception type. The `trace-uart` /
-//! `trace-semihosting` features select `level-info`, which compiles `error!`
-//! and `error_uart!` in.
+//! `trace-semihosting` features select `level-info`, which also prints these
+//! `error!` calls as text, and compiles `error_uart!` in.
 //!
 //! # FIPS error state
 //!
