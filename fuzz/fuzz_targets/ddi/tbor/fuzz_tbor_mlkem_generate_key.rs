@@ -20,6 +20,35 @@ use tsra_ddi_tbor_test_harness::pqc::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
+const FIXTURE_CHOICE_COUNT: u8 = 16;
+const FINALIZED_FIXTURE_START: u8 = 13;
+const FINALIZED_FIXTURE_END: u8 = 14;
+const SECURITY_DOMAIN_FIXTURE: u8 = 15;
+const ROLE_CU_MASK: u8 = 1;
+const COMBINED_FIELDS_MASK: u8 = 1;
+const COMBINED_SESSION_MASK: u8 = 2;
+const KEY_USE_CHECK_MASK: u8 = 15;
+const SESSION_CHOICE_COUNT: u8 = 8;
+const SESSION_BOUNDARIES: [u16; 5] = [0, 1, i16::MAX as u16, 1 << (u16::BITS - 1), u16::MAX];
+const INVALID_KEY_KINDS: [u8; 4] = [
+    0,
+    MLKEM_KEY_KIND_512_SEED - 1,
+    MLKEM_KEY_KIND_1024_SEED + 1,
+    u8::MAX,
+];
+const PRE_FINAL_SCOPES: &[u8] = &[common::KEY_SCOPE_SESSION];
+const FINALIZED_SCOPES: &[u8] = &[
+    common::KEY_SCOPE_SESSION,
+    common::KEY_SCOPE_EPHEMERAL,
+    common::KEY_SCOPE_LOCAL,
+];
+const SECURITY_DOMAIN_SCOPES: &[u8] = &[
+    common::KEY_SCOPE_SESSION,
+    common::KEY_SCOPE_EPHEMERAL,
+    common::KEY_SCOPE_LOCAL,
+    common::KEY_SCOPE_SECURITY_DOMAIN,
+];
+
 /// Masking-key provisioning established independently of request field values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FixtureState {
@@ -67,59 +96,49 @@ impl FuzzInput {
         if self.scenario == Scenario::DefaultPsk {
             return FixtureState::BeforeFinal;
         }
-        match self.fixture % 16 {
-            13..=14 => FixtureState::Finalized,
-            15 => FixtureState::SecurityDomain,
+        match self.fixture % FIXTURE_CHOICE_COUNT {
+            FINALIZED_FIXTURE_START..=FINALIZED_FIXTURE_END => FixtureState::Finalized,
+            SECURITY_DOMAIN_FIXTURE => FixtureState::SecurityDomain,
             _ => FixtureState::BeforeFinal,
         }
     }
 
     /// Construct valid baselines, isolated rejects, and unrestricted fields.
     fn request(&self, active_id: u16, fixture: FixtureState) -> TborMlKemGenerateKeyReq {
-        let scopes = [
-            common::KEY_SCOPE_SESSION,
-            common::KEY_SCOPE_EPHEMERAL,
-            common::KEY_SCOPE_LOCAL,
-            common::KEY_SCOPE_SECURITY_DOMAIN,
-        ];
-        let available = match fixture {
-            FixtureState::BeforeFinal => 1,
-            FixtureState::Finalized => 3,
-            FixtureState::SecurityDomain => 4,
+        let scopes = match fixture {
+            FixtureState::BeforeFinal => PRE_FINAL_SCOPES,
+            FixtureState::Finalized => FINALIZED_SCOPES,
+            FixtureState::SecurityDomain => SECURITY_DOMAIN_SCOPES,
         };
         let params = [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024];
         let mut req = TborMlKemGenerateKeyReq {
             session_id: active_id,
-            scope: scopes[usize::from(self.scope) % available],
-            key_kind: params[usize::from(self.key_kind % 3)].key_kind,
+            scope: scopes[usize::from(self.scope) % scopes.len()],
+            key_kind: params[usize::from(self.key_kind) % params.len()].key_kind,
         };
         match self.scenario {
             Scenario::NamedScope => req.scope = common::derive_valid_key_scope(self.scope),
             Scenario::ArbitraryScope => req.scope = self.scope,
             Scenario::InvalidKind => {
-                req.key_kind = [
-                    0,
-                    MLKEM_KEY_KIND_512_SEED - 1,
-                    MLKEM_KEY_KIND_1024_SEED + 1,
-                    u8::MAX,
-                ][usize::from(self.controls % 4)];
+                req.key_kind =
+                    INVALID_KEY_KINDS[usize::from(self.controls) % INVALID_KEY_KINDS.len()];
             }
             Scenario::ArbitraryKind => req.key_kind = self.key_kind,
-            Scenario::MismatchedSession => req.session_id ^= 1u16 << (self.session_id % 16),
-            Scenario::ArbitrarySession => {
-                req.session_id = match self.controls % 8 {
-                    0 => 0,
-                    1 => 1,
-                    2 => i16::MAX as u16,
-                    3 => 1 << 15,
-                    4 => u16::MAX,
-                    _ => self.session_id,
-                };
+            Scenario::MismatchedSession => {
+                req.session_id ^= 1u16 << (u32::from(self.session_id) % u16::BITS);
             }
-            Scenario::ClosedSession | Scenario::DefaultPsk if self.controls & 1 != 0 => {
+            Scenario::ArbitrarySession => {
+                req.session_id = SESSION_BOUNDARIES
+                    .get(usize::from(self.controls % SESSION_CHOICE_COUNT))
+                    .copied()
+                    .unwrap_or(self.session_id);
+            }
+            Scenario::ClosedSession | Scenario::DefaultPsk
+                if self.controls & COMBINED_FIELDS_MASK != 0 =>
+            {
                 req.scope = self.scope;
                 req.key_kind = self.key_kind;
-                if self.controls & 2 != 0 {
+                if self.controls & COMBINED_SESSION_MASK != 0 {
                     req.session_id = self.session_id;
                 }
             }
@@ -142,7 +161,7 @@ fn open_session<'a>(
     input: &FuzzInput,
     fixture: FixtureState,
 ) -> SessionGuard<'a> {
-    let role = if input.role & 1 == 0 {
+    let role = if input.role & ROLE_CU_MASK == 0 {
         common::FuzzRole::Co
     } else {
         common::FuzzRole::Cu
@@ -304,7 +323,7 @@ fuzz_target!(|input: FuzzInput| {
                     .tbor(&req)
                     .expect("valid ML-KEM generation must succeed");
                 let params = check_response(&req, &resp);
-                if input.controls & 15 == 0 {
+                if input.controls & KEY_USE_CHECK_MASK == 0 {
                     check_key_use(ctx, &req, resp, params);
                 }
             }

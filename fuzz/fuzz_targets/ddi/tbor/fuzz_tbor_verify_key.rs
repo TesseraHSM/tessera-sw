@@ -23,12 +23,70 @@ use libfuzzer_sys::*;
 use tsra_crypto::*;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_interface::DdiResult;
+use tsra_ddi_mbor_types::AES_BLOCK_SIZE;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_fw_core_crypto_key_masking::aead::MaskedKeyMetadata;
 
-/// AES-GCM consumes the first twelve bytes of the sixteen-byte stored IV.
-const GCM_NONCE_LEN: usize = 12;
+const ROLE_CU_MASK: u8 = 1;
+const SCOPE_CHOICE_COUNT: u8 = 16;
+const SESSION_SCOPE_CHOICE_END: u8 = 11;
+const EPHEMERAL_SCOPE_CHOICE: u8 = 12;
+const LOCAL_SCOPE_CHOICE_START: u8 = 13;
+const LOCAL_SCOPE_CHOICE_END: u8 = 14;
+const PERSISTENT_SCOPES: [u8; 3] = [
+    common::KEY_SCOPE_EPHEMERAL,
+    common::KEY_SCOPE_LOCAL,
+    common::KEY_SCOPE_SECURITY_DOMAIN,
+];
+const LABEL_MODE_COUNT: u8 = 4;
+const LABEL_EMPTY: u8 = 0;
+const LABEL_MAXIMUM: u8 = 1;
+const LABEL_BELOW_MAXIMUM: u8 = 2;
+const MUTATION_MODE_COUNT: u8 = 4;
+const MUTATION_NONE: u8 = 0;
+const MUTATION_FLIP: u8 = 1;
+const MUTATION_TRUNCATE: u8 = 2;
+const MUTATION_APPEND_MAX_LEN: u8 = 32;
+const PARAMETER_SET_COUNT: usize = 3;
+const RSA_MODULUS_LENGTHS: [usize; PARAMETER_SET_COUNT] = [256, 384, RSA_MOD_EXP_MAX_LEN];
+const UNWRAPPING_KEY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const UNWRAPPING_KEY_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const KEY_FAMILY_CHOICE_COUNT: u8 = 16;
+const AES_FAMILY_CHOICE_END: u8 = 5;
+const ECC_FAMILY_CHOICE_START: u8 = 6;
+const ECC_FAMILY_CHOICE_END: u8 = 9;
+const HMAC_FAMILY_CHOICE: u8 = 10;
+const AES_XTS_FAMILY_CHOICE: u8 = 11;
+const RSA_FAMILY_CHOICE: u8 = 12;
+const RSA_CRT_FAMILY_CHOICE: u8 = 13;
+const MLDSA_FAMILY_CHOICE: u8 = 14;
+const ECC_DERIVE_MASK: u8 = 1;
+const HMAC_KEY_LENGTH_RANGES: [(u8, u8); PARAMETER_SET_COUNT] = [(32, 64), (48, 128), (64, 128)];
+const NONZERO_MUTATION_MASK: u8 = 1;
+const HEADER_ALGORITHM_OFFSET: usize = aead_envelope::FORMAT_TAG.len();
+const HEADER_RESERVED_OFFSET: usize = HEADER_ALGORITHM_OFFSET + core::mem::size_of::<u8>();
+const HEADER_AAD_OFFSET: usize = HEADER_RESERVED_OFFSET + core::mem::size_of::<u8>();
+const METADATA_LEN: usize = core::mem::size_of::<MaskedKeyMetadata>();
+const AAD_GRANULARITY: usize = aead_envelope::AeadAlg::AesGcm256.aad_granularity();
+const AAD_LENGTH_BOUNDARIES: [u16; 7] = [
+    0,
+    AAD_GRANULARITY as u16,
+    (METADATA_LEN - AAD_GRANULARITY) as u16,
+    METADATA_LEN as u16,
+    (METADATA_LEN + AAD_GRANULARITY) as u16,
+    (METADATA_LEN + 1) as u16,
+    aead_envelope::MAX_AAD_LEN as u16,
+];
+const USAGE_FLAGS_OFFSET: usize = core::mem::offset_of!(MaskedKeyMetadata, usage_flags);
+const USAGE_FLAGS_LEN: usize = core::mem::size_of::<u64>();
+const KEY_SCOPE_SHIFT: u32 = 17;
+const KEY_SCOPE_MASK: u8 = 0b111;
+const KEY_SCOPE_BYTE_OFFSET: usize = USAGE_FLAGS_OFFSET + (KEY_SCOPE_SHIFT / u8::BITS) as usize;
+const KEY_SCOPE_BYTE_SHIFT: u32 = KEY_SCOPE_SHIFT % u8::BITS;
+const KEY_SCOPE_BYTE_MASK: u8 = KEY_SCOPE_MASK << KEY_SCOPE_BYTE_SHIFT;
+const INVALID_FORMAT_TAG_BYTE: u8 = 0;
+const DEFAULT_PSK_BLOB_LEN: usize = 64;
 
 /// Single faults reach deep paths; combined faults exercise early-gate precedence.
 #[derive(Arbitrary, Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +142,7 @@ struct FuzzInput {
 impl FuzzInput {
     /// Select the harness's canonical CO/authenticated or CU/plaintext profile.
     fn role(&self) -> common::FuzzRole {
-        if self.role & 1 == 0 {
+        if self.role & ROLE_CU_MASK == 0 {
             common::FuzzRole::Co
         } else {
             common::FuzzRole::Cu
@@ -95,11 +153,13 @@ impl FuzzInput {
     fn scope(&self) -> u8 {
         match self.scenario {
             Scenario::WrongMaskingSession | Scenario::MissingScope => common::KEY_SCOPE_SESSION,
-            Scenario::PersistedReopen => common::KEY_SCOPE_EPHEMERAL + self.scope % 3,
-            _ => match self.scope % 16 {
-                0..=11 => common::KEY_SCOPE_SESSION,
-                12 => common::KEY_SCOPE_EPHEMERAL,
-                13 | 14 => common::KEY_SCOPE_LOCAL,
+            Scenario::PersistedReopen => {
+                PERSISTENT_SCOPES[usize::from(self.scope) % PERSISTENT_SCOPES.len()]
+            }
+            _ => match self.scope % SCOPE_CHOICE_COUNT {
+                0..=SESSION_SCOPE_CHOICE_END => common::KEY_SCOPE_SESSION,
+                EPHEMERAL_SCOPE_CHOICE => common::KEY_SCOPE_EPHEMERAL,
+                LOCAL_SCOPE_CHOICE_START..=LOCAL_SCOPE_CHOICE_END => common::KEY_SCOPE_LOCAL,
                 _ => common::KEY_SCOPE_SECURITY_DOMAIN,
             },
         }
@@ -119,10 +179,10 @@ impl FuzzInput {
 
     /// Exercise empty, interior, and maximum producer labels without invalid setup.
     fn label(&self) -> Vec<u8> {
-        let len = match self.label_mode % 4 {
-            0 => 0,
-            1 => TBOR_KEY_LABEL_MAX_LEN,
-            2 => TBOR_KEY_LABEL_MAX_LEN - 1,
+        let len = match self.label_mode % LABEL_MODE_COUNT {
+            LABEL_EMPTY => 0,
+            LABEL_MAXIMUM => TBOR_KEY_LABEL_MAX_LEN,
+            LABEL_BELOW_MAXIMUM => TBOR_KEY_LABEL_MAX_LEN - 1,
             _ => usize::from(self.length) % (TBOR_KEY_LABEL_MAX_LEN + 1),
         };
         self.bytes(len)
@@ -130,37 +190,40 @@ impl FuzzInput {
 
     /// Reuse shared envelope mutations, preserving zero-mask and empty-append no-ops.
     fn mutation(&self) -> common::EnvelopeMutation {
-        match self.control % 4 {
-            0 => common::EnvelopeMutation::None,
-            1 => common::EnvelopeMutation::FlipByte {
+        match self.control % MUTATION_MODE_COUNT {
+            MUTATION_NONE => common::EnvelopeMutation::None,
+            MUTATION_FLIP => common::EnvelopeMutation::FlipByte {
                 offset: self.offset,
                 mask: self.mask,
             },
-            2 => common::EnvelopeMutation::Truncate { len: self.length },
-            _ => common::EnvelopeMutation::Append(self.bytes(usize::from(self.fill % 33))),
+            MUTATION_TRUNCATE => common::EnvelopeMutation::Truncate { len: self.length },
+            _ => common::EnvelopeMutation::Append(
+                self.bytes(usize::from(self.fill % (MUTATION_APPEND_MAX_LEN + 1))),
+            ),
         }
     }
 }
 
 /// Import immutable host RSA material through the real OAEP/KWP producer command.
 fn import_rsa(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) -> Vec<u8> {
-    static KEYS: [OnceLock<Vec<u8>>; 3] = [const { OnceLock::new() }; 3];
-    let size = usize::from(input.parameter % 3);
+    static KEYS: [OnceLock<Vec<u8>>; PARAMETER_SET_COUNT] =
+        [const { OnceLock::new() }; PARAMETER_SET_COUNT];
+    let size = usize::from(input.parameter) % RSA_MODULUS_LENGTHS.len();
     let der = KEYS[size].get_or_init(|| {
-        RsaPrivateKey::generate([256, 384, 512][size])
+        RsaPrivateKey::generate(RSA_MODULUS_LENGTHS[size])
             .expect("host RSA fixture generation")
             .to_vec()
             .expect("host RSA fixture export")
     });
-    let timeout = std::time::Duration::from_secs(30);
     let start = std::time::Instant::now();
     let wire = loop {
         match ctx.tbor(&TborGetUnwrappingKeyReq { session_id }) {
             Ok(resp) => break resp.pub_key,
             Err(DdiError::TborStatus(status))
-                if status == TborStatus::PendingKeyGeneration && start.elapsed() < timeout =>
+                if status == TborStatus::PendingKeyGeneration
+                    && start.elapsed() < UNWRAPPING_KEY_TIMEOUT =>
             {
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                std::thread::sleep(UNWRAPPING_KEY_POLL_INTERVAL);
             }
             Err(err) => panic!("GetUnwrappingKey fixture failed: {err:?}"),
         }
@@ -169,7 +232,8 @@ fn import_rsa(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) -> V
     let mut public_be = dev_rev(&wire[..modulus_len]);
     public_be.extend(dev_rev(&wire[modulus_len..]));
     let public = RsaPublicKey::from_hsm_bytes(&public_be).expect("unwrapping public key");
-    let kek_bytes = Rng::rand_vec(32).expect("host KEK generation");
+    let kek_bytes =
+        Rng::rand_vec(aead_envelope::AeadAlg::AesGcm256.key_len()).expect("host KEK generation");
     let mut wrapped = Encrypter::encrypt_vec(
         &mut RsaEncryptAlgo::with_oaep_padding(HashAlgo::sha256(), None),
         &public,
@@ -185,7 +249,7 @@ fn import_rsa(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) -> V
     ctx.tbor(&TborUnwrapKeyReq {
         session_id,
         scope,
-        key_class: if input.key_family % 16 == 12 {
+        key_class: if input.key_family % KEY_FAMILY_CHOICE_COUNT == RSA_FAMILY_CHOICE {
             KEY_CLASS_RSA
         } else {
             KEY_CLASS_RSA_CRT
@@ -201,10 +265,10 @@ fn import_rsa(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) -> V
 
 /// Produce one authentic key, weighting inexpensive AES/ECC ahead of RSA and PQC.
 fn generate_key(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) -> Vec<u8> {
-    let parameter = usize::from(input.parameter % 3);
+    let parameter = usize::from(input.parameter) % PARAMETER_SET_COUNT;
     let key_label = input.label();
-    let masked = match input.key_family % 16 {
-        0..=5 => {
+    let masked = match input.key_family % KEY_FAMILY_CHOICE_COUNT {
+        0..=AES_FAMILY_CHOICE_END => {
             ctx.tbor(&TborAesGenerateKeyReq {
                 session_id,
                 scope,
@@ -220,7 +284,7 @@ fn generate_key(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) ->
             .expect("AES fixture generation")
             .masked_key
         }
-        6..=9 => {
+        ECC_FAMILY_CHOICE_START..=ECC_FAMILY_CHOICE_END => {
             ctx.tbor(&TborEccGenerateKeyReq {
                 session_id,
                 scope,
@@ -230,7 +294,7 @@ fn generate_key(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) ->
                     common::EccCurve::P521,
                 ][parameter]
                     .to_tbor(),
-                key_usage: if input.fill & 1 == 0 {
+                key_usage: if input.fill & ECC_DERIVE_MASK == 0 {
                     KEY_USAGE_SIGN
                 } else {
                     KEY_USAGE_DERIVE
@@ -240,8 +304,8 @@ fn generate_key(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) ->
             .expect("ECC fixture generation")
             .masked_key
         }
-        10 => {
-            let (min, max) = [(32, 64), (48, 128), (64, 128)][parameter];
+        HMAC_FAMILY_CHOICE => {
+            let (min, max) = HMAC_KEY_LENGTH_RANGES[parameter];
             ctx.tbor(&TborHmacGenerateKeyReq {
                 session_id,
                 scope,
@@ -252,7 +316,7 @@ fn generate_key(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) ->
             .expect("HMAC fixture generation")
             .masked_key
         }
-        11 => {
+        AES_XTS_FAMILY_CHOICE => {
             ctx.tbor(&TborAesXtsGenerateKeyReq {
                 session_id,
                 scope,
@@ -262,8 +326,8 @@ fn generate_key(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) ->
             .expect("AES-XTS fixture generation")
             .masked_key
         }
-        12 | 13 => import_rsa(ctx, session_id, scope, input),
-        14 => {
+        RSA_FAMILY_CHOICE | RSA_CRT_FAMILY_CHOICE => import_rsa(ctx, session_id, scope, input),
+        MLDSA_FAMILY_CHOICE => {
             let params = [&pqc::ML_DSA_44, &pqc::ML_DSA_65, &pqc::ML_DSA_87][parameter];
             let resp = ctx
                 .tbor(&TborMlDsaGenerateKeyReq {
@@ -341,7 +405,7 @@ fn boundary_len(original_len: usize, selector: u8) -> usize {
     let alg = aead_envelope::AeadAlg::AesGcm256;
     let header = aead_envelope::HEADER_LEN;
     let aad = header + alg.iv_len();
-    let payload = aad + core::mem::size_of::<MaskedKeyMetadata>();
+    let payload = aad + METADATA_LEN;
     let minimum = payload + alg.tag_len();
     let lengths = [
         0,
@@ -376,29 +440,31 @@ fn mutate(masked: &mut Vec<u8>, input: &FuzzInput) {
     let payload = aad + aad_len;
     let tag = masked.len() - tag_len;
     let offset = usize::from(input.offset);
-    let mask = input.mask | 1;
+    let mask = input.mask | NONZERO_MUTATION_MASK;
     match input.scenario {
         Scenario::HeaderMagic => masked[offset % aead_envelope::FORMAT_TAG.len()] ^= mask,
-        Scenario::HeaderAlgorithm => masked[4] = input.control,
-        Scenario::HeaderReserved => masked[5] ^= mask,
+        Scenario::HeaderAlgorithm => masked[HEADER_ALGORITHM_OFFSET] = input.control,
+        Scenario::HeaderReserved => masked[HEADER_RESERVED_OFFSET] ^= mask,
         Scenario::HeaderAad => {
-            let len = [0u16, 32, 160, 192, 224, 193, u16::MAX][usize::from(input.control % 7)];
-            masked[6..8].copy_from_slice(&len.to_be_bytes());
+            let len =
+                AAD_LENGTH_BOUNDARIES[usize::from(input.control) % AAD_LENGTH_BOUNDARIES.len()];
+            masked[HEADER_AAD_OFFSET..aead_envelope::HEADER_LEN]
+                .copy_from_slice(&len.to_be_bytes());
         }
-        Scenario::Nonce => masked[aead_envelope::HEADER_LEN + offset % GCM_NONCE_LEN] ^= mask,
+        Scenario::Nonce => masked[aead_envelope::HEADER_LEN + offset % GCM_IV_LEN] ^= mask,
         Scenario::IgnoredIvSuffix => {
-            let suffix = aead_envelope::HEADER_LEN + GCM_NONCE_LEN;
-            masked[suffix + offset % (iv_len - GCM_NONCE_LEN)] ^= mask;
+            let suffix = aead_envelope::HEADER_LEN + GCM_IV_LEN;
+            masked[suffix + offset % (iv_len - GCM_IV_LEN)] ^= mask;
         }
         Scenario::Metadata => masked[aad + offset % aad_len] ^= mask,
         Scenario::Scope | Scenario::MissingScope => {
             let scope = if input.scenario == Scenario::MissingScope {
-                common::KEY_SCOPE_EPHEMERAL + input.control % 3
+                PERSISTENT_SCOPES[usize::from(input.control) % PERSISTENT_SCOPES.len()]
             } else {
-                input.control & 7
+                input.control & KEY_SCOPE_MASK
             };
-            // usage_flags is metadata bytes 8..16; scope occupies bits 17..19.
-            masked[aad + 10] = (masked[aad + 10] & !0x0E) | (scope << 1);
+            let scope_byte = &mut masked[aad + KEY_SCOPE_BYTE_OFFSET];
+            *scope_byte = (*scope_byte & !KEY_SCOPE_BYTE_MASK) | (scope << KEY_SCOPE_BYTE_SHIFT);
         }
         Scenario::Ciphertext => masked[payload + offset % payload_len] ^= mask,
         Scenario::Tag => masked[tag + offset % tag_len] ^= mask,
@@ -415,12 +481,15 @@ fn mutate(masked: &mut Vec<u8>, input: &FuzzInput) {
         Scenario::RawMalformed | Scenario::RawExploratory => {
             *masked = input.bytes(usize::from(input.length) % (VERIFY_KEY_MASKED_KEY_MAX_LEN + 2));
             if input.scenario == Scenario::RawMalformed && !masked.is_empty() {
-                masked[0] = 0;
+                masked[0] = INVALID_FORMAT_TAG_BYTE;
             }
         }
-        Scenario::WrongAad => masked[6..8].copy_from_slice(&0u16.to_be_bytes()),
+        Scenario::WrongAad => {
+            masked[HEADER_AAD_OFFSET..aead_envelope::HEADER_LEN]
+                .copy_from_slice(&0u16.to_be_bytes());
+        }
         Scenario::UnalignedPayload => masked.push(input.fill),
-        Scenario::AlignedAppend => masked.extend(input.bytes(16)),
+        Scenario::AlignedAppend => masked.extend(input.bytes(AES_BLOCK_SIZE)),
         Scenario::SessionAndLength => masked.resize(VERIFY_KEY_MASKED_KEY_MAX_LEN + 1, 0),
         Scenario::ClosedAndFraming => masked.clear(),
         _ => {}
@@ -429,7 +498,7 @@ fn mutate(masked: &mut Vec<u8>, input: &FuzzInput) {
 
 /// Compare all meaningful envelope bytes, ignoring only the unused stored-IV suffix.
 fn same_authenticated_envelope(masked: &[u8], original: &[u8]) -> bool {
-    let suffix = aead_envelope::HEADER_LEN + GCM_NONCE_LEN;
+    let suffix = aead_envelope::HEADER_LEN + GCM_IV_LEN;
     let aad = aead_envelope::HEADER_LEN + aead_envelope::AeadAlg::AesGcm256.iv_len();
     masked.len() == original.len()
         && masked.len() >= aad
@@ -450,13 +519,15 @@ fn expected_blob(
     let Ok(env) = aead_envelope::inspect(masked) else {
         return Some(TborStatus::InvalidArg);
     };
-    if env.aad.len() != core::mem::size_of::<MaskedKeyMetadata>()
-        || !env.payload.len().is_multiple_of(16)
-    {
+    if env.aad.len() != METADATA_LEN || !env.payload.len().is_multiple_of(AES_BLOCK_SIZE) {
         return Some(TborStatus::MaskedKeyDecodeFailed);
     }
-    let flags = u64::from_le_bytes(env.aad[8..16].try_into().expect("metadata usage field"));
-    let scope = ((flags >> 17) & 7) as u8;
+    let flags = u64::from_le_bytes(
+        env.aad[USAGE_FLAGS_OFFSET..USAGE_FLAGS_OFFSET + USAGE_FLAGS_LEN]
+            .try_into()
+            .expect("metadata usage field"),
+    );
+    let scope = ((flags >> KEY_SCOPE_SHIFT) & u64::from(KEY_SCOPE_MASK)) as u8;
     let available = match scope {
         common::KEY_SCOPE_SESSION => true,
         common::KEY_SCOPE_EPHEMERAL | common::KEY_SCOPE_LOCAL => {
@@ -502,7 +573,7 @@ fn default_psk_case(ctx: &TestCtx, input: &FuzzInput) {
         masked_key: if input.scenario == Scenario::DefaultAndFraming {
             Vec::new()
         } else {
-            input.bytes(64)
+            input.bytes(DEFAULT_PSK_BLOB_LEN)
         },
     };
     check_result(
