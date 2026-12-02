@@ -1781,6 +1781,14 @@ pub fn helper_common_open_session(dev: &mut <DdiTest as Ddi>::Dev) -> Result<u16
     resp.hdr.sess_id.ok_or_else(|| DdiError::InvalidParameter)
 }
 
+pub(crate) fn check_fuzz_cmd_result<T>(result: Result<T, DdiError>) {
+    if let Err(err @ (DdiError::DriverError(_) | DdiError::DdiError(2) | DdiError::IoError(_))) =
+        result
+    {
+        panic!("Crash Detected: {err:?}");
+    }
+}
+
 // After opening  session with credential and encrypted pins, we attempt to
 // execute an arbitrary number of ops of random types with random params
 #[allow(dead_code)]
@@ -1850,7 +1858,7 @@ pub fn fuzz_cmd_reqs(
                         header.sess_id = None;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -1868,7 +1876,7 @@ pub fn fuzz_cmd_reqs(
                         header.sess_id = None;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -1886,7 +1894,7 @@ pub fn fuzz_cmd_reqs(
                         header.sess_id = None;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -1904,7 +1912,7 @@ pub fn fuzz_cmd_reqs(
                         cmdreq.hdr = header;
                         close_sess_flag = true;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -1921,7 +1929,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::DeleteKey;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -1938,7 +1946,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::OpenKey;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -1955,7 +1963,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::AttestKey;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -1973,7 +1981,7 @@ pub fn fuzz_cmd_reqs(
                         header.sess_id = None;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -1991,7 +1999,7 @@ pub fn fuzz_cmd_reqs(
                         header.sess_id = None;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2008,7 +2016,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::RsaModExp;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2025,7 +2033,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::RsaUnwrap;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2042,7 +2050,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::GetUnwrappingKey;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2059,7 +2067,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::EccGenerateKeyPair;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2076,7 +2084,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::EccSign;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2093,7 +2101,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::AesGenerateKey;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2110,7 +2118,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::AesEncryptDecrypt;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2127,7 +2135,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::EcdhKeyExchange;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2144,7 +2152,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::HkdfDerive;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2161,7 +2169,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::KbkdfCounterHmacDerive;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2178,7 +2186,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::ChangePin;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2196,7 +2204,7 @@ pub fn fuzz_cmd_reqs(
                         header.sess_id = None;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2215,7 +2223,7 @@ pub fn fuzz_cmd_reqs(
                         header.sess_id = None;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2233,7 +2241,7 @@ pub fn fuzz_cmd_reqs(
                         cmdreq.hdr = header;
                         cmdreq.data.action = DdiTestAction::GetPrivKey;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2251,7 +2259,7 @@ pub fn fuzz_cmd_reqs(
                         cmdreq.hdr = header;
                         cmdreq.data.action = DdiTestAction::GetRng;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2270,7 +2278,7 @@ pub fn fuzz_cmd_reqs(
                         header.sess_id = None;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
@@ -2287,7 +2295,7 @@ pub fn fuzz_cmd_reqs(
                         header.op = DdiOp::Hmac;
                         cmdreq.hdr = header;
                     }
-                    let _ = dev.exec_op_mbor(&cmdreq, &mut cookie);
+                    check_fuzz_cmd_result(dev.exec_op_mbor(&cmdreq, &mut cookie));
                     debug_exec!(dev, &mut cookie, invocation, iteration, cmdreq);
                 } else {
                     debug_println!(
