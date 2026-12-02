@@ -415,104 +415,104 @@ test = false
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_app_ops"
-path = "fuzz_targets/ddi/mbor/fuzz_app_ops.rs"
+name = "fuzz_mbor_app_ops"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_app_ops.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_cmd_reqs"
-path = "fuzz_targets/ddi/mbor/fuzz_cmd_reqs.rs"
+name = "fuzz_mbor_cmd_reqs"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_cmd_reqs.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_decoder"
-path = "fuzz_targets/ddi/mbor/fuzz_decoder.rs"
+name = "fuzz_mbor_decoder"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_decoder.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_dispatcher"
-path = "fuzz_targets/ddi/mbor/fuzz_dispatcher.rs"
+name = "fuzz_mbor_dispatcher"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_dispatcher.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_dispatcher_aes_fp"
-path = "fuzz_targets/ddi/mbor/fuzz_dispatcher_aes_fp.rs"
+name = "fuzz_mbor_dispatcher_aes_fp"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_dispatcher_aes_fp.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_ddi_aes_encrypt_decrypt"
-path = "fuzz_targets/ddi/mbor/fuzz_ddi_aes_encrypt_decrypt.rs"
+name = "fuzz_mbor_aes_encrypt_decrypt"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_aes_encrypt_decrypt.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_ddi_attest_key"
-path = "fuzz_targets/ddi/mbor/fuzz_ddi_attest_key.rs"
+name = "fuzz_mbor_attest_key"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_attest_key.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_ddi_ecdh_key_exchange"
-path = "fuzz_targets/ddi/mbor/fuzz_ddi_ecdh_key_exchange.rs"
+name = "fuzz_mbor_ecdh_key_exchange"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_ecdh_key_exchange.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_ddi_ecc_sign"
-path = "fuzz_targets/ddi/mbor/fuzz_ddi_ecc_sign.rs"
+name = "fuzz_mbor_ecc_sign"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_ecc_sign.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_ddi_hmac"
-path = "fuzz_targets/ddi/mbor/fuzz_ddi_hmac.rs"
+name = "fuzz_mbor_hmac"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_hmac.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_ddi_hkdf"
-path = "fuzz_targets/ddi/mbor/fuzz_ddi_hkdf.rs"
+name = "fuzz_mbor_hkdf"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_hkdf.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_ddi_kbkdf"
-path = "fuzz_targets/ddi/mbor/fuzz_ddi_kbkdf.rs"
+name = "fuzz_mbor_kbkdf"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_kbkdf.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_ddi_rsa_mod_exp"
-path = "fuzz_targets/ddi/mbor/fuzz_ddi_rsa_mod_exp.rs"
+name = "fuzz_mbor_rsa_mod_exp"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_rsa_mod_exp.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_ddi_rsa_unwrap"
-path = "fuzz_targets/ddi/mbor/fuzz_ddi_rsa_unwrap.rs"
+name = "fuzz_mbor_rsa_unwrap"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_rsa_unwrap.rs"
 test = false
 
 [[bin]]
 bench = false
 doc = false
-name = "fuzz_ddi_establish_credential"
-path = "fuzz_targets/ddi/mbor/fuzz_ddi_establish_credential.rs"
+name = "fuzz_mbor_establish_credential"
+path = "fuzz_targets/ddi/mbor/fuzz_mbor_establish_credential.rs"
 test = false
