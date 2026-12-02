@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::*;
-use rand::{Rng, SeedableRng};
+use rand::Rng;
+use rand::SeedableRng;
 use tsra_cred_encrypt::DeviceCredKey;
 use tsra_crypto::*;
 use tsra_ddi_mbor_codec::*;
@@ -58,7 +59,9 @@ fn submit(stream: &mut TcpStream, data: Vec<u8>, session: SessionInfoRequest) ->
 fn mbor<T: DdiOpReq>(stream: &mut TcpStream, request: &T) -> T::OpResp {
     let mut payload = vec![0; MAX_DMA_BUFFER as usize];
     let mut encoder = MborEncoder::new(&mut payload, true);
-    request.mbor_encode(&mut encoder).expect("encode setup request");
+    request
+        .mbor_encode(&mut encoder)
+        .expect("encode setup request");
     let len = encoder.position();
     payload.truncate(len);
     let response = submit(
