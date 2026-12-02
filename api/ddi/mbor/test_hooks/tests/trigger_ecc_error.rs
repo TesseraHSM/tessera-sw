@@ -11,10 +11,6 @@
 //! again (close the faulted session, re-provision, re-open, and read the API
 //! revision).
 //!
-//! This mirrors the TCM cases of
-//! `~/Martichoras/api/ddi/test_hooks/tests/trigger_ecc_error.rs`, adapted to
-//! this crate's request format and harness (see `crash_recovery.rs`).
-//!
 //! Behaviour on this firmware:
 //! - Requires a **physical** device — virtual/mock devices are skipped.
 //! - Requires firmware built with `tsra_test_hooks`; otherwise

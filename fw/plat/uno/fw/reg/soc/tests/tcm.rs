@@ -5,7 +5,7 @@ use tsra_fw_uno_reg_soc::dual_cp_m7::regs::DualCpM7Regs;
 use tsra_fw_uno_reg_soc::dual_cp_m7::*;
 
 #[test]
-fn tcm_register_offsets_match_reference() {
+fn tcm_register_offsets() {
     assert_eq!(DUAL_CP_M7_BASE, 0xB020_0000);
     assert_eq!(core::mem::offset_of!(DualCpM7Regs, cp0_ctl_ecc), 0x120);
     assert_eq!(core::mem::offset_of!(DualCpM7Regs, cp1_ctl_ecc), 0x220);

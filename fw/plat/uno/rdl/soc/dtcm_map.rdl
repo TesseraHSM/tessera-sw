@@ -70,7 +70,7 @@ reg core_run_status_t {
 // ══════════════════════════════════════════════════════════════
 
 mem rsvd_t {
-    desc = "Reserved DTCM tail (1916 B), matching the reference HSM DTCM map.
+    desc = "Reserved DTCM tail (1916 B).
             Firmware data never lives here. The test-hook DTCM ECC error
             injection writes and reads the first word (a D1TCM-bank address)
             to raise a CP1 DTCM double-bit error.";

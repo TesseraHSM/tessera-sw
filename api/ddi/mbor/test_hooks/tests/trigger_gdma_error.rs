@@ -15,9 +15,6 @@
 //! - Data-access, Delivery Queue and Completion Queue errors: Admin resets
 //!   the GDMA and reports a crash, and the SP recovers the device.
 //!
-//! This mirrors `~/Martichoras/api/ddi/test_hooks/tests/trigger_gdma_error.rs`,
-//! adapted to this crate's request format and harness.
-//!
 //! Behaviour on this firmware:
 //! - Requires a **physical** device; the socket simulator and virtual
 //!   devices are skipped.
@@ -120,8 +117,8 @@ fn trigger_gdma_error(device_path: String, gdma_error_type: DdiTestActionGDMAErr
     // The reply's own GDMA transfer carries the injected error. Accept only
     // the outcome a real injection produces; any other error means nothing
     // was injected. The failed data-structure transfer surfaces as the DMA
-    // transaction error, as on the reference firmware; a data-access error
-    // does too, unless the reset aborts the IO first.
+    // transaction error; a data-access error does too, unless the reset
+    // aborts the IO first.
     println!("TriggerGdmaError {gdma_error_type:?} returned {resp:?}");
     let dma_error = matches!(resp, Err(DdiError::DdiError(198)));
     let aborted = matches!(resp, Err(DdiError::DriverError(DriverError::IoAborted)));
