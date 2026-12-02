@@ -2808,8 +2808,10 @@ mod round_trips {
     }
 
     /// Import a software EC key on `curve` through `EVP_PKEY_keygen` from each
-    /// source — `tsra.input_key` as PKCS#8 and as SEC1 DER, `tsra.wrapped_key`
-    /// — and check the result is that key: same public key, its signatures
+    /// source — `tsra.input_key` as PKCS#8 and as SEC1 DER (also without or
+    /// with a compressed public key, see
+    /// [`ec_key_forms`](crate::import::ec_key_forms)), `tsra.wrapped_key` —
+    /// and check the result is that key: same public key, its signatures
     /// verify in software, and the masked blob reloads with the same public
     /// key. Also imports it as a `keyAgreement` key (derives) and as a session
     /// key without a blob (signs). Backend-agnostic.
@@ -2839,11 +2841,19 @@ mod round_trips {
         let sec1_path = dir.join(format!("ec-import-sec1-{tag}.der"));
         let wrapped_path = dir.join(format!("ec-import-wrapped-{tag}.bin"));
         let blob_path = dir.join(format!("ec-import-masked-{tag}.bin"));
+        // The forms OpenSSL parses; SEC1 without a public key is a reject.
+        let [_, forms @ ..] = crate::import::ec_key_forms(&sw)?;
+        let form_paths: Vec<_> = (0..forms.len())
+            .map(|i| dir.join(format!("ec-import-form{i}-{tag}.der")))
+            .collect();
         for (path, bytes) in [
             (&pkcs8_path, &pkcs8),
             (&sec1_path, &sec1),
             (&wrapped_path, &wrapped),
-        ] {
+        ]
+        .into_iter()
+        .chain(form_paths.iter().zip(forms.iter().map(|(_, der)| der)))
+        {
             let _ = std::fs::remove_file(path);
             write_key_material(path, bytes).map_err(|e| EngineError::wrap("write source", e))?;
         }
@@ -2857,7 +2867,10 @@ mod round_trips {
             ("tsra.input_key", &pkcs8_path),
             ("tsra.input_key", &sec1_path),
             ("tsra.wrapped_key", &wrapped_path),
-        ] {
+        ]
+        .into_iter()
+        .chain(form_paths.iter().map(|p| ("tsra.input_key", p)))
+        {
             let _ = std::fs::remove_file(&blob_path);
             let raw = try_armed_keygen(
                 engine_raw,
@@ -2934,16 +2947,22 @@ mod round_trips {
         // SAFETY: engine_raw is the ENGINE_new ref from new_test_engine.
         unsafe { ffi::ENGINE_free(engine_raw) };
         tsra_ossl_engine_core::pkey_method::release_pkey_methods(&engine);
-        for p in [&pkcs8_path, &sec1_path, &wrapped_path, &blob_path] {
+        for p in [&pkcs8_path, &sec1_path, &wrapped_path, &blob_path]
+            .into_iter()
+            .chain(&form_paths)
+        {
             let _ = std::fs::remove_file(p);
         }
         Ok(())
     }
 
     /// EC imports that must fail with nothing written: both sources, no
-    /// `tsra.masked_key`/`tsra.session`, a key on another curve (either
-    /// source), an RSA key or RSA wrapped blob, a corrupted or truncated blob,
-    /// a missing or symlinked source file. Backend-agnostic.
+    /// `tsra.masked_key`/`tsra.session`, a key on each curve requested as each
+    /// other curve (either source), an RSA key or RSA wrapped blob, a
+    /// corrupted, truncated or empty blob, bad plaintext (empty, truncated,
+    /// trailing byte, not DER, SEC1 without public key) as `tsra.input_key`
+    /// and wrapped as `tsra.wrapped_key`, a missing or symlinked source file.
+    /// Backend-agnostic.
     #[allow(unsafe_code)]
     pub(super) fn run_ec_import_rejects(data: EngineData, dir: &Path) -> EngineResult<()> {
         use openssl::rsa::Rsa;
@@ -2967,6 +2986,7 @@ mod round_trips {
             *last ^= 1;
         }
         let truncated = wrapped[..wrapped.len() / 2].to_vec();
+        let empty = Vec::new();
 
         let tag = std::process::id();
         let file = |name: &str| dir.join(format!("ec-import-reject-{name}-{tag}"));
@@ -2977,6 +2997,7 @@ mod round_trips {
             ("rsa-wrapped", &rsa_wrapped),
             ("corrupted", &corrupted),
             ("truncated", &truncated),
+            ("empty", &empty),
         ];
         for (name, bytes) in sources {
             let _ = std::fs::remove_file(file(name));
@@ -2992,7 +3013,7 @@ mod round_trips {
         let blob = file("masked");
         let s = |p: &Path| p.to_str().unwrap_or_default().to_owned();
 
-        let cases: [(&str, &str, Option<&Path>, Vec<(&str, String)>, &str); 10] = [
+        let cases: [(&str, &str, Option<&Path>, Vec<(&str, String)>, &str); 9] = [
             (
                 "both sources",
                 "P-384",
@@ -3009,20 +3030,6 @@ mod round_trips {
                 None,
                 vec![("tsra.input_key", s(&file("pkcs8")))],
                 "need tsra.masked_key",
-            ),
-            (
-                "input_key on another curve",
-                "P-256",
-                Some(blob.as_path()),
-                vec![("tsra.input_key", s(&file("pkcs8")))],
-                "is on curve secp384r1",
-            ),
-            (
-                "wrapped_key on another curve",
-                "P-256",
-                Some(blob.as_path()),
-                vec![("tsra.wrapped_key", s(&file("wrapped")))],
-                "unwrap EC key",
             ),
             (
                 "RSA input_key",
@@ -3053,6 +3060,13 @@ mod round_trips {
                 "unwrap EC key",
             ),
             (
+                "empty wrapped_key",
+                "P-384",
+                Some(blob.as_path()),
+                vec![("tsra.wrapped_key", s(&file("empty")))],
+                "unwrap EC key",
+            ),
+            (
                 "missing input_key",
                 "P-384",
                 Some(blob.as_path()),
@@ -3067,7 +3081,12 @@ mod round_trips {
                 "masked key",
             ),
         ];
-        for (name, curve, masked, opts, expected) in cases {
+        let check = |name: &str,
+                     curve: &str,
+                     masked: Option<&Path>,
+                     opts: &[(&str, String)],
+                     expected: &str|
+         -> EngineResult<()> {
             let _ = std::fs::remove_file(&blob);
             let opts: Vec<(&str, &str)> = opts.iter().map(|(k, v)| (*k, v.as_str())).collect();
             let result = try_armed_keygen(engine_raw, curve, masked, &opts);
@@ -3082,6 +3101,84 @@ mod round_trips {
                 "{name}: expected {expected:?} in {err}"
             );
             assert!(!blob.exists(), "{name}: no masked blob may be written");
+            Ok(())
+        };
+        for (name, curve, masked, opts, expected) in cases {
+            check(name, curve, masked, &opts, expected)?;
+        }
+
+        let mut extra_files = Vec::new();
+        let mut write_extra = |name: String, bytes: &[u8]| -> EngineResult<String> {
+            let path = file(&name);
+            let _ = std::fs::remove_file(&path);
+            write_key_material(&path, bytes).map_err(|e| EngineError::wrap("write source", e))?;
+            let path_str = s(&path);
+            extra_files.push(path);
+            Ok(path_str)
+        };
+
+        // A key on each curve, requested as each other curve.
+        let curves = ["P-256", "P-384", "P-521"];
+        for key_curve in curves {
+            let (key, _, _) = software_ec_key(key_curve)?;
+            let der = key
+                .private_key_to_pkcs8()
+                .map_err(|e| EngineError::wrap("encode pkcs8", e))?;
+            let plain = write_extra(format!("curve-{key_curve}"), &der)?;
+            let wrapped = write_extra(
+                format!("curve-{key_curve}-wrapped"),
+                &wrap_for_import(&engine, &der)?,
+            )?;
+            for curve in curves.into_iter().filter(|c| *c != key_curve) {
+                check(
+                    &format!("{key_curve} input_key as {curve}"),
+                    curve,
+                    Some(blob.as_path()),
+                    &[("tsra.input_key", plain.clone())],
+                    "is on curve",
+                )?;
+                check(
+                    &format!("{key_curve} wrapped_key as {curve}"),
+                    curve,
+                    Some(blob.as_path()),
+                    &[("tsra.wrapped_key", wrapped.clone())],
+                    "unwrap EC key",
+                )?;
+            }
+        }
+
+        // Bad plaintext, as tsra.input_key and wrapped as tsra.wrapped_key.
+        let mut trailing = pkcs8.clone();
+        trailing.push(0);
+        let [(no_pub_name, no_pub), ..] = crate::import::ec_key_forms(&p384)?;
+        let bad = [
+            ("empty", Vec::new(), "parse tsra.input_key DER"),
+            (
+                "truncated",
+                pkcs8[..pkcs8.len() / 2].to_vec(),
+                "parse tsra.input_key DER",
+            ),
+            ("trailing byte", trailing, "data after its DER key"),
+            ("not DER", vec![0x41; 64], "parse tsra.input_key DER"),
+            (no_pub_name, no_pub, "parse tsra.input_key DER"),
+        ];
+        for (i, (name, der, expected)) in bad.iter().enumerate() {
+            let plain = write_extra(format!("bad-{i}"), der)?;
+            let wrapped = write_extra(format!("bad-{i}-wrapped"), &wrap_for_import(&engine, der)?)?;
+            check(
+                &format!("{name} input_key"),
+                "P-384",
+                Some(blob.as_path()),
+                &[("tsra.input_key", plain)],
+                expected,
+            )?;
+            check(
+                &format!("{name} wrapped_key"),
+                "P-384",
+                Some(blob.as_path()),
+                &[("tsra.wrapped_key", wrapped)],
+                "unwrap EC key",
+            )?;
         }
 
         // Teardown (see run_keygen for the release ordering contract).
@@ -3096,10 +3193,14 @@ mod round_trips {
             "rsa-wrapped",
             "corrupted",
             "truncated",
+            "empty",
             "symlink",
             "masked",
         ] {
             let _ = std::fs::remove_file(file(name));
+        }
+        for path in extra_files {
+            let _ = std::fs::remove_file(path);
         }
         Ok(())
     }

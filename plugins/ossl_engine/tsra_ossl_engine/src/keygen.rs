@@ -34,7 +34,6 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use openssl::nid::Nid;
-use openssl::pkey::PKey;
 use tsra_api::HsmEccCurve;
 use tsra_api::HsmEccKeyGenAlgo;
 use tsra_api::HsmEccKeyRsaAesKeyUnwrapAlgo;
@@ -78,8 +77,7 @@ fn curve_from_nid(nid: c_int) -> EngineResult<HsmEccCurve> {
 /// Refuse an `input_key` that is not an EC key on the curve `curve_nid`,
 /// before the HSM is touched.
 fn check_input_curve(der: &[u8], curve_nid: c_int) -> EngineResult<()> {
-    let key = PKey::private_key_from_der(der)
-        .map_err(|e| EngineError::wrap("parse tsra.input_key DER", e))?;
+    let key = crate::import::parse_input_key(der)?;
     let nid = key
         .ec_key()
         .ok()
