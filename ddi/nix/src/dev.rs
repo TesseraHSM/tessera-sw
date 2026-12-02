@@ -175,6 +175,13 @@ const APP_CMD_ID: u32 = 0xCD1D_DEAD;
 /// dispatcher (see `fw/core/lib/src/op.rs::OP_TBOR`).
 const OP_TBOR: u16 = 2;
 
+/// Secure IOCTL capability probe; does not submit a device command.
+const TSRA_TBOR_TRANSPORT_OP_PROBE: u32 = 0;
+/// TBOR request/response encrypted under the session transport keys.
+const TSRA_TBOR_TRANSPORT_OP_SECURE: u32 = 1;
+/// Tear down the session named by the transport request.
+const TSRA_TBOR_TRANSPORT_OP_FLUSH_SESSION: u32 = 2;
+
 /// Timeout (in milliseconds) applied to all driver IOCTLs.
 const TSRA_IOCTL_TIMEOUT_MS: u32 = 100;
 
@@ -820,8 +827,13 @@ impl DdiNixDev {
     /// Older drivers return an unsupported-IOCTL error (ENOTTY/EBADRQC);
     /// callers must not start a handshake they cannot finish or flush.
     pub fn check_secure_transport(&self) -> DdiResult<()> {
-        self.exec_secure_ioctl(0, 0, &[], DdiTransportSeal::default())
-            .map(|_| ())
+        self.exec_secure_ioctl(
+            TSRA_TBOR_TRANSPORT_OP_PROBE,
+            0,
+            &[],
+            DdiTransportSeal::default(),
+        )
+        .map(|_| ())
     }
 
     /// Wrap an existing open file description without reopening the device.
@@ -953,9 +965,14 @@ impl DdiNixDev {
         const MAX_SECURE_PAYLOAD_LEN: usize = 8192;
 
         if payload.len() > MAX_SECURE_PAYLOAD_LEN
-            || (op == 1 && payload.is_empty())
-            || !matches!(op, 0..=2)
-            || (op != 1 && (!payload.is_empty() || !oob.is_empty()))
+            || (op == TSRA_TBOR_TRANSPORT_OP_SECURE && payload.is_empty())
+            || !matches!(
+                op,
+                TSRA_TBOR_TRANSPORT_OP_PROBE
+                    | TSRA_TBOR_TRANSPORT_OP_SECURE
+                    | TSRA_TBOR_TRANSPORT_OP_FLUSH_SESSION
+            )
+            || (op != TSRA_TBOR_TRANSPORT_OP_SECURE && (!payload.is_empty() || !oob.is_empty()))
             || oob.len() > TSRA_MAX_DATA_XFER_BUFFERS
             || oob.iter().any(|item| {
                 item.addr.is_null()
@@ -971,7 +988,7 @@ impl DdiNixDev {
             );
             return Err(DdiError::InvalidParameter);
         }
-        let mut response = if op == 1 {
+        let mut response = if op == TSRA_TBOR_TRANSPORT_OP_SECURE {
             vec![0u8; MAX_SECURE_PAYLOAD_LEN]
         } else {
             Vec::new()
@@ -1420,15 +1437,27 @@ impl DdiDev for DdiNixDev {
                 addr: item.dma_ptr(),
             })
             .collect();
-        self.exec_secure_ioctl_with(1, session_id, payload, seal, &oob, |cmd| {
-            // SAFETY: cmd and the caller's input/output slices stay valid through completion.
-            unsafe { tsra_ctrl_path_encrypt_decrypt_ioctl(self.file.read().as_raw_fd(), cmd) }
-        })
+        self.exec_secure_ioctl_with(
+            TSRA_TBOR_TRANSPORT_OP_SECURE,
+            session_id,
+            payload,
+            seal,
+            &oob,
+            |cmd| {
+                // SAFETY: cmd and the caller's input/output slices stay valid through completion.
+                unsafe { tsra_ctrl_path_encrypt_decrypt_ioctl(self.file.read().as_raw_fd(), cmd) }
+            },
+        )
     }
 
     fn flush_session(&self, session_id: u16) -> DdiResult<()> {
-        self.exec_secure_ioctl(2, session_id, &[], DdiTransportSeal::default())
-            .map(|_| ())
+        self.exec_secure_ioctl(
+            TSRA_TBOR_TRANSPORT_OP_FLUSH_SESSION,
+            session_id,
+            &[],
+            DdiTransportSeal::default(),
+        )
+        .map(|_| ())
     }
 
     /// Execute AES GCM operation (encryption/decryption) with slice-based buffers
