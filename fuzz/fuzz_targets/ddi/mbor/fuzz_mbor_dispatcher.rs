@@ -303,15 +303,27 @@ fuzz_target!(|input: FuzzInput| -> Corpus {
             let endpoint = ENDPOINT.get_or_init(|| {
                 ddi_sock_server::spawn_loopback().expect("start isolated firmware server")
             });
-            let mut stream = TcpStream::connect(endpoint).expect("connect to firmware server");
+            let stream = TcpStream::connect(endpoint).expect("connect to firmware server");
             stream
                 .set_read_timeout(Some(Duration::from_secs(35)))
                 .expect("set response timeout");
-            establish_credential(&mut stream);
             RefCell::new(stream)
         };
     }
     STREAM.with_borrow_mut(|stream| {
+        // Closing sessions leaves App-scoped keys behind; factory reset also
+        // clears state changed by the previous raw request without reconnecting.
+        RequestFrame::FactoryReset
+            .write_to(stream)
+            .expect("reset firmware partition");
+        assert!(
+            matches!(
+                ResponseFrame::read_from(stream).expect("firmware reset response"),
+                ResponseFrame::Reset { status: 0 }
+            ),
+            "firmware partition reset failed"
+        );
+        establish_credential(stream);
         let session_id = open_session(stream);
         if let Some(payload) = authenticated_request(input.request_seed, session_id) {
             let response = submit(
