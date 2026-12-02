@@ -55,7 +55,6 @@ pub mod gcm_err {
 }
 
 /// Error codes qualifying [`sts::INVALID_FIELD_XTS`].
-/// Values match the bulk completion ABI; only codes emitted here are listed.
 pub mod xts_err {
     /// Invalid key 1.
     pub const INVALID_KEY1: u16 = 0x1;

@@ -269,7 +269,8 @@ fn xts_mixed_key_scopes_report_ephemeral_flag_mismatch() {
     assert!(XtsParams::validate_key_scopes(App, App).is_ok());
     assert!(XtsParams::validate_key_scopes(Session, Session).is_ok());
     for (first, second) in [(Session, App), (App, Session)] {
-        let err = XtsParams::validate_key_scopes(first, second).unwrap_err();
+        let err = XtsParams::validate_key_scopes(first, second)
+            .expect_err("XTS keys with different availability must be rejected");
         let mut entry = BulkCqeEntry::for_sqe(&xts_sqe().encode());
         entry.set_err(err);
         let cqe = BulkCqe::decode(&entry.0);
