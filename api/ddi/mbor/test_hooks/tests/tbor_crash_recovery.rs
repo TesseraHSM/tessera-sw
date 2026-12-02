@@ -275,7 +275,7 @@ fn crash_and_recover_body(ctx: &TestCtx, stage: Stage, crashed_cu: &Cell<Option<
     let chain_info = ctx.cert_chain_info();
     assert!(
         chain_info.is_ok(),
-        "after recovery: GetCertChainInfo failed: {chain_info:?}"
+        "after recovery: GetCertChainInfo failed"
     );
 
     // Repeat the full host provisioning flow on the recovered partition. The
