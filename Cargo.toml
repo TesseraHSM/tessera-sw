@@ -92,6 +92,7 @@ members = [
   "plugins/ossl_prov/integration-tests/openssl-capi",
   "plugins/ossl_prov/integration-tests/openssl-cli",
   "plugins/tsra_pkcs11",
+  "tools/resiliency_stress",
   "xtask",
 
 ]

@@ -76,7 +76,7 @@ struct Args {
     /// aes-keygen-delete,ecc-keygen-delete,xts-keygen-delete,keygen-delete,all
     /// Note: standalone keygen ops (aes-keygen, ecc-keygen, aes-xts-keygen) are NOT
     /// included in 'all' — use keygen-delete variants instead.
-    /// *aes-xts and aes-gcm enc/dec are currently enabled only with mock.
+    /// *aes-xts and aes-gcm enc/dec are currently enabled only with emulator.
     #[arg(short = 'o', long, default_value = "all")]
     ops: String,
 
@@ -101,13 +101,6 @@ struct Args {
     /// Useful for measuring resiliency overhead without disruption.
     #[arg(long, default_value_t = false)]
     no_reset: bool,
-
-    /// Inject random NSSR faults on DDI operations instead of using
-    /// timer-based resets. Requires the `res-test` feature.
-    /// This provides better race coverage by triggering resets
-    /// mid-DDI-call rather than between operations.
-    #[arg(long, default_value_t = false)]
-    random_fault: bool,
 
     // -- Internal (hidden) --
     /// (Internal) Child process ID — set automatically by the parent.
@@ -204,7 +197,7 @@ struct SharedMem {
 
 impl SharedMem {
     /// Total size in bytes.
-    #[cfg(all(target_os = "linux", not(feature = "mock")))]
+    #[cfg(all(target_os = "linux", not(feature = "emulator")))]
     fn size() -> usize {
         std::mem::size_of::<Self>()
     }
@@ -223,7 +216,7 @@ impl ProcessStats {
 }
 
 /// Create a shared memory file and return its path and mmap.
-#[cfg(all(target_os = "linux", not(feature = "mock")))]
+#[cfg(all(target_os = "linux", not(feature = "emulator")))]
 #[allow(unsafe_code)]
 fn create_shared_mem() -> (String, memmap2::MmapMut) {
     use std::fs::OpenOptions;
@@ -254,14 +247,14 @@ fn create_shared_mem() -> (String, memmap2::MmapMut) {
     (path, mmap)
 }
 
-#[cfg(all(target_os = "windows", not(feature = "mock")))]
+#[cfg(all(target_os = "windows", not(feature = "emulator")))]
 fn create_shared_mem() -> (String, memmap2::MmapMut) {
     // TODO: Windows implementation using CreateFileMappingW
     unimplemented!("Multi-process mode is not yet supported on Windows")
 }
 
 /// Open an existing shared memory file (child process).
-#[cfg(all(target_os = "linux", not(feature = "mock")))]
+#[cfg(all(target_os = "linux", not(feature = "emulator")))]
 #[allow(unsafe_code)]
 fn open_shared_mem(path: &str) -> memmap2::MmapMut {
     use std::fs::OpenOptions;
@@ -281,7 +274,7 @@ fn open_shared_mem(path: &str) -> memmap2::MmapMut {
     }
 }
 
-#[cfg(all(target_os = "windows", not(feature = "mock")))]
+#[cfg(all(target_os = "windows", not(feature = "emulator")))]
 fn open_shared_mem(_path: &str) -> memmap2::MmapMut {
     unimplemented!("Multi-process mode is not yet supported on Windows")
 }
@@ -291,7 +284,7 @@ fn open_shared_mem(_path: &str) -> memmap2::MmapMut {
 /// # Safety
 /// The mmap must be at least `SharedMem::size()` bytes and
 /// zero-initialized (all atomics start at 0/false).
-#[cfg(not(feature = "mock"))]
+#[cfg(not(feature = "emulator"))]
 #[allow(unsafe_code)]
 unsafe fn shmem_ref(mmap: &memmap2::MmapMut) -> &SharedMem {
     // SAFETY: Shared memory pointer is valid for the lifetime of the process.
@@ -324,9 +317,9 @@ enum OpKind {
     AesKeyGenDelete = 22,
     EccKeyGenDelete = 23,
     AesXtsKeyGenDelete = 24,
-    #[cfg(feature = "mock")]
+    #[cfg(feature = "emulator")]
     AesXtsEncDec = 25,
-    #[cfg(feature = "mock")]
+    #[cfg(feature = "emulator")]
     AesGcmEncDec = 26,
 }
 
@@ -357,9 +350,9 @@ impl OpKind {
             22 => Some(Self::AesKeyGenDelete),
             23 => Some(Self::EccKeyGenDelete),
             24 => Some(Self::AesXtsKeyGenDelete),
-            #[cfg(feature = "mock")]
+            #[cfg(feature = "emulator")]
             25 => Some(Self::AesXtsEncDec),
-            #[cfg(feature = "mock")]
+            #[cfg(feature = "emulator")]
             26 => Some(Self::AesGcmEncDec),
             _ => None,
         }
@@ -393,9 +386,9 @@ impl std::fmt::Display for OpKind {
             Self::AesKeyGenDelete => write!(f, "AES keygen+delete"),
             Self::EccKeyGenDelete => write!(f, "ECC keygen+delete"),
             Self::AesXtsKeyGenDelete => write!(f, "AES-XTS keygen+delete"),
-            #[cfg(feature = "mock")]
+            #[cfg(feature = "emulator")]
             Self::AesXtsEncDec => write!(f, "AES-XTS enc+dec"),
-            #[cfg(feature = "mock")]
+            #[cfg(feature = "emulator")]
             Self::AesGcmEncDec => write!(f, "AES-GCM enc+dec"),
         }
     }
@@ -471,6 +464,12 @@ fn open_and_init_partition(
     }
 
     let creds = HsmCredentials::new(&[0xAA; 16], &[0xBB; 16]);
+    let storage_path = storage_dir.unwrap_or_else(|| {
+        std::env::temp_dir().join(format!("tsra_stress_{}", std::process::id()))
+    });
+    fs::create_dir_all(&storage_path).expect("Failed to create storage directory");
+    let mobk_path = storage_path.join("mobk");
+    let bmk_path = storage_path.join("initial_bmk");
 
     // Select OBK and POTA source based on TSRA_USE_TPM env variable,
     // matching the test infrastructure convention.
@@ -489,7 +488,13 @@ fn open_and_init_partition(
         (
             HsmOwnerBackupKeyConfig::new(
                 HsmOwnerBackupKeySource::Caller,
-                HsmOwnerBackupKey::from_obk(&TEST_OBK),
+                if skip_reset {
+                    HsmOwnerBackupKey::from_masked_key(
+                        &fs::read(&mobk_path).expect("Failed to read shared MOBK"),
+                    )
+                } else {
+                    HsmOwnerBackupKey::from_obk(&TEST_OBK)
+                },
             ),
             HsmPotaEndorsement::new(
                 HsmPotaEndorsementSource::Caller,
@@ -515,21 +520,17 @@ fn open_and_init_partition(
     }
 
     /// MOBK provider callback for resiliency restore.
-    /// Returns the hardcoded test OBK.
-    struct StressMobkCallback;
+    struct StressMobkCallback(PathBuf);
     impl MobkProviderCallback for StressMobkCallback {
         fn get_mobk(&self) -> HsmResult<Vec<u8>> {
-            Ok(TEST_OBK.to_vec())
+            fs::read(&self.0).map_err(|error| {
+                tracing::error!(%error, "Failed to read stress-tool MOBK");
+                HsmError::InternalError
+            })
         }
     }
 
     let resiliency_config = if enable_resiliency {
-        let storage_path = storage_dir.unwrap_or_else(|| {
-            let dir = std::env::temp_dir().join(format!("tsra_stress_{}", std::process::id()));
-            fs::create_dir_all(&dir).expect("Failed to create storage directory");
-            dir
-        });
-        fs::create_dir_all(&storage_path).ok(); // ok if already exists
         eprintln!(
             "[pid={}] Resiliency storage path: {}",
             std::process::id(),
@@ -545,7 +546,7 @@ fn open_and_init_partition(
 
         // MOBK callback is only needed for Caller source (not TPM).
         let mobk_callback: Option<Box<dyn MobkProviderCallback>> = if !use_tpm {
-            Some(Box::new(StressMobkCallback))
+            Some(Box::new(StressMobkCallback(mobk_path.clone())))
         } else {
             None
         };
@@ -560,8 +561,15 @@ fn open_and_init_partition(
         None
     };
 
-    part.init(creds, None, None, obk, pota, resiliency_config)
+    let bmk = skip_reset.then(|| fs::read(&bmk_path).expect("Failed to read shared BMK"));
+    part.init(creds, bmk.as_deref(), None, obk, pota, resiliency_config)
         .expect("Failed to init partition");
+    if !skip_reset {
+        fs::write(&bmk_path, part.bmk_vec()).expect("Failed to write shared BMK");
+        if !use_tpm {
+            fs::write(&mobk_path, part.mobk_vec()).expect("Failed to write shared MOBK");
+        }
+    }
 
     (part, creds)
 }
@@ -1121,7 +1129,7 @@ fn exec_aes_xts_keygen_delete(session: &HsmSession) -> HsmResult<()> {
     Ok(())
 }
 
-#[cfg(feature = "mock")]
+#[cfg(feature = "emulator")]
 fn exec_aes_xts_enc_dec(key: &HsmAesXtsKey) -> HsmResult<()> {
     let tweak = [0u8; 16];
     let plaintext = [0x42u8; 512]; // DUL-aligned
@@ -1140,7 +1148,7 @@ fn exec_aes_xts_enc_dec(key: &HsmAesXtsKey) -> HsmResult<()> {
     Ok(())
 }
 
-#[cfg(feature = "mock")]
+#[cfg(feature = "emulator")]
 fn gen_aes_gcm_key(session: &HsmSession) -> HsmAesGcmKey {
     let props = HsmKeyPropsBuilder::default()
         .class(HsmKeyClass::Secret)
@@ -1155,7 +1163,7 @@ fn gen_aes_gcm_key(session: &HsmSession) -> HsmAesGcmKey {
     HsmKeyManager::generate_key(session, &mut algo, props).expect("AES-GCM key gen")
 }
 
-#[cfg(feature = "mock")]
+#[cfg(feature = "emulator")]
 fn exec_aes_gcm_enc_dec(key: &HsmAesGcmKey) -> HsmResult<()> {
     let iv = [0u8; 12];
     let plaintext = b"stress test data for GCM!padding";
@@ -1205,9 +1213,9 @@ fn parse_ops(ops_str: &str) -> Vec<OpKind> {
             OpKind::AesKeyGenDelete,
             OpKind::EccKeyGenDelete,
             OpKind::AesXtsKeyGenDelete,
-            #[cfg(feature = "mock")]
+            #[cfg(feature = "emulator")]
             OpKind::AesXtsEncDec,
-            #[cfg(feature = "mock")]
+            #[cfg(feature = "emulator")]
             OpKind::AesGcmEncDec,
         ];
     }
@@ -1215,18 +1223,18 @@ fn parse_ops(ops_str: &str) -> Vec<OpKind> {
     for op in ops_str.split(',') {
         match op.trim() {
             "aes-cbc" => ops.push(OpKind::AesCbcEncDec),
-            #[cfg(feature = "mock")]
+            #[cfg(feature = "emulator")]
             "aes-xts" => ops.push(OpKind::AesXtsEncDec),
-            #[cfg(not(feature = "mock"))]
+            #[cfg(not(feature = "emulator"))]
             "aes-xts" => {
-                eprintln!("aes-xts enc/dec requires mock feature.");
+                eprintln!("aes-xts enc/dec requires emulator feature.");
                 std::process::exit(1);
             }
-            #[cfg(feature = "mock")]
+            #[cfg(feature = "emulator")]
             "aes-gcm" => ops.push(OpKind::AesGcmEncDec),
-            #[cfg(not(feature = "mock"))]
+            #[cfg(not(feature = "emulator"))]
             "aes-gcm" => {
-                eprintln!("aes-gcm enc/dec requires mock feature.");
+                eprintln!("aes-gcm enc/dec requires emulator feature.");
                 std::process::exit(1);
             }
             "ecc-sign" => ops.push(OpKind::EccSign),
@@ -1288,28 +1296,48 @@ fn parse_ops(ops_str: &str) -> Vec<OpKind> {
 fn main() {
     let args = Args::parse();
 
+    if args.workers == 0 || args.processes == 0 || args.processes > MAX_PROCS {
+        eprintln!("Workers must be positive and processes must be in 1..={MAX_PROCS}.");
+        std::process::exit(1);
+    }
+
     // Child process dispatch: if --child-id is set, we are a child process.
-    #[cfg(not(feature = "mock"))]
+    #[cfg(not(feature = "emulator"))]
     if let Some(child_id) = args.child_id {
         run_as_child(args, child_id);
         return;
     }
 
-    // Mock builds use single-process mode (in-process sim doesn't support
-    // cross-process resets). Multi-process is supported for sim-service
-    // and hardware.
-    #[cfg(feature = "mock")]
+    // The embedded emulator is process-local. External socket servers and
+    // hardware use the multi-process orchestrator.
+    #[cfg(feature = "emulator")]
     {
         if args.processes > 1 {
-            eprintln!("Multi-process mode (-p > 1) is not supported with mock feature.");
-            eprintln!("Use -p 1 or build with --features sim-service for multi-process testing.");
+            eprintln!("Multi-process mode (-p > 1) is not supported with emulator feature.");
+            eprintln!(
+                "Use -p 1, or omit --features emulator and configure an external socket server."
+            );
             std::process::exit(1);
         }
+        let address = ddi_sock_server::spawn_loopback().expect("Failed to start emulator server");
+        tsra_ddi::DdiConfig::set_process(tsra_ddi::DdiConfig {
+            transport: tsra_ddi::DdiTransport::Sock,
+            sock: Some(format!("tcp://{address}")),
+        })
+        .expect("DDI connection configuration was already initialized");
         run_single_process(args);
     }
 
-    #[cfg(not(feature = "mock"))]
-    run_as_parent(args);
+    #[cfg(not(feature = "emulator"))]
+    {
+        #[cfg(not(target_os = "linux"))]
+        {
+            eprintln!("Multi-process mode requires Linux; use --features emulator for single-process testing.");
+            std::process::exit(1);
+        }
+        #[cfg(target_os = "linux")]
+        run_as_parent(args);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1354,9 +1382,9 @@ fn print_config(args: &Args, ops: &[OpKind]) {
     for op in ops {
         match op {
             OpKind::AesCbcEncDec => enc_dec.push("AES-CBC"),
-            #[cfg(feature = "mock")]
+            #[cfg(feature = "emulator")]
             OpKind::AesXtsEncDec => enc_dec.push("AES-XTS"),
-            #[cfg(feature = "mock")]
+            #[cfg(feature = "emulator")]
             OpKind::AesGcmEncDec => enc_dec.push("AES-GCM"),
             OpKind::EccSign => sign.push("ECC"),
             OpKind::HmacSign => sign.push("HMAC"),
@@ -1403,7 +1431,7 @@ fn print_config(args: &Args, ops: &[OpKind]) {
     eprintln!();
 }
 
-fn print_final_stats(shmem: &SharedMem, num_procs: usize, elapsed: Duration) {
+fn print_final_stats(shmem: &SharedMem, num_procs: usize, elapsed: Duration, failed: bool) {
     let total_resets = shmem.total_resets.load(Ordering::Relaxed);
     let reset_fails = shmem.reset_failures.load(Ordering::Relaxed);
 
@@ -1481,7 +1509,10 @@ fn print_final_stats(shmem: &SharedMem, num_procs: usize, elapsed: Duration) {
         }
     }
 
-    if grand_errors > 0 {
+    if failed || reset_fails > 0 {
+        eprintln!();
+        eprintln!("Run failed; see diagnostics above.");
+    } else if grand_errors > 0 {
         eprintln!();
         eprintln!("Completed with {grand_errors} error(s) (within budget).");
     } else {
@@ -1491,12 +1522,12 @@ fn print_final_stats(shmem: &SharedMem, num_procs: usize, elapsed: Duration) {
 }
 
 // ---------------------------------------------------------------------------
-// Single-process mode (mock builds)
+// Single-process mode (emulator builds)
 // ---------------------------------------------------------------------------
 
 /// Runs everything in a single process: partition, session, workers, and
-/// reset thread all share the same in-process mock simulator.
-#[cfg(feature = "mock")]
+/// reset thread all share the same in-process emulator simulator.
+#[cfg(feature = "emulator")]
 #[allow(unsafe_code)]
 fn run_single_process(args: Args) {
     if args.verbose {
@@ -1541,7 +1572,7 @@ fn run_single_process(args: Args) {
     let barrier = Arc::new(Barrier::new(num_workers));
     let reset_interval = Duration::from_millis(args.reset_interval_ms);
 
-    // Spawn reset thread (in-process, shares the mock sim).
+    // Spawn reset thread (in-process, shares the emulator sim).
     let reset_handle = {
         let list = HsmPartitionManager::partition_info_list();
         let path = list[0].path.clone();
@@ -1644,21 +1675,31 @@ fn run_single_process(args: Args) {
     }
 
     // Wait for completion.
-    let stalled = stats_handle.join().unwrap_or(false);
+    let stalled = stats_handle.join().unwrap_or_else(|_| {
+        eprintln!("Stats thread panicked; stopping the run.");
+        shmem.stop.store(true, Ordering::SeqCst);
+        true
+    });
 
     // Stop everything.
     shmem.stop.store(true, Ordering::SeqCst);
-    let _ = reset_handle.join();
-
-    let mut any_failed = false;
+    let mut any_failed = reset_handle.join().is_err();
+    if any_failed {
+        eprintln!("Reset thread panicked.");
+    }
+    any_failed |= shmem.reset_failures.load(Ordering::Relaxed) > 0;
     for handle in worker_handles {
-        if let Ok(true) = handle.join() {
-            any_failed = true;
+        match handle.join() {
+            Ok(failed) => any_failed |= failed,
+            Err(_) => {
+                eprintln!("Worker thread panicked.");
+                any_failed = true;
+            }
         }
     }
 
     let elapsed = start.elapsed();
-    print_final_stats(shmem, 1, elapsed);
+    print_final_stats(shmem, 1, elapsed, any_failed || stalled);
 
     if any_failed {
         std::process::exit(1);
@@ -1673,7 +1714,7 @@ fn run_single_process(args: Args) {
 // Multi-process: parent orchestrator
 // ---------------------------------------------------------------------------
 
-#[cfg(not(feature = "mock"))]
+#[cfg(not(feature = "emulator"))]
 #[allow(unsafe_code)]
 fn run_as_parent(args: Args) {
     use std::process::Command;
@@ -1726,17 +1767,8 @@ fn run_as_parent(args: Args) {
         storage_dir.display()
     );
 
-    // Reset the partition once before spawning children.
-    // Children will each call init() — the first succeeds, subsequent ones
-    // get VaultAppLimitReached and read the BMK from shared FileStorage.
-    // The cross-process FileLock serializes children's init calls.
-    {
-        let list = HsmPartitionManager::partition_info_list();
-        assert!(!list.is_empty(), "No partitions found");
-        let part = HsmPartitionManager::open_partition(&list[0].path, STRESS_TSRA_API_REV)
-            .expect("Failed to open partition for reset");
-        part.reset().expect("Failed to reset partition");
-    }
+    // BK3 is initialized once; children reuse the parent's masked backup keys.
+    open_and_init_partition(!args.no_resiliency, false, Some(storage_dir.clone()));
 
     // Build the self-exe path for child re-exec.
     let self_exe = std::env::current_exe().expect("Failed to get current executable path");
@@ -1857,7 +1889,11 @@ fn run_as_parent(args: Args) {
 
     // Wait for all children.
     let mut any_failed = false;
-    let stalled = stats_handle.join().unwrap_or(false);
+    let stalled = stats_handle.join().unwrap_or_else(|_| {
+        eprintln!("Stats thread panicked; stopping the run.");
+        shmem.stop.store(true, Ordering::SeqCst);
+        true
+    });
 
     // If stalled, send SIGUSR1 to children to dump thread backtraces.
     #[cfg(target_os = "linux")]
@@ -1896,11 +1932,15 @@ fn run_as_parent(args: Args) {
 
     // Stop helper threads.
     shmem.stop.store(true, Ordering::SeqCst);
-    let _ = reset_handle.join();
+    if reset_handle.join().is_err() {
+        eprintln!("Reset thread panicked.");
+        any_failed = true;
+    }
+    any_failed |= shmem.reset_failures.load(Ordering::Relaxed) > 0;
 
     // Final summary.
     let elapsed = start.elapsed();
-    print_final_stats(shmem, num_procs, elapsed);
+    print_final_stats(shmem, num_procs, elapsed, any_failed || stalled);
 
     // Cleanup shared memory file and storage directory.
     let _ = std::fs::remove_file(&shmem_path);
@@ -2045,7 +2085,7 @@ fn multiproc_stats_loop(
 // Multi-process: child worker process
 // ---------------------------------------------------------------------------
 
-#[cfg(not(feature = "mock"))]
+#[cfg(not(feature = "emulator"))]
 #[allow(unsafe_code)]
 fn run_as_child(args: Args, child_id: usize) {
     // Register SIGUSR1 handler to dump backtraces on stall detection.
@@ -2093,8 +2133,18 @@ fn run_as_child(args: Args, child_id: usize) {
     // Each child opens its own partition + session (no reset — parent handles resets).
     let enable_resiliency = !args.no_resiliency;
     let storage_dir = args.storage_dir.map(PathBuf::from);
+    // Session establishment uses a device-wide nonce, even without resiliency.
+    let startup_lock = fs::File::create(
+        storage_dir
+            .as_ref()
+            .expect("Child process requires --storage-dir")
+            .join(".startup.lock"),
+    )
+    .expect("Failed to open startup lock");
+    startup_lock.lock().expect("Failed to acquire startup lock");
     let (part, creds) = open_and_init_partition(enable_resiliency, true, storage_dir);
     let session = open_session(&part, &creds);
+    drop(startup_lock);
 
     let max_errors = args.max_errors;
     let barrier = Arc::new(Barrier::new(args.workers));
@@ -2202,8 +2252,14 @@ fn run_as_child(args: Args, child_id: usize) {
 
     let mut exit_code = 0;
     for handle in worker_handles {
-        if let Ok(true) = handle.join() {
-            exit_code = 1;
+        match handle.join() {
+            Ok(false) => {}
+            Ok(true) => exit_code = 1,
+            Err(_) => {
+                eprintln!("Worker thread panicked.");
+                shmem.stop.store(true, Ordering::SeqCst);
+                exit_code = 1;
+            }
         }
     }
 
@@ -2287,15 +2343,15 @@ fn child_worker_thread(
     } else {
         None
     };
-    // AES-XTS enc+dec setup: pre-create key (mock only).
-    #[cfg(feature = "mock")]
+    // AES-XTS enc+dec setup: pre-create key (emulator only).
+    #[cfg(feature = "emulator")]
     let xts_enc_key = if ops.iter().any(|o| matches!(o, OpKind::AesXtsEncDec)) {
         Some(gen_aes_xts_key(&session))
     } else {
         None
     };
-    // AES-GCM enc+dec setup: pre-create key (mock only).
-    #[cfg(feature = "mock")]
+    // AES-GCM enc+dec setup: pre-create key (emulator only).
+    #[cfg(feature = "emulator")]
     let gcm_key = if ops.iter().any(|o| matches!(o, OpKind::AesGcmEncDec)) {
         Some(gen_aes_gcm_key(&session))
     } else {
@@ -2347,11 +2403,11 @@ fn child_worker_thread(
             OpKind::AesKeyGenDelete => exec_aes_keygen_delete(&session),
             OpKind::EccKeyGenDelete => exec_ecc_keygen_delete(&session),
             OpKind::AesXtsKeyGenDelete => exec_aes_xts_keygen_delete(&session),
-            #[cfg(feature = "mock")]
+            #[cfg(feature = "emulator")]
             OpKind::AesXtsEncDec => {
                 exec_aes_xts_enc_dec(xts_enc_key.as_ref().expect("XTS enc key"))
             }
-            #[cfg(feature = "mock")]
+            #[cfg(feature = "emulator")]
             OpKind::AesGcmEncDec => exec_aes_gcm_enc_dec(gcm_key.as_ref().expect("GCM key")),
         };
 

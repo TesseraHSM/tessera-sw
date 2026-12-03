@@ -21,14 +21,15 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 tsra_api.workspace = true
 tsra_crypto.workspace = true
-tsra_ddi_mbor_sim.workspace = true
-tsra_res_test_dev = { optional = true, workspace = true }
+tsra_ddi.workspace = true
 tsra_resiliency_test_helpers.workspace = true
+ddi_sock_server = { optional = true, workspace = true }
 
 [features]
-default = []
-mock = ["tsra_api/mock"]
-res-test = ["tsra_api/res-test", "tsra_res_test_dev"]
+emulator = ["dep:ddi_sock_server"]
+
+[dev-dependencies]
+ddi_sock_server.workspace = true
 
 [lints]
 workspace = true

@@ -4,10 +4,12 @@ Long-running stress tool for testing TSRA SDK resiliency under continuous
 device resets. Multiple worker threads perform crypto operations while a
 dedicated thread triggers resets at configurable intervals.
 
-> **Dormant:** this tool is not a workspace member and is not built. Its
-> `mock` and `res-test` modes depended on the removed `tsra_ddi_mock` and
-> `tsra_res_test_dev` transports; the instructions below are kept for
-> reference until it is ported to the `emu` backend.
+The tool is a workspace member. On Linux, hardware and external socket servers
+use the default build; `--features emulator` starts a private, loopback-only socket server
+backed by the current firmware emulator. No physical HSM is required in that mode.
+
+**Warning:** the tool resets and initializes the selected partition. Use a
+dedicated test device or emulator, never a partition containing production keys.
 
 ## Building
 
@@ -15,30 +17,30 @@ dedicated thread triggers resets at configurable intervals.
 # For hardware (no feature flags)
 cargo build --release -p resiliency_stress
 
-# For in-process mock simulator
-cargo build --release -p resiliency_stress --features mock
+# For an embedded firmware emulator
+cargo build --release -p resiliency_stress --features emulator
 ```
 
 ## Usage
 
-### Mock Simulator (single-process, in-process sim)
+### Embedded Emulator (single-process)
 
-The mock feature runs everything in a single process — workers and the
-reset thread share the same in-process simulator. Multi-process mode
-(`-p > 1`) is not supported with mock.
+The emulator feature runs everything in a single process: workers and the
+reset thread connect to the same private socket server. Multi-process mode
+(`-p > 1`) is not supported with this feature.
 
 ```bash
 # Default: 4 workers, 200ms reset interval, 60s duration, all operations
-cargo run --release -p resiliency_stress --features mock -- -d 60
+cargo run --release -p resiliency_stress --features emulator -- -d 60
 
 # Run indefinitely with unlimited error tolerance
-cargo run --release -p resiliency_stress --features mock -- -w 4 -d 0 -r 1000 -e -1
+cargo run --release -p resiliency_stress --features emulator -- -w 4 -d 0 -r 1000 -e -1
 
 # Quick smoke test
-cargo run --release -p resiliency_stress --features mock -- -w 2 -d 10 -r 500
+cargo run --release -p resiliency_stress --features emulator -- -w 2 -d 10 -r 500
 
 # Specific operations only
-cargo run --release -p resiliency_stress --features mock -- -d 60 -o aes-cbc,aes-xts,aes-gcm
+cargo run --release -p resiliency_stress --features emulator -- -d 60 -o aes-cbc,aes-xts,aes-gcm
 ```
 
 ### Hardware
@@ -63,7 +65,7 @@ cargo run --release -p resiliency_stress -- -w 2 -d 60 -e 0
 Simulate multiple independent clients accessing the same device:
 
 ```bash
-# 3 processes, each with 2 workers (6 total threads across 3 partitions)
+# 3 processes, each with 2 workers (6 total threads on the same device)
 cargo run --release -p resiliency_stress -- -p 3 -w 2 -r 10000 -d 0
 
 # Multi-process with unlimited error tolerance
@@ -74,6 +76,12 @@ In multi-process mode, each child process opens its own partition and
 session. The parent process runs the reset thread and aggregates
 statistics across all children. Per-process columns appear in the live
 stats display.
+
+The parent initializes BK3 once and shares the masked owner backup key and
+initial backup masking key with its children through the temporary storage
+directory. Child partition/session startup is serialized, including when
+resiliency is disabled. Resets begin only after every child has initialized
+its workers.
 
 ### Performance Comparison
 
@@ -88,22 +96,24 @@ cargo run --release -p resiliency_stress -- --no-reset -d 60
 cargo run --release -p resiliency_stress -- -d 60
 ```
 
-### Random DDI Fault Injection
+### External Socket Server (Linux)
 
-Injects NSSR faults on random DDI operations mid-call, providing much
-better race coverage than timer-based resets. Requires the `res-test`
-feature:
+Run a dedicated server in another terminal:
 
 ```bash
-# Build with res-test feature
-cargo build --release -p resiliency_stress --features res-test
-
-# Run with random fault injection
-cargo run --release -p resiliency_stress --features res-test -- --random-fault -d 60
-
-# Random faults with faster injection interval
-cargo run --release -p resiliency_stress --features res-test -- --random-fault -r 100 -d 300
+cargo run -p ddi_sock_server -- tcp://127.0.0.1:1234
 ```
+
+Then run the default build, whose child processes inherit the same endpoint:
+
+```bash
+TSRA_DDI_ARGS='transport=sock;sock=tcp://127.0.0.1:1234' \
+  cargo run -p resiliency_stress -- -p 2 -w 2 -d 60
+```
+
+The retired `mock` and `res-test` features and `--random-fault` option are not
+supported. Resets are timer-driven; the current backend does not expose the old
+random per-DDI fault-injection transport.
 
 ## Command-Line Options
 
@@ -118,7 +128,6 @@ cargo run --release -p resiliency_stress --features res-test -- --random-fault -
 | `--verbose` | `-v` | false | Enable verbose logging |
 | `--no-resiliency` | | false | Disable resiliency (baseline perf) |
 | `--no-reset` | | false | Resiliency enabled but no resets |
-| `--random-fault` | | false | Random DDI fault injection (needs `res-test`) |
 | `--max-errors` | `-e` | 10 | Max operation errors before stopping (0 = fail-fast, -1 = unlimited) |
 | `--processes` | `-p` | 1 | Number of separate OS processes (each with own partition) |
 
@@ -159,6 +168,21 @@ cargo run --release -p resiliency_stress --features res-test -- --random-fault -
 | `xts-keygen-delete` | AES-XTS keygen + immediate delete |
 | `keygen-delete` | All keygen-delete operations |
 
+AES-XTS and AES-GCM encrypt/decrypt are available only in the embedded-emulator
+build; the default build excludes them from `all`.
+
+## Smoke Tests
+
+These tests use the current firmware emulator and do not require hardware:
+
+```bash
+# External server, two client processes, crypto operations and real resets (Linux)
+cargo test -p resiliency_stress --test smoke
+
+# Embedded server, crypto operations and real resets
+cargo test -p resiliency_stress --features emulator --test smoke
+```
+
 ## How It Works
 
 1. Opens and initializes an HSM partition with resiliency enabled
@@ -187,11 +211,9 @@ cargo run --release -p resiliency_stress --features res-test -- --random-fault -
 
 ## Troubleshooting
 
-- **No partitions found:** Ensure the HSM simulator is available (build
-  with `--features mock` for simulator mode)
-- **All ops fail immediately:** Check that the `mock` feature is enabled
-  for simulator mode (`--features mock`). The `res-test` feature must be
-  explicitly enabled when using `--random-fault`
-  (`--features mock,res-test`)
+- **No partitions found:** Use `--features emulator` without hardware, or check
+  the driver or `TSRA_DDI_ARGS` endpoint for the default build.
+- **Unsupported features/options:** Replace retired `mock` builds with
+  `--features emulator`. Random DDI fault injection is not supported.
 - **Very low ops/sec:** Increase `--reset-interval-ms` to reduce reset
   frequency
