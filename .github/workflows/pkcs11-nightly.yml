@@ -113,13 +113,18 @@ jobs:
             -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
           cmake --build "$RUNNER_TEMP/pkcs11-cpp-tests" --parallel
 
+      # lsan.supp lists the SDK's leaks that the module cannot avoid.
       - name: Functional tests, memory object store
         if: ${{ !cancelled() && steps.san-tests.outcome == 'success' }}
+        env:
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/plugins/tsra_pkcs11/tests/lsan.supp
         run: |
           ctest --test-dir "$RUNNER_TEMP/pkcs11-cpp-tests" --output-on-failure --no-tests=error
 
       - name: Functional tests, file object store (TSRA_PKCS11_PERSIST=1)
         if: ${{ !cancelled() && steps.san-tests.outcome == 'success' }}
+        env:
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/plugins/tsra_pkcs11/tests/lsan.supp
         run: |
           TSRA_PKCS11_PERSIST=1 TSRA_PKCS11_STORE_DIR="$RUNNER_TEMP/pkcs11-store" \
             ctest --test-dir "$RUNNER_TEMP/pkcs11-cpp-tests" --output-on-failure --no-tests=error
