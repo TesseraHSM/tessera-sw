@@ -203,11 +203,7 @@ impl<P: HsmPal> Hsm<P> {
             } else {
                 None
             };
-            let head = self
-                .pal()
-                .alloc_val(io, req_view.head())
-                .log_as("core", HsmError::NotEnoughSpace)?;
-            (op, sid, head)
+            (op, sid, req_view.head())
         };
         let policy = duo_channel_policy(
             channel,

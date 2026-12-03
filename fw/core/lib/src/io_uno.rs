@@ -385,8 +385,7 @@ impl<P: HsmPal> Hsm<P> {
         let sqe_session_id = io.sqe().session_id();
 
         // Parse once before growing or reborrowing the request storage; the
-        // exchange carries this parse's head, kept in the IO's scratch heap,
-        // for handlers to decode from.
+        // exchange carries this parse's head for handlers to decode from.
         let (opcode, body_sess_id, req_head) = {
             let (req_view, body_sid) =
                 TborRequestView::parse_with_session_id(&allocation.buffer_mut()[..src_len])
@@ -397,11 +396,7 @@ impl<P: HsmPal> Hsm<P> {
             } else {
                 None
             };
-            let head = self
-                .pal()
-                .alloc_val(io, req_view.head())
-                .log_as("core", HsmError::NotEnoughSpace)?;
-            (op, sid, head)
+            (op, sid, req_view.head())
         };
 
         if credential_guard.is_none()

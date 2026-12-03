@@ -548,32 +548,33 @@ fn resolve_masking_key<'p, P: HsmPal>(
 /// read and validate its frame again. Everything else goes through the
 /// [`HsmCmdBuf`] it derefs to.
 ///
-/// The head lives in the IO's scratch heap, not in the exchange: every IO
-/// task's state holds an exchange, so each byte here costs one per task.
+/// The head lives in the exchange, in the IO task's state, rather than in
+/// an allocation from the IO's scratch heap that every request would pay
+/// for.
 pub(crate) struct TborExchange<'a> {
     buf: HsmCmdBuf<'a>,
     /// Marked unchanged (see [`RequestHead::set_unchanged`]) until
     /// something has the request to write.
-    head: &'a mut RequestHead,
+    head: RequestHead,
 }
 
 impl<'a> TborExchange<'a> {
     /// `head` is the parse of `buf`'s request, which nothing has written
     /// since.
-    pub(crate) fn new(buf: HsmCmdBuf<'a>, head: &'a mut RequestHead) -> Self {
+    pub(crate) fn new(buf: HsmCmdBuf<'a>, mut head: RequestHead) -> Self {
         head.set_unchanged(true);
         Self { buf, head }
     }
 
     /// The request, and the head to decode it from.
     pub(crate) fn request_and_head(&self) -> (&HsmDmaBuf, &RequestHead) {
-        (self.buf.request(), self.head)
+        (self.buf.request(), &self.head)
     }
 
     /// The request for writing, and the head to decode it from: decode it
     /// from that head before writing it.
     pub(crate) fn request_mut_and_head(&mut self) -> (&mut HsmDmaBuf, RequestHead) {
-        let head = *self.head;
+        let head = self.head;
         self.head.set_unchanged(false);
         (self.buf.request_mut(), head)
     }
