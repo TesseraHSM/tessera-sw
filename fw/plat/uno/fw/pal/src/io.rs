@@ -60,6 +60,7 @@ use tsra_fw_hsm_io::sealed;
 use tsra_fw_hsm_io::validate_io_fields;
 use tsra_fw_hsm_pal_traits::HsmAlloc;
 use tsra_fw_hsm_pal_traits::HsmCqe;
+use tsra_fw_hsm_pal_traits::HsmCqeSession;
 use tsra_fw_hsm_pal_traits::HsmDmaAddr;
 use tsra_fw_hsm_pal_traits::HsmDmaBuf;
 use tsra_fw_hsm_pal_traits::HsmError;
@@ -71,6 +72,7 @@ use tsra_fw_hsm_pal_traits::HsmIoTypes;
 use tsra_fw_hsm_pal_traits::HsmRequest;
 use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_hsm_pal_traits::HsmScopedAlloc;
+use tsra_fw_hsm_pal_traits::HsmSessCtrl;
 use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmSqe;
 use tsra_fw_hsm_pal_traits::SESSION_TRANSPORT_SALT_LEN;
@@ -516,34 +518,100 @@ impl UnoHsmIo {
     }
 }
 
-impl HsmIo for UnoHsmIo {
-    // A command IO and a bulk IO have differently sized entries in their own
-    // queues, so each is handed out behind the entry traits.
-    type Sqe = dyn HsmSqe;
-    type Cqe = dyn HsmCqe;
+/// An IO's SQE, read through the IO: [`cmd_sqe`](UnoHsmIo::cmd_sqe) or
+/// [`bulk_sqe`](UnoHsmIo::bulk_sqe), by its kind. A command IO and a bulk IO
+/// have differently sized entries in their own queues; choosing between
+/// them here, rather than handing either out as an entry trait object,
+/// lets each field read inline instead of through two calls.
+#[repr(transparent)]
+pub struct UnoSqe(UnoHsmIo);
 
-    /// Returns the IO's SQE: [`cmd_sqe`](Self::cmd_sqe) or
-    /// [`bulk_sqe`](Self::bulk_sqe).
-    fn sqe(&self) -> &Self::Sqe {
+impl HsmSqe for UnoSqe {
+    #[inline]
+    fn opcode(&self) -> u16 {
         #[cfg(not(feature = "bulk_crypto"))]
-        if self.kind == HsmIoKind::Bulk {
-            return self.bulk_sqe();
+        if self.0.kind == HsmIoKind::Bulk {
+            return self.0.bulk_sqe().opcode();
         }
-        self.cmd_sqe()
+        self.0.cmd_sqe().opcode()
     }
 
-    /// Returns the IO's CQE: a command IO's DTCM copy, written out to
-    /// `IO_CQ[index]` when the completion is posted (see [`CqeCopies`]), or
-    /// `BULK_IO_CQ[index]`.
+    #[inline]
+    fn session_id(&self) -> Option<u16> {
+        #[cfg(not(feature = "bulk_crypto"))]
+        if self.0.kind == HsmIoKind::Bulk {
+            return self.0.bulk_sqe().session_id();
+        }
+        self.0.cmd_sqe().session_id()
+    }
+
+    #[inline]
+    fn session_ctrl(&self) -> HsmSessCtrl {
+        #[cfg(not(feature = "bulk_crypto"))]
+        if self.0.kind == HsmIoKind::Bulk {
+            return self.0.bulk_sqe().session_ctrl();
+        }
+        self.0.cmd_sqe().session_ctrl()
+    }
+}
+
+/// An IO's CQE, written through the IO: a command IO's DTCM copy, written
+/// out to `IO_CQ[index]` when the completion is posted (see [`CqeCopies`]),
+/// or `BULK_IO_CQ[index]`, by its kind (see [`UnoSqe`]).
+#[repr(transparent)]
+pub struct UnoCqe(UnoHsmIo);
+
+impl HsmCqe for UnoCqe {
+    #[inline]
+    fn set_ok(&mut self, dst_len: u32) {
+        #[cfg(not(feature = "bulk_crypto"))]
+        if self.0.kind == HsmIoKind::Bulk {
+            self.0.bulk_cqe().set_ok(dst_len);
+            return;
+        }
+        slot_cqe(self.0.index).set_ok(dst_len);
+    }
+
+    #[inline]
+    fn set_ok_ex(&mut self, dst_len: u32, sess: HsmCqeSession) {
+        #[cfg(not(feature = "bulk_crypto"))]
+        if self.0.kind == HsmIoKind::Bulk {
+            self.0.bulk_cqe().set_ok_ex(dst_len, sess);
+            return;
+        }
+        slot_cqe(self.0.index).set_ok_ex(dst_len, sess);
+    }
+
+    #[inline]
+    fn set_err(&mut self, err: HsmError) {
+        #[cfg(not(feature = "bulk_crypto"))]
+        if self.0.kind == HsmIoKind::Bulk {
+            self.0.bulk_cqe().set_err(err);
+            return;
+        }
+        slot_cqe(self.0.index).set_err(err);
+    }
+}
+
+impl HsmIo for UnoHsmIo {
+    type Sqe = UnoSqe;
+    type Cqe = UnoCqe;
+
+    /// Returns the IO's SQE (see [`UnoSqe`]).
+    #[inline]
+    fn sqe(&self) -> &Self::Sqe {
+        // SAFETY: `UnoSqe` is a transparent wrapper of `UnoHsmIo`.
+        unsafe { &*(self as *const Self as *const UnoSqe) }
+    }
+
+    /// Returns the IO's CQE (see [`UnoCqe`]).
     ///
     /// The HSM core writes completion status here; the OIC driver
     /// reads it when sending the completion back to the host.
+    #[inline]
     fn cqe(&mut self) -> &mut Self::Cqe {
-        #[cfg(not(feature = "bulk_crypto"))]
-        if self.kind == HsmIoKind::Bulk {
-            return self.bulk_cqe();
-        }
-        slot_cqe(self.index)
+        // SAFETY: `UnoCqe` is a transparent wrapper of `UnoHsmIo`.
+        unsafe { &mut *(self as *mut Self as *mut UnoCqe) }
     }
 
     fn kind(&self) -> HsmIoKind {
