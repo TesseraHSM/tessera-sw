@@ -245,6 +245,19 @@ async fn periodic_self_tests() -> ! {
     HSM.get().await.pal().run_periodic_self_tests().await
 }
 
+/// FP → HSM request loop (`bulk_crypto`): answers the bulk-crypto fast
+/// path's CDMA key-vault ECC correction requests.
+///
+/// Never returns (`!`).
+#[cfg(feature = "bulk_crypto")]
+#[embassy_executor::task]
+async fn fp_requests() -> ! {
+    let hsm = HSM.get().await;
+    loop {
+        hsm.pal().poll_fp_requests().await;
+    }
+}
+
 /// IPC message/event receive loop — runs forever as a single
 /// Embassy task. PAL handles boot handshake internally;
 /// app spawns the [`io_worker`]s and [`poll_io`] once boot completes.
@@ -295,7 +308,8 @@ async fn poll_ipc(spawner: Spawner) -> ! {
 /// 1. Initialises the HSM singleton with a default [`UnoHsmPal`].
 /// 2. Calls [`HsmPal::init`] — sets up SysTick, RNG, IPC, signals Done.
 /// 3. Spawns [`poll_ipc`], which drives the boot handshake and
-///    steady-state IPC, and [`heartbeat`].
+///    steady-state IPC, and [`heartbeat`]; with `bulk_crypto`, also the
+///    FP request loop (`fp_requests`).
 /// 4. Runs the executor, scanning the NVIC after each of its passes
 ///    ([`UnoHsmPal::poll_once`]) to wake the drivers whose peripheral
 ///    interrupts are pending.
@@ -314,7 +328,8 @@ async fn poll_ipc(spawner: Spawner) -> ! {
 /// # Side Effects
 /// - Initializes global singleton state.
 /// - Initializes PAL platform services.
-/// - Spawns the IPC loop and heartbeat tasks and runs the executor.
+/// - Spawns the IPC loop, heartbeat and (with `bulk_crypto`) FP request
+///   tasks and runs the executor.
 #[cortex_m_rt::entry]
 fn main() -> ! {
     // `entry` hands this to `main`, which runs once, as a `&'static mut`.
@@ -340,6 +355,10 @@ fn main() -> ! {
             spawner.spawn(token);
             started = true;
         }
+    }
+    #[cfg(feature = "bulk_crypto")]
+    if started && let Ok(token) = fp_requests() {
+        spawner.spawn(token);
     }
 
     loop {

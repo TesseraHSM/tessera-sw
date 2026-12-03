@@ -186,9 +186,15 @@ pub(super) async fn dispatch<'p>(
         }
         #[cfg(feature = "tsra_test_hooks")]
         SupportedTestAction::TriggerEccError => {
-            trigger_ecc_error::dispatch(decoder, selector.request_field_count, request_len)
-                .await
-                .map(|never| match never {})
+            trigger_ecc_error::dispatch(
+                pal,
+                io,
+                hdr,
+                decoder,
+                selector.request_field_count,
+                request_len,
+            )
+            .await
         }
         #[cfg(feature = "tsra_test_hooks")]
         SupportedTestAction::TriggerGdmaError => trigger_gdma_error::dispatch(

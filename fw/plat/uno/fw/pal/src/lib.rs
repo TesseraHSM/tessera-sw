@@ -39,6 +39,8 @@
 mod alloc;
 mod asn1;
 mod bulk;
+#[cfg(feature = "bulk_crypto")]
+mod cdma_ecc;
 mod cert;
 mod crypto;
 #[allow(unsafe_code)]

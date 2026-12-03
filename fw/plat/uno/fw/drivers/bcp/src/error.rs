@@ -38,4 +38,8 @@ impl BcpError {
     /// No command ID or SQE room is free now, for a detached command, which
     /// cannot wait for one.
     pub const BUSY: HsmError = make_component_error(ComponentId::BCP, 7);
+
+    /// Correctable key-vault ECC errors exceeded the fast path's threshold,
+    /// and the HSM reloaded the key vault (`bulk_crypto`).
+    pub const KEY_VAULT_ECC_RELOAD: HsmError = make_component_error(ComponentId::BCP, 8);
 }

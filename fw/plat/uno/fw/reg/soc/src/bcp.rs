@@ -37,6 +37,7 @@ pub const INTR_CAUSE_OFFSET: u32 = 0x180;
 pub const INTR_ENABLE0_OFFSET: u32 = 0x184;
 pub const HALT_ENABLE_OFFSET: u32 = 0x18C;
 pub const GLOBAL_ERR_CHECK_EN_OFFSET: u32 = 0x190;
+pub const ERROR_INJECTION_OFFSET: u32 = 0x1D0;
 pub const CMD_CMPL_ENGINE_STATUS_OFFSET: u32 = 0x1DC;
 pub const DIAG_CONTROL_OFFSET: u32 = 0x1F4;
 pub const CMD_SLOT_ERR_CHECK_EN0_OFFSET: u32 = 0x200;
@@ -236,6 +237,11 @@ tock_registers::register_bitfields! [u32,
     pub GLOBAL_ERR_CHECK_EN [
         MASK OFFSET(0) NUMBITS(32) [],
     ],
+    /// 'Error injection controls. Test-only.'
+    pub ERROR_INJECTION [
+        /// 'Inject a correctable (single-bit) key-vault ECC error.'
+        ERR_INJECT_CORR_ECC OFFSET(29) NUMBITS(1) [],
+    ],
     /// '32-bit mask.'
     pub CMD_CMPL_ENGINE_STATUS [
         MASK OFFSET(0) NUMBITS(32) [],
@@ -315,16 +321,18 @@ pub mod regs {
             (0x18c => pub halt_enable: crate::RW<u32, super::HALT_ENABLE::Register>),
             (0x190 => pub global_err_check_en: crate::RW<u32, super::GLOBAL_ERR_CHECK_EN::Register>),
             (0x194 => _reserved10),
+            (0x1d0 => pub error_injection: crate::RW<u32, super::ERROR_INJECTION::Register>),
+            (0x1d4 => _reserved11),
             (0x1dc => pub cmd_cmpl_engine_status: crate::RW<u32, super::CMD_CMPL_ENGINE_STATUS::Register>),
-            (0x1e0 => _reserved11),
+            (0x1e0 => _reserved12),
             (0x1f4 => pub diag_control: crate::RW<u32, super::DIAG_CONTROL::Register>),
-            (0x1f8 => _reserved12),
+            (0x1f8 => _reserved13),
             (0x200 => pub cmd_slot_err_check_en0: crate::RW<u32, super::CMD_SLOT_ERR_CHECK_EN0::Register>),
             (0x204 => pub cmd_slot_err_check_en1: crate::RW<u32, super::CMD_SLOT_ERR_CHECK_EN1::Register>),
             (0x208 => pub cmd_slot_err_status0: crate::RW<u32, super::CMD_SLOT_ERR_STATUS0::Register>),
             (0x20c => pub cmd_slot_err_status1: crate::RW<u32, super::CMD_SLOT_ERR_STATUS1::Register>),
             (0x210 => pub diag_cmd_slot_status0: crate::RW<u32, super::DIAG_CMD_SLOT_STATUS0::Register>),
-            (0x214 => _reserved13),
+            (0x214 => _reserved14),
             (0x1000 => pub key_vault: [crate::WO<u32, super::KEY_VAULT::Register>; 4096]),
             (0x5000 => @END),
         }

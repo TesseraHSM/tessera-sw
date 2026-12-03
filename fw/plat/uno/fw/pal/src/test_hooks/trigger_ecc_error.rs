@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! Decode and execute `TestAction::TriggerEccError` for TCM double-bit errors.
+//! Decode and execute `TestAction::TriggerEccError`.
 //!
 //! Supported injections:
 //!
@@ -14,7 +14,12 @@
 //!   through CP0's ITCM flip mask (the ITCM is shared and controlled by CP0)
 //!   and reads it back. The target core is not used.
 //!
-//! The GSRAM and CDMA error types are defined but not implemented and return
+//! - `CdmaSingleBit` and `CdmaEccErrIntrCount`: with `bulk_crypto` and
+//!   `tsra_test_hooks_cdma_ecc_err`, arm a correctable CDMA key-vault ECC
+//!   error and report the key-vault reloads (see `super::cdma_ecc`). Otherwise
+//!   they return [`HsmError::UnsupportedCmd`].
+//!
+//! `GsramDoubleBit` is defined but not implemented and returns
 //! [`HsmError::UnsupportedCmd`]; unknown types and other DTCM target cores
 //! return [`HsmError::InvalidArg`].
 //!
@@ -33,13 +38,21 @@ use core::convert::Infallible;
 use open_enum::open_enum;
 use tsra_fw_ddi_mbor::MborDecoder;
 use tsra_fw_ddi_mbor_derive::Ddi;
+use tsra_fw_hsm_pal_traits::HsmDmaBuf;
 use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_uno_trace::tracing::*;
 
+#[cfg(all(feature = "bulk_crypto", feature = "tsra_test_hooks_cdma_ecc_err"))]
+use super::cdma_ecc;
 use super::common::DdiTestActionSocCpuId;
+use super::common::ReqHdr;
 use super::common::impl_open_enum_mbor;
 use super::test_action::decode_payload;
+#[cfg(all(feature = "bulk_crypto", feature = "tsra_test_hooks_cdma_ecc_err"))]
+use super::test_action::encode_result;
+use crate::UnoHsmIo;
+use crate::pal::UnoHsmPal;
 
 /// On-wire ECC error type, matching the host `DdiTestActionEccErrorType`.
 #[open_enum]
@@ -87,35 +100,70 @@ enum TcmEccInjection {
     Itcm = 2,
 }
 
+/// Validated `TriggerEccError` action.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+enum EccAction {
+    /// TCM double-bit injection; never completes.
+    Tcm(TcmEccInjection),
+    /// Arm a correctable CDMA key-vault ECC error.
+    #[cfg(all(feature = "bulk_crypto", feature = "tsra_test_hooks_cdma_ecc_err"))]
+    CdmaSingleBit,
+    /// Report the key-vault reloads done since boot.
+    #[cfg(all(feature = "bulk_crypto", feature = "tsra_test_hooks_cdma_ecc_err"))]
+    CdmaReloadCount,
+}
+
 /// Decode, validate, and execute `TestAction::TriggerEccError`.
 ///
-/// A successful injection never produces a completion; see [`execute`].
-pub(super) async fn dispatch(
+/// A successful TCM injection never produces a completion; see [`execute`].
+/// The CDMA types complete normally.
+pub(super) async fn dispatch<'p>(
+    pal: &'p UnoHsmPal,
+    io: &UnoHsmIo,
+    hdr: &ReqHdr,
     decoder: &mut MborDecoder<'_>,
     request_field_count: u8,
     request_len: usize,
-) -> HsmResult<Infallible> {
-    let injection = decode_request(decoder, request_field_count, request_len)?;
-    execute(injection).await
+) -> HsmResult<&'p HsmDmaBuf> {
+    let _ = (pal, io, hdr);
+    match decode_request(decoder, request_field_count, request_len)? {
+        EccAction::Tcm(injection) => execute(injection).await.map(|never| match never {}),
+        #[cfg(all(feature = "bulk_crypto", feature = "tsra_test_hooks_cdma_ecc_err"))]
+        EccAction::CdmaSingleBit => {
+            // Encode the reply before arming, so the injection is consumed by
+            // a fast-path key-vault access rather than by this command.
+            let resp = encode_result(pal, io, hdr, None)?;
+            info!("test_hooks", "TriggerEccError CDMA correctable");
+            cdma_ecc::inject_correctable();
+            Ok(resp)
+        }
+        #[cfg(all(feature = "bulk_crypto", feature = "tsra_test_hooks_cdma_ecc_err"))]
+        EccAction::CdmaReloadCount => encode_result(pal, io, hdr, Some(cdma_ecc::reload_count())),
+    }
 }
 
 fn decode_request(
     decoder: &mut MborDecoder<'_>,
     request_field_count: u8,
     request_len: usize,
-) -> HsmResult<TcmEccInjection> {
+) -> HsmResult<EccAction> {
     let wire_request: DdiTestActionEccErrorInfo =
         decode_payload(decoder, request_field_count, request_len)?;
 
     match wire_request.ecc_error_type {
         DdiTestActionEccErrorType::DtcmDoubleBit => match wire_request.cpu_id {
-            DdiTestActionSocCpuId::Admin => Ok(TcmEccInjection::AdminDtcm),
-            DdiTestActionSocCpuId::Hsm => Ok(TcmEccInjection::HsmDtcm),
+            DdiTestActionSocCpuId::Admin => Ok(EccAction::Tcm(TcmEccInjection::AdminDtcm)),
+            DdiTestActionSocCpuId::Hsm => Ok(EccAction::Tcm(TcmEccInjection::HsmDtcm)),
             _ => Err(HsmError::InvalidArg),
         },
-        DdiTestActionEccErrorType::ItcmDoubleBit => Ok(TcmEccInjection::Itcm),
-        DdiTestActionEccErrorType::GsramDoubleBit
-        | DdiTestActionEccErrorType::CdmaSingleBit
+        DdiTestActionEccErrorType::ItcmDoubleBit => Ok(EccAction::Tcm(TcmEccInjection::Itcm)),
+        DdiTestActionEccErrorType::GsramDoubleBit => Err(HsmError::UnsupportedCmd),
+        #[cfg(all(feature = "bulk_crypto", feature = "tsra_test_hooks_cdma_ecc_err"))]
+        DdiTestActionEccErrorType::CdmaSingleBit => Ok(EccAction::CdmaSingleBit),
+        #[cfg(all(feature = "bulk_crypto", feature = "tsra_test_hooks_cdma_ecc_err"))]
+        DdiTestActionEccErrorType::CdmaEccErrIntrCount => Ok(EccAction::CdmaReloadCount),
+        #[cfg(not(all(feature = "bulk_crypto", feature = "tsra_test_hooks_cdma_ecc_err")))]
+        DdiTestActionEccErrorType::CdmaSingleBit
         | DdiTestActionEccErrorType::CdmaEccErrIntrCount => Err(HsmError::UnsupportedCmd),
         _ => Err(HsmError::InvalidArg),
     }

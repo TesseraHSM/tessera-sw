@@ -19,6 +19,7 @@
 //   Interrupt cause / enable   @ 0x180 - 0x184
 //   Halt enable                @ 0x18C
 //   Global error check enable  @ 0x190
+//   Error injection            @ 0x1D0
 //   Engine status, diagnostics @ 0x1DC - 0x210
 //   Command slot error check   @ 0x200 - 0x20C
 //   Key vault                  @ 0x1000 (512 x 32-byte AES-256 keys)
@@ -142,6 +143,14 @@ reg bcp_mask_t {
     field { sw = rw; hw = rw; } MASK[31:0] = 0x0;
 };
 
+reg bcp_error_injection_t {
+    desc = "Error injection controls. Test-only.";
+    field {
+        sw = rw; hw = r;
+        desc = "Inject a correctable (single-bit) key-vault ECC error.";
+    } ERR_INJECT_CORR_ECC[29:29] = 0x0;
+};
+
 reg bcp_key_word_t {
     desc = "One little-endian key word.";
     field { sw = w; hw = r; } WORD[31:0] = 0x0;
@@ -190,6 +199,8 @@ addrmap bcp {
     bcp_mask_t        HALT_ENABLE          @ 0x18C;
     // Bit 16: key-vault ECC, bit 20: AXI write BRESP, bit 25: AXI read RRESP.
     bcp_mask_t        GLOBAL_ERR_CHECK_EN  @ 0x190;
+
+    bcp_error_injection_t ERROR_INJECTION  @ 0x1D0;
 
     bcp_mask_t        CMD_CMPL_ENGINE_STATUS @ 0x1DC;
     // Selects the internal slot whose error status 0x208/0x20C report.

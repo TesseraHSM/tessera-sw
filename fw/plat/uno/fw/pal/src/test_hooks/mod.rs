@@ -68,6 +68,8 @@ use core::pin::Pin;
 use core::task::Context;
 use core::task::Poll;
 
+#[cfg(all(feature = "bulk_crypto", feature = "tsra_test_hooks_cdma_ecc_err"))]
+mod cdma_ecc;
 #[cfg(feature = "tsra_test_hooks")]
 mod clear_user_credentials;
 #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
