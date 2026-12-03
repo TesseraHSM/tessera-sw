@@ -7,22 +7,22 @@
 //! Each partition is assigned a set of vault tables (one per resource
 //! bit in the partition's `res_mask`).  Each table holds up to
 //! [`MAX_ENTRIES_PER_TABLE`] key entries and tracks a byte budget of
-//! [`BLOB_MEMORY_SIZE`] bytes — the same limits as the physical
-//! hardware SRAM.
+//! [`BLOB_MEMORY_SIZE`] bytes — matching the Uno hardware SRAM
+//! layout for both std Uno and std Duo.
 //!
 //! ## Capacity emulation
 //!
 //! The std PAL stores keys on the heap as `Vec<u8>`, but tracks
 //! firmware-equivalent storage cost per key using [`fw_storage_cost`].
-//! This ensures the simulator never accepts more keys than real
+//! This ensures the simulator never accepts more keys than Uno
 //! hardware could hold, even though the actual byte representation
 //! may differ (e.g., DER-encoded private keys are larger than raw).
 //!
 //! ## Key ID encoding
 //!
 //! Key IDs pack `(table_index << 8) | entry_index` into a `u16`,
-//! matching the firmware's [`KeyNumber`] layout.  This means a single
-//! partition can address up to `65 × 256 = 16,640` key slots.
+//! matching the firmware's [`KeyNumber`] layout. Only 128 entry slots
+//! are usable in each table.
 //!
 //! ## Session scoping
 //!
@@ -41,14 +41,13 @@ use zeroize::Zeroizing;
 #[allow(dead_code)]
 pub const MAX_TABLE_COUNT: usize = 65;
 
-/// Maximum entries (key slots) per table.
-const MAX_ENTRIES_PER_TABLE: usize = 256;
+/// Maximum entries (key slots) per table, matching Uno hardware.
+const MAX_ENTRIES_PER_TABLE: usize = 128;
 
-/// Blob memory available per table for key + attribute storage (bytes).
-///
-/// Derived from firmware: `TOTAL_TABLE_LEN(17408) - METADATA_LIST(2048)
-/// - BLOCK_TRACKING(256) = 15104`.
-const BLOB_MEMORY_SIZE: usize = 15104;
+/// Blob memory available per table, matching Uno's key-vault storage layout
+/// in `fw/plat/uno/fw/crates/key_vault/src/storage.rs`:
+/// `8192 - 128 * 8 (metadata) - 32 * 4 (bitmap) = 7040`.
+const BLOB_MEMORY_SIZE: usize = 7040;
 
 /// Size of the attributes blob prepended to each key in firmware storage.
 const ATTRIBUTES_BLOB_SIZE: usize = 32;
@@ -204,7 +203,7 @@ struct VaultEntry {
 /// Tracks both entry slot occupancy and a firmware-equivalent byte
 /// budget to accurately limit key capacity.
 struct VaultSubTable {
-    /// Fixed array of 256 key slots.
+    /// Fixed array of 128 key slots.
     entries: Box<[Option<VaultEntry>; MAX_ENTRIES_PER_TABLE]>,
     /// Firmware-equivalent bytes used (`ATTRIBUTES_BLOB_SIZE + align8(key)`
     /// per entry).  Must not exceed [`BLOB_MEMORY_SIZE`].
@@ -638,7 +637,6 @@ mod tests {
         let mut vault = KeyVault::new(1);
         let key = [0u8; 32];
         // AES-256 storage cost = 32 (attrs) + 32 (aligned key) = 64 bytes.
-        // Budget = 15104 / 64 = 236 keys.
         let expected = BLOB_MEMORY_SIZE / fw_storage_cost(HsmVaultKeyKind::Aes256, 32).unwrap();
         let mut count = 0;
         loop {
@@ -687,9 +685,56 @@ mod tests {
     }
 
     #[test]
+    fn rsa_imports_need_cleanup_on_single_resource() {
+        let mut vault = KeyVault::new(1);
+        let unwrapping_key = [0u8; 516];
+        let unwrapping_key_id = vault
+            .create(
+                &unwrapping_key,
+                HsmVaultKeyKind::Rsa2kPrivate,
+                None,
+                HsmVaultKeyAttrs::new()
+                    .with_internal(true)
+                    .with_unwrap(true),
+            )
+            .unwrap();
+        let kinds = [
+            HsmVaultKeyKind::Rsa2kPrivate,
+            HsmVaultKeyKind::Rsa3kPrivate,
+            HsmVaultKeyKind::Rsa4kPrivate,
+            HsmVaultKeyKind::Rsa2kPrivateCrt,
+            HsmVaultKeyKind::Rsa3kPrivateCrt,
+            HsmVaultKeyKind::Rsa4kPrivateCrt,
+        ];
+        let attrs = HsmVaultKeyAttrs::new()
+            .with_encrypt(true)
+            .with_decrypt(true);
+        let mut imported_keys = Vec::new();
+        for kind in &kinds[..5] {
+            let material = vec![0u8; usize::from(KeyVault::key_len(*kind).unwrap())];
+            imported_keys.push(vault.create(&material, *kind, None, attrs).unwrap());
+        }
+        let last_kind = kinds[5];
+        let material = vec![0u8; usize::from(KeyVault::key_len(last_kind).unwrap())];
+        assert_eq!(
+            vault.create(&material, last_kind, None, attrs),
+            Err(HsmError::NotEnoughSpace)
+        );
+
+        for key_id in imported_keys {
+            vault.delete(key_id).unwrap();
+        }
+        for kind in kinds {
+            let material = vec![0u8; usize::from(KeyVault::key_len(kind).unwrap())];
+            let key_id = vault.create(&material, kind, None, attrs).unwrap();
+            vault.delete(key_id).unwrap();
+            assert_eq!(vault.key(unwrapping_key_id).unwrap(), &unwrapping_key);
+        }
+    }
+
+    #[test]
     fn entry_slot_limit() {
-        // With tiny keys (AES-128 = cost 48), the slot limit (256) is
-        // reached before the byte budget (15104/48 = 314).
+        // AES-128 keys (cost 48) exhaust entry slots before the byte budget.
         let mut vault = KeyVault::new(2);
         let key = [0u8; 16];
         let attrs = HsmVaultKeyAttrs::new().with_encrypt(true);
@@ -700,9 +745,7 @@ mod tests {
         {
             count += 1;
         }
-        // 256 per table × 2 tables (byte budget allows ~314 per table,
-        // but slot limit caps at 256).
-        assert_eq!(count, 256 * 2);
+        assert_eq!(count, MAX_ENTRIES_PER_TABLE * 2);
     }
 
     #[test]
