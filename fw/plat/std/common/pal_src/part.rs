@@ -998,8 +998,8 @@ impl StdHsmPal {
         entry.session_table = session_table;
         // A fresh identity, as on the Uno PAL: a new id blob here, and a new
         // identity key below (the kept one is dropped so it is not restored).
-        Rng::rand_bytes(&mut entry.id).map_err(|_| HsmError::InternalError)?;
         entry.id_priv = None;
+        Rng::rand_bytes(&mut entry.id).map_err(|_| HsmError::InternalError)?;
         self.provision_enabled_keys(pid).await?;
         self.table_mut().entries[idx].state = HsmPartState::Enabled;
         Ok(())

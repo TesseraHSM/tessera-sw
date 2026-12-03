@@ -104,7 +104,7 @@ const MASKED_BK_BOOT_DATA_LEN: usize = 300;
 const SEALED_BK3_DATA_LEN: usize = 512;
 const BK3_KEY_LEN: usize = 48;
 const NONCE_LEN: usize = 32;
-const GUID_LEN: usize = 16;
+pub const GUID_LEN: usize = 16;
 const SESSION_TABLE_LEN: usize = 18;
 const POLICY_HASH_LEN: usize = 48;
 const PUB_KEY_LEN: usize = 96;
@@ -661,12 +661,14 @@ impl Partition {
     /// valid flag, and drops its key handle.
     #[inline(never)]
     pub fn clear_identity(mut self) {
+        // Invalidate first: the store survives a warm reset, so a crash part
+        // way through must not leave a partly zeroed key marked valid.
+        self.slot_mut().partition_id_valid = false;
         self.id_mut().fill(0);
         self.set_id_key_id(None);
         let slot = self.slot_mut();
         slot.partition_identifier.priv_key.fill(0);
         slot.partition_identifier.reserved_pub_key.fill(0);
-        slot.partition_id_valid = false;
     }
 
     /// Zeroes the enable-time keys: the establish-credential and

@@ -34,6 +34,7 @@ use std::time::Instant;
 use common::HardwareTestLock;
 use test_with_tracing::test;
 use tsra_ddi::DdiError;
+use tsra_ddi::DriverError;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
 use tsra_ddi_mbor_test_hooks::DdiTestActionCrashReqInfo;
 use tsra_ddi_mbor_test_hooks::DdiTestActionCrashType;
@@ -243,9 +244,12 @@ fn crash_and_recover_body(ctx: &TestCtx, stage: Stage, crashed_cu: &Cell<Option<
         assert!(close.is_ok(), "skip: CU session close failed: {close:?}");
         return;
     }
+    // A real crash resets the device, so the driver aborts the IO. Any other
+    // result means the crash was not injected.
+    println!("TriggerCrash returned {resp:?}");
     assert!(
-        resp.is_err(),
-        "TriggerCrash unexpectedly succeeded: {resp:?}"
+        matches!(resp, Err(DdiError::DriverError(DriverError::IoAborted))),
+        "TriggerCrash must abort the IO: {resp:?}"
     );
 
     // The partition must be back to Enabled, ready to be provisioned again,

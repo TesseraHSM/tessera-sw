@@ -30,6 +30,7 @@ use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmVault;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyAttrs;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyKind;
+use tsra_fw_uno_drivers_part_store::GUID_LEN;
 use tsra_fw_uno_drivers_part_store::HsmPartId;
 use tsra_fw_uno_drivers_part_store::PartResetKind;
 use tsra_fw_uno_drivers_part_store::PartStore;
@@ -81,7 +82,7 @@ impl UnoHsmPal {
         &self,
         pid: HsmPartId,
         mask: u128,
-        vm_launch_guid: &[u8; 16],
+        vm_launch_guid: &[u8; GUID_LEN],
         is_pf: bool,
     ) -> HsmResult<()> {
         let part = PartStore::partition(pid)?;
@@ -231,7 +232,7 @@ impl UnoHsmPal {
         }
         part.clear_identity();
         part.clear_masked_bk_boot();
-        part.set_vm_launch_guid(&[0u8; 16]);
+        part.set_vm_launch_guid(&[0u8; GUID_LEN]);
         // Disarm Gate 1 and wipe any SP-staged unwrapping key: `set_resource`
         // armed Gate 1 before provisioning, so on this failure path the SP must
         // not be left thinking a key is still required for a partition rolled
@@ -306,7 +307,7 @@ impl UnoHsmPal {
         part.clear_masked_bk_boot();
         // Likewise the VM launch GUID (reference `reset()`); the next
         // `SetResource` binds the new launch's GUID.
-        part.set_vm_launch_guid(&[0u8; 16]);
+        part.set_vm_launch_guid(&[0u8; GUID_LEN]);
         // Disarm Gate 1 and wipe the SP-published unwrapping key. Like the
         // masked boot key, it persists across enable/disable and belongs to
         // the allocation; a later `SetResource` re-arms Gate 1 so the SP
