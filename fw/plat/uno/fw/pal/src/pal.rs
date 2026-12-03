@@ -1663,6 +1663,7 @@ impl HsmPal for UnoHsmPal {
         // enables the NVIC receiver after the Admin handshake; the timer
         // itself is armed only when sending a crash notification.
         Tcon::disable_wakeup_timer1();
+        tsra_fw_uno_fault::init_tcm_error_handling();
         // Recovery boot: only a cold (power-on) boot wipes the partition
         // store. On a warm / fw-update reset the GSRAM-resident store survived,
         // so preserve every partition's persisted state (res_mask, keys, creds,

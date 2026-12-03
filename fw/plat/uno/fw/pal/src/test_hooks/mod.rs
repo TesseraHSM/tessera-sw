@@ -25,6 +25,8 @@
 //! - [`mbor_dispatch`] — the router: it decodes the envelope once, checks
 //!   the opcode, and hands the request data to the matching handler.
 //! - [`test_action`] — the `TestAction` (`DdiOp` 2004) handler.
+//! - [`trigger_crash`] / [`trigger_ecc_error`] — crash and TCM ECC error
+//!   injection actions; neither completes on success.
 //! - [`get_priv_key`] / [`raw_key_import`] — FIPS-validation action handlers.
 //! - [`get_rng`] — the `GetRng` FIPS-validation action handler.
 //!
@@ -71,6 +73,10 @@ mod raw_key_import;
 mod test_action;
 #[cfg(feature = "tsra_test_hooks")]
 mod trigger_crash;
+#[cfg(feature = "tsra_test_hooks")]
+mod trigger_ecc_error;
+#[cfg(feature = "tsra_test_hooks")]
+mod trigger_gdma_error;
 
 use common::ReqHdr;
 use tsra_fw_ddi_mbor::MborDecode;
