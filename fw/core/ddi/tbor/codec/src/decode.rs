@@ -86,6 +86,13 @@ impl<'a> RequestView<'a> {
     ///
     /// Reserved bits are silently ignored per spec.
     pub fn parse(buf: &'a HsmDmaBuf) -> Result<Self, HsmError> {
+        Self::parse_with_session_id(buf).map(|(view, _)| view)
+    }
+
+    /// [`parse()`](Self::parse), also returning the message's body session
+    /// id, which the validation's walk of the TOC finds: `Some` if exactly
+    /// one TOC entry is a session id.
+    pub fn parse_with_session_id(buf: &'a HsmDmaBuf) -> Result<(Self, Option<u16>), HsmError> {
         // Minimum: 12-byte header + 1 TOC entry = 16 bytes.
         if buf.len() < REQ_HEADER_LEN + 4 {
             return Err(HsmError::TborBufferTooShort);
@@ -109,9 +116,9 @@ impl<'a> RequestView<'a> {
         let data_size = buf.len() - view.data_start();
 
         // Validate all known offset/length TOC entries.
-        validate_toc_entries(|i| view.toc_word(i), 0..toc_count, data_size)?;
+        let ids = validate_toc_entries(|i| view.toc_word(i), 0..toc_count, data_size)?;
 
-        Ok(view)
+        Ok((view, (ids.count == 1).then_some(ids.id)))
     }
 
     /// What this parse read and validated, for [`from_head`](Self::from_head).
@@ -422,14 +429,23 @@ fn validate_toc_entries(
     toc_word: impl Fn(usize) -> u32,
     entries: core::ops::Range<usize>,
     data_size: usize,
-) -> Result<(), HsmError> {
+) -> Result<SessionIds, HsmError> {
+    let mut ids = SessionIds::default();
     for i in entries {
         let word = toc_word(i);
         let entry_type = raw_toc_entry_type(word);
 
         match entry_type {
-            // Inline types (0, 1, 3, 4): no data section reference, nothing to validate.
-            0 | 1 | 3 | 4 => {}
+            // Session id (0): inline, nothing to validate; counted, for
+            // [`RequestView::parse_with_session_id`].
+            0 => {
+                ids.count += 1;
+                ids.id = raw_toc_inline_u16(word);
+            }
+
+            // Other inline types (1, 3, 4): no data section reference,
+            // nothing to validate.
+            1 | 3 | 4 => {}
 
             // None type (8): inline, all 26 payload bits must be zero.
             8 => {
@@ -463,5 +479,13 @@ fn validate_toc_entries(
             _ => {}
         }
     }
-    Ok(())
+    Ok(ids)
+}
+
+/// The session-id TOC entries a walk of a TOC found: how many, and the
+/// last one's id.
+#[derive(Clone, Copy, Default)]
+struct SessionIds {
+    count: usize,
+    id: u16,
 }

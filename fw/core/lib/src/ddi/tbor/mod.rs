@@ -77,7 +77,6 @@ pub(crate) mod unwrap_key;
 pub(crate) mod verify_key;
 
 use tsra_fw_ddi_tbor::RequestHead;
-use tsra_fw_ddi_tbor::RequestView;
 use tsra_fw_ddi_tbor::ResponseEncoder;
 use tsra_fw_ddi_tbor_types::HashAlgo;
 use tsra_fw_hsm_pal_traits::HsmCmdBuf;
@@ -1168,42 +1167,13 @@ fn psk_id_for_role(role: HsmSessionRole) -> u8 {
 /// Whether the dispatcher's in-session gating will need the body
 /// `session_id` for this opcode.
 ///
-/// Lets `handle_tbor_op` skip the TOC scan for out-of-session commands,
+/// Lets `handle_tbor_op` skip taking the id for out-of-session commands,
 /// which have no id to find and no gate to satisfy. Must stay in step
 /// with the `needs_cross_check || needs_psk_gate` condition in
 /// [`dispatch`].
 pub(crate) fn needs_body_session_id(opcode: u8) -> bool {
     needs_session_id_cross_check(opcode)
         || (is_in_session(opcode) && !allowed_with_default_psk(opcode))
-}
-
-/// Body `session_id` if the frame carries exactly one, else `None`.
-///
-/// Used by `handle_tbor_op` to take the id from the parse it already
-/// performs for the opcode, so the dispatcher's gating does not have to
-/// re-parse and re-scan. Returning `None` for absent-or-duplicate keeps
-/// the rejection where it was: the dispatcher still fails a request that
-/// needs an id and has not got exactly one.
-pub(crate) fn peek_session_id(view: &RequestView<'_>) -> Option<HsmSessId> {
-    extract_session_id(view).ok()
-}
-
-fn extract_session_id(view: &RequestView<'_>) -> HsmResult<HsmSessId> {
-    use tsra_fw_ddi_tbor::toc::raw_toc_entry_type;
-    use tsra_fw_ddi_tbor::toc::raw_toc_inline_u16;
-
-    // The entries' types are all it needs: no other entry is decoded.
-    let mut found: Option<u16> = None;
-    for i in 0..view.toc_count() {
-        let word = view.toc_word(i);
-        if raw_toc_entry_type(word) == tsra_fw_ddi_tbor::TocType::SessionId as u8 {
-            if found.is_some() {
-                return Err(HsmError::DdiDecodeFailed);
-            }
-            found = Some(raw_toc_inline_u16(word));
-        }
-    }
-    found.map(HsmSessId::from).ok_or(HsmError::DdiDecodeFailed)
 }
 
 /// Encode a TBOR error response: header with `status = err.0` and a
@@ -1244,6 +1214,8 @@ fn validate_api_rev<P: HsmPalFeatures>(api_rev: (u16, u16)) -> HsmResult<()> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use tsra_fw_ddi_tbor::RequestView;
+
     use super::*;
 
     #[allow(unsafe_code)]
@@ -1280,24 +1252,6 @@ mod tests {
              minor: tsra_fw_ddi_tbor_types::tbor_int::U16| (major.get(), minor.get());
         assert_eq!(rev(response.min_major(), response.min_minor()), (1, 0));
         assert_eq!(rev(response.max_major(), response.max_minor()), (1, 1));
-    }
-
-    #[test]
-    fn body_session_id_needs_exactly_one_entry() {
-        let session_id = |ids: &[u16]| {
-            let mut storage = [0; 64];
-            let mut enc = tsra_fw_ddi_tbor::RequestEncoder::new(&mut storage, (1, 1), 0x18)
-                .uint8(5)
-                .unwrap();
-            for &id in ids {
-                enc = enc.session_id(id).unwrap().uint8(6).unwrap();
-            }
-            let len = enc.finish().unwrap().len();
-            extract_session_id(&RequestView::parse(dma(&mut storage[..len])).unwrap())
-        };
-        assert_eq!(session_id(&[7]), Ok(HsmSessId::from(7)));
-        assert_eq!(session_id(&[]), Err(HsmError::DdiDecodeFailed));
-        assert_eq!(session_id(&[7, 7]), Err(HsmError::DdiDecodeFailed));
     }
 
     #[test]

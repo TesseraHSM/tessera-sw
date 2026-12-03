@@ -460,6 +460,26 @@ fn from_head_reuses_a_parse_only_for_its_storage() {
 }
 
 #[test]
+fn parse_finds_the_body_session_id_only_when_unique() {
+    let session_id = |ids: &[u16]| {
+        let mut buf = [0u8; 64];
+        let mut enc = RequestEncoder::new(&mut buf, (1, 1), 0x18)
+            .uint8(5)
+            .unwrap();
+        for &id in ids {
+            enc = enc.session_id(id).unwrap().uint8(6).unwrap();
+        }
+        let len = enc.finish().unwrap().len();
+        RequestView::parse_with_session_id(brand(&buf[..len]))
+            .unwrap()
+            .1
+    };
+    assert_eq!(session_id(&[7]), Some(7));
+    assert_eq!(session_id(&[]), None);
+    assert_eq!(session_id(&[7, 7]), None);
+}
+
+#[test]
 fn from_head_takes_an_unchanged_head_as_it_is() {
     // A head marked unchanged vouches for its storage: its words are not
     // read again, so a change behind its back goes unseen there, and is
