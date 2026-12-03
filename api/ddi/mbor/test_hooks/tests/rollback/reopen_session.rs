@@ -106,9 +106,6 @@ fn test_reopen_session_with_rollback_after_migration() {
                 let first = helper_open_session(dev, None, rev, credential, public)
                     .expect("open control session");
                 first_id = Some(first.data.sess_id);
-                if !helper::rollback_hooks_supported(dev, first.data.sess_id) {
-                    return;
-                }
                 let (credential, public) = encrypt_userid_pin_for_open_session(
                     &setup_dev,
                     TEST_CRED_ID,
@@ -150,7 +147,9 @@ fn test_reopen_session_with_rollback_after_migration() {
                 );
                 let nonce = credential.nonce;
                 // The armed failure is consumed by the partition's next IO.
-                helper::arm_io_failure(dev, first.data.sess_id);
+                if !helper::arm_io_failure(dev, first.data.sess_id) {
+                    return;
+                }
                 let failed = helper_reopen_session(
                     &dev2,
                     second.data.sess_id,

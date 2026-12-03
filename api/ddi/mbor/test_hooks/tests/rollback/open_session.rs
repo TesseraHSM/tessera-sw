@@ -3,7 +3,7 @@
 
 //! Requires Uno firmware with `tsra_test_hooks` and exclusive partition access.
 //! Uses separate native handles; capacity is checked before session cleanup.
-//! Firmware without `tsra_test_hooks` is skipped before any session is opened.
+//! Firmware without `tsra_test_hooks` is skipped when TriggerIoFailure is armed.
 //!
 //! Test flow:
 //! 1. Establish a fresh credential, open a control session, and create a
@@ -48,9 +48,6 @@ fn test_open_session_with_rollback_after_exhaust_sessions() {
         common_setup,
         common_cleanup,
         |dev, ddi, path, session_id| {
-            if !helper::rollback_hooks_supported(dev, session_id) {
-                return;
-            }
             let rev = Some(DdiApiRev { major: 1, minor: 0 });
             let mut sessions = Vec::new();
             let mut target = None;
@@ -104,7 +101,9 @@ fn test_open_session_with_rollback_after_exhaust_sessions() {
                     TEST_SESSION_SEED,
                 );
                 let nonce = credential.nonce;
-                helper::arm_io_failure(dev, session_id);
+                if !helper::arm_io_failure(dev, session_id) {
+                    return;
+                }
                 let failed =
                     helper_open_session(target_dev, None, rev, credential.clone(), public.clone());
                 if let Ok(resp) = &failed {

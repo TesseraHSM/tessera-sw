@@ -91,10 +91,6 @@ fn check_bulk_cases(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str, 
         .expect("open bulk verification session");
     let session_id = opened.data.sess_id;
     let short_app_id = opened.data.short_app_id;
-    if !helper::rollback_hooks_supported(&mut bulk_dev, session_id) {
-        helper_close_session(&bulk_dev, Some(session_id), rev).expect("close bulk session");
-        return;
-    }
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
         for size in [
             DdiAesKeySize::AesGcmBulk256,
@@ -102,7 +98,7 @@ fn check_bulk_cases(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str, 
             DdiAesKeySize::AesXtsBulk256,
         ] {
             let kind: DdiKeyType = size.try_into().ok().expect("bulk key type");
-            helper::check_key_rollback_with_verify(
+            let ran = helper::check_key_rollback_with_verify(
                 &mut bulk_dev,
                 session_id,
                 |dev, keys| {
@@ -133,6 +129,9 @@ fn check_bulk_cases(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str, 
                     }
                 },
             );
+            if !ran {
+                break;
+            }
         }
     }));
     let closed = helper_close_session(&bulk_dev, Some(session_id), rev);

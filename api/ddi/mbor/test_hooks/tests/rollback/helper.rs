@@ -2,14 +2,14 @@
 // Licensed under the MIT License.
 
 //! Shared capacity checks for the native rollback tests.
-//! Firmware without `tsra_test_hooks` is detected before any key is created,
-//! and the scenario is skipped.
+//! Firmware without `tsra_test_hooks` rejects TriggerIoFailure with
+//! UnsupportedCmd; the scenario is then skipped after cleanup.
 //!
 //! Test flow:
-//! 0. Probe TriggerIoFailure; skip on UnsupportedCmd, otherwise disarm it.
 //! 1. Prepare and track command-specific input keys, then create outputs until
 //!    the vault is full (NotEnoughSpace or DefragmentationNeeded). Retain one output and delete another to free an allocation.
-//! 2. Arm TriggerIoFailure and require InvalidKeyType from the next creation.
+//! 2. Arm TriggerIoFailure (skip if unsupported) and require InvalidKeyType
+//!    from the next creation.
 //! 3. Retry in the same session: exactly one creation must succeed before
 //!    the vault is full again, checking rollback before teardown can hide leaks.
 //! 4. Run the caller's retained/recovered-key verification. The ordinary AES
@@ -43,7 +43,7 @@ pub fn check_key_rollback<T>(
     setup: impl FnOnce(&<DdiTest as Ddi>::Dev, &mut Vec<u16>) -> T,
     create: impl Fn(&<DdiTest as Ddi>::Dev, &T) -> Result<u16, DdiError>,
 ) {
-    check_key_rollback_with_verify(
+    let _ = check_key_rollback_with_verify(
         dev,
         session_id,
         setup,
@@ -56,6 +56,8 @@ pub fn check_key_rollback<T>(
     );
 }
 
+/// Returns false if the scenario was skipped because the firmware lacks
+/// `tsra_test_hooks`.
 pub fn check_key_rollback_with_verify<T, K: Copy + std::fmt::Debug>(
     dev: &mut <DdiTest as Ddi>::Dev,
     session_id: u16,
@@ -63,10 +65,7 @@ pub fn check_key_rollback_with_verify<T, K: Copy + std::fmt::Debug>(
     create: impl Fn(&<DdiTest as Ddi>::Dev, &T) -> Result<K, DdiError>,
     key_id: impl Fn(K) -> u16,
     verify: impl Fn(&<DdiTest as Ddi>::Dev, &T, K, K),
-) {
-    if !rollback_hooks_supported(dev, session_id) {
-        return;
-    }
+) -> bool {
     let rev = Some(DdiApiRev { major: 1, minor: 0 });
     let mut input_keys = Vec::new();
     let mut keys = Vec::new();
@@ -92,7 +91,9 @@ pub fn check_key_rollback_with_verify<T, K: Copy + std::fmt::Debug>(
             .expect("free one allocation");
         keys.pop();
 
-        arm_io_failure(dev, session_id);
+        if !arm_io_failure(dev, session_id) {
+            return false;
+        }
 
         let failed = create(dev, &input);
         if let Ok(key_id) = &failed {
@@ -114,6 +115,7 @@ pub fn check_key_rollback_with_verify<T, K: Copy + std::fmt::Debug>(
             "Expected exactly one reclaimed allocation, got {full_again:?}"
         );
         verify(dev, &input, retained, recovered);
+        true
     }));
 
     // Attempt every deletion before resuming an assertion panic.
@@ -123,49 +125,24 @@ pub fn check_key_rollback_with_verify<T, K: Copy + std::fmt::Debug>(
         .chain(input_keys)
         .filter_map(|key_id| helper_delete_key(dev, Some(session_id), rev, key_id).err())
         .collect();
-    if let Err(payload) = outcome {
-        std::panic::resume_unwind(payload);
-    }
+    let ran = outcome.unwrap_or_else(|payload| std::panic::resume_unwind(payload));
     assert!(cleanup_errors.is_empty(), "Key cleanup: {cleanup_errors:?}");
+    ran
 }
 
-/// Returns false, after printing the standard skip message, when the firmware
-/// lacks `tsra_test_hooks`. Otherwise the probe arms TriggerIoFailure, so one
-/// ECC generation (which checks the flag) consumes it before the caller starts.
-pub fn rollback_hooks_supported(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> bool {
+/// Arms TriggerIoFailure. Returns false, after printing the standard skip
+/// message, when the firmware lacks `tsra_test_hooks`.
+pub fn arm_io_failure(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> bool {
     let resp = helper_test_action_cmd(dev, session_id, TestActionRequest::TriggerIoFailure);
     if matches!(&resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))) {
         println!("Firmware is not built with tsra_test_hooks.");
         return false;
     }
     assert_eq!(
-        resp.expect("probe rollback injection").hdr.status,
+        resp.expect("arm rollback injection").hdr.status,
         DdiStatus::Success
     );
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
-    let disarm = helper_ecc_generate_key_pair(
-        dev,
-        Some(session_id),
-        rev,
-        DdiEccCurve::P256,
-        helper_key_properties(DdiKeyUsage::SignVerify, DdiKeyAvailability::App),
-    );
-    if let Ok(resp) = &disarm {
-        helper_delete_key(dev, Some(session_id), rev, resp.data.private_key_id)
-            .expect("delete unexpected probe key");
-    }
-    assert!(
-        matches!(disarm, Err(DdiError::DdiStatus(DdiStatus::InvalidKeyType))),
-        "Probe must consume the armed injection, got {disarm:?}"
-    );
     true
-}
-
-/// Arms TriggerIoFailure on firmware already probed for `tsra_test_hooks`.
-pub fn arm_io_failure(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) {
-    let resp = helper_test_action_cmd(dev, session_id, TestActionRequest::TriggerIoFailure)
-        .expect("arm rollback injection");
-    assert_eq!(resp.hdr.status, DdiStatus::Success);
 }
 
 pub fn kdf_input(dev: &<DdiTest as Ddi>::Dev, session_id: u16, keys: &mut Vec<u16>) -> u16 {
