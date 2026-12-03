@@ -7,7 +7,7 @@
 //! Tests the debug-log tools on a small fixture image
 //! (`xtask/fixtures/log_image`), which links with debug-log output the way
 //! the firmware does: locked and fix modes, the generated linker script, the
-//! checks on each image, the cross-image source check, the decoder header's
+//! checks on each image, the cross-image source check, the decoder headers'
 //! deprecation marks, the order of the values in an `error!` record, text
 //! output with `error_uart!`, the Uno log crate's compile-time checks, the
 //! drops outside `fw/plat/uno/`, and the build matrix.
@@ -93,7 +93,7 @@ const VALUE_REF: &[&str] = &[
 ];
 
 /// Each `error!` call in the fixture's own crate, by message, with its error
-/// code and the record word that must carry the code. The decoder header
+/// code and the record word that must carry the code. Each decoder header
 /// appends ` [err:%08x]` to an error's format, so the error code must be the
 /// last value that the format uses: the first word for a message with no
 /// placeholder, and the second for a message with one.
@@ -527,25 +527,33 @@ impl Xtask for LogFixture {
             "the source check failed without naming both lines: {text}"
         );
 
-        log::info!("--- the decoder header marks the messages that no image uses");
+        log::info!("--- the decoder headers mark the messages that no image uses");
+        // Every component's header, one after the other.
+        let all_headers = |used: &BTreeSet<String>| -> anyhow::Result<String> {
+            let mut text = String::new();
+            for component in Component::ALL {
+                text.push_str(&golden.decoder_header(component, used)?);
+            }
+            Ok(text)
+        };
         let used: BTreeSet<String> = default.tokens.keys().cloned().collect();
-        let header = golden.decoder_header(&used)?;
+        let headers = all_headers(&used)?;
         let deprecated = format!(
             "\"[fixture] {}\", // Deprecated message",
             "only in one variant: %u"
         );
         anyhow::ensure!(
-            header.matches("// Deprecated message").count() == 1 && header.contains(&deprecated),
-            "the header doesn't mark exactly the variant's message:\n{header}"
+            headers.matches("// Deprecated message").count() == 1 && headers.contains(&deprecated),
+            "the headers don't mark exactly the variant's message:\n{headers}"
         );
         let used: BTreeSet<String> = used
             .into_iter()
             .chain(variant_a.tokens.keys().cloned())
             .collect();
-        let header = golden.decoder_header(&used)?;
+        let headers = all_headers(&used)?;
         anyhow::ensure!(
-            !header.contains("Deprecated"),
-            "the header marks a message that an image uses:\n{header}"
+            !headers.contains("Deprecated"),
+            "the headers mark a message that an image uses:\n{headers}"
         );
 
         log::info!("--- `error!` with debug-log output passes the error code last");

@@ -6,13 +6,14 @@
 
 //! Debug-log output: builds that add message-map rows (fix mode) or fail on a
 //! message without one (locked mode), the checks on each linked image, the
-//! decoder header, and the check of the map against the base branch's map.
+//! decoder headers, one per component, and the check of the map against the
+//! base branch's map.
 //!
 //! Which log calls survive optimization decides which messages need rows,
-//! and which ones the decoder header marks as deprecated. So a compiler
-//! update can fail a locked build or the header check with no source change.
-//! Running `cargo xtask log-map` in fw/plat/uno and committing the map's
-//! files and the header fixes both.
+//! and which ones the decoder headers mark as deprecated. So a compiler
+//! update can fail a locked build or the headers' check with no source
+//! change. Running `cargo xtask log-map` in fw/plat/uno and committing the
+//! map's files and the headers fixes both.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -50,12 +51,17 @@ use crate::XtaskCtx;
 /// one file per component, named for the component, such as `uno.tsv`.
 pub const MAP_DIR: &str = "fw/pal/log_map";
 
-/// The decoder header, relative to the platform workspace.
-pub const HEADER: &str = "fw/pal/log_messages.h";
+/// The directory of the decoder headers, relative to the platform workspace.
+pub const HEADER_DIR: &str = "fw/pal";
+
+/// `component`'s decoder header, relative to the platform workspace.
+pub fn header_path(component: Component) -> String {
+    format!("{HEADER_DIR}/{}", component.header_file_name())
+}
 
 /// The images that `cargo xtask log-map` and `cargo xtask precheck --build`
 /// build and read, each one's name and features, in build order. A message
-/// counts as in use for the decoder header if any of them logs it, so the
+/// counts as in use for the decoder headers if any of them logs it, so the
 /// list holds the PAL's test-hook images as well as the supported images
 /// (default, `bulk_crypto`, and emulator). The default image builds last, so
 /// it is what remains in `target/` afterwards.
@@ -114,15 +120,20 @@ impl fmt::Display for MissingRows {
                 key.message
             )?;
         }
+        let headers: Vec<String> = Component::ALL
+            .into_iter()
+            .map(|component| format!("fw/plat/uno/{}", header_path(component)))
+            .collect();
         write!(
             f,
             "To add their rows, run `{}` in fw/plat/uno, then `cargo xtask log-map` to update \
-             the decoder header, and commit the map's files in fw/plat/uno/{MAP_DIR} and \
-             fw/plat/uno/{HEADER} with the change. A compiler update can cause this with no \
-             source change, because it can change which log calls survive optimization; then \
-             `cargo xtask log-map` alone adds the rows and updates the header, and committing \
+             the decoder headers, and commit the map's files in fw/plat/uno/{MAP_DIR} and the \
+             headers, {}, with the change. A compiler update can cause this with no source \
+             change, because it can change which log calls survive optimization; then \
+             `cargo xtask log-map` alone adds the rows and updates the headers, and committing \
              them fixes it.",
-            self.fix
+            self.fix,
+            headers.join(" and ")
         )
     }
 }
@@ -709,45 +720,54 @@ pub fn check_sites(images: &[&ImageLog]) -> anyhow::Result<()> {
 }
 
 /// Checks that each message has one source line across `images`, and returns
-/// the decoder header for `map`, which marks the messages that none of
-/// `images` uses as deprecated.
-pub fn decoder_header(map: &Map, images: &[ImageLog]) -> anyhow::Result<String> {
+/// each component's decoder header for `map`, in [`Component::ALL`]'s order.
+/// A header marks the messages that none of `images` uses as deprecated.
+pub fn decoder_headers(map: &Map, images: &[ImageLog]) -> anyhow::Result<Vec<(Component, String)>> {
     check_sites(&images.iter().collect::<Vec<_>>())?;
     let used: BTreeSet<String> = images
         .iter()
         .flat_map(|image| image.tokens.keys().cloned())
         .collect();
-    Ok(map.decoder_header(&used)?)
+    let mut headers = Vec::new();
+    for component in Component::ALL {
+        headers.push((component, map.decoder_header(component, &used)?));
+    }
+    Ok(headers)
 }
 
-/// Writes (fix mode) or checks (locked mode) the decoder header for the
-/// message map and `images`; see [`decoder_header`]. A missing header counts
-/// as empty; any other error reading it fails.
+/// Writes (fix mode) or checks (locked mode) the decoder headers for the
+/// message map and `images`; see [`decoder_headers`]. A missing header counts
+/// as empty; any other error reading one fails. Locked mode writes nothing,
+/// and fails once, naming every header that doesn't match.
 pub fn finish(ctx: &XtaskCtx, images: &[ImageLog], mode: Mode) -> anyhow::Result<()> {
-    let header = decoder_header(&read_map(ctx)?, images)?;
-    let path = ctx.root.join(HEADER);
-    let current = match fs::read_to_string(&path) {
-        Ok(text) => text.replace("\r\n", "\n"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e).with_context(|| format!("can't read fw/plat/uno/{HEADER}")),
-    };
-    if current == header {
-        log::info!("fw/plat/uno/{HEADER} is up to date");
-        return Ok(());
-    }
-    match mode {
-        Mode::Fix => {
+    let mut stale = Vec::new();
+    for (component, header) in decoder_headers(&read_map(ctx)?, images)? {
+        let name = format!("fw/plat/uno/{}", header_path(component));
+        let path = ctx.root.join(header_path(component));
+        let current = match fs::read_to_string(&path) {
+            Ok(text) => text.replace("\r\n", "\n"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e).with_context(|| format!("can't read {name}")),
+        };
+        if current == header {
+            log::info!("{name} is up to date");
+        } else if mode == Mode::Fix {
             fs::write(&path, header).with_context(|| format!("can't write {}", path.display()))?;
-            log::info!("updated fw/plat/uno/{HEADER}");
-            Ok(())
+            log::info!("updated {name}");
+        } else {
+            stale.push(name);
         }
-        Mode::Locked => anyhow::bail!(
-            "fw/plat/uno/{HEADER} doesn't match the message map and the images. Run \
-             `cargo xtask log-map` in fw/plat/uno, then commit the header. A compiler update \
-             can cause this with no source change, because it can change which log calls \
-             survive optimization, and so which messages the header marks as deprecated."
-        ),
     }
+    anyhow::ensure!(
+        stale.is_empty(),
+        "{} {} match the message map and the images. Run `cargo xtask log-map` in \
+         fw/plat/uno, then commit the headers. A compiler update can cause this with no source \
+         change, because it can change which log calls survive optimization, and so which \
+         messages the headers mark as deprecated.",
+        stale.join(" and "),
+        if stale.len() == 1 { "doesn't" } else { "don't" }
+    );
+    Ok(())
 }
 
 /// Former paths of the map's files, relative to the repository root, each
@@ -980,14 +1000,14 @@ fn base_map(
     }
 }
 
-/// Add message-map rows for debug-log output, and update the decoder header.
+/// Add message-map rows for debug-log output, and update the decoder headers.
 #[derive(Parser)]
 #[clap(
-    about = "Build the supported and test-hook images, adding message-map rows for new debug-log messages, and update the decoder header"
+    about = "Build the supported and test-hook images, adding message-map rows for new debug-log messages, and update the decoder headers"
 )]
 pub struct LogMap {
-    /// Change nothing: fail on a message without a row, or on an out-of-date
-    /// decoder header.
+    /// Change nothing: fail on a message without a row, or when one of the
+    /// decoder headers is out of date.
     #[clap(long)]
     pub check: bool,
 }
@@ -1209,8 +1229,9 @@ mod tests {
             .iter()
             .map(|(label, features)| image(label, *features))
             .collect();
-        let header = decoder_header(&map, &all).expect("a header");
-        assert!(!header.contains("Deprecated"), "{header}");
+        for (_, header) in decoder_headers(&map, &all).expect("the headers") {
+            assert!(!header.contains("Deprecated"), "{header}");
+        }
 
         // Without the test-hook images, both of their messages are marked.
         let supported: Vec<ImageLog> = MAP_IMAGES
@@ -1218,15 +1239,19 @@ mod tests {
             .filter(|(_, features)| !is_hook(*features))
             .map(|(label, features)| image(label, *features))
             .collect();
-        let header = decoder_header(&map, &supported).expect("a header");
-        assert_eq!(
-            header.matches("// Deprecated message").count(),
-            2,
-            "{header}"
-        );
+        let headers = decoder_headers(&map, &supported).expect("the headers");
+        let marks: usize = headers
+            .iter()
+            .map(|(_, header)| header.matches("// Deprecated message").count())
+            .sum();
+        assert_eq!(marks, 2, "{headers:?}");
+        let (_, uno) = headers
+            .iter()
+            .find(|(component, _)| *component == Component::Uno)
+            .expect("the Uno header");
         assert!(
-            header.contains("    [1] = \"[test] crash hook ran\", // Deprecated message\n"),
-            "{header}"
+            uno.contains("    [1] = \"[test] crash hook ran\", // Deprecated message\n"),
+            "{uno}"
         );
     }
 
@@ -1673,7 +1698,7 @@ mod tests {
     }
 
     #[test]
-    fn finish_writes_the_header_in_fix_mode_and_checks_it_in_locked_mode() {
+    fn finish_writes_the_headers_in_fix_mode_and_checks_them_in_locked_mode() {
         let repo = TempRepo::new();
         let ctx = repo.ctx();
         repo.write_maps(MAP_HEAD, &format!("{MAP_HEAD}{UNO_ROW}"));
@@ -1686,36 +1711,79 @@ mod tests {
             drops: BTreeSet::new(),
             boundary: BTreeMap::new(),
         }];
-        let stale = |error: anyhow::Error| {
-            let error = format!("{error:#}");
-            assert!(error.contains("doesn't match the message map"), "{error}");
+        // Each header's path, and its name in messages.
+        let headers: Vec<(PathBuf, String)> = Component::ALL
+            .into_iter()
+            .map(|component| {
+                let path = header_path(component);
+                (ctx.root.join(&path), format!("fw/plat/uno/{path}"))
+            })
+            .collect();
+        let read = || -> Vec<Option<String>> {
+            headers
+                .iter()
+                .map(|(path, _)| fs::read_to_string(path).ok())
+                .collect()
         };
-        // A missing header fails in locked mode, and fix mode writes it.
-        stale(finish(&ctx, &images, Mode::Locked).expect_err("no header"));
-        finish(&ctx, &images, Mode::Fix).expect("a new header");
-        finish(&ctx, &images, Mode::Locked).expect("an up-to-date header");
-        // A stale header fails in locked mode, and fix mode rewrites it.
-        let path = ctx.root.join(HEADER);
-        let header = fs::read_to_string(&path).expect("the header");
-        fs::write(&path, header.replace("ready", "set")).expect("a stale header");
-        stale(finish(&ctx, &images, Mode::Locked).expect_err("a stale header"));
-        finish(&ctx, &images, Mode::Fix).expect("a rewritten header");
-        assert_eq!(fs::read_to_string(&path).expect("the header"), header);
+        // Locked mode fails, naming exactly the headers at the indexes in
+        // `stale`, and leaves every header as it was.
+        let locked_fails = |stale: &[usize]| {
+            let before = read();
+            let error = finish(&ctx, &images, Mode::Locked).expect_err("a stale header");
+            let error = format!("{error:#}");
+            assert!(error.contains("match the message map"), "{error}");
+            for (index, (_, name)) in headers.iter().enumerate() {
+                assert_eq!(
+                    error.contains(name.as_str()),
+                    stale.contains(&index),
+                    "{name}: {error}"
+                );
+            }
+            assert_eq!(read(), before);
+        };
+        // With both headers missing, locked mode names both and writes
+        // nothing; fix mode writes both, and then locked mode passes.
+        locked_fails(&[0, 1]);
+        finish(&ctx, &images, Mode::Fix).expect("new headers");
+        finish(&ctx, &images, Mode::Locked).expect("up-to-date headers");
+        let current = read();
+        assert!(current.iter().all(Option::is_some), "{current:?}");
+        // A stale header, with the other one current, fails in locked mode,
+        // and fix mode rewrites it.
+        for (index, (path, _)) in headers.iter().enumerate() {
+            let text = current[index].as_deref().expect("a header");
+            fs::write(path, format!("{text}/* stale */\n")).expect("a stale header");
+            locked_fails(&[index]);
+            finish(&ctx, &images, Mode::Fix).expect("a rewritten header");
+            assert_eq!(read(), current);
+        }
+        // With both headers stale, locked mode names both.
+        for ((path, _), text) in headers.iter().zip(&current) {
+            let text = text.as_deref().expect("a header");
+            fs::write(path, format!("{text}/* stale */\n")).expect("a stale header");
+        }
+        locked_fails(&[0, 1]);
     }
 
     #[test]
     fn finish_fails_when_it_cant_read_the_header() {
-        let repo = TempRepo::new();
-        let ctx = repo.ctx();
-        repo.write_maps(MAP_HEAD, &format!("{MAP_HEAD}{UNO_ROW}"));
-        // A directory where the header goes can't be read as a file.
-        fs::create_dir_all(ctx.root.join(HEADER)).expect("a directory");
-        for mode in [Mode::Fix, Mode::Locked] {
-            let error = format!("{:#}", finish(&ctx, &[], mode).expect_err("no header"));
-            assert!(
-                error.contains(&format!("can't read fw/plat/uno/{HEADER}")),
-                "{mode:?}: {error}"
-            );
+        for component in Component::ALL {
+            let repo = TempRepo::new();
+            let ctx = repo.ctx();
+            repo.write_maps(MAP_HEAD, &format!("{MAP_HEAD}{UNO_ROW}"));
+            // The other header is current.
+            finish(&ctx, &[], Mode::Fix).expect("the headers");
+            // A directory where the header goes can't be read as a file.
+            let path = header_path(component);
+            fs::remove_file(ctx.root.join(&path)).expect("the header");
+            fs::create_dir_all(ctx.root.join(&path)).expect("a directory");
+            for mode in [Mode::Fix, Mode::Locked] {
+                let error = format!("{:#}", finish(&ctx, &[], mode).expect_err("no header"));
+                assert!(
+                    error.contains(&format!("can't read fw/plat/uno/{path}")),
+                    "{mode:?}: {error}"
+                );
+            }
         }
     }
 }

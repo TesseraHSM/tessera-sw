@@ -1,7 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! The decoder header: one C format string per message number.
+//! The decoder headers: one per component, each with one C format string
+//! per message number.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -101,16 +102,44 @@ fn c_string(text: &str) -> String {
     out
 }
 
-const PREAMBLE: &str = "/*
+/// What a component's messages come from, for its header's comment.
+fn holds(component: Component) -> &'static str {
+    match component {
+        Component::Core => "the code above the PAL, outside fw/plat/uno",
+        Component::Uno => "the Uno platform's code, under fw/plat/uno",
+    }
+}
+
+/// The include guard of a component's header.
+fn guard(component: Component) -> String {
+    format!(
+        "TSRA_{}_LOG_MESSAGES_H",
+        component.name().to_ascii_uppercase()
+    )
+}
+
+/// The start of a component's header: the copyright block, the comment, and
+/// the include guard.
+fn preamble(component: Component) -> String {
+    let name = component.name();
+    let holds = holds(component);
+    let file = component.file_name();
+    let guard = guard(component);
+    format!(
+        "/*
  * Copyright (c) Microsoft Corporation.
  * Licensed under the MIT License.
  */
 
 /*
- * The HSP debug-log messages of the tessera-sw CP1 firmware, for the
- * decoder. Generated from the message map, which has one file per component
- * in fw/plat/uno/fw/pal/log_map/, by `cargo xtask log-map` in fw/plat/uno.
- * Do not edit.
+ * The HSP debug-log messages of the tessera-sw CP1 firmware's {name}
+ * component, for the decoder. The {name} component holds the messages
+ * of {holds}.
+ *
+ * Each component of the message map has its own header, named
+ * tsra_<component>_log_messages.h. This one is generated from
+ * fw/plat/uno/fw/pal/log_map/{file} by `cargo xtask log-map` in
+ * fw/plat/uno. Do not edit.
  *
  * A record is three little-endian 32-bit words: the descriptor, then two
  * values. The descriptor holds the severity, the component, and the message
@@ -120,62 +149,61 @@ const PREAMBLE: &str = "/*
  * logs anymore, test-hook images included; its number keeps its meaning.
  */
 
-#ifndef TSRA_LOG_MESSAGES_H
-#define TSRA_LOG_MESSAGES_H
+#ifndef {guard}
+#define {guard}
 
-";
+"
+    )
+}
 
-/// Writes the decoder header for a map. `used` holds the token symbols that
-/// any of the map tool's images refers to.
-pub(crate) fn write(map: &Map, used: &BTreeSet<String>) -> Result<String, Error> {
-    let mut slots: BTreeMap<(Component, u8), (String, bool)> = BTreeMap::new();
-    for row in map.rows() {
+/// Writes `component`'s decoder header for a map. `used` holds the token
+/// symbols that any of the map tool's images refers to.
+pub(crate) fn write(
+    map: &Map,
+    component: Component,
+    used: &BTreeSet<String>,
+) -> Result<String, Error> {
+    let mut slots: BTreeMap<u8, (String, bool)> = BTreeMap::new();
+    for row in map.rows().filter(|row| row.component == component) {
         let text = c_string(&slot_format(row)?);
         let in_use = used.contains(&row.key.symbol());
         let slot = slots
-            .entry((row.component, row.number))
+            .entry(row.number)
             .or_insert_with(|| (text.clone(), false));
         if slot.0 != text {
             return Err(Error::new(format!(
                 "number {} in component {} has two texts: {:?} and {text:?}",
                 row.number,
-                row.component.name(),
+                component.name(),
                 slot.0
             )));
         }
         slot.1 |= in_use;
     }
-    let mut out = String::from(PREAMBLE);
-    for component in Component::ALL {
-        let name = component.name();
-        let _ = writeln!(
-            out,
-            "#define TSRA_LOG_COMPONENT_{} {:#04X}",
-            name.to_ascii_uppercase(),
-            component.value()
-        );
+    let name = component.name();
+    let mut out = preamble(component);
+    let _ = writeln!(
+        out,
+        "#define TSRA_LOG_COMPONENT_{} {:#04X}",
+        name.to_ascii_uppercase(),
+        component.value()
+    );
+    let _ = writeln!(
+        out,
+        "\nstatic const char *const tsra_log_{name}_messages[256] = {{"
+    );
+    for (number, (text, in_use)) in &slots {
+        let note = if *in_use {
+            ""
+        } else {
+            " // Deprecated message"
+        };
+        let _ = writeln!(out, "    [{number}] = \"{text}\",{note}");
     }
-    for component in Component::ALL {
-        let _ = writeln!(
-            out,
-            "\nstatic const char *const tsra_log_{}_messages[256] = {{",
-            component.name()
-        );
-        let mut empty = true;
-        for (&(_, number), (text, in_use)) in slots.range((component, 0)..=(component, u8::MAX)) {
-            empty = false;
-            let note = if *in_use {
-                ""
-            } else {
-                " // Deprecated message"
-            };
-            let _ = writeln!(out, "    [{number}] = \"{text}\",{note}");
-        }
-        if empty {
-            out.push_str("    0,\n");
-        }
-        out.push_str("};\n");
+    if slots.is_empty() {
+        out.push_str("    0,\n");
     }
-    out.push_str("\n#endif /* TSRA_LOG_MESSAGES_H */\n");
+    out.push_str("};\n");
+    let _ = writeln!(out, "\n#endif /* {} */", guard(component));
     Ok(out)
 }

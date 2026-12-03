@@ -19,7 +19,7 @@
 //! the next number, from 0 up to 255.
 //!
 //! This crate parses and checks the map, adds rows, and writes the linker
-//! script and the decoder header that come from it.
+//! script and the decoder headers, one per component, that come from it.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -71,7 +71,7 @@ pub enum Component {
 }
 
 impl Component {
-    /// Every component, in the decoder header's order.
+    /// Every component.
     pub const ALL: [Component; 2] = [Component::Core, Component::Uno];
 
     /// The descriptor's component byte.
@@ -98,6 +98,12 @@ impl Component {
     /// The name of the component's map file: its name, then `.tsv`.
     pub fn file_name(self) -> String {
         format!("{}.tsv", self.name())
+    }
+
+    /// The name of the component's decoder header: `tsra_`, its name, then
+    /// `_log_messages.h`.
+    pub fn header_file_name(self) -> String {
+        format!("tsra_{}_log_messages.h", self.name())
     }
 
     /// The component of a crate whose manifest is at `path`, relative to the
@@ -593,11 +599,15 @@ impl Map {
         script
     }
 
-    /// The decoder header. `used` holds the token symbols that the map tool's
-    /// images refer to, test-hook images included; a slot that none of them
-    /// uses is marked as deprecated.
-    pub fn decoder_header(&self, used: &BTreeSet<String>) -> Result<String, Error> {
-        header::write(self, used)
+    /// `component`'s decoder header. `used` holds the token symbols that the
+    /// map tool's images refer to, test-hook images included; a slot that
+    /// none of them uses is marked as deprecated.
+    pub fn decoder_header(
+        &self,
+        component: Component,
+        used: &BTreeSet<String>,
+    ) -> Result<String, Error> {
+        header::write(self, component, used)
     }
 }
 

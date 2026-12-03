@@ -386,7 +386,9 @@ fn a_component_has_256_numbers() {
         .add(&[(key("c", Kind::Info, "t", "one more"), Component::Core)])
         .expect_err("a 257th message");
     assert!(error.to_string().contains("all 256 numbers"), "{error}");
-    let header = m.decoder_header(&used(&m)).expect("a header");
+    let header = m
+        .decoder_header(Component::Core, &used(&m))
+        .expect("a header");
     assert!(
         header.contains("    [0] = \"[t] message 000\",\n"),
         "{header}"
@@ -439,10 +441,11 @@ fn the_decoder_header_has_one_format_per_number() {
         "2\tcore\tI\tc\tio\t50% of {{queue}} {:#x}?? {:08x}\n",
         "0\tcore\tE+\td\tcore\tInvalid length: {}\n",
     ));
-    let header = m.decoder_header(&used(&m)).expect("a header");
-    let expected = concat!(
+    let core = m
+        .decoder_header(Component::Core, &used(&m))
+        .expect("the core header");
+    let core_end = concat!(
         "#define TSRA_LOG_COMPONENT_CORE 0xF9\n",
-        "#define TSRA_LOG_COMPONENT_UNO 0xFA\n",
         "\n",
         "static const char *const tsra_log_core_messages[256] = {\n",
         "    [0] = \"[core] Invalid length: %u [err:%08x]\",\n",
@@ -450,16 +453,57 @@ fn the_decoder_header_has_one_format_per_number() {
         "    [2] = \"[io] 50%% of {queue} 0x%x?\\? %08x\",\n",
         "};\n",
         "\n",
+        "#endif /* TSRA_CORE_LOG_MESSAGES_H */\n",
+    );
+    assert!(core.ends_with(core_end), "{core}");
+    // The Uno component has no row.
+    let uno = m
+        .decoder_header(Component::Uno, &used(&m))
+        .expect("the Uno header");
+    let uno_end = concat!(
+        "#define TSRA_LOG_COMPONENT_UNO 0xFA\n",
+        "\n",
         "static const char *const tsra_log_uno_messages[256] = {\n",
         "    0,\n",
         "};\n",
         "\n",
-        "#endif /* TSRA_LOG_MESSAGES_H */\n",
+        "#endif /* TSRA_UNO_LOG_MESSAGES_H */\n",
     );
-    assert!(header.ends_with(expected), "{header}");
-    assert!(header.starts_with(
-        "/*\n * Copyright (c) Microsoft Corporation.\n * Licensed under the MIT License.\n */\n"
-    ));
+    assert!(uno.ends_with(uno_end), "{uno}");
+    for (header, guard, others) in [
+        (
+            &core,
+            "TSRA_CORE_LOG_MESSAGES_H",
+            [
+                "TSRA_LOG_COMPONENT_UNO",
+                "tsra_log_uno_messages",
+                "TSRA_UNO_LOG_MESSAGES_H",
+            ],
+        ),
+        (
+            &uno,
+            "TSRA_UNO_LOG_MESSAGES_H",
+            [
+                "TSRA_LOG_COMPONENT_CORE",
+                "tsra_log_core_messages",
+                "TSRA_CORE_LOG_MESSAGES_H",
+            ],
+        ),
+    ] {
+        assert!(
+            header.starts_with(
+                "/*\n * Copyright (c) Microsoft Corporation.\n * Licensed under the MIT License.\n */\n"
+            ),
+            "{header}"
+        );
+        assert!(
+            header.contains(&format!("\n#ifndef {guard}\n#define {guard}\n")),
+            "{header}"
+        );
+        for other in others {
+            assert!(!header.contains(other), "{other}: {header}");
+        }
+    }
 }
 
 /// Formats two values with the C library's `snprintf`.
@@ -510,7 +554,9 @@ fn each_placeholder_prints_in_c_as_in_rust() {
 #[test]
 fn a_record_decodes_like_the_text_output_line() {
     let m = map("0\tcore\tE+\tc\tcore\top {} failed, 50% {{done}}\n");
-    let header = m.decoder_header(&used(&m)).expect("a header");
+    let header = m
+        .decoder_header(Component::Core, &used(&m))
+        .expect("a header");
     let format = header
         .lines()
         .find_map(|line| line.strip_prefix("    [0] = \""))
@@ -540,24 +586,51 @@ const FIRMWARE_MAP: [(Component, &str); Component::ALL.len()] = [
     ),
 ];
 
-/// Compiles `header` as strict C99, with warnings as errors, and returns the
-/// compiler's errors. Returns `None` if it compiles, or if there's no `cc`.
+/// Each component's decoder header for a map, with its component.
+fn headers(m: &Map, used: &BTreeSet<String>) -> Vec<(Component, String)> {
+    Component::ALL
+        .into_iter()
+        .map(|component| {
+            let header = m.decoder_header(component, used).expect("a header");
+            (component, header)
+        })
+        .collect()
+}
+
+/// Writes `headers` under their components' file names, and compiles a
+/// decoder that includes each of them twice, as strict C99 with warnings as
+/// errors. Returns the compiler's errors, or `None` if it compiles or if
+/// there's no `cc`.
 #[cfg(unix)]
-fn c_errors(header: &str) -> Option<String> {
+fn c_errors(headers: &[(Component, String)]) -> Option<String> {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("tsra-log-map-c-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory");
-    std::fs::write(dir.join("log_messages.h"), header).expect("the header");
-    // Uses both tables, so that -Wall doesn't report one as unused.
+    let mut includes = String::new();
+    for (component, header) in headers {
+        let name = component.header_file_name();
+        std::fs::write(dir.join(&name), header).expect("the header");
+        includes.push_str(&format!("#include \"{name}\"\n"));
+    }
+    // Includes each header twice, so that a missing or shared include guard
+    // fails, and uses both tables and both macros, which also keeps -Wall
+    // from reporting a table as unused.
     std::fs::write(
         dir.join("decoder.c"),
-        concat!(
-            "#include \"log_messages.h\"\n",
-            "const char *tsra_log_format(int component, unsigned char number) {\n",
-            "    return component == TSRA_LOG_COMPONENT_CORE ? tsra_log_core_messages[number]\n",
-            "                                                : tsra_log_uno_messages[number];\n",
-            "}\n",
+        format!(
+            "{includes}{includes}{}",
+            concat!(
+                "const char *tsra_log_format(int component, unsigned char number) {\n",
+                "    if (component == TSRA_LOG_COMPONENT_CORE) {\n",
+                "        return tsra_log_core_messages[number];\n",
+                "    }\n",
+                "    if (component == TSRA_LOG_COMPONENT_UNO) {\n",
+                "        return tsra_log_uno_messages[number];\n",
+                "    }\n",
+                "    return 0;\n",
+                "}\n",
+            )
         ),
     )
     .expect("the C file");
@@ -593,7 +666,7 @@ fn the_decoder_header_compiles_as_c() {
         .collect();
     let full = map(&full);
     // A percent sign, braces, a trigraph, an error code, and a deprecated
-    // message.
+    // message; the core component is empty.
     let special = map(concat!(
         "0\tuno\tI\td\tio\t50% of {{queue}} {:#x}??) {:08x}\n",
         "1\tuno\tE+\td\tio\top {} failed\n",
@@ -601,18 +674,36 @@ fn the_decoder_header_compiles_as_c() {
     ));
     let mut special_used = used(&special);
     special_used.retain(|symbol| !symbol.ends_with(":gone"));
-    let special = special.decoder_header(&special_used).expect("a header");
-    assert!(special.contains("Deprecated message"), "{special}");
-    for (name, header) in [
-        ("full", full.decoder_header(&used(&full)).expect("a header")),
+    let special = headers(&special, &special_used);
+    assert!(
+        special
+            .iter()
+            .any(|(_, header)| header.contains("Deprecated message")),
+        "{special:?}"
+    );
+    for (name, files) in [
+        ("full", headers(&full, &used(&full))),
         ("special", special),
         (
             "firmware",
-            include_str!("../../../fw/pal/log_messages.h").to_string(),
+            vec![
+                (
+                    Component::Core,
+                    include_str!("../../../fw/pal/tsra_core_log_messages.h").to_string(),
+                ),
+                (
+                    Component::Uno,
+                    include_str!("../../../fw/pal/tsra_uno_log_messages.h").to_string(),
+                ),
+            ],
         ),
     ] {
-        if let Some(errors) = c_errors(&header) {
-            panic!("the {name} header doesn't compile as C:\n{errors}\n{header}");
+        if let Some(errors) = c_errors(&files) {
+            let texts: Vec<&str> = files.iter().map(|(_, text)| text.as_str()).collect();
+            panic!(
+                "the {name} headers don't compile as C:\n{errors}\n{}",
+                texts.join("\n")
+            );
         }
     }
 }
@@ -620,7 +711,11 @@ fn the_decoder_header_compiles_as_c() {
 #[test]
 fn every_error_format_in_the_firmware_map_ends_with_the_code() {
     let m = Map::parse_files(&FIRMWARE_MAP).expect("the firmware's map");
-    let header = m.decoder_header(&used(&m)).expect("a header");
+    // Every component's header, one after the other.
+    let header: String = headers(&m, &used(&m))
+        .into_iter()
+        .map(|(_, header)| header)
+        .collect();
     // Each slot's format, by component and number.
     let mut formats = std::collections::BTreeMap::new();
     let mut table = None;
@@ -662,7 +757,9 @@ fn an_unused_message_is_marked_deprecated() {
     m.add(&[(key("c", Kind::Warn, "core", "slow: {} ms"), Component::Core)])
         .expect("a reworded row");
     let used_v2: BTreeSet<String> = [key("c", Kind::Warn, "core", "slow: {} ms").symbol()].into();
-    let header = m.decoder_header(&used_v2).expect("a header");
+    let header = m
+        .decoder_header(Component::Core, &used_v2)
+        .expect("a header");
     assert!(
         header.contains("    [0] = \"[core] booted\", // Deprecated message\n"),
         "{header}"
@@ -691,7 +788,9 @@ fn an_unused_message_is_marked_deprecated() {
         key("c", Kind::Warn, "core", "slow: {} ms").symbol(),
     ]
     .into();
-    let header = m.decoder_header(&used_v3).expect("a header");
+    let header = m
+        .decoder_header(Component::Core, &used_v3)
+        .expect("a header");
     assert!(
         header.contains("    [0] = \"[core] booted\",\n"),
         "{header}"
@@ -711,9 +810,11 @@ fn a_message_that_one_supported_image_uses_is_not_deprecated() {
     let bulk_image: BTreeSet<String> =
         [key("u", Kind::ErrorCode, "bulk", "engine failed").symbol()].into();
     let all: BTreeSet<String> = default_image.union(&bulk_image).cloned().collect();
-    let header = m.decoder_header(&all).expect("a header");
+    let header = m.decoder_header(Component::Uno, &all).expect("a header");
     assert!(!header.contains("Deprecated"), "{header}");
-    let only_default = m.decoder_header(&default_image).expect("a header");
+    let only_default = m
+        .decoder_header(Component::Uno, &default_image)
+        .expect("a header");
     assert!(
         only_default
             .contains("    [0] = \"[bulk] engine failed [err:%08x]\", // Deprecated message\n"),

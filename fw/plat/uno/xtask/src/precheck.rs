@@ -36,7 +36,7 @@ struct Stage {
     #[clap(long)]
     audit: bool,
     /// Run release builds (the five message-map firmware images, locked to
-    /// the map, and the fastpath PQC image), check the decoder header, and
+    /// the map, and the fastpath PQC image), check the decoder headers, and
     /// run the log fixture.
     #[clap(long)]
     build: bool,
@@ -196,7 +196,7 @@ impl Xtask for Precheck {
 
         if stage.build {
             // Every image that `cargo xtask log-map` reads, the test-hook
-            // images included, so the decoder header check sees the same
+            // images included, so the decoder headers' check sees the same
             // messages. The default image builds last, so it is what remains
             // in `target/` afterwards. Each build is locked: a debug-log
             // message without a map row fails it.
@@ -220,10 +220,10 @@ impl Xtask for Precheck {
             }
 
             if images.len() == crate::log_map::MAP_IMAGES.len() {
-                log::info!("=== message sources and decoder header ===");
+                log::info!("=== message sources and decoder headers ===");
                 if let Err(e) = crate::log_map::finish(&ctx, &images, crate::log_map::Mode::Locked)
                 {
-                    errors.push(("decoder header", e));
+                    errors.push(("decoder headers", e));
                 }
             }
 
