@@ -460,6 +460,33 @@ fn from_head_reuses_a_parse_only_for_its_storage() {
 }
 
 #[test]
+fn from_head_takes_an_unchanged_head_as_it_is() {
+    // A head marked unchanged vouches for its storage: its words are not
+    // read again, so a change behind its back goes unseen there, and is
+    // seen once the mark is cleared. Any other storage is still parsed.
+    let mut buf = [0u8; 256];
+    let len = RequestEncoder::new(&mut buf, (1, 1), 0x0A)
+        .session_id(43)
+        .unwrap()
+        .buffer(b"Hello")
+        .unwrap()
+        .finish()
+        .unwrap()
+        .len();
+    let mut head = RequestView::parse(brand(&buf[..len])).unwrap().head();
+    buf[4] |= 0x1F;
+    head.set_unchanged(true);
+    let view = RequestView::from_head(brand(&buf[..len]), &head).unwrap();
+    assert_eq!(view.toc_count(), 2);
+    let copy = buf[..len].to_vec();
+    let err = RequestView::from_head(brand(&copy), &head).unwrap_err();
+    assert_eq!(err, HsmError::TborMessageTruncated);
+    head.set_unchanged(false);
+    let err = RequestView::from_head(brand(&buf[..len]), &head).unwrap_err();
+    assert_eq!(err, HsmError::TborMessageTruncated);
+}
+
+#[test]
 fn from_head_revalidates_toc_entries_past_its_head() {
     // The sixth and seventh TOC entries lie past the head, so a reuse of the
     // parse reads them out of the message: changed since, they must be

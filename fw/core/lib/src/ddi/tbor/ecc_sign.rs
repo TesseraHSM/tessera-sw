@@ -57,7 +57,7 @@ pub(crate) async fn handle<P: HsmPal>(
         let base = cmd_buf.request().as_ptr() as usize;
         let (curve, hash, key_at, key_len, input_at, input_len) = {
             let (req, head) = cmd_buf.request_mut_and_head();
-            let req = TborEccSignReq::decode_mut_from(req, head)?;
+            let req = TborEccSignReq::decode_mut_from(req, &head)?;
             let sess_id = HsmSessId::from(u16::from(req.session_id));
             validate_active_session(pal, io, sess_id)?;
             let hash = ecdsa_hsm_hash(HashAlgo(req.hash_algo))?;

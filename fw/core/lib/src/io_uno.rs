@@ -400,7 +400,7 @@ impl<P: HsmPal> Hsm<P> {
                 .pal()
                 .alloc_val(io, req_view.head())
                 .log_as("core", HsmError::NotEnoughSpace)?;
-            (op, sid, &*head)
+            (op, sid, head)
         };
 
         if credential_guard.is_none()

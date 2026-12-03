@@ -44,7 +44,7 @@ pub(crate) async fn handle<P: HsmPal>(
     let output_len = pal
         .alloc_scoped_async(io, async |alloc| -> HsmResult<usize> {
             let (req, head) = cmd_buf.request_mut_and_head();
-            let req = TborRsaModExpReq::decode_mut_from(req, head)?;
+            let req = TborRsaModExpReq::decode_mut_from(req, &head)?;
             let sess_id = HsmSessId::from(u16::from(req.session_id));
             validate_active_session(pal, io, sess_id)?;
             let public = match RsaOp(req.op_type) {

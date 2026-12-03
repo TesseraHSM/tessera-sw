@@ -36,6 +36,9 @@ pub struct RequestHead {
     head: [u32; HEAD_WORDS],
     addr: usize,
     len: usize,
+    /// The storage is known to hold the message as the parse saw it (see
+    /// [`set_unchanged`](Self::set_unchanged)).
+    unchanged: bool,
 }
 
 impl RequestHead {
@@ -46,6 +49,15 @@ impl RequestHead {
     pub fn api_rev(&self) -> (u16, u16) {
         let [a, b, c, d] = self.head[0].to_ne_bytes();
         (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]))
+    }
+
+    /// Marks whether the storage the parse saw is known to hold the message
+    /// unchanged since: while it is, [`RequestView::from_head`] takes the
+    /// parse as it is for that storage, without reading the message's head
+    /// out of DMA memory again or validating its TOC entries again.
+    #[inline]
+    pub fn set_unchanged(&mut self, unchanged: bool) {
+        self.unchanged = unchanged;
     }
 }
 
@@ -109,6 +121,7 @@ impl<'a> RequestView<'a> {
             head: self.head,
             addr: self.buf.as_ptr() as usize,
             len: self.buf.len(),
+            unchanged: false,
         }
     }
 
@@ -118,7 +131,8 @@ impl<'a> RequestView<'a> {
     /// are not validated again, only the TOC entries past them; otherwise
     /// `buf` is parsed in full ([`parse()`](Self::parse)). Either way every
     /// TOC entry is valid as `buf` holds it, which the views built on this
-    /// one, and the mutable decode, read it from.
+    /// one, and the mutable decode, read it from. A head marked unchanged
+    /// ([`RequestHead::set_unchanged`]) is taken as it is for that storage.
     #[inline]
     pub fn from_head(buf: &'a HsmDmaBuf, head: &RequestHead) -> Result<Self, HsmError> {
         if buf.as_ptr() as usize != head.addr || buf.len() != head.len {
@@ -128,6 +142,9 @@ impl<'a> RequestView<'a> {
             buf,
             head: head.head,
         };
+        if head.unchanged {
+            return Ok(view);
+        }
         let (mut words, _) = buf.read_head_words();
         // The parse validated `toc_count` entries against this length.
         if view.toc_count() > TOC_CACHED {

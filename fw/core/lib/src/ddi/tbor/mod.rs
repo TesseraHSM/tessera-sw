@@ -553,11 +553,16 @@ fn resolve_masking_key<'p, P: HsmPal>(
 /// task's state holds an exchange, so each byte here costs one per task.
 pub(crate) struct TborExchange<'a> {
     buf: HsmCmdBuf<'a>,
-    head: &'a RequestHead,
+    /// Marked unchanged (see [`RequestHead::set_unchanged`]) until
+    /// something has the request to write.
+    head: &'a mut RequestHead,
 }
 
 impl<'a> TborExchange<'a> {
-    pub(crate) fn new(buf: HsmCmdBuf<'a>, head: &'a RequestHead) -> Self {
+    /// `head` is the parse of `buf`'s request, which nothing has written
+    /// since.
+    pub(crate) fn new(buf: HsmCmdBuf<'a>, head: &'a mut RequestHead) -> Self {
+        head.set_unchanged(true);
         Self { buf, head }
     }
 
@@ -566,9 +571,12 @@ impl<'a> TborExchange<'a> {
         (self.buf.request(), self.head)
     }
 
-    /// The request for writing, and the head to decode it from.
-    pub(crate) fn request_mut_and_head(&mut self) -> (&mut HsmDmaBuf, &RequestHead) {
-        (self.buf.request_mut(), self.head)
+    /// The request for writing, and the head to decode it from: decode it
+    /// from that head before writing it.
+    pub(crate) fn request_mut_and_head(&mut self) -> (&mut HsmDmaBuf, RequestHead) {
+        let head = *self.head;
+        self.head.set_unchanged(false);
+        (self.buf.request_mut(), head)
     }
 }
 
@@ -582,6 +590,7 @@ impl<'a> core::ops::Deref for TborExchange<'a> {
 
 impl core::ops::DerefMut for TborExchange<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
+        self.head.set_unchanged(false);
         &mut self.buf
     }
 }
@@ -1260,8 +1269,8 @@ mod tests {
             .finish()
             .len();
         let cmd_buf = HsmCmdBuf::new(dma(&mut storage), len, 32).unwrap();
-        let head = RequestView::parse(cmd_buf.request()).unwrap().head();
-        let mut cmd_buf = TborExchange::new(cmd_buf, &head);
+        let mut head = RequestView::parse(cmd_buf.request()).unwrap().head();
+        let mut cmd_buf = TborExchange::new(cmd_buf, &mut head);
         let len = api_rev::handle::<UnoRevs>(&mut cmd_buf).unwrap();
         let bytes = cmd_buf.response(len).unwrap();
         assert_eq!(bytes.as_ptr(), address);
