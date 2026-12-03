@@ -111,6 +111,51 @@ fn test_aes_xts_encrypt_decrypt() {
 }
 
 #[test]
+fn test_aes_xts_rejects_mixed_key_availability() {
+    ddi_dev_test(
+        common_setup,
+        common_cleanup,
+        |dev, _ddi, _path, session_id| {
+            let (session_id, short_app_id) = reopen_session_with_short_app_id(dev, session_id);
+            let rev = Some(DdiApiRev { major: 1, minor: 0 });
+            let generate = |availability| {
+                let resp = helper_aes_generate(
+                    dev,
+                    Some(session_id),
+                    rev,
+                    DdiAesKeySize::AesXtsBulk256,
+                    helper_key_properties(DdiKeyUsage::EncryptDecrypt, availability),
+                )
+                .expect("generate XTS key");
+                u32::from(resp.data.bulk_key_id.expect("XTS bulk key ID"))
+            };
+            let app = generate(DdiKeyAvailability::App);
+            let session = generate(DdiKeyAvailability::Session);
+            assert_ne!(app, session);
+
+            for (key_id1, key_id2) in [(app, session), (session, app)] {
+                let params = DdiAesXtsParams {
+                    key_id1,
+                    key_id2,
+                    data_unit_len: 512,
+                    session_id,
+                    short_app_id,
+                    tweak: [4; 16],
+                };
+                for op in [DdiAesOp::Encrypt, DdiAesOp::Decrypt] {
+                    let result = dev.exec_op_fp_xts(op, params.clone(), vec![1; 512]);
+                    assert!(
+                        matches!(result, Err(DdiError::FpError(0x1))),
+                        "expected invalid XTS field for keys {key_id1}/{key_id2}, got {result:?}"
+                    );
+                }
+            }
+            close_app_session(dev, session_id);
+        },
+    );
+}
+
+#[test]
 fn test_aes_xts_encrypt_with_identical_key_content() {
     ddi_dev_test(
         common_setup,
