@@ -10,11 +10,16 @@
 //! an MBOR IO created; every free of such an ID marks the matching records
 //! stale, and the undo verbs skip an ID whose own record is stale.
 //!
-//! Recording is best-effort: a slot keeps at most [`RECS_PER_IO`] records
-//! and drops further ones. The table holds no hardware state; the Uno PAL
-//! owns the instance and decides which IOs record.
+//! A slot holds at most [`RECS_PER_IO`] records. A record that doesn't fit
+//! is refused with [`HsmError::MborLedgerFull`] rather than dropped, because
+//! an unrecorded ID has no stale-ID protection; the caller fails the command
+//! instead. The table holds no hardware state; the Uno PAL owns the instance
+//! and decides which IOs record.
 
 #![cfg_attr(not(test), no_std)]
+
+use tsra_fw_hsm_pal_traits::HsmError;
+use tsra_fw_hsm_pal_traits::HsmResult;
 
 /// Records kept per IO slot; an MBOR command creates at most a few IDs.
 pub const RECS_PER_IO: usize = 4;
@@ -74,27 +79,38 @@ impl<const SLOTS: usize> Ledger<SLOTS> {
     }
 
     /// Record that the IO in `slot` of partition `pid` created `id`.
-    /// Out-of-range slots are ignored.
-    pub fn record(&mut self, slot: usize, pid: u8, kind: Kind, id: u16, session: Option<u16>) {
-        let Some(slot) = self.slots.get_mut(slot) else {
-            return;
-        };
+    ///
+    /// # Errors
+    ///
+    /// - [`HsmError::MborLedgerFull`] — `slot` is out of range or already
+    ///   holds [`RECS_PER_IO`] records for other IDs; nothing is recorded.
+    pub fn record(
+        &mut self,
+        slot: usize,
+        pid: u8,
+        kind: Kind,
+        id: u16,
+        session: Option<u16>,
+    ) -> HsmResult<()> {
+        let slot = self.slots.get_mut(slot).ok_or(HsmError::MborLedgerFull)?;
         // Reuse a record for the same ID (re-created by this IO) so the
         // latest creation decides staleness; otherwise take a free one.
         let pos = slot
             .iter()
             .position(|r| r.names(pid, kind, id))
             .or_else(|| slot.iter().position(|r| !r.used));
-        if let Some(r) = pos.and_then(|p| slot.get_mut(p)) {
-            *r = Rec {
-                used: true,
-                stale: false,
-                pid,
-                kind,
-                id,
-                session,
-            };
-        }
+        let r = pos
+            .and_then(|p| slot.get_mut(p))
+            .ok_or(HsmError::MborLedgerFull)?;
+        *r = Rec {
+            used: true,
+            stale: false,
+            pid,
+            kind,
+            id,
+            session,
+        };
+        Ok(())
     }
 
     fn mark_stale(&mut self, pred: impl Fn(&Rec) -> bool) {
@@ -149,20 +165,24 @@ mod tests {
         Ledger::new()
     }
 
+    fn rec(l: &mut Ledger<4>, slot: usize, pid: u8, kind: Kind, id: u16, session: Option<u16>) {
+        assert_eq!(l.record(slot, pid, kind, id, session), Ok(()));
+    }
+
     #[test]
     fn unfreed_id_is_not_stale() {
         let mut l = ledger();
-        l.record(A, PID, Kind::Key, 7, None);
+        rec(&mut l, A, PID, Kind::Key, 7, None);
         assert!(!l.is_stale_own(A, PID, Kind::Key, 7));
     }
 
     #[test]
     fn id_freed_and_reused_by_another_io_is_stale() {
         let mut l = ledger();
-        l.record(A, PID, Kind::Key, 7, None);
+        rec(&mut l, A, PID, Kind::Key, 7, None);
         // Another IO deletes key 7, then creates a new key that gets ID 7.
         l.invalidate(PID, Kind::Key, 7);
-        l.record(B, PID, Kind::Key, 7, None);
+        rec(&mut l, B, PID, Kind::Key, 7, None);
 
         assert!(l.is_stale_own(A, PID, Kind::Key, 7));
         assert!(!l.is_stale_own(B, PID, Kind::Key, 7));
@@ -171,10 +191,10 @@ mod tests {
     #[test]
     fn invalidate_matches_pid_kind_and_id() {
         let mut l = ledger();
-        l.record(A, PID, Kind::Key, 7, None);
-        l.record(A, PID, Kind::Session, 7, None);
-        l.record(A, PID + 1, Kind::Key, 7, None);
-        l.record(A, PID, Kind::Key, 8, None);
+        rec(&mut l, A, PID, Kind::Key, 7, None);
+        rec(&mut l, A, PID, Kind::Session, 7, None);
+        rec(&mut l, A, PID + 1, Kind::Key, 7, None);
+        rec(&mut l, A, PID, Kind::Key, 8, None);
 
         l.invalidate(PID, Kind::Key, 7);
 
@@ -187,19 +207,19 @@ mod tests {
     #[test]
     fn same_io_re_creating_id_clears_stale() {
         let mut l = ledger();
-        l.record(A, PID, Kind::Key, 7, None);
+        rec(&mut l, A, PID, Kind::Key, 7, None);
         l.invalidate(PID, Kind::Key, 7);
-        l.record(A, PID, Kind::Key, 7, None);
+        rec(&mut l, A, PID, Kind::Key, 7, None);
         assert!(!l.is_stale_own(A, PID, Kind::Key, 7));
     }
 
     #[test]
     fn session_close_stales_only_its_keys() {
         let mut l = ledger();
-        l.record(A, PID, Kind::Session, 2, None);
-        l.record(A, PID, Kind::Key, 10, Some(2));
-        l.record(A, PID, Kind::Key, 11, Some(5));
-        l.record(B, PID + 1, Kind::Key, 12, Some(2));
+        rec(&mut l, A, PID, Kind::Session, 2, None);
+        rec(&mut l, A, PID, Kind::Key, 10, Some(2));
+        rec(&mut l, A, PID, Kind::Key, 11, Some(5));
+        rec(&mut l, B, PID + 1, Kind::Key, 12, Some(2));
 
         l.invalidate_session_keys(PID, 2);
 
@@ -212,9 +232,9 @@ mod tests {
     #[test]
     fn partition_reset_stales_all_its_records() {
         let mut l = ledger();
-        l.record(A, PID, Kind::Session, 2, None);
-        l.record(B, PID, Kind::Key, 10, Some(2));
-        l.record(B, PID + 1, Kind::Key, 10, None);
+        rec(&mut l, A, PID, Kind::Session, 2, None);
+        rec(&mut l, B, PID, Kind::Key, 10, Some(2));
+        rec(&mut l, B, PID + 1, Kind::Key, 10, None);
 
         l.invalidate_pid(PID);
 
@@ -226,8 +246,8 @@ mod tests {
     #[test]
     fn clear_slot_forgets_only_that_slot() {
         let mut l = ledger();
-        l.record(A, PID, Kind::Key, 7, None);
-        l.record(B, PID, Kind::Key, 8, None);
+        rec(&mut l, A, PID, Kind::Key, 7, None);
+        rec(&mut l, B, PID, Kind::Key, 8, None);
         l.invalidate_pid(PID);
 
         l.clear_slot(A);
@@ -240,34 +260,42 @@ mod tests {
     }
 
     #[test]
-    fn records_beyond_capacity_are_dropped() {
+    fn record_beyond_capacity_is_refused() {
         let mut l = ledger();
-        for id in 0..=RECS_PER_IO as u16 {
-            l.record(A, PID, Kind::Key, id, None);
+        for id in 0..RECS_PER_IO as u16 {
+            rec(&mut l, A, PID, Kind::Key, id, None);
         }
+        let extra = RECS_PER_IO as u16;
+        assert_eq!(
+            l.record(A, PID, Kind::Key, extra, None),
+            Err(HsmError::MborLedgerFull)
+        );
+        // The refusal leaves the existing records intact.
         l.invalidate_pid(PID);
-
         for id in 0..RECS_PER_IO as u16 {
             assert!(l.is_stale_own(A, PID, Kind::Key, id));
         }
-        assert!(!l.is_stale_own(A, PID, Kind::Key, RECS_PER_IO as u16));
+        assert!(!l.is_stale_own(A, PID, Kind::Key, extra));
     }
 
     #[test]
     fn re_recording_does_not_consume_capacity() {
         let mut l = ledger();
         for _ in 0..RECS_PER_IO {
-            l.record(A, PID, Kind::Key, 7, None);
+            rec(&mut l, A, PID, Kind::Key, 7, None);
         }
-        l.record(A, PID, Kind::Key, 8, None);
+        rec(&mut l, A, PID, Kind::Key, 8, None);
         l.invalidate_pid(PID);
         assert!(l.is_stale_own(A, PID, Kind::Key, 8));
     }
 
     #[test]
-    fn out_of_range_slot_is_ignored() {
+    fn out_of_range_slot_is_refused() {
         let mut l = ledger();
-        l.record(4, PID, Kind::Key, 7, None);
+        assert_eq!(
+            l.record(4, PID, Kind::Key, 7, None),
+            Err(HsmError::MborLedgerFull)
+        );
         l.invalidate_pid(PID);
         assert!(!l.is_stale_own(4, PID, Kind::Key, 7));
         l.clear_slot(4);

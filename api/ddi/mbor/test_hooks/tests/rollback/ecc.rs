@@ -98,7 +98,8 @@ fn test_ecc_generate_with_rollback_after_exhaust_keys() {
                     Some(session_id),
                     rev,
                     keys[0],
-                    MborByteArray::from_slice(&[0x5a; 32]).expect("SHA-256 digest"),
+                    MborByteArray::from_slice(&helper::pattern::<32>(0x5a))
+                        .expect("SHA-256 digest"),
                     DdiHashAlgorithm::Sha256,
                 )
                 .expect("rollback must preserve an existing ECC key");

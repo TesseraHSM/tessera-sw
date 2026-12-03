@@ -247,13 +247,24 @@ impl HsmSessionManager for UnoHsmPal {
             }
         };
 
+        // A session the ledger can't record is undone: the slot goes back to
+        // free (or, on re-key, to awaiting renegotiation).
+        let result = result.and_then(|sess_id| {
+            let Err(e) = mbor_ledger::record(io, Kind::Session, u16::from(sess_id), None) else {
+                return Ok(sess_id);
+            };
+            let mut store = SessionStore::partition(io.pid())?;
+            match id {
+                None => store.delete(sess_id).map(drop)?,
+                Some(_) => store.rollback_recreation(sess_id)?,
+            }
+            Err(e)
+        });
+
         // If the slot allocation fails, remove the just-stored vault key so
         // it does not leak.
         match result {
-            Ok(sess_id) => {
-                mbor_ledger::record(io, Kind::Session, u16::from(sess_id), None);
-                Ok(sess_id)
-            }
+            Ok(sess_id) => Ok(sess_id),
             Err(e) => {
                 let mut v = crate::vault::vault(io);
                 let _ = v.delete(self, io, physical_id).await;

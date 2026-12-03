@@ -249,7 +249,10 @@ impl HsmVault for UnoHsmPal {
         let id = v
             .create(self, io, app_id, key, kind, session, attrs)
             .await?;
-        mbor_ledger::record(io, Kind::Key, u16::from(id), session);
+        if let Err(e) = mbor_ledger::record(io, Kind::Key, u16::from(id), session) {
+            let _ = v.delete(self, io, id).await;
+            return Err(e);
+        }
         Ok(id)
     }
 

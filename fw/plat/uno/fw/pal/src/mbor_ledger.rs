@@ -10,6 +10,7 @@
 
 use tsra_fw_hsm_pal_traits::HsmIo;
 use tsra_fw_hsm_pal_traits::HsmIoKind;
+use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_single_cell::SingleCell;
 use tsra_fw_uno_drivers_part_store::HsmPartId;
 pub(crate) use tsra_fw_uno_mbor_ledger::Kind;
@@ -25,16 +26,22 @@ const OP_MBOR: u16 = 0;
 static LEDGER: SingleCell<Ledger<IO_SLOTS>> = SingleCell::new(Ledger::new());
 
 /// Record that the MBOR host IO `io` created `id`. No-op for any other IO.
-pub(crate) fn record(io: &UnoHsmIo, kind: Kind, id: u16, session: Option<u16>) {
+///
+/// # Errors
+///
+/// - [`HsmError::MborLedgerFull`](tsra_fw_hsm_pal_traits::HsmError::MborLedgerFull)
+///   — `io`'s slot has no room. The caller must undo the create and fail the
+///   command.
+pub(crate) fn record(io: &UnoHsmIo, kind: Kind, id: u16, session: Option<u16>) -> HsmResult<()> {
     // Bulk slot indices alias command slots, so only command IOs record.
     if io.kind() != HsmIoKind::Cmd
         || (io.index() as u32) >= IO_SQ_COUNT
         || io.sqe().opcode() != OP_MBOR
     {
-        return;
+        return Ok(());
     }
     let pid = u8::from(io.pid());
-    LEDGER.with(|l| l.record(usize::from(io.index()), pid, kind, id, session));
+    LEDGER.with(|l| l.record(usize::from(io.index()), pid, kind, id, session))
 }
 
 /// `id` of partition `pid` was freed.

@@ -190,8 +190,9 @@ fn prepare_input(
             let public = RsaPublicKey::from_bytes(unwrapping.pub_key.der.as_slice())
                 .expect("unwrapping public key");
             let mut wrapper = RsaAesKeyWrap::new(HashAlgo::sha256(), 32);
-            let wrapped = Encrypter::encrypt_vec(&mut wrapper, &public, &[0x73; 32])
-                .expect("wrap bulk AES material");
+            let wrapped =
+                Encrypter::encrypt_vec(&mut wrapper, &public, &helper::pattern::<32>(0x73))
+                    .expect("wrap bulk AES material");
             (
                 unwrapping.key_id,
                 MborByteArray::from_slice(&wrapped).expect("wrapped key"),
@@ -287,7 +288,7 @@ fn assert_bulk_key(
     bulk_id: u16,
     companion: Option<u16>,
 ) {
-    let plaintext = vec![0x42; 512];
+    let plaintext = helper::pattern::<512>(0x42).to_vec();
     if kind == DdiKeyType::AesXtsBulk256 {
         let params = DdiAesXtsParams {
             key_id1: u32::from(bulk_id),
@@ -295,7 +296,7 @@ fn assert_bulk_key(
             data_unit_len: plaintext.len(),
             session_id,
             short_app_id,
-            tweak: [0x17; 16],
+            tweak: helper::pattern(0x17),
         };
         let encrypted = dev
             .exec_op_fp_xts(DdiAesOp::Encrypt, params.clone(), plaintext.clone())
@@ -308,8 +309,8 @@ fn assert_bulk_key(
     } else {
         let mut params = DdiAesGcmParams {
             key_id: u32::from(bulk_id),
-            iv: [0x17; 12],
-            aad: Some(vec![0x31; 32]),
+            iv: helper::pattern(0xa0),
+            aad: Some(helper::pattern::<32>(0x31).to_vec()),
             tag: None,
             session_id,
             short_app_id,

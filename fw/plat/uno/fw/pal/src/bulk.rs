@@ -62,12 +62,13 @@ impl HsmBulkCrypto for UnoHsmPal {
                 .await?
         };
 
-        match self.bulk_key_id(io, key_id) {
-            Ok(bulk_key_id) => {
-                let session = session_id.map(u16::from);
-                mbor_ledger::record(io, Kind::Key, u16::from(key_id), session);
-                Ok((key_id, bulk_key_id))
-            }
+        let session = session_id.map(u16::from);
+        let recorded = self.bulk_key_id(io, key_id).and_then(|bulk_key_id| {
+            mbor_ledger::record(io, Kind::Key, u16::from(key_id), session)?;
+            Ok(bulk_key_id)
+        });
+        match recorded {
+            Ok(bulk_key_id) => Ok((key_id, bulk_key_id)),
             Err(e) => {
                 // Don't leave a key (or engine registration) the host has
                 // no handle for.

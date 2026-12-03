@@ -53,8 +53,9 @@ fn test_rsa_unwrap_with_rollback_after_exhaust_keys() {
                     let public = RsaPublicKey::from_bytes(unwrapping.pub_key.der.as_slice())
                         .expect("unwrapping public key");
                     let mut wrapper = RsaAesKeyWrap::new(HashAlgo::sha256(), 32);
-                    let wrapped = Encrypter::encrypt_vec(&mut wrapper, &public, &[0x73; 32])
-                        .expect("wrap AES-256 key");
+                    let wrapped =
+                        Encrypter::encrypt_vec(&mut wrapper, &public, &helper::pattern::<32>(0x73))
+                            .expect("wrap AES-256 key");
                     // The DDI pre-encode hook handles the RSA ciphertext byte order.
                     (
                         unwrapping.key_id,
