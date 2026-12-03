@@ -399,24 +399,6 @@ impl<P: HsmPal> Hsm<P> {
             (op, sid, req_view.head())
         };
 
-        if credential_guard.is_none()
-            && matches!(
-                opcode,
-                ddi::tbor::opcode::PSK_CHANGE
-                    | ddi::tbor::opcode::SESSION_OPEN_INIT
-                    | ddi::tbor::opcode::SESSION_CLOSE
-                    | ddi::tbor::opcode::SESSION_OPEN_FINISH
-                    | ddi::tbor::opcode::KEY_REPORT
-            )
-        {
-            *credential_guard = Some(
-                self.pal()
-                    .partition_lock(io)
-                    .await
-                    .log_as("core", HsmError::InternalError)?,
-            );
-        }
-
         let capacity = ddi::tbor::exchange_capacity(opcode, src_len, dst_len);
         if capacity > allocation.len() {
             self.pal()
@@ -436,6 +418,26 @@ impl<P: HsmPal> Hsm<P> {
                 .log_as("core", HsmError::InternalError)?,
             req_head,
         );
+        // Taken once the exchange holds the parse's head, so that the IO
+        // task's state keeps the head in one place across both waits. Nothing
+        // above touches partition state.
+        if credential_guard.is_none()
+            && matches!(
+                opcode,
+                ddi::tbor::opcode::PSK_CHANGE
+                    | ddi::tbor::opcode::SESSION_OPEN_INIT
+                    | ddi::tbor::opcode::SESSION_CLOSE
+                    | ddi::tbor::opcode::SESSION_OPEN_FINISH
+                    | ddi::tbor::opcode::KEY_REPORT
+            )
+        {
+            *credential_guard = Some(
+                self.pal()
+                    .partition_lock(io)
+                    .await
+                    .log_as("core", HsmError::InternalError)?,
+            );
+        }
         let session_ctrl = sess_ctrl_from_tbor_opcode(opcode);
         let dispatch_result =
             if Self::validate_tbor_session_flags(session_ctrl, sqe_ctrl, sqe_session_id).is_err() {
