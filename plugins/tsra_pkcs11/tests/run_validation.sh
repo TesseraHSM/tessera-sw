@@ -9,7 +9,8 @@
 # tsra_pkcs11; TSRA_PKCS11_MODULE overrides its path), it also
 # starts a simulator (ddi_sock_server, unless TSRA_DDI_ARGS names one) and
 # runs the C_Login provisioning ceremony, a pkcs11-tool AES keygen, EC key
-# pair generation and a refused pkcs11-tool key import, the gtest functional suite
+# pair generation and a refused pkcs11-tool key import, the key import tool's
+# test (import_tool_test.sh), the gtest functional suite
 # (integration-tests/cpp) on the memory and the file object store, the
 # pkcs11test conformance gate (tests/pkcs11test) and the per-PR part of the
 # pkcs11-check gate (tests/pkcs11-check) against the simulator. The two it
@@ -137,6 +138,9 @@ if [ -f "$HSMMOD" ]; then
     sed 's/^/   /' "$WORK/import.log"
     grep -q CKR_TEMPLATE_INCONSISTENT "$WORK/import.log" \
         || { echo "   (plaintext key import was not refused)"; exit 1; }
+
+    echo; echo "== emulator-backed: the key import tool (tools/tsra_pkcs11_import.c) =="
+    "$HERE/import_tool_test.sh" "$HSMMOD" || { echo "   (import tool test failed)"; exit 1; }
 
     echo; echo "== emulator-backed: gtest functional suite (integration-tests/cpp) =="
     # googletest and Wycheproof are fetched by CMake. Cache only their SOURCE

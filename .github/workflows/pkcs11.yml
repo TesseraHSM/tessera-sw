@@ -10,10 +10,12 @@
 # covers init/login, host objects, the SHA digests, and AES keygen with CBC,
 # GCM and XTS. Build output goes to $RUNNER_TEMP, never into the checkout.
 #
-# Every check runs in one job per Ubuntu release, 24.04 and 26.04, with the
-# same steps on both, so a run takes two runners. The steps that were jobs of
-# their own (the unit harnesses, the fuzzer and the ASan suite) run even after
-# an earlier step failed, so a red check does not hide them.
+# The module's checks run in one job per Ubuntu release, 24.04 and 26.04, with
+# the same steps on both; a third job runs the interop checks in the Ubuntu
+# 26.04 container, as pkcs11-nightly.yml does (each takes well under two
+# minutes). So a run takes three runners. The steps that were jobs of their
+# own (the unit harnesses, the fuzzer and the ASan suite) run even after an
+# earlier step failed, so a red check does not hide them.
 name: pkcs11
 
 on:
@@ -119,6 +121,11 @@ jobs:
           cat "$RUNNER_TEMP/import.log"
           grep -q CKR_TEMPLATE_INCONSISTENT "$RUNNER_TEMP/import.log"
 
+      # Keys come from outside only by unwrap: the module's import tool wraps
+      # host keys and the token uses them.
+      - name: Key import tool
+        run: plugins/tsra_pkcs11/tests/import_tool_test.sh "$TSRA_PKCS11_MODULE"
+
       # GoogleTest suite driving the module ABI against the emulator build,
       # one process per test case via gtest_discover_tests. It runs twice:
       # on the memory object store and on the file store.
@@ -200,7 +207,8 @@ jobs:
             "$p/src/tsra_pkcs11_attr_types.c" "$p/src/tsra_pkcs11_attr_policy.c" \
             "$p/src/tsra_pkcs11_template.c" "$p/src/tsra_pkcs11_unwrap_params.c" \
             "$p/src/tsra_pkcs11_digest.c" "$p/src/tsra_pkcs11_ec_template.c" \
-            -o "$RUNNER_TEMP/template_fuzz"
+            "$p/src/tsra_pkcs11_derive_params.c" "$p/src/tsra_pkcs11_unwrap_private.c" \
+            "$p/src/tsra_pkcs11_rsa_params.c" -o "$RUNNER_TEMP/template_fuzz"
           mkdir -p "$RUNNER_TEMP/fuzz-corpus"
           cd "$RUNNER_TEMP"
           ./template_fuzz -max_total_time=60 -print_final_stats=1 fuzz-corpus
@@ -226,8 +234,11 @@ jobs:
         if: ${{ !cancelled() && steps.asan-module.outcome == 'success' }}
         run: plugins/tsra_pkcs11/tests/start_sock_server.sh "$RUNNER_TEMP/target"
 
+      # lsan.supp lists the SDK's leaks that the module cannot avoid.
       - name: Functional tests under ASan
         if: ${{ !cancelled() && steps.asan-server.outcome == 'success' }}
+        env:
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/plugins/tsra_pkcs11/tests/lsan.supp
         run: |
           set -euo pipefail
           cmake -S plugins/tsra_pkcs11/integration-tests/cpp \
@@ -236,3 +247,89 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address
           cmake --build "$RUNNER_TEMP/pkcs11-cpp-tests-asan" --parallel
           ctest --test-dir "$RUNNER_TEMP/pkcs11-cpp-tests-asan" --output-on-failure --no-tests=error
+
+  # The interop checks in the Ubuntu 26.04 container: OpenSSL 3.5 with the
+  # distribution's pkcs11-provider, nginx, GnuTLS, NSS and p11-kit in front
+  # of the module, pkcs11-provider's own test suite and OpenSC's p11test.
+  # The same job runs nightly (pkcs11-nightly.yml).
+  interop:
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Bootstrap
+        run: |
+          echo 'Acquire::Retries "3";' > /etc/apt/apt.conf.d/80-retries
+          apt-get update --error-on=any
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git nodejs \
+            build-essential cmake pkg-config perl \
+            openssl libssl-dev libbsd-dev pkcs11-provider \
+            nginx gnutls-bin libnss3-tools p11-kit opensc \
+            meson ninja-build libcmocka-dev expect
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The container ships no rustup; rust-toolchain.toml picks the toolchain.
+      - name: Install rustup
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+            | sh -s -- -y --default-toolchain none --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      # The module's CMake build generates tsra.h with cbindgen. Without one on
+      # PATH, Corrosion compiles the newest release into every build tree, so
+      # install the version xtask pins, once.
+      - name: Install the pinned cbindgen
+        run: |
+          set -euo pipefail
+          ver="$(sed -n 's/^const CARGO_CBINDGEN_VERSION: &str = "\([0-9.]*\)";$/\1/p' \
+            xtask/src/setup.rs)"
+          test -n "$ver"
+          cargo install --locked "cbindgen@$ver"
+          cbindgen --version
+
+      - name: Build PKCS#11 module for hardware and the simulator
+        run: |
+          cargo build --target-dir "$RUNNER_TEMP/target" -p tsra_pkcs11
+          echo "TSRA_PKCS11_MODULE=$RUNNER_TEMP/target/debug/tsra_pkcs11.so" >> "$GITHUB_ENV"
+
+      # The module reaches the simulator over the DDI socket transport; it never
+      # links one. One server serves every following step: the script sets
+      # TSRA_TEST_ARGS (transport=sock, its endpoint and server_bin).
+      - name: Start the simulator (ddi_sock_server)
+        run: plugins/tsra_pkcs11/tests/start_sock_server.sh "$RUNNER_TEMP/target"
+
+      - name: Token digests through pkcs11-provider
+        run: plugins/tsra_pkcs11/tests/interop/pkcs11_provider.sh "$TSRA_PKCS11_MODULE"
+
+      # The suite's release at the package's version, with setup.sh in place of
+      # its own token setup; include-list.txt must pass, offlist.md says why
+      # the rest stays off.
+      - name: pkcs11-provider's own test suite
+        if: ${{ !cancelled() }}
+        run: |
+          plugins/tsra_pkcs11/tests/pkcs11-provider/run.sh "$TSRA_PKCS11_MODULE" \
+            "$RUNNER_TEMP/pkcs11-provider"
+
+      - name: nginx serves TLS 1.3 with token keys through pkcs11-provider
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/interop/nginx.sh "$TSRA_PKCS11_MODULE"
+
+      - name: OpenSC p11test against its golden result
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/p11test/run.sh "$TSRA_PKCS11_MODULE" "$RUNNER_TEMP/p11test"
+
+      - name: 'GnuTLS: p11tool, certtool and a TLS 1.3 handshake'
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/interop/consumers.sh gnutls "$TSRA_PKCS11_MODULE"
+
+      - name: 'NSS: modutil, certutil and pk12util'
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/interop/consumers.sh nss "$TSRA_PKCS11_MODULE"
+
+      - name: 'p11-kit: module registration'
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/interop/consumers.sh p11-kit "$TSRA_PKCS11_MODULE"

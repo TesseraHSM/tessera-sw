@@ -3,10 +3,11 @@
 # Licensed under the MIT License.
 #
 # Conformance gate: builds Google pkcs11test at a pinned revision (with the
-# login-profile and AES fixture patches), runs it against the given module and
-# requires every test named in include-list.txt to pass and to have actually
-# run, once on the memory object store and once on a file store seeded with
-# objects (seed_store.c). See README.md alongside.
+# login-profile, AES and RSA fixture patches), wraps the RSA key the RSA
+# fixture unwraps (with the module's import tool), runs the tool against the
+# given module and requires every test named in include-list.txt to pass and
+# to have actually run, once on the memory object store and once on a file
+# store seeded with objects (seed_store.c). See README.md alongside.
 #
 #   run.sh <module.so> [work-dir]
 #
@@ -15,6 +16,8 @@
 # Environment overrides:
 #   PKCS11TEST_REPO / PKCS11TEST_REV   clone source and pinned commit
 #   TSRA_PKCS11_TEST_PIN             user PIN (default: simulator 1234)
+#   TSRA_PKCS11_IMPORT               the import tool (default: the one the
+#                                    CMake build puts next to the module)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,8 +30,8 @@ PIN="${TSRA_PKCS11_TEST_PIN:-1234}"
 INCLUDE="$HERE/include-list.txt"
 # The include-list only grows: fewer names than this fails the gate. Raise the
 # floor when names are added; lowering it is a deliberate edit with a reason.
-FLOOR=149
-PATCHES=("$HERE/hsm-profile-login.patch" "$HERE/aes-fixture.patch")
+FLOOR=161
+PATCHES=("$HERE/hsm-profile-login.patch" "$HERE/aes-fixture.patch" "$HERE/rsa-fixture.patch")
 SRC="$WORK/src"
 
 fail()
@@ -39,6 +42,8 @@ fail()
 
 [ -f "$MOD" ] || fail "module not found: $MOD"
 MOD="$(cd "$(dirname "$MOD")" && pwd)/$(basename "$MOD")"
+IMPORT="${TSRA_PKCS11_IMPORT:-$(dirname "$MOD")/tsra_pkcs11_import}"
+[ -x "$IMPORT" ] || fail "no import tool at $IMPORT (cargo build -p tsra_pkcs11 builds it)"
 
 # --- 1. The include-list, before anything expensive --------------------------
 # Tolerate trailing whitespace, CRLF and repeated names so a list-hygiene slip
@@ -76,7 +81,19 @@ CXXFLAGS="${CXXFLAGS:-} -include cstdint" \
 make -C "$SRC" -s -j"$(nproc 2>/dev/null || echo 2)" > "$WORK/build.log" 2>&1 ||
     { tail -n 30 "$WORK/build.log"; fail "build failed (see $WORK/build.log)"; }
 
-# --- 4. Run exactly the include-list, twice ---------------------------------
+# --- 4. The RSA key the KeyPair fixture unwraps ------------------------------
+# A fresh key, wrapped by the module's import tool for the token's unwrapping
+# key. One blob serves both runs: the partition's unwrapping key outlives
+# processes.
+BLOB="$(cd "$WORK" && pwd)/rsa-blob.bin" # absolute: the gate runs from inside the clone
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$WORK/rsa-key.pem" 2> /dev/null ||
+    fail "cannot generate the RSA key"
+printf '%s\n' "$PIN" | TSRA_PKCS11_PERSIST=0 "$IMPORT" --module "$MOD" \
+    --key "$WORK/rsa-key.pem" --blob "$BLOB" ||
+    fail "cannot wrap the RSA key for the token's unwrapping key"
+rm -f "$WORK/rsa-key.pem"
+
+# --- 5. Run exactly the include-list, twice ---------------------------------
 FILTER="$(IFS=:; echo "${NAMES[*]}")"
 
 # run_gate <label> <log> [env arguments...]: run the listed tests under
@@ -132,7 +149,7 @@ run_gate()
 
 echo "pkcs11test gate: ${#NAMES[@]} listed tests against $MOD"
 # Set, not unset: a persist = 1 in TSRA_PKCS11_CONF would otherwise apply.
-run_gate "memory store" "$WORK/run.log" TSRA_PKCS11_PERSIST=0
+run_gate "memory store" "$WORK/run.log" TSRA_PKCS11_PERSIST=0 TSRA_PKCS11TEST_RSA_BLOB="$BLOB"
 
 # Every process starts with an empty memory store, so the object searches and
 # listings above met nothing older than the test itself. The second run meets a
@@ -145,6 +162,6 @@ TSRA_PKCS11_PERSIST=1 TSRA_PKCS11_STORE_DIR="$STORE" "$WORK/seed_store" "$MOD" "
     fail "cannot seed the file store $STORE"
 echo "pkcs11test gate: the same tests on a populated file store"
 run_gate "populated file store" "$WORK/run-persist.log" \
-    TSRA_PKCS11_PERSIST=1 TSRA_PKCS11_STORE_DIR="$STORE"
+    TSRA_PKCS11_PERSIST=1 TSRA_PKCS11_STORE_DIR="$STORE" TSRA_PKCS11TEST_RSA_BLOB="$BLOB"
 
 echo "pkcs11test gate: all ${#NAMES[@]} listed tests passed on both stores"

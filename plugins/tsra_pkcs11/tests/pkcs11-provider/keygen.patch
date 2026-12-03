@@ -1,0 +1,56 @@
+From latchset/pkcs11-provider (https://github.com/latchset/pkcs11-provider),
+Apache-2.0, release 1.2.0 as run.sh pins it. Policy: the token generates no
+RSA keys (they arrive by unwrap) and no EC key that both signs and derives.
+tbasic ends with tgenkey, which generates RSA, RSA-PSS and EC keys with the
+provider's default template (sign and derive); the second half of ttls forces
+every server operation onto the token, so the provider generates the TLS
+ephemeral ECDHE key there, with the same template. Both are cut; the rest of
+each test runs unchanged. The context lines below are upstream's.
+
+--- a/tests/tbasic
++++ b/tests/tbasic
+@@ -224,16 +224,4 @@
+ fi
+ OPENSSL_CONF=${ORIG_OPENSSL_CONF}
+ 
+-title PARA "Test Key generation"
+-FAIL=0
+-output=$($CHECKER "${TESTBLDDIR}"/tgenkey "RSA,RSA-PSS,EC,RSAKeyUsage" 2>&1) || FAIL=1
+-echo "$output" | grep "Performed tests: 4" || FAIL=1
+-if [ $FAIL -ne 0 ]; then
+-    echo
+-    echo "Original command output:"
+-    echo "$output"
+-    echo
+-    exit 1
+-fi
+-
+ exit 0
+--- a/tests/ttls
++++ b/tests/ttls
+@@ -204,25 +204,4 @@
+ run_tests
+ title ENDSECTION
+ 
+-title SECTION "Forcing the provider for all server operations"
+-# We can not put this into the openssl.cnf directly, as it would be picked up by softhsm
+-# causing infinite recursion when doing EdDSA key operations.
+-PROPQ="-propquery \"?provider=pkcs11\""
+-# Try again forcing all operations on the token
+-# We need to disable digest operations as OpenSSL depends on context duplication working
+-ORIG_OPENSSL_CONF=${OPENSSL_CONF}
+-BLOCKED_OPERATIONS="digest"
+-if [[ "${SUPPORT_SYMMETRIC}" = "0" ]]; then
+-    # For tokens that do not support symmetric key operations, disable these too
+-    BLOCKED_OPERATIONS="${BLOCKED_OPERATIONS} cipher skeymgmt"
+-fi
+-sed -e "s/^#pkcs11-module-block-operations/pkcs11-module-block-operations = ${BLOCKED_OPERATIONS}/" \
+-    "${OPENSSL_CONF}" > "${OPENSSL_CONF}.forcetoken"
+-OPENSSL_CONF=${OPENSSL_CONF}.forcetoken
+-
+-run_tests
+-
+-OPENSSL_CONF=${ORIG_OPENSSL_CONF}
+-title ENDSECTION
+-
+ exit 0;

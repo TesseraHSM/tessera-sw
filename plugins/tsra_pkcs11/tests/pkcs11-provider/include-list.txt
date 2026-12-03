@@ -1,0 +1,18 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+#
+# pkcs11-provider tests that must pass against the module, one per line as
+# <test>-<driver>: the driver names the testvars setup.sh writes (tsra, or
+# tsra.decrypt where the test's RSA key must decrypt). offlist.md gives the
+# reason for every test of the suite that is not here.
+basic-tsra
+certs-tsra
+democa-tsra
+digest-tsra
+ecc-tsra
+oaepsha2-tsra.decrypt
+pubkey-tsra
+readkeys-tsra
+rsapss-tsra
+session-tsra
+tls-tsra
