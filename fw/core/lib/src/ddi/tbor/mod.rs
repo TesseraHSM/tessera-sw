@@ -796,29 +796,36 @@ pub(crate) async fn dispatch<'p, P: HsmPal>(
             // the session still "exists", but its captured auth binding,
             // selected API revision, and PSK material all still reflect
             // the pre-migration enable-time state that migration just
-            // regenerated/reset to defaults. Checking this up front, for
-            // every in-session op except close, means the API-revision
+            // regenerated/reset to defaults. Telling such a session apart,
+            // for every in-session op except close, means the API-revision
             // cross-check and auth-binding validation below never see a
             // stale session and misreport a spurious `UnsupportedRevision`
             // or generic `SessionAuthFailure` — both indistinguishable from
-            // a genuinely bad request. Close is exempted (the existing
-            // `stale_close` bypass below) so a caller can still clean up
-            // a stale session without reopening it first.
-            let is_renego = is_in_session(opcode)
-                && matches!(
-                    pal.session_state(io, sess_id),
-                    HsmSessionState::NeedsRenegotiation
-                );
-            if is_renego && opcode != opcode::SESSION_CLOSE {
-                return Err(HsmError::SessionNeedsRenegotiation);
-            }
-
+            // a genuinely bad request. Close is exempted so a caller can
+            // still clean up a stale session without reopening it first.
+            //
+            // The API revision is that of a Pending or Active session, so
+            // its lookup fails for a stale one: only then is the state read,
+            // to tell a stale session from a missing one.
             if needs_cross_check {
-                let stale_close = opcode == opcode::SESSION_CLOSE && is_renego;
-                if !stale_close {
-                    let selected = pal.session_api_revision(io, sess_id)?;
-                    if api_rev != (selected.major, selected.minor) {
-                        return Err(HsmError::UnsupportedRevision);
+                match pal.session_api_revision(io, sess_id) {
+                    Ok(selected) => {
+                        if api_rev != (selected.major, selected.minor) {
+                            return Err(HsmError::UnsupportedRevision);
+                        }
+                    }
+                    Err(err) => {
+                        let is_renego = is_in_session(opcode)
+                            && matches!(
+                                pal.session_state(io, sess_id),
+                                HsmSessionState::NeedsRenegotiation
+                            );
+                        if !is_renego {
+                            return Err(err);
+                        }
+                        if opcode != opcode::SESSION_CLOSE {
+                            return Err(HsmError::SessionNeedsRenegotiation);
+                        }
                     }
                 }
             }
@@ -1464,7 +1471,7 @@ mod tests {
 /// precedence end to end, but on Uno `sealed_open` unconditionally rejects
 /// any `NeedsRenegotiation` session *before* a request ever reaches
 /// `dispatch` — so that test would still pass even if `dispatch`'s own
-/// `is_renego` guard (above, in [`dispatch`]) were deleted or reordered
+/// renegotiation check (above, in [`dispatch`]) were deleted or moved
 /// below the API-revision cross-check / CU auth-binding validation it is
 /// meant to precede. These tests call `dispatch` directly on an
 /// already-plaintext `KeyReport` frame (no sealing/unsealing involved —

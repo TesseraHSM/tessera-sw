@@ -986,6 +986,10 @@ pub const fn part_policy_hash_prop_id() -> HsmPartPropId {
 /// Reads the PSK via [`part_psk`] and compares against
 /// [`DEFAULT_PSK_CO`] / [`DEFAULT_PSK_CU`] in constant time.  Returns
 /// `Ok(true)` only when the stored bytes match the default.
+///
+/// Inlined: every in-session request asks, and the PAL's memo almost
+/// always answers.
+#[inline]
 pub fn part_psk_is_default<P: HsmPartitionManager>(
     pal: &P,
     io: &P::Io,
@@ -994,6 +998,17 @@ pub fn part_psk_is_default<P: HsmPartitionManager>(
     if let Some(is_default) = pal.part_psk_default_memo(io, psk_id) {
         return Ok(is_default);
     }
+    part_psk_compare_default(pal, io, psk_id)
+}
+
+/// [`part_psk_is_default`] when the PAL has no memo of the answer: compares
+/// the stored PSK with the default and has the PAL remember the result.
+#[inline(never)]
+fn part_psk_compare_default<P: HsmPartitionManager>(
+    pal: &P,
+    io: &P::Io,
+    psk_id: u8,
+) -> HsmResult<bool> {
     let stored = part_psk(pal, io, psk_id)?;
     let default = match psk_id {
         0 => DEFAULT_PSK_CO.as_slice(),
