@@ -512,6 +512,8 @@ impl<S: TableStorage> KeyVault<S> {
         self.location_of(table, &entry)
     }
 
+    /// Inline: every key lookup ends here, twice per sealed request.
+    #[inline]
     fn location_of(&self, table: usize, entry: &Entry) -> HsmResult<(usize, usize, usize)> {
         let len = self.resolved_len(table, entry)?;
         let off = entry.attrs_byte_offset() + ATTRIBUTES_BLOB_SIZE;
