@@ -309,3 +309,612 @@ fn ecdsa_verify_rejects_oversized_message_before_oob_read() {
         );
     });
 }
+
+/// Verifies that signatures are rejected when the verification hash algorithm differs.
+#[test]
+fn ecdsa_verify_rejects_mismatched_hash_algorithm() {
+    for curve in ECC_CURVES {
+        with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
+            let message = b"ECDSA hash algorithm mismatch";
+
+            let sign = ctx
+                .tbor_oob(
+                    &TborEcdsaSignReq {
+                        session_id,
+                        masked_key: masked_key.clone(),
+                        hash_algo: HASH_ALGO_SHA256,
+                        message_index: 0,
+                        message_len: message.len() as u16,
+                    },
+                    &[message],
+                )
+                .expect("EcdsaSign");
+
+            for hash_algo in [
+                tsra_ddi_tbor_types::HASH_ALGO_SHA384,
+                tsra_ddi_tbor_types::HASH_ALGO_SHA512,
+            ] {
+                ctx.expect_fw_reject_oob(
+                    &TborEcdsaVerifyReq {
+                        session_id,
+                        masked_key: masked_key.clone(),
+                        hash_algo,
+                        message_index: 0,
+                        message_len: message.len() as u16,
+                        signature: sign.signature.clone(),
+                    },
+                    &[message],
+                    TborStatus::EccVerifyFailed,
+                );
+            }
+        });
+    }
+}
+
+/// Verifies that malformed signature lengths are rejected for every curve.
+#[test]
+fn ecdsa_verify_rejects_invalid_signature_lengths() {
+    for curve in ECC_CURVES {
+        with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
+            let message = b"ECDSA signature length validation";
+
+            let sign = ctx
+                .tbor_oob(
+                    &TborEcdsaSignReq {
+                        session_id,
+                        masked_key: masked_key.clone(),
+                        hash_algo: HASH_ALGO_SHA256,
+                        message_index: 0,
+                        message_len: message.len() as u16,
+                    },
+                    &[message],
+                )
+                .expect("EcdsaSign");
+
+            let len = sign.signature.len();
+
+            for invalid_len in [0, 1, len / 2, len - 2, len + 1, len + 8] {
+                let mut signature = sign.signature.clone();
+                signature.resize(invalid_len, 0);
+
+                let result = ctx.tbor_oob(
+                    &TborEcdsaVerifyReq {
+                        session_id,
+                        masked_key: masked_key.clone(),
+                        hash_algo: HASH_ALGO_SHA256,
+                        message_index: 0,
+                        message_len: message.len() as u16,
+                        signature,
+                    },
+                    &[message],
+                );
+
+                assert!(
+                    result.is_err(),
+                    "invalid signature length accepted: curve={curve}, len={invalid_len}"
+                );
+            }
+        });
+    }
+}
+
+/// Verifies that signatures containing zero-valued components are rejected.
+#[test]
+fn ecdsa_verify_rejects_zero_signature_components() {
+    for curve in ECC_CURVES {
+        with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
+            let message = b"ECDSA zero component validation";
+
+            let sign = ctx
+                .tbor_oob(
+                    &TborEcdsaSignReq {
+                        session_id,
+                        masked_key: masked_key.clone(),
+                        hash_algo: HASH_ALGO_SHA256,
+                        message_index: 0,
+                        message_len: message.len() as u16,
+                    },
+                    &[message],
+                )
+                .expect("EcdsaSign");
+
+            let lane_len = sign.signature.len() / 2;
+
+            let mut zero_r = sign.signature.clone();
+            zero_r[..lane_len].fill(0);
+
+            let mut zero_s = sign.signature.clone();
+            zero_s[lane_len..].fill(0);
+
+            let zero_both = vec![0; sign.signature.len()];
+
+            for (name, signature) in [
+                ("zero r", zero_r),
+                ("zero s", zero_s),
+                ("zero r and s", zero_both),
+            ] {
+                let result = ctx.tbor_oob(
+                    &TborEcdsaVerifyReq {
+                        session_id,
+                        masked_key: masked_key.clone(),
+                        hash_algo: HASH_ALGO_SHA256,
+                        message_index: 0,
+                        message_len: message.len() as u16,
+                        signature,
+                    },
+                    &[message],
+                );
+
+                assert!(
+                    result.is_err(),
+                    "invalid signature accepted: curve={curve}, case={name}"
+                );
+            }
+        });
+    }
+}
+
+/// Verifies that signatures cannot be verified using an unrelated ECC key.
+#[test]
+fn ecdsa_verify_rejects_signature_with_wrong_key() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    for (curve_id, curve) in [
+        (ECC_CURVE_P256, EccCurve::P256),
+        (ECC_CURVE_P384, EccCurve::P384),
+        (ECC_CURVE_P521, EccCurve::P521),
+    ] {
+        let private_a = EccPrivateKey::from_curve(curve).expect("first host ECC key");
+
+        let private_b = EccPrivateKey::from_curve(curve).expect("second host ECC key");
+
+        let key_a = unwrap(
+            &ctx,
+            session.session_id,
+            KEY_CLASS_ECC,
+            &private_a.to_vec().expect("export first key"),
+        );
+
+        let key_b = unwrap(
+            &ctx,
+            session.session_id,
+            KEY_CLASS_ECC,
+            &private_b.to_vec().expect("export second key"),
+        );
+
+        let message = b"ECDSA wrong key verification";
+
+        let sign = ctx
+            .tbor_oob(
+                &TborEcdsaSignReq {
+                    session_id: session.session_id,
+                    masked_key: key_a.masked_key.clone(),
+                    hash_algo: HASH_ALGO_SHA256,
+                    message_index: 0,
+                    message_len: message.len() as u16,
+                },
+                &[message],
+            )
+            .expect("EcdsaSign");
+
+        let verify = TborEcdsaVerifyReq {
+            session_id: session.session_id,
+            masked_key: key_a.masked_key,
+            hash_algo: HASH_ALGO_SHA256,
+            message_index: 0,
+            message_len: message.len() as u16,
+            signature: sign.signature,
+        };
+
+        ctx.tbor_oob(&verify, &[message]).unwrap_or_else(|error| {
+            panic!("verification failed for original key, curve={curve_id}: {error}")
+        });
+
+        ctx.expect_fw_reject_oob(
+            &TborEcdsaVerifyReq {
+                masked_key: key_b.masked_key,
+                ..verify
+            },
+            &[message],
+            TborStatus::EccVerifyFailed,
+        );
+    }
+
+    ctx.session_close(session.session_id)
+        .expect("session close should succeed");
+}
+
+/// Verifies that corrupted masked ECC keys are rejected.
+#[test]
+fn ecdsa_verify_rejects_tampered_masked_key() {
+    for curve in ECC_CURVES {
+        with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
+            let message = b"ECDSA masked key integrity";
+
+            let sign = ctx
+                .tbor_oob(
+                    &TborEcdsaSignReq {
+                        session_id,
+                        masked_key: masked_key.clone(),
+                        hash_algo: HASH_ALGO_SHA256,
+                        message_index: 0,
+                        message_len: message.len() as u16,
+                    },
+                    &[message],
+                )
+                .expect("EcdsaSign");
+
+            assert!(!masked_key.is_empty());
+
+            let len = masked_key.len();
+
+            for offset in [0, len / 2, len - 1] {
+                let mut corrupted = masked_key.clone();
+                corrupted[offset] ^= 0x01;
+
+                let result = ctx.tbor_oob(
+                    &TborEcdsaVerifyReq {
+                        session_id,
+                        masked_key: corrupted,
+                        hash_algo: HASH_ALGO_SHA256,
+                        message_index: 0,
+                        message_len: message.len() as u16,
+                        signature: sign.signature.clone(),
+                    },
+                    &[message],
+                );
+
+                assert!(
+                    result.is_err(),
+                    "tampered key accepted: curve={curve}, offset={offset}"
+                );
+            }
+        });
+    }
+}
+
+/// Verifies that truncated masked ECC keys are rejected.
+#[test]
+fn ecdsa_verify_rejects_truncated_masked_key() {
+    for curve in ECC_CURVES {
+        with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
+            let message = b"ECDSA truncated masked key";
+
+            let sign = ctx
+                .tbor_oob(
+                    &TborEcdsaSignReq {
+                        session_id,
+                        masked_key: masked_key.clone(),
+                        hash_algo: HASH_ALGO_SHA256,
+                        message_index: 0,
+                        message_len: message.len() as u16,
+                    },
+                    &[message],
+                )
+                .expect("EcdsaSign");
+
+            for removed in [1, 2, 4, 8, masked_key.len()] {
+                if removed > masked_key.len() {
+                    continue;
+                }
+
+                let truncated = masked_key[..masked_key.len() - removed].to_vec();
+
+                let result = ctx.tbor_oob(
+                    &TborEcdsaVerifyReq {
+                        session_id,
+                        masked_key: truncated,
+                        hash_algo: HASH_ALGO_SHA256,
+                        message_index: 0,
+                        message_len: message.len() as u16,
+                        signature: sign.signature.clone(),
+                    },
+                    &[message],
+                );
+
+                assert!(
+                    result.is_err(),
+                    "truncated key accepted: curve={curve}, removed={removed}"
+                );
+            }
+        });
+    }
+}
+
+/// Verifies that unsupported hash algorithm identifiers are rejected.
+#[test]
+fn ecdsa_verify_rejects_invalid_hash_algorithm() {
+    with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
+        let message = b"ECDSA invalid hash algorithm";
+
+        let sign = ctx
+            .tbor_oob(
+                &TborEcdsaSignReq {
+                    session_id,
+                    masked_key: masked_key.clone(),
+                    hash_algo: HASH_ALGO_SHA256,
+                    message_index: 0,
+                    message_len: message.len() as u16,
+                },
+                &[message],
+            )
+            .expect("EcdsaSign");
+
+        let result = ctx.tbor_oob(
+            &TborEcdsaVerifyReq {
+                session_id,
+                masked_key,
+                hash_algo: 0xFF,
+                message_index: 0,
+                message_len: message.len() as u16,
+                signature: sign.signature,
+            },
+            &[message],
+        );
+
+        assert!(result.is_err(), "unsupported hash algorithm accepted");
+    });
+}
+
+/// Verifies that ECDSA verification rejects an invalid session identifier.
+#[test]
+fn ecdsa_verify_rejects_invalid_session_id() {
+    with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
+        let message = b"ECDSA invalid session";
+
+        let sign = ctx
+            .tbor_oob(
+                &TborEcdsaSignReq {
+                    session_id,
+                    masked_key: masked_key.clone(),
+                    hash_algo: HASH_ALGO_SHA256,
+                    message_index: 0,
+                    message_len: message.len() as u16,
+                },
+                &[message],
+            )
+            .expect("EcdsaSign");
+
+        let result = ctx.tbor_oob(
+            &TborEcdsaVerifyReq {
+                session_id: u16::MAX,
+                masked_key,
+                hash_algo: HASH_ALGO_SHA256,
+                message_index: 0,
+                message_len: message.len() as u16,
+                signature: sign.signature,
+            },
+            &[message],
+        );
+
+        assert!(result.is_err(), "invalid session ID accepted");
+    });
+}
+
+/// Verifies valid signatures across message size and alignment boundaries.
+#[test]
+fn ecdsa_verify_accepts_message_length_boundaries() {
+    for curve in ECC_CURVES {
+        with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
+            for len in [
+                1, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 4095, 4096, 4097, 8191,
+                8192,
+            ] {
+                let message: Vec<u8> = (0..len).map(|i| (i % 256) as u8).collect();
+
+                let sign = ctx
+                    .tbor_oob(
+                        &TborEcdsaSignReq {
+                            session_id,
+                            masked_key: masked_key.clone(),
+                            hash_algo: HASH_ALGO_SHA256,
+                            message_index: 0,
+                            message_len: message.len() as u16,
+                        },
+                        &[message.as_slice()],
+                    )
+                    .unwrap_or_else(|error| {
+                        panic!("sign failed: curve={curve}, len={len}: {error}")
+                    });
+
+                ctx.tbor_oob(
+                    &TborEcdsaVerifyReq {
+                        session_id,
+                        masked_key: masked_key.clone(),
+                        hash_algo: HASH_ALGO_SHA256,
+                        message_index: 0,
+                        message_len: message.len() as u16,
+                        signature: sign.signature,
+                    },
+                    &[message.as_slice()],
+                )
+                .unwrap_or_else(|error| panic!("verify failed: curve={curve}, len={len}: {error}"));
+            }
+        });
+    }
+}
+
+/// Verifies that the requested nonzero OOB message index is honored.
+#[test]
+fn ecdsa_verify_accepts_nonzero_message_index() {
+    with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
+        let message = b"actual message";
+        let decoy = b"decoy message!";
+
+        assert_eq!(message.len(), decoy.len());
+
+        let sign = ctx
+            .tbor_oob(
+                &TborEcdsaSignReq {
+                    session_id,
+                    masked_key: masked_key.clone(),
+                    hash_algo: HASH_ALGO_SHA256,
+                    message_index: 0,
+                    message_len: message.len() as u16,
+                },
+                &[message],
+            )
+            .expect("EcdsaSign");
+
+        let verify = TborEcdsaVerifyReq {
+            session_id,
+            masked_key,
+            hash_algo: HASH_ALGO_SHA256,
+            message_index: 1,
+            message_len: message.len() as u16,
+            signature: sign.signature,
+        };
+
+        ctx.tbor_oob(&verify, &[decoy, message])
+            .expect("verification using OOB index 1");
+
+        ctx.expect_fw_reject_oob(
+            &TborEcdsaVerifyReq {
+                message_index: 0,
+                ..verify
+            },
+            &[decoy, message],
+            TborStatus::EccVerifyFailed,
+        );
+    });
+}
+
+/// Verifies that nonzero padding in the P-521 s component is rejected.
+#[test]
+fn ecdsa_verify_rejects_nonzero_p521_s_component_padding() {
+    with_generated_ecc_key(ECC_CURVES[2], |ctx, session_id, masked_key, _| {
+        let message = b"P-521 s component padding";
+
+        let sign = ctx
+            .tbor_oob(
+                &TborEcdsaSignReq {
+                    session_id,
+                    masked_key: masked_key.clone(),
+                    hash_algo: HASH_ALGO_SHA256,
+                    message_index: 0,
+                    message_len: message.len() as u16,
+                },
+                &[message],
+            )
+            .expect("EcdsaSign");
+
+        let lane_len = sign.signature.len() / 2;
+        assert!(lane_len > 66);
+
+        for offset in lane_len + 66..lane_len * 2 {
+            let mut signature = sign.signature.clone();
+            signature[offset] = 1;
+
+            ctx.expect_fw_reject_oob(
+                &TborEcdsaVerifyReq {
+                    session_id,
+                    masked_key: masked_key.clone(),
+                    hash_algo: HASH_ALGO_SHA256,
+                    message_index: 0,
+                    message_len: message.len() as u16,
+                    signature,
+                },
+                &[message],
+                TborStatus::InvalidArg,
+            );
+        }
+    });
+}
+
+/// Verifies that failed verification does not invalidate subsequent requests.
+#[test]
+fn ecdsa_verify_recovers_after_failed_verification() {
+    for curve in ECC_CURVES {
+        with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
+            let message = b"ECDSA recovery test";
+
+            let sign = ctx
+                .tbor_oob(
+                    &TborEcdsaSignReq {
+                        session_id,
+                        masked_key: masked_key.clone(),
+                        hash_algo: HASH_ALGO_SHA256,
+                        message_index: 0,
+                        message_len: message.len() as u16,
+                    },
+                    &[message],
+                )
+                .expect("EcdsaSign");
+
+            let verify = TborEcdsaVerifyReq {
+                session_id,
+                masked_key,
+                hash_algo: HASH_ALGO_SHA256,
+                message_index: 0,
+                message_len: message.len() as u16,
+                signature: sign.signature,
+            };
+
+            for iteration in 0..3 {
+                ctx.tbor_oob(&verify, &[message])
+                    .expect("valid signature verification");
+
+                let mut corrupted = verify.signature.clone();
+                corrupted[0] ^= 1;
+
+                ctx.expect_fw_reject_oob(
+                    &TborEcdsaVerifyReq {
+                        signature: corrupted,
+                        ..verify.clone()
+                    },
+                    &[message],
+                    TborStatus::EccVerifyFailed,
+                );
+
+                ctx.tbor_oob(&verify, &[message]).unwrap_or_else(|error| {
+                    panic!("recovery failed: curve={curve}, iteration={iteration}: {error}")
+                });
+            }
+        });
+    }
+}
+
+/// Verifies empty messages without OOB items across all supported curves and hashes.
+#[test]
+fn ecdsa_verify_accepts_empty_messages_for_all_curves_and_hashes() {
+    for curve in ECC_CURVES {
+        with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
+            for hash_algo in [
+                HASH_ALGO_SHA256,
+                tsra_ddi_tbor_types::HASH_ALGO_SHA384,
+                tsra_ddi_tbor_types::HASH_ALGO_SHA512,
+            ] {
+                let sign = ctx
+                    .tbor_oob(
+                        &TborEcdsaSignReq {
+                            session_id,
+                            masked_key: masked_key.clone(),
+                            hash_algo,
+                            message_index: 0,
+                            message_len: 0,
+                        },
+                        &[],
+                    )
+                    .expect("empty-message EcdsaSign");
+
+                ctx.tbor_oob(
+                    &TborEcdsaVerifyReq {
+                        session_id,
+                        masked_key: masked_key.clone(),
+                        hash_algo,
+                        message_index: 0,
+                        message_len: 0,
+                        signature: sign.signature,
+                    },
+                    &[],
+                )
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "empty message verification failed: curve={curve}, hash={hash_algo}: {error}"
+                    )
+                });
+            }
+        });
+    }
+}
