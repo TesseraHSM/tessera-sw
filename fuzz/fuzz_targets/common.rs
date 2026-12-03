@@ -4,6 +4,7 @@
 //! Shared types and helpers for TBOR fuzz targets.
 
 #![allow(dead_code)]
+#![allow(clippy::unwrap_used)]
 
 // Starts a private in-process DDI sock server before the fuzzer's `main`;
 // libFuzzer `-jobs`/`-fork` workers each get their own.
