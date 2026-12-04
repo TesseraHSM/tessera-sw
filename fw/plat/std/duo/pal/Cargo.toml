@@ -18,6 +18,7 @@ tsra_fw_hsm_core_tracing.workspace = true
 tsra_fw_hsm_io.workspace = true
 tsra_fw_hsm_pal_traits.workspace = true
 tsra_fw_hsm_std_common.workspace = true
+tsra_fw_hsm_vault_layout.workspace = true
 zeroize.workspace = true
 
 [features]

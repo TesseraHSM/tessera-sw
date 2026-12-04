@@ -22,6 +22,11 @@
 use tsra_fw_hsm_pal_traits::HsmDmaBuf;
 use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyAttrs;
+pub use tsra_fw_hsm_vault_layout::ATTRIBUTES_BLOB_SIZE;
+pub use tsra_fw_hsm_vault_layout::BLOB_SIZE;
+pub use tsra_fw_hsm_vault_layout::BLOCK_ALIGNMENT;
+pub use tsra_fw_hsm_vault_layout::ENTRIES_PER_TABLE;
+pub use tsra_fw_hsm_vault_layout::MAX_TABLE_COUNT;
 use zerocopy::FromBytes;
 use zerocopy::Immutable;
 use zerocopy::IntoBytes;
@@ -29,25 +34,8 @@ use zerocopy::KnownLayout;
 
 use crate::entry::Entry;
 
-/// Maximum number of tables (one per partition resource); matches the
-/// reference firmware's `MAX_TABLE_COUNT` and the `KEY_VAULT[65]` region.
-pub const MAX_TABLE_COUNT: usize = 65;
-
-/// Metadata entry slots per table.
-pub const ENTRIES_PER_TABLE: usize = 128;
-
 /// Block-allocator bitmap words per table (`32 × u32 = 1024` block bits).
 pub const BITMAP_WORDS: usize = 32;
-
-/// Key-data blob region size per table, in bytes (`8192 - 1152`).
-pub const BLOB_SIZE: usize = 7040;
-
-/// Attribute blob prepended to every key in the blob region.
-pub const ATTRIBUTES_BLOB_SIZE: usize = 32;
-
-/// Blob allocation granularity, in bytes. Entry block offsets and key
-/// storage sizes are multiples of this.
-pub const BLOCK_ALIGNMENT: usize = 8;
 
 /// Number of allocatable blocks in a table's blob region.
 pub const BLOB_BLOCKS: usize = BLOB_SIZE / BLOCK_ALIGNMENT;
