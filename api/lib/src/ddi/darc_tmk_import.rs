@@ -6,9 +6,9 @@
 //!
 //! `DarcTmkImport` opens a `sealed_tmk` on the **target**. The handler
 //! re-hashes the supplied `policy`, validates the **source** certificate
-//! chain against the policy `POTAPubKey` to recover the source's HPKE
-//! sender public key (`SndrPub`), unmasks the target's own KEX key
-//! (`RcvrPriv`), HPKE-Auth-opens `sealed_tmk` to recover the TMK, and
+//! chain against the policy `pota_spki_thumbprint` to authorize the reporting PID,
+//! unmasks the target's KEX key, verifies the report and envelope binding,
+//! HPKE Base opens `sealed_tmk` to recover the TMK, and
 //! re-masks it under the partition SDMK as a `DarcTmk` masked-key blob.
 //!
 //! The source certificate-chain DER travels **out of band**; the request
@@ -28,13 +28,13 @@ use super::*;
 /// * `masked_kex_key` - The target's masked DARC KEX key (from
 ///   [`darc_kex_key_gen`](super::darc_kex_key_gen)), exactly
 ///   [`MASKED_KEX_KEY_LEN`] bytes.
-/// * `policy` - Unified [`PartPolicy`] image ([`PART_POLICY_LEN`] bytes)
-///   whose `POTAPubKey` anchors `remote_cert_chain`.
+/// * `policy` - Partition policy CBOR document (`1..=`[`PART_POLICY_MAX_LEN`] bytes)
+///   whose POTA key thumbprint anchors `remote_cert_chain`.
 /// * `sealed_tmk` - The sealed TMK from
 ///   [`darc_tmk_export`](super::darc_tmk_export), exactly
 ///   [`SEALED_TMK_LEN`] bytes.
-/// * `remote_cert_chain` - POTA-anchored source certificate chain
-///   (1..=2 certs); DER carried out of band.
+/// * `remote_cert_chain` - POTA-anchored source PID certificate chain
+///   (1..=3 certs, normally POTA -> PTA -> PID); DER carried out of band.
 ///
 /// # Errors
 ///
@@ -54,11 +54,14 @@ pub(crate) fn darc_tmk_import(
     let sealed_tmk: [u8; SEALED_TMK_LEN] = sealed_tmk
         .try_into()
         .map_err(|_| HsmError::InvalidArgument)?;
-    let policy = decode_policy(policy)?;
+    let policy = policy_wire(policy)?;
 
     let mut oob: Vec<&[u8]> = Vec::new();
-    let remote_cert_chain =
-        push_cert_chain(remote_cert_chain, &mut oob, DARC_CERT_CHAIN_MAX_CERTS)?;
+    let remote_cert_chain = push_cert_chain(
+        remote_cert_chain,
+        &mut oob,
+        DARC_SOURCE_CERT_CHAIN_MAX_CERTS,
+    )?;
 
     let req = TborDarcTmkImportReq {
         session_id: session.ex_session_id()?,
@@ -70,8 +73,9 @@ pub(crate) fn darc_tmk_import(
 
     let mut cookie = None;
     let oob_items = (!oob.is_empty()).then_some(oob.as_slice());
+    let rev = session.api_rev();
     let resp = session.with_dev(|dev| {
-        dev.exec_op_tbor(&req, oob_items, &mut cookie)
+        dev.exec_op_tbor(rev, &req, oob_items, &mut cookie)
             .map_err(HsmError::from)
     })?;
 

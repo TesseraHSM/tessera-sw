@@ -5,13 +5,12 @@
 //!
 //! [`SecurityDomain::create`] drives a factory-reset partition through the full
 //! provisioning flow — `part_init_ex`, PTA-chain issuance, `part_final_ex`,
-//! sealing-key minting, and `sd_create_remote_backup` — and returns the
-//! remote backup and sender attestation material. Local recovery records are persisted
+//! `sd_create_remote_backup` — and returns one PID-signed remote backup.
+//! Local recovery records are persisted
 //! separately through the environment's store.
 //!
 //! The caller supplies the receiver certificate chain (containing
-//! `RcvrPub`) and receiver attestation evidence. The sender sealing key
-//! generated here is distinct from the externally supplied receiver key.
+//! `RcvrPub`) and receiver attestation evidence. Export needs no sender KEX key.
 //! Only POTA signing is a callback: it receives the device PTA CSR and
 //! PID-signed attestation report and returns the POTA-anchored PTA chain.
 
@@ -21,12 +20,11 @@ use tsra_api::HsmCert;
 use tsra_ddi_tbor_types::MASKED_SEALING_KEY_LEN;
 use tsra_ddi_tbor_types::POK_REMOTE_BACKUP_LEN;
 use tsra_ddi_tbor_types::SD_MK_BACKUP_LEN;
-use zerocopy::IntoBytes;
 
 pub use crate::env::SecurityDomainEnv;
 use crate::error::Error;
 pub use crate::evidence::Evidence;
-use crate::hsm;
+use crate::evidence::IdentityEvidence;
 use crate::session::SealingSession;
 use crate::store::load_local_recovery;
 use crate::store::load_partition_recovery;
@@ -39,8 +37,8 @@ use crate::store::SecurityDomainStore;
 pub struct RemoteBackup {
     /// Remote partition-owner-key backup sealed to the supplied receiver.
     pub pok_remote_backup: Vec<u8>,
-    /// Sender identity chains and report. No separate public key is needed.
-    pub evidence: Evidence,
+    /// Source PID chains authenticating the signed backup's signer.
+    pub evidence: IdentityEvidence,
 }
 
 impl std::fmt::Debug for RemoteBackup {
@@ -55,21 +53,21 @@ impl std::fmt::Debug for RemoteBackup {
 /// Same-partition remote SD recovery data, independent of the local POK backup.
 ///
 /// The receiver key is locally masked, so restoring it still requires the
-/// original partition's local MK backup. External-SA recovery carries separate
-/// SATA-endorsed sender and receiver HPKE chains; `backup.evidence` retains the
-/// original TSRA creation sender evidence, not evidence of the external SA.
-/// Legacy recovery instead uses attested sender evidence. The caller validates
-/// all material before device access; firmware authenticates the sender and seal.
+/// original partition's local MK backup. SATA-endorsed recipient certificates
+/// are retained for external-SA recovery. `backup.evidence` carries the
+/// actual resealing authority's identity chains; `backup.pok_remote_backup`
+/// contains its direct signature on the final envelope. The caller
+/// validates all material before device access. Legacy Auth backups are rejected.
 #[derive(Clone)]
 pub struct RemoteRecovery {
-    /// Restore-ready HPKE backup and original TSRA creation sender evidence.
+    /// Restore-ready signed HPKE Base envelope and its source identity.
     pub backup: RemoteBackup,
     /// Original locally masked receiver sealing key.
     pub masked_receiver_key: Vec<u8>,
     /// SDMK backup paired with the original remote backup.
     pub sd_mk_backup: Vec<u8>,
-    /// SATA-endorsed external sender HPKE chain, or empty for legacy attested restore.
-    pub sender_cert_chain: Vec<Vec<u8>>,
+    /// Actual operation signer's PID as DER SPKI (currently P-384).
+    pub sender_pid_pub_key: Vec<u8>,
     /// SATA-endorsed HSM receiver HPKE chain for the external-SA flow.
     pub receiver_cert_chain: Vec<Vec<u8>>,
 }
@@ -77,6 +75,7 @@ pub struct RemoteRecovery {
 impl RemoteRecovery {
     /// Validate backup lengths and mandatory evidence before device operations.
     pub fn validate(&self) -> Result<()> {
+        Self::validate_transfer_envelope(&self.backup.pok_remote_backup)?;
         anyhow::ensure!(
             self.masked_receiver_key.len() == MASKED_SEALING_KEY_LEN,
             "invalid remote receiver key length"
@@ -89,17 +88,12 @@ impl RemoteRecovery {
             self.sd_mk_backup.len() == SD_MK_BACKUP_LEN,
             "invalid remote SD masking-key backup length"
         );
-        let evidence = &self.backup.evidence;
-        anyhow::ensure!(
-            !evidence.mfgr_cert_chain.is_empty()
-                && !evidence.part_owner_cert_chain.is_empty()
-                && !evidence.report.is_empty(),
-            "remote recovery requires creation sender evidence"
-        );
-        anyhow::ensure!(
-            self.sender_cert_chain.is_empty() == self.receiver_cert_chain.is_empty(),
-            "external-SA recovery requires both sender and receiver HPKE chains"
-        );
+        crate::policy::validate_pid_spki(&self.sender_pid_pub_key)?;
+        Ok(())
+    }
+
+    pub(crate) fn validate_transfer_envelope(envelope: &[u8]) -> Result<()> {
+        tsra_sealing_report::parse_sd_transfer_report(envelope)?;
         Ok(())
     }
 }
@@ -110,7 +104,7 @@ impl std::fmt::Debug for RemoteRecovery {
             .field("backup", &self.backup)
             .field("masked_receiver_key_len", &self.masked_receiver_key.len())
             .field("sd_mk_backup_len", &self.sd_mk_backup.len())
-            .field("sender_cert_chain_len", &self.sender_cert_chain.len())
+            .field("sender_pid_pub_key_len", &self.sender_pid_pub_key.len())
             .field("receiver_cert_chain_len", &self.receiver_cert_chain.len())
             .finish()
     }
@@ -135,15 +129,14 @@ impl<Env: SecurityDomainEnv> SecurityDomain<Env> {
     /// Provision the security domain on `session`'s partition and seal a
     /// remote backup of it.
     ///
-    /// The retained environment supplies the complete policy and anchor
-    /// certificate thumbprints. `tee_seed` is the `MACH_SEED_LEN`-byte
+    /// The retained environment supplies the complete policy. `tee_seed` is the `MACH_SEED_LEN`-byte
     /// machine seed sealed under the session param key at `part_init_ex`.
     ///
     /// # Provisioning flow
     ///
     /// 1. Check that no recovery records exist and manufacturer evidence is present.
     /// 2. Initialize and finalize the partition using the application's PTA signer.
-    /// 3. Refresh the sender chain, mint its sealing key, and create the remote backup.
+    /// 3. Refresh the source PID chains and create the report-bearing remote backup.
     /// 4. Save partition and local SD recovery records together.
     ///
     /// The signer returns the complete root-first certificate chain, including
@@ -151,7 +144,8 @@ impl<Env: SecurityDomainEnv> SecurityDomain<Env> {
     /// Firmware obtains `RcvrPub` from the receiver chain's leaf certificate and
     /// validates it against SATA. Attestation evidence is required when
     /// the policy sets `require_trusted_sa_key`; otherwise its chains and
-    /// report may be empty. Receiver and sender attestation both use
+    /// report may be empty. Source operation evidence is always mandatory.
+    /// Receiver and source evidence both use
     /// [`Evidence`]; the SDK's borrowed view is constructed for the device call.
     ///
     /// # Failure recovery
@@ -210,7 +204,7 @@ impl<Env: SecurityDomainEnv> SecurityDomain<Env> {
     /// Restore a security domain from its saved device-local recovery records.
     ///
     /// The session must be on a factory-state incarnation of the same partition.
-    /// Supply the original machine seed, policy, thumbprints and POTA signer.
+    /// Supply the original machine seed, policy and POTA signer.
     /// Reinitializes and finalizes the partition using the previous local MK
     /// backup, then calls `sd_restore_local_backup`. No receiver or attestation
     /// evidence is required. Refreshed partition and SD backups are saved
@@ -286,11 +280,6 @@ impl<Env: SecurityDomainEnv> SecurityDomain<Env> {
         SignPta: FnOnce(&[u8], &[u8]) -> Result<Vec<Vec<u8>>>,
     {
         remote.validate()?;
-        anyhow::ensure!(
-            remote.sender_cert_chain.is_empty()
-                || !self.env.policy().flags.require_trusted_sa_key(),
-            "external-SA certificate-only restore cannot satisfy trusted-SA attestation"
-        );
         let previous = load_partition_recovery(self.env.store())?;
         anyhow::ensure!(
             previous.policy == self.env.policy().as_bytes(),
@@ -298,20 +287,11 @@ impl<Env: SecurityDomainEnv> SecurityDomain<Env> {
         );
         let partition =
             self.init_partition(session, tee_seed, Some(&previous.local_mk_backup), sign_pta)?;
-        // Unified `SdRestoreRemoteBackup` (0x0C): the sender certificate
-        // chain is always the source of `SndrPub`, and the attestation
-        // evidence is optional — the host packs it only when the policy sets
-        // `require_trusted_sa_key`, and the firmware ignores it otherwise.
-        let certs = remote
-            .sender_cert_chain
-            .iter()
-            .map(|cert| HsmCert { cert })
-            .collect::<Vec<_>>();
-        let restored = remote.backup.evidence.with_hsm_evidence(|evidence| {
+        let restored = remote.backup.evidence.with_hsm_identity(|evidence| {
             session.session.sd_restore_remote_backup(
-                self.env.policy(),
+                self.env.policy().as_bytes(),
                 &remote.masked_receiver_key,
-                &certs,
+                &remote.sender_pid_pub_key,
                 evidence,
                 &remote.backup.pok_remote_backup,
                 &remote.sd_mk_backup,
@@ -383,13 +363,7 @@ impl<Env: SecurityDomainEnv> SecurityDomain<Env> {
         let policy = self.env.policy();
         let init = session
             .session
-            .part_init_ex(
-                policy,
-                tee_seed,
-                self.env.pota_thumbprint(),
-                self.env.sata_thumbprint(),
-                self.env.sapota_thumbprint(),
-            )
+            .part_init_ex(policy.as_bytes(), tee_seed)
             .context("part_init_ex")?;
 
         let chain = sign_pta(&init.pta_csr, &init.pta_report).context("POTA-sign the PTA chain")?;
@@ -399,7 +373,7 @@ impl<Env: SecurityDomainEnv> SecurityDomain<Env> {
             .collect::<Vec<_>>();
         let finalized = session
             .session
-            .part_final_ex(policy, &certs, previous_local_mk)
+            .part_final_ex(policy.as_bytes(), &certs, previous_local_mk)
             .context("part_final_ex")?;
         Ok(PartitionState {
             policy: policy.as_bytes().to_vec(),
@@ -424,16 +398,13 @@ impl<Env: SecurityDomainEnv> SecurityDomain<Env> {
             "sender partition-owner certificate chain is required",
         );
 
-        let sealing_key = hsm::mint_sealing_key(&session.session)?;
-        let sender_evidence = Evidence {
+        let sender_evidence = IdentityEvidence {
             mfgr_cert_chain: self.env.mfgr_cert_chain().to_vec(),
             owner_cert_chain: self.env.owner_cert_chain().to_vec(),
             part_owner_cert_chain,
-            report: sealing_key.report.clone(),
         };
         self.seal_backup(
             session,
-            &sealing_key,
             receiver_cert_chain,
             receiver_evidence,
             &sender_evidence,
@@ -443,16 +414,14 @@ impl<Env: SecurityDomainEnv> SecurityDomain<Env> {
     fn seal_backup(
         &self,
         session: &SealingSession,
-        sealing_key: &hsm::SealingKey,
         receiver_cert_chain: &[HsmCert<'_>],
         receiver_evidence: &Evidence,
-        sender_evidence: &Evidence,
+        sender_evidence: &IdentityEvidence,
     ) -> Result<(SecurityDomainState, RemoteBackup)> {
         let backup = receiver_evidence
             .with_hsm_evidence(|evidence| {
                 session.session.sd_create_remote_backup(
-                    self.env.policy(),
-                    &sealing_key.masked,
+                    self.env.policy().as_bytes(),
                     receiver_cert_chain,
                     evidence,
                 )

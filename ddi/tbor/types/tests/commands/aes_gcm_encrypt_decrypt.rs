@@ -14,8 +14,11 @@
 //!   plaintext only, and plaintext + AAD).
 //! * Encrypt / decrypt round trips across AAD and text lengths, including
 //!   the maximum data length.
+//! * An imported key matches the host reference AES-256-GCM on data and
+//!   AAD spanning multiple device streaming chunks.
 //! * Device-generated IV on encrypt; rejected on decrypt.
-//! * Tampered tag / AAD / ciphertext / masked key fail authentication.
+//! * Tampered tag / AAD / ciphertext / masked key fail authentication,
+//!   including ciphertext and AAD tampered in a later chunk.
 //! * Non-AES-256 key, oversize data, inconsistent lengths, missing OOB
 //!   and an invalid session are rejected.
 
@@ -279,6 +282,53 @@ fn aes_gcm_roundtrip_max_data_len() {
     }
 }
 
+/// An imported key encrypts multi-chunk data exactly like the host
+/// reference AES-256-GCM and decrypts back.
+///
+/// Text and AAD lengths span several device streaming chunks (2048 bytes)
+/// with partial final blocks, both AAD placements, and AAD itself longer
+/// than one chunk.
+#[test]
+fn aes_gcm_multi_chunk_matches_host() {
+    use tsra_crypto::AesGcmAlgo;
+    use tsra_crypto::AesKey;
+    use tsra_crypto::EncryptOp;
+    use tsra_crypto::ImportableKey;
+
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key_bytes = random(32);
+    let key = import_aes256(&ctx, sid, &key_bytes);
+    let host_key = AesKey::from_bytes(&key_bytes).expect("host AES key");
+
+    for (aad_len, text_len) in [
+        (0, 2049),
+        (16, 4095),
+        (20, 5000),
+        (32, GCM_DATA_MAX_LEN - 33),
+        (2050, 2049),
+        (3000, GCM_DATA_MAX_LEN - padded_aad_len(3000)),
+    ] {
+        let iv = random(GCM_IV_LEN);
+        let aad = random(aad_len);
+        let pt = random(text_len);
+        let (ct, tag) = encrypt(&ctx, sid, &key, &iv, &aad, &pt);
+
+        let mut algo = AesGcmAlgo::for_encrypt(&iv, Some(&aad)).expect("host GCM algo");
+        let mut expected = vec![0u8; text_len];
+        algo.encrypt(&host_key, &pt, Some(&mut expected))
+            .expect("host GCM encrypt");
+        assert_eq!(ct, expected, "ciphertext: aad {aad_len} text {text_len}");
+        assert_eq!(tag, algo.tag(), "tag: aad {aad_len} text {text_len}");
+
+        assert_eq!(
+            decrypt(&ctx, sid, &key, &iv, &tag, &aad, &ct),
+            pt,
+            "aad {aad_len} text {text_len}"
+        );
+    }
+}
+
 /// A device-generated IV is returned on encrypt and decrypts with a host
 /// IV; two encryptions draw distinct IVs.
 #[test]
@@ -371,6 +421,30 @@ fn aes_gcm_rejects_tampered_inputs() {
     let mut bad_empty_tag = empty_tag;
     bad_empty_tag[15] ^= 1;
     expect_tag_mismatch(&ctx, sid, &key, &iv, &bad_empty_tag, &[], &[]);
+}
+
+/// Multi-chunk data authenticates only when intact: tampering the
+/// ciphertext or AAD in a chunk after the first fails authentication.
+#[test]
+fn aes_gcm_rejects_tamper_in_later_chunk() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key = generate_key(&ctx, sid, SCOPE_LOCAL, AES_KEY_SIZE_256);
+    let iv = random(GCM_IV_LEN);
+    let aad = random(3000);
+    let pt = random(10000);
+    let (ct, tag) = encrypt(&ctx, sid, &key, &iv, &aad, &pt);
+    assert_eq!(decrypt(&ctx, sid, &key, &iv, &tag, &aad, &ct), pt);
+
+    for pos in [5000, ct.len() - 1] {
+        let mut bad_ct = ct.clone();
+        bad_ct[pos] ^= 1;
+        expect_tag_mismatch(&ctx, sid, &key, &iv, &tag, &aad, &bad_ct);
+    }
+
+    let mut bad_aad = aad.clone();
+    bad_aad[2500] ^= 1;
+    expect_tag_mismatch(&ctx, sid, &key, &iv, &tag, &bad_aad, &ct);
 }
 
 /// A masked key whose authentication tag was altered is rejected.
@@ -510,4 +584,332 @@ fn aes_gcm_rejects_bad_masked_key_layout() {
             0,
         ),
     );
+}
+
+/// AAD-only messages must produce a valid authentication tag even when
+/// the plaintext and ciphertext are empty.
+#[test]
+fn aes_gcm_aad_only_roundtrip() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key = generate_key(&ctx, sid, SCOPE_LOCAL, AES_KEY_SIZE_256);
+
+    for aad_len in [1, 15, 16, 17, 31, 32, 33, 48, 64, 100] {
+        let iv = random(GCM_IV_LEN);
+        let aad = random(aad_len);
+
+        let (ct, tag) = encrypt(&ctx, sid, &key, &iv, &aad, &[]);
+        assert!(ct.is_empty(), "aad_len={aad_len}");
+        assert_eq!(tag.len(), GCM_TAG_LEN);
+
+        let pt = decrypt(&ctx, sid, &key, &iv, &tag, &aad, &ct);
+        assert!(pt.is_empty(), "aad_len={aad_len}");
+
+        let mut bad_aad = aad.clone();
+        bad_aad[0] ^= 1;
+        expect_tag_mismatch(&ctx, sid, &key, &iv, &tag, &bad_aad, &ct);
+    }
+}
+
+/// Exercise AAD padding transitions with both empty and nonempty text.
+#[test]
+fn aes_gcm_aad_padding_boundaries() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key = generate_key(&ctx, sid, SCOPE_LOCAL, AES_KEY_SIZE_256);
+
+    for aad_len in [
+        1, 15, 16, 17, 30, 31, 32, 33, 47, 48, 49, 63, 64, 65, 95, 96, 97,
+    ] {
+        for text_len in [0, 1, 15, 16, 17, 31, 32, 33] {
+            let iv = random(GCM_IV_LEN);
+            let aad = random(aad_len);
+            let pt = random(text_len);
+
+            let (ct, tag) = encrypt(&ctx, sid, &key, &iv, &aad, &pt);
+
+            assert_eq!(ct.len(), pt.len());
+            assert_eq!(
+                decrypt(&ctx, sid, &key, &iv, &tag, &aad, &ct),
+                pt,
+                "aad_len={aad_len}, text_len={text_len}"
+            );
+        }
+    }
+}
+
+/// Changing any selected ciphertext byte must invalidate the tag.
+#[test]
+fn aes_gcm_rejects_ciphertext_bit_flips() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key = generate_key(&ctx, sid, SCOPE_LOCAL, AES_KEY_SIZE_256);
+    let iv = random(GCM_IV_LEN);
+    let aad = random(33);
+    let pt = random(128);
+
+    let (ct, tag) = encrypt(&ctx, sid, &key, &iv, &aad, &pt);
+
+    for index in [0, 1, 15, 16, 63, 64, 126, 127] {
+        let mut bad_ct = ct.clone();
+        bad_ct[index] ^= 0x01;
+
+        expect_tag_mismatch(&ctx, sid, &key, &iv, &tag, &aad, &bad_ct);
+    }
+}
+
+/// Changing selected authentication-tag bytes must be rejected.
+#[test]
+fn aes_gcm_rejects_tag_bit_flips() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key = generate_key(&ctx, sid, SCOPE_LOCAL, AES_KEY_SIZE_256);
+    let iv = random(GCM_IV_LEN);
+    let aad = random(20);
+    let pt = random(64);
+
+    let (ct, tag) = encrypt(&ctx, sid, &key, &iv, &aad, &pt);
+
+    for index in [0, 1, 7, 8, 14, 15] {
+        let mut bad_tag = tag.clone();
+        bad_tag[index] ^= 0x80;
+
+        expect_tag_mismatch(&ctx, sid, &key, &iv, &bad_tag, &aad, &ct);
+    }
+}
+
+/// A ciphertext authenticated with one AES-256 key must not decrypt
+/// successfully with another valid AES-256 key.
+#[test]
+fn aes_gcm_rejects_wrong_valid_aes_key() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+
+    let key1 = import_aes256(&ctx, sid, &[0x11; 32]);
+    let key2 = import_aes256(&ctx, sid, &[0x22; 32]);
+
+    let iv = random(GCM_IV_LEN);
+    let aad = b"authenticated metadata";
+    let pt = b"confidential message";
+
+    let (ct, tag) = encrypt(&ctx, sid, &key1, &iv, aad, pt);
+
+    assert_eq!(decrypt(&ctx, sid, &key1, &iv, &tag, aad, &ct), pt);
+
+    expect_tag_mismatch(&ctx, sid, &key2, &iv, &tag, aad, &ct);
+}
+
+/// Reinterpreting the same AAD bytes with a different AAD length
+/// must invalidate the authentication tag.
+#[test]
+fn aes_gcm_rejects_changed_aad_length() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key = generate_key(&ctx, sid, SCOPE_LOCAL, AES_KEY_SIZE_256);
+
+    let iv = random(GCM_IV_LEN);
+    // Use zero-filled AAD to isolate length authentication
+    // from changes in the padded AAD content.
+    let aad = vec![0u8; 20];
+    let pt = random(32);
+
+    let (ct, tag) = encrypt(&ctx, sid, &key, &iv, &aad, &pt);
+
+    // Both lengths occupy a 32-byte padded AAD region.
+    // The underlying ciphertext layout remains compatible.
+    for shorter_len in [1, 15, 16, 17, 19] {
+        expect_tag_mismatch(&ctx, sid, &key, &iv, &tag, &aad[..shorter_len], &ct);
+    }
+}
+
+/// AES-GCM is deterministic for identical key, IV, AAD and plaintext.
+/// This verifies command behavior, not safe IV-reuse practice.
+#[test]
+fn aes_gcm_same_inputs_produce_same_output() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key = generate_key(&ctx, sid, SCOPE_LOCAL, AES_KEY_SIZE_256);
+
+    let iv = random(GCM_IV_LEN);
+    let aad = random(33);
+    let pt = random(100);
+
+    let (ct1, tag1) = encrypt(&ctx, sid, &key, &iv, &aad, &pt);
+    let (ct2, tag2) = encrypt(&ctx, sid, &key, &iv, &aad, &pt);
+
+    assert_eq!(ct1, ct2);
+    assert_eq!(tag1, tag2);
+}
+
+/// Verify the maximum OOB data length with AAD padding boundaries.
+#[test]
+fn aes_gcm_max_data_len_with_aad_boundaries() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key = generate_key(&ctx, sid, SCOPE_LOCAL, AES_KEY_SIZE_256);
+
+    for aad_len in [1, 16, 17, 31, 32, 33, 63, 64] {
+        let padded = padded_aad_len(aad_len);
+        assert!(padded <= GCM_DATA_MAX_LEN);
+
+        let text_len = GCM_DATA_MAX_LEN - padded;
+        let iv = random(GCM_IV_LEN);
+        let aad = random(aad_len);
+        let pt = random(text_len);
+
+        let (ct, tag) = encrypt(&ctx, sid, &key, &iv, &aad, &pt);
+
+        assert_eq!(ct.len(), text_len);
+        assert_eq!(
+            decrypt(&ctx, sid, &key, &iv, &tag, &aad, &ct),
+            pt,
+            "aad_len={aad_len}, text_len={text_len}"
+        );
+    }
+}
+
+#[test]
+fn aes_gcm_rejects_ciphertext_truncation() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key = generate_key(&ctx, sid, SCOPE_LOCAL, AES_KEY_SIZE_256);
+
+    let iv = random(GCM_IV_LEN);
+    let aad = random(20);
+    let pt = random(64);
+
+    let (ct, tag) = encrypt(&ctx, sid, &key, &iv, &aad, &pt);
+
+    for removed in [1, 2, 8, 16, 32, 63, 64] {
+        let truncated = &ct[..ct.len() - removed];
+
+        expect_tag_mismatch(&ctx, sid, &key, &iv, &tag, &aad, truncated);
+    }
+}
+
+#[test]
+fn aes_gcm_rejects_ciphertext_extension() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key = generate_key(&ctx, sid, SCOPE_LOCAL, AES_KEY_SIZE_256);
+
+    let iv = random(GCM_IV_LEN);
+    let aad = random(20);
+    let pt = random(64);
+
+    let (ct, tag) = encrypt(&ctx, sid, &key, &iv, &aad, &pt);
+
+    for extra in [1, 2, 16, 32] {
+        let mut extended = ct.clone();
+        extended.extend(vec![0xAA; extra]);
+
+        expect_tag_mismatch(&ctx, sid, &key, &iv, &tag, &aad, &extended);
+    }
+}
+
+#[test]
+fn aes_gcm_different_aad_changes_tag() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key = generate_key(&ctx, sid, SCOPE_LOCAL, AES_KEY_SIZE_256);
+
+    let iv = random(GCM_IV_LEN);
+    let pt = random(64);
+
+    let aad1 = vec![0x11; 32];
+    let aad2 = vec![0x22; 32];
+
+    let (ct1, tag1) = encrypt(&ctx, sid, &key, &iv, &aad1, &pt);
+
+    let (ct2, tag2) = encrypt(&ctx, sid, &key, &iv, &aad2, &pt);
+
+    assert_eq!(ct1, ct2);
+    assert_ne!(tag1, tag2);
+}
+
+#[test]
+fn aes_gcm_different_plaintext_changes_ciphertext() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key = generate_key(&ctx, sid, SCOPE_LOCAL, AES_KEY_SIZE_256);
+
+    let iv = random(GCM_IV_LEN);
+    let aad = random(20);
+
+    let pt1 = vec![0x11; 64];
+    let pt2 = vec![0x22; 64];
+
+    let (ct1, tag1) = encrypt(&ctx, sid, &key, &iv, &aad, &pt1);
+
+    let (ct2, tag2) = encrypt(&ctx, sid, &key, &iv, &aad, &pt2);
+
+    assert_ne!(ct1, ct2);
+    assert_ne!(tag1, tag2);
+}
+
+#[test]
+fn aes_gcm_rejects_empty_masked_key() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+
+    let pt = [0x55u8; 16];
+    let iv = random(GCM_IV_LEN);
+
+    let r = req(
+        sid,
+        AES_OP_ENCRYPT,
+        &[],
+        &iv,
+        &[0; GCM_TAG_LEN],
+        0,
+        pt.len(),
+    );
+
+    let mut out = [0u8; 16];
+
+    let result = ctx.tbor_oob_io(&r, &mut [TborOobItem::In(&pt), TborOobItem::Out(&mut out)]);
+
+    assert!(result.is_err(), "empty masked key must be rejected");
+}
+
+#[test]
+fn aes_gcm_rejects_truncated_masked_key() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let key = generate_key(&ctx, sid, SCOPE_LOCAL, AES_KEY_SIZE_256);
+
+    let pt = [0x55u8; 16];
+    let iv = random(GCM_IV_LEN);
+    let truncation_lengths = [1, 2, 4, 8];
+
+    // Ensure the key fixture supports all tested truncation lengths.
+    assert!(
+        truncation_lengths
+            .iter()
+            .all(|&removed| key.len() > removed),
+        "Masked key fixture must support all tested truncation lengths"
+    );
+
+    for removed in truncation_lengths {
+        let truncated = &key[..key.len() - removed];
+
+        let r = req(
+            sid,
+            AES_OP_ENCRYPT,
+            truncated,
+            &iv,
+            &[0; GCM_TAG_LEN],
+            0,
+            pt.len(),
+        );
+
+        let mut out = [0u8; 16];
+
+        let result = ctx.tbor_oob_io(&r, &mut [TborOobItem::In(&pt), TborOobItem::Out(&mut out)]);
+
+        assert!(
+            result.is_err(),
+            "truncated key must be rejected: removed={removed}"
+        );
+    }
 }

@@ -13,10 +13,10 @@ use tsra_ddi_tbor_test_harness::x509_fixture::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::tbor_int::U16;
 use tsra_ddi_tbor_types::*;
-use zerocopy::IntoBytes;
-use zerocopy::TryFromBytes;
 
 const SEC1_UNCOMPRESSED: u8 = 0x04;
+const COSE_PAYLOAD_OFFSET: usize = 11;
+const SD_TRANSFER_HEADER_LEN: usize = 161;
 const POLICY_MUTATION_MASK: u8 = 1;
 const MIN_REPEAT_CALLS: usize = 2;
 const REPEAT_COUNT_VARIANTS: u8 = 3;
@@ -36,7 +36,7 @@ enum Fault {
     WrongPotaAnchor,
     MismatchedEvidenceLeaf,
     InvalidReportSignature,
-    InvalidSenderTag,
+    InvalidDestinationKey,
     InvalidBackupTag,
     WrongKindBackup,
     ZeroReportLength,
@@ -50,7 +50,7 @@ enum Fault {
 struct FuzzInput {
     fault: Fault,
     key_scope: common::KeyScope,
-    policy_info: [u8; POLICY_INFO_LEN],
+    policy_info: [u8; POLICY_INFO_MAX_LEN],
     report_data: [u8; KEY_REPORT_DATA_LEN],
     mutation_mask: u8,
     repeat_count: u8,
@@ -132,25 +132,22 @@ fn build_policy(
     sata: &CaKey,
     pid: &[u8],
     pid_pub: &[u8; RAW_PUB_LEN],
-    info: [u8; POLICY_INFO_LEN],
+    info: [u8; POLICY_INFO_MAX_LEN],
     allow_cloning: bool,
-) -> PartPolicy {
-    let mut bytes = common::known_good_part_policy(pota.raw_pub());
-    let mut policy =
-        PartPolicy::try_read_from_bytes(&bytes).expect("known-good policy must decode");
-    policy.sata_pub_key =
-        PolicyPubKey::new(PolicyKeyKind::Ecc384, RAW_PUB_LEN as u16, sata.raw_pub());
-    policy.backup_part_id.copy_from_slice(pid);
-    policy.backup_part_pub_key =
-        PolicyPubKey::new(PolicyKeyKind::Ecc384, RAW_PUB_LEN as u16, *pid_pub);
-    policy.flags = if allow_cloning {
-        PolicyFlags::from_bits(PolicyFlags::ALLOW_PEER_CLONING)
+) -> Vec<u8> {
+    let pid: [u8; POLICY_BACKUP_PART_ID_LEN] = pid
+        .try_into()
+        .expect("PartInfo PID must have the policy length");
+    let flags = if allow_cloning {
+        PolicyFlags::ALLOW_PEER_CLONING
     } else {
-        PolicyFlags::new()
+        0
     };
-    policy.info = info;
-    bytes.copy_from_slice(policy.as_bytes());
-    PartPolicy::try_read_from_bytes(&bytes).expect("constructed policy must decode")
+    TestPolicy::new(pota.spki_thumbprint(), sata.spki_thumbprint())
+        .with_backup_part(pid, spki_thumbprint(pid_pub))
+        .with_flags(flags)
+        .with_info(&info)
+        .encode()
 }
 
 /// Submit a peer-backup request and check the response length, nonzero
@@ -169,7 +166,8 @@ fn checked_success(ctx: &TestCtx, req: &TborSdCreatePeerBackupReq, oob: &[&[u8]]
         "peer backup response must not be all zero",
     );
     assert_eq!(
-        response.pok_peer_backup[0], SEC1_UNCOMPRESSED,
+        response.pok_peer_backup[COSE_PAYLOAD_OFFSET + SD_TRANSFER_HEADER_LEN],
+        SEC1_UNCOMPRESSED,
         "HPKE encapsulated key must begin with an uncompressed P-384 point",
     );
 }
@@ -180,8 +178,7 @@ fn setup_unfinalized(ctx: &TestCtx) {
     let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
     let req = TborSdCreatePeerBackupReq {
         session_id: session.session_id,
-        masked_sealing_key: [0; MASKED_SEALING_KEY_LEN],
-        policy: PartPolicy::zeroed(),
+        policy: common::known_good_part_policy(common::pattern_thumbprint(0)),
         dst_mfgr_cert_chain: Vec::new(),
         dst_owner_cert_chain: Vec::new(),
         dst_part_owner_cert_chain: Vec::new(),
@@ -232,21 +229,14 @@ fuzz_target!(|input: FuzzInput| {
             input.policy_info,
             allow_cloning,
         );
-        let policy_bytes: [u8; PART_POLICY_LEN] =
-            policy.as_bytes().try_into().expect("policy size is pinned");
 
         let init = ctx
-            .part_init(
-                &session,
-                &common::mach_seed(),
-                &policy_bytes,
-                &common::pota_thumbprint(),
-            )
+            .part_init(&session, &common::mach_seed(), &policy)
             .expect("PartInit should succeed for the valid policy");
         let pta = make_pta_chain(&pota, &pta_pub_from_csr(&init.pta_csr));
         let pta_items = pta.der_items();
         let finalized = ctx
-            .part_final(&session, &policy_bytes, &[], &pta_items)
+            .part_final(&session, &policy, &[], &pta_items)
             .expect("PartFinal should succeed for the valid PTA chain");
 
         let recipient = ctx
@@ -267,20 +257,8 @@ fuzz_target!(|input: FuzzInput| {
 
         let mut evidence = make_evidence(&sata, &pota, &pid_pub, &recipient_pub, &report.report);
 
-        let sender = if matches!(input.fault, Fault::ValidSelfPeer | Fault::Repeat) {
-            recipient.masked_key
-        } else {
-            ctx.tbor(&TborSdSealingKeyGenReq {
-                session_id: session.session_id,
-                scope: input.key_scope.to_tbor(),
-            })
-            .expect("sender SdSealingKeyGen should succeed")
-            .masked_key
-        };
-
         let remote_req = TborSdCreateRemoteBackupReq {
             session_id: session.session_id,
-            masked_sealing_key: recipient.masked_key,
             receiver_cert_chain: evidence.receiver.clone(),
             receiver_mfgr_cert_chain: evidence.mfgr.clone(),
             receiver_owner_cert_chain: evidence.owner.clone(),
@@ -305,18 +283,13 @@ fuzz_target!(|input: FuzzInput| {
                 .expect("factory-reset between backup generation and peer create");
             session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
             let restore_init = ctx
-                .part_init(
-                    &session,
-                    &common::mach_seed(),
-                    &policy_bytes,
-                    &common::pota_thumbprint(),
-                )
+                .part_init(&session, &common::mach_seed(), &policy)
                 .expect("PartInit should succeed after fixture reboot");
             let restore_pta = make_pta_chain(&pota, &pta_pub_from_csr(&restore_init.pta_csr));
             let restore_pta_items = restore_pta.der_items();
             ctx.part_final(
                 &session,
-                &policy_bytes,
+                &policy,
                 &finalized.local_mk_backup,
                 &restore_pta_items,
             )
@@ -368,7 +341,6 @@ fuzz_target!(|input: FuzzInput| {
 
         let mut req = TborSdCreatePeerBackupReq {
             session_id: session.session_id,
-            masked_sealing_key: sender,
             policy: policy.clone(),
             dst_mfgr_cert_chain: evidence.mfgr.clone(),
             dst_owner_cert_chain: evidence.owner.clone(),
@@ -378,9 +350,32 @@ fuzz_target!(|input: FuzzInput| {
         };
 
         match input.fault {
-            Fault::PolicyMismatch => req.policy.info[0] ^= POLICY_MUTATION_MASK,
-            Fault::InvalidSenderTag if !mutation_is_noop => {
-                req.masked_sealing_key[MASKED_SEALING_KEY_LEN - 1] ^= input.mutation_mask;
+            Fault::PolicyMismatch => {
+                common::mutate_policy_tail(&mut req.policy, POLICY_MUTATION_MASK)
+            }
+            Fault::InvalidDestinationKey if !mutation_is_noop => {
+                let replacement = ctx
+                    .tbor(&TborEccGenerateKeyReq {
+                        session_id: session.session_id,
+                        scope: input.key_scope.to_tbor(),
+                        curve: ECC_CURVE_P384,
+                        key_usage: KEY_USAGE_SIGN | KEY_USAGE_VERIFY,
+                        key_label: Vec::new(),
+                    })
+                    .expect("wrong-kind destination key");
+                let report = ctx
+                    .tbor(&TborKeyReportReq {
+                        session_id: session.session_id,
+                        masked_key: replacement.masked_key.to_vec(),
+                        report_data: input.report_data,
+                        auth_envelope: Vec::new(),
+                    })
+                    .expect("wrong-kind destination report");
+                evidence.report.length = u16::try_from(report.report.len())
+                    .expect("report length")
+                    .into();
+                evidence.oob[usize::from(evidence.report.index)] = report.report;
+                req.dst_report = evidence.report;
             }
             Fault::InvalidBackupTag if !mutation_is_noop => {
                 req.pok_local_backup[MASKED_SD_LEN - 1] ^= input.mutation_mask;
@@ -408,9 +403,7 @@ fuzz_target!(|input: FuzzInput| {
             Fault::EmptyMfgrChain | Fault::EmptyPartOwnerChain => Some(TborStatus::InvalidArg),
             Fault::WrongPotaAnchor | Fault::MismatchedEvidenceLeaf => Some(TborStatus::InvalidArg),
             Fault::InvalidReportSignature if !mutation_is_noop => Some(TborStatus::InvalidArg),
-            Fault::InvalidSenderTag if !mutation_is_noop => {
-                Some(TborStatus::AesGcmDecryptTagDoesNotMatch)
-            }
+            Fault::InvalidDestinationKey if !mutation_is_noop => Some(TborStatus::InvalidArg),
             Fault::InvalidBackupTag if !mutation_is_noop => {
                 Some(TborStatus::AesGcmDecryptTagDoesNotMatch)
             }

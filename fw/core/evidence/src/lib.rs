@@ -7,18 +7,19 @@
 //! Several TBOR SD commands (`SdCreateRemoteBackup`, `SdReseal`,
 //! `SdRestore*`, `SdCreatePeerBackup`) carry an attestation **evidence**
 //! context out of band: required manufacturer and partition-owner
-//! ECDSA-P384 X.509 chains, an optional device-owner chain, and a COSE_Sign1 key-
+//! X.509 chains with P-384 leaf keys, an optional device-owner chain, and a COSE_Sign1 key-
 //! attestation report. [`verify_evidence`] validates one such context and
 //! recovers the attested public key it vouches for.
 //!
 //! It enforces, in order:
 //!
 //! 1. the manufacturer and partition-owner chains are required; all supplied
-//!    chains validate as X.509 ECDSA chains;
+//!    chains validate as X.509 chains (ECDSA, RSA or pure ML-DSA issuers);
 //! 2. the manufacturer and optional owner chains are validated but **not** anchored;
 //! 3. the partition-owner chain is anchored to a **caller-selected**
-//!    key passed in [`TrustAnchors`] (a non-leaf certificate's public key
-//!    must equal it — the anchor endorses the leaf directly or
+//!    public-key thumbprint passed in [`TrustAnchors`] (a non-leaf
+//!    certificate's P-384 SPKI thumbprint must equal it — the anchor
+//!    endorses the leaf directly or
 //!    indirectly). The anchor is the POTA of the partition being attested:
 //!    the evidence-based `SdReseal`, `SdCreatePeerBackup`, and
 //!    `SdRestorePeerBackup` commands attest client/peer partitions and
@@ -35,11 +36,15 @@
 //! POTA endorses at `PartFinal`, so evidence chains terminate at the
 //! attested partition's POTA. For the reseal and peer commands,
 //! [`verify_evidence`] is the sole source of the peer key (recovered from
-//! the attested COSE_Key). For `SdCreateRemoteBackup` /
-//! `SdRestoreRemoteBackup`, the authoritative peer key instead comes from a
-//! separate, always-required SATA key certificate chain (see
+//! the attested COSE_Key). For `SdCreateRemoteBackup`, the authoritative
+//! recipient key instead comes from a separate, always-required SATA chain (see
 //! [`verify_receiver_cert_chain`]); the attestation evidence is optional
 //! and, when present, SAPOTA-anchored.
+//!
+//! Transfer consumers use [`verify_evidence_signer`] to authorize PID
+//! identity chains and verify the direct signature inside their `SdBackup`.
+//! Remote restore has no SATA sender chain; SAPOTA is required only under
+//! trusted-SA policy. Without it, report integrity does not authenticate SA identity.
 //!
 //! The bulk DER/COSE items travel out of band; the caller passes the
 //! per-item descriptors (see [`EvidenceRefs`]) and each item is fetched
@@ -47,8 +52,8 @@
 //! nested, per-chain allocator scope that frees on return, so peak DMA use
 //! stays bounded regardless of chain depth.
 //!
-//! Keys and reports are P-384 / ES384 throughout (the SD sealing curve and
-//! the report signature algorithm).
+//! Leaf/attested keys and reports remain P-384 / ES384 (the SD sealing
+//! curve and report signature algorithm). Issuer keys may differ.
 
 #![no_std]
 
@@ -59,6 +64,7 @@ use tsra_fw_core_crypto_key_report::KeyFlags;
 use tsra_fw_core_crypto_key_report::KEY_REPORT_MAX_LEN;
 use tsra_fw_core_crypto_key_report::POLICY_HASH_LEN;
 use tsra_fw_core_crypto_x509_chain::validate_chain as validate_cert_chain;
+use tsra_fw_core_crypto_x509_chain::SPKI_THUMBPRINT_LEN;
 use tsra_fw_ddi_tbor_types::CertDescriptor;
 use tsra_fw_ddi_tbor_types::ReportDescriptor;
 use tsra_fw_hsm_byte_order as byte_order;
@@ -104,13 +110,23 @@ pub struct EvidenceRefs<'a> {
     pub report: &'a ReportDescriptor,
 }
 
+/// Identity chains authorizing a transfer signer; no separate operation report.
+pub struct IdentityRefs<'a> {
+    /// Manufacturer certificate-chain descriptors.
+    pub mfgr_chain: &'a [CertDescriptor],
+    /// Optional device-owner certificate-chain descriptors.
+    pub owner_chain: &'a [CertDescriptor],
+    /// Partition-owner certificate-chain descriptors.
+    pub part_owner_chain: &'a [CertDescriptor],
+}
+
 /// Trust anchors the evidence must chain to, taken from the partition
 /// policy. The manufacturer and owner chains are validated but unanchored;
 /// the partition-owner chain must be endorsed (directly or indirectly) by
 /// [`part_owner_anchor`](Self::part_owner_anchor).
 pub struct TrustAnchors<'a> {
-    /// Public key the partition-owner chain must chain to: raw `X ‖ Y`,
-    /// big-endian, exactly [`POINT_LEN`] bytes.  The **optional** evidence
+    /// Public-key thumbprint (SHA-384 of the canonical P-384 SPKI) the
+    /// partition-owner chain must chain to.  The **optional** evidence
     /// verified by [`SdCreateRemoteBackup`] and [`SdRestoreRemoteBackup`]
     /// anchors here to the policy **SAPOTA** key; the evidence-based
     /// `SdReseal`, `SdCreatePeerBackup`, and `SdRestorePeerBackup` commands
@@ -118,16 +134,16 @@ pub struct TrustAnchors<'a> {
     ///
     /// [`SdCreateRemoteBackup`]: tsra_fw_ddi_tbor_types::TborSdCreateRemoteBackupReq
     /// [`SdRestoreRemoteBackup`]: tsra_fw_ddi_tbor_types::TborSdRestoreRemoteBackupReq
-    pub part_owner_anchor: &'a [u8],
+    pub part_owner_anchor: &'a [u8; SPKI_THUMBPRINT_LEN],
     /// Require an HSM-generated SD sealing key, not an ordinary attested key.
     pub require_sd_sealing: bool,
 }
 
 /// Validate a receiver key certificate chain and recover its leaf key.
 ///
-/// Validates `chain` as an X.509 ECDSA-P384 chain (root→leaf), requiring a
-/// **non-leaf** certificate's public key to byte-match `sata_anchor` (the
-/// policy SATA key), and writes the leaf public key — the receiver public
+/// Validates `chain` as an X.509 chain with a P-384 leaf (root→leaf),
+/// requiring a **non-leaf** certificate's public-key thumbprint to equal
+/// `sata_anchor` (the policy `sata_spki_thumbprint`), and writes the leaf public key — the receiver public
 /// key (`RcvrPub`) — into `rcvr_pub` in SEC1 uncompressed big-endian form
 /// (`0x04 ‖ X ‖ Y`, [`ATTESTED_KEY_LEN`] bytes).
 ///
@@ -137,8 +153,7 @@ pub struct TrustAnchors<'a> {
 ///
 /// # Errors
 ///
-/// * [`HsmError::InvalidArg`] — `sata_anchor` is not [`POINT_LEN`] bytes,
-///   `rcvr_pub` is too small, the chain is empty, or no non-leaf
+/// * [`HsmError::InvalidArg`] — `rcvr_pub` is too small, the chain is empty, or no non-leaf
 ///   certificate matches `sata_anchor`.
 /// * `X509…` errors — a certificate is malformed or its signature / chain
 ///   linkage is invalid (propagated from the chain validator).
@@ -146,13 +161,13 @@ pub async fn verify_receiver_cert_chain<P>(
     pal: &P,
     io: &P::Io,
     chain: &[CertDescriptor],
-    sata_anchor: &[u8],
+    sata_anchor: &[u8; SPKI_THUMBPRINT_LEN],
     rcvr_pub: &mut HsmDmaBuf,
 ) -> HsmResult<()>
 where
     P: HsmIoController + HsmAlloc + HsmCrypto,
 {
-    if sata_anchor.len() != POINT_LEN || rcvr_pub.len() < ATTESTED_KEY_LEN {
+    if rcvr_pub.len() < ATTESTED_KEY_LEN {
         return Err(HsmError::InvalidArg);
     }
 
@@ -202,47 +217,28 @@ pub async fn verify_evidence<P>(
 where
     P: HsmIoController + HsmAlloc + HsmCrypto,
 {
-    if anchors.part_owner_anchor.len() != POINT_LEN || attested_key.len() < ATTESTED_KEY_LEN {
+    if attested_key.len() < ATTESTED_KEY_LEN {
         return Err(HsmError::InvalidArg);
     }
     let coord = COORD_LEN;
 
-    // Reqs 1–2: the manufacturer chain (no anchor) fixes the canonical leaf
-    // key; an optional owner chain (no anchor) must share it (req 4).
     let mut canonical = [0u8; POINT_LEN];
-    validate_chain(pal, io, refs.mfgr_chain, None, &mut canonical).await?;
-
-    let mut leaf = [0u8; POINT_LEN];
-    if !refs.owner_chain.is_empty() {
-        validate_chain(pal, io, refs.owner_chain, None, &mut leaf).await?;
-        if leaf != canonical {
-            return Err(HsmError::InvalidArg);
-        }
-    }
-
-    // Reqs 1, 3, 4: the partition-owner chain must validate, be anchored to
-    // the caller-selected `anchors.part_owner_anchor` (the policy POTA key
-    // for reseal/peer, the policy SAPOTA key for remote create/restore),
-    // and share the canonical leaf key.
-    validate_chain(
+    verify_identity_chains(
         pal,
         io,
-        refs.part_owner_chain,
-        Some(anchors.part_owner_anchor),
-        &mut leaf,
+        &IdentityRefs {
+            mfgr_chain: refs.mfgr_chain,
+            owner_chain: refs.owner_chain,
+            part_owner_chain: refs.part_owner_chain,
+        },
+        anchors.part_owner_anchor,
+        &mut canonical,
     )
     .await?;
-    if leaf != canonical {
-        return Err(HsmError::InvalidArg);
-    }
 
     // Req 5: the shared leaf key must endorse the attestation report.
     let report_index = refs.report.index as usize;
     let report_len = refs.report.length.get() as usize;
-    // `report_len` is attacker-controlled and sizes the DMA allocation and
-    // OOB copy below. A report larger than `KEY_REPORT_MAX_LEN` cannot be a
-    // valid COSE_Sign1 key report (`parse_key_report` would reject it), so
-    // cap it here to keep a hostile length from forcing an oversized copy.
     if report_len == 0 || report_len > KEY_REPORT_MAX_LEN {
         return Err(HsmError::InvalidArg);
     }
@@ -250,21 +246,13 @@ where
     pal.alloc_scoped_async(io, async |ra| -> HsmResult<()> {
         let report = ra.dma_alloc(report_len)?;
         pal.recv_oob(io, report_index, report).await?;
-
-        // The leaf point is big-endian (X.509); `verify_key_report`'s
-        // `signer_pub` is the `ecc_verify` wire form (operand order per
-        // coordinate).
         let leaf = ra.dma_alloc(POINT_LEN)?;
         let (leaf_x, leaf_y) = leaf.split_at_mut(coord);
         byte_order::int_copy_from_be(P::BYTE_ORDER, leaf_x, &canonical[..coord])?;
         byte_order::int_copy_from_be(P::BYTE_ORDER, leaf_y, &canonical[coord..2 * coord])?;
-
         if !verify_key_report(pal, io, ra, report, leaf).await? {
             return Err(HsmError::InvalidArg);
         }
-
-        // The report is now authenticated: recover the attested public key
-        // (SEC1 uncompressed big-endian) from its COSE_Key.
         let view = parse_key_report(report)?;
         let flags = KeyFlags::from(view.flags);
         if anchors.require_sd_sealing
@@ -277,14 +265,9 @@ where
         if rcvr.curve != CURVE {
             return Err(HsmError::InvalidArg);
         }
-
         attested_key[0] = SEC1_UNCOMPRESSED;
         attested_key[1..1 + coord].copy_from_slice(rcvr.x);
         attested_key[1 + coord..1 + 2 * coord].copy_from_slice(rcvr.y);
-
-        // When requested, surface the report's v2 PartPolicy digest so the
-        // caller can bind the attested key to a policy (used by the
-        // security-domain reseal flow). The report must be v2.
         if let Some(out) = policy_hash_out {
             let ph = view.policy_hash.ok_or(HsmError::InvalidArg)?;
             if out.len() < POLICY_HASH_LEN || ph.len() != POLICY_HASH_LEN {
@@ -297,24 +280,88 @@ where
     .await
 }
 
+/// Validate the identity chains shared by a report signer, without interpreting
+/// the signed transfer payload. Callers must also verify the transfer signature.
+pub async fn verify_evidence_signer<P>(
+    pal: &P,
+    io: &P::Io,
+    refs: &IdentityRefs<'_>,
+    part_owner_anchor: &[u8; SPKI_THUMBPRINT_LEN],
+    signer: &mut [u8],
+) -> HsmResult<()>
+where
+    P: HsmIoController + HsmAlloc + HsmCrypto,
+{
+    if signer.len() != ATTESTED_KEY_LEN {
+        return Err(HsmError::InvalidArg);
+    }
+    let mut canonical = [0u8; POINT_LEN];
+    verify_identity_chains(pal, io, refs, part_owner_anchor, &mut canonical).await?;
+    signer[0] = SEC1_UNCOMPRESSED;
+    signer[1..].copy_from_slice(&canonical);
+    Ok(())
+}
+
+async fn verify_identity_chains<P>(
+    pal: &P,
+    io: &P::Io,
+    refs: &IdentityRefs<'_>,
+    part_owner_anchor: &[u8; SPKI_THUMBPRINT_LEN],
+    canonical: &mut [u8; POINT_LEN],
+) -> HsmResult<()>
+where
+    P: HsmIoController + HsmAlloc + HsmCrypto,
+{
+    // Reqs 1–2: the manufacturer chain (no anchor) fixes the canonical leaf
+    // key; an optional owner chain (no anchor) must share it (req 4).
+    validate_chain(pal, io, refs.mfgr_chain, None, canonical).await?;
+
+    let mut leaf = [0u8; POINT_LEN];
+    if !refs.owner_chain.is_empty() {
+        validate_chain(pal, io, refs.owner_chain, None, &mut leaf).await?;
+        if leaf != *canonical {
+            return Err(HsmError::InvalidArg);
+        }
+    }
+
+    // Reqs 1, 3, 4: the partition-owner chain must validate, be anchored to
+    // the caller-selected `anchors.part_owner_anchor` (the policy POTA key
+    // for reseal/peer, the policy SAPOTA key for remote create/restore),
+    // and share the canonical leaf key.
+    validate_chain(
+        pal,
+        io,
+        refs.part_owner_chain,
+        Some(part_owner_anchor),
+        &mut leaf,
+    )
+    .await?;
+    if leaf != *canonical {
+        return Err(HsmError::InvalidArg);
+    }
+
+    Ok(())
+}
+
 /// Validate one DER certificate chain and recover its leaf public key.
 ///
 /// Thin OOB adapter over the shared [`validate_cert_chain`] walker: it
 /// sources each certificate's DER from the OOB SGL page (by descriptor
 /// index) and runs the whole walk inside a nested allocator scope that
 /// frees on return, so only the caller's small `leaf_out` survives. The
-/// walker double-buffers, so peak DMA stays bounded regardless of chain
-/// depth. On success the validated leaf public point (`X ‖ Y`, big-endian)
+/// walker borrows adjacent DER views without issuer copies, so peak DMA
+/// stays bounded by the largest adjacent pair regardless of chain depth.
+/// On success the validated leaf public point (`X ‖ Y`, big-endian)
 /// is copied into `leaf_out`.
 ///
-/// When `anchor` is `Some`, at least one **non-leaf** certificate's public
-/// point must byte-match it (both big-endian) — the trust-anchor binding.
+/// When `anchor` is `Some`, at least one **non-leaf** certificate's P-384
+/// public-key thumbprint must equal it — the trust-anchor binding.
 /// A chain with no matching anchor is rejected with [`HsmError::InvalidArg`].
 async fn validate_chain<P>(
     pal: &P,
     io: &P::Io,
     chain: &[CertDescriptor],
-    anchor: Option<&[u8]>,
+    anchor: Option<&[u8; SPKI_THUMBPRINT_LEN]>,
     leaf_out: &mut [u8],
 ) -> HsmResult<()>
 where

@@ -5,14 +5,26 @@ its security domain. A security-domain session (opened with
 [`tsra_sess_ex_open`](#tsra_sess_ex_open)) is required to issue the
 provisioning command in this chapter.
 
-All policy-taking Rust APIs accept `&PartPolicy`, including partition
-init/final and remote/peer backup operations. Policy remains an explicit
-per-call input; partition and session opening are unchanged. Native C
-params continue to carry the serialized 484-byte policy in an
-`tsra_buffer`. The native wrappers parse that image into `PartPolicy`
-after validating output capacity, preserving size probes and returning
-`TSRA_STATUS_INVALID_ARGUMENT` for a wrong-length policy once outputs
-are sufficiently sized. The C ABI and DDI wire format are unchanged.
+### Partition policy
+
+Partition init/final, the security-domain backup operations, and the DARC
+TMK export/import take the partition policy as an opaque byte buffer
+(`&[u8]` in Rust, `tsra_buffer*` in C). Policy remains an explicit
+per-call input; partition and session opening are unchanged.
+
+The policy is a deterministic CBOR document of at most 384 bytes
+(`PART_POLICY_MAX_LEN`); the schema is specified in
+`docs/tbor-ddi/part_policy.md`. Public keys are named by thumbprint: the
+SHA-384 of the key's DER SubjectPublicKeyInfo. Callers may encode the
+document themselves or use the
+[partition policy builder](#partition-policy-builder) (`PartPolicyBuilder`
+in Rust).
+
+The host checks only the length: an empty policy or one longer than
+384 bytes is rejected with `TSRA_STATUS_INVALID_ARGUMENT` once the output
+buffers are sufficiently sized, so size probes still report
+`TSRA_STATUS_BUFFER_TOO_SMALL`. Firmware decodes and validates the
+document and rejects a malformed or non-canonical policy.
 
 ### Masked sealing-key metadata
 
@@ -33,31 +45,61 @@ Rust sealing-key generation accepts explicit `HsmKeyScope::Ephemeral`,
 scope is rejected. SecurityDomain scope requires the SD masking key to
 have been provisioned by SD creation or restoration.
 
-Keep a Local- or Ephemeral-scoped key for SD bootstrap. An SD-scoped key
-cannot create or restore its own SD because its masking key must already
-be available. After a reset, restore the SD independently before using an
-SD-scoped sealing key. The caller must retain the masked blob; it is not
-stored on-device. Copies are usable wherever the same SD masking key is
-available, subject to command authorization.
+Keep a Local- or Ephemeral-scoped recipient key for SD recovery. An SD-scoped
+recipient cannot restore its own SD because its masking key must already
+be available. Export needs no sender sealing key. After a reset, restore the
+SD independently before unmasking an SD-scoped recipient. The caller must
+retain the masked blob; it is not stored on-device. Copies are usable wherever
+the same SD masking key is available, subject to command authorization.
 
 Key attestation does not distinguish Local scope from SecurityDomain
 scope; the report alone does not establish partition-local custody.
 
 ### Attestation certificate chains
 
-SD attestation requires a non-empty manufacturer chain, a non-empty
+Recipient-key attestation requires a non-empty manufacturer chain, a non-empty
 partition-owner chain, and a signed report. The device-owner chain is optional:
 set `tsra_sd_evidence.owner_cert_chain` to `{NULL, 0}` to omit it. A supplied
 owner chain is still validated and must certify the same report-signing leaf
 key as the other chains. Missing manufacturer or partition-owner evidence is
 still rejected. The partition-owner trust anchor and report/policy checks are
-unchanged; omitting owner evidence does not bypass them.
+unchanged; omitting owner evidence does not bypass them. Source PID identity
+uses the corresponding chain checks, but has no separate report field.
 
 This applies to reseal and peer backup operations and to remote create/restore
-when `require_trusted_sa_key` is set. With that flag clear, remote create/restore
-continue to ignore the entire evidence group. Existing three-chain callers
-remain supported. The C ABI and TBOR descriptor layout are unchanged; empty
-owner evidence requires firmware supporting this relaxed validation.
+when `require_trusted_sa_key` is set. With that flag clear, remote create
+ignores recipient attestation evidence; remote restore ignores source identity
+chains but **always verifies the signature embedded in the backup**.
+
+### P-384 signed transfers
+
+SD transfer uses HPKE Base with DHKEM(P-384, HKDF-SHA384), HKDF-SHA384,
+and AES-256-GCM. Producers directly sign the complete binary `SdBackup`
+envelope with their actual PID in one 431-byte COSE_Sign1. Its protected
+header is `{1: -35}` and the unprotected map is empty. COSE external AAD is
+ASCII `TSRA-SdBackup-v1` followed by 16 zero bytes (32 bytes total).
+It is reconstructed for signing/verification, not transmitted, so the
+backup size is unchanged. Empty or wrong-domain transfer signatures are
+rejected; PublicKey attestations retain empty COSE external AAD.
+The HPKE header is supplied as `info`, with empty HPKE AAD. The signed
+header binds source/recipient SHA-384 canonical-DER-SPKI thumbprints and
+the **transferred SD policy hash**. Reseal uses the requested
+SD policy even when its own SA-local policy differs. Consumers verify all
+bindings before decapsulation. Local masking, derivation, and SVN checks
+are unchanged. Legacy Auth transfer envelopes are not supported.
+
+Source `tsra_sd_identity_evidence` carries PID certificate chains only.
+Destination/recipient evidence still carries a `PublicKey` report; it cannot
+substitute for source operation evidence. Peer/reseal sources require POTA
+authorization. Remote restore requires SAPOTA authorization only when
+trusted-SA policy is enabled. Without SAPOTA, the caller supplies a PID key
+and the backup signature still verifies, but **does not authenticate SA identity or
+establish trusted HSM provenance**. SATA remains recipient-only.
+
+Create-remote, create-peer, and reseal return the signature inside the
+431-byte backup; there is no separate report input or output. All output
+buffers must be distinct and adequately sized before any one-shot state
+change. Keep the signed backup with the SDMK backup.
 
 ## tsra_sess_ex_open
 
@@ -68,23 +110,57 @@ opened with [`tsra_part_open`](#tsra_part_open). `psk` must be a non-NULL
 pointer to an [`tsra_session_psk`](#tsra_session_psk) selecting the role
 slot; only its inner `psk` buffer may be NULL, which selects the partition
 default PSK for the slot. A NULL `psk` pointer is rejected with
-`TSRA_STATUS_INVALID_ARGUMENT`. The `session_type` selects the channel
-integrity profile pinned for the session (see
-[tsra_session_ex_type](#tsra_session_ex_type)), and a handle to the new
-session is returned.
+`TSRA_STATUS_INVALID_ARGUMENT`. The `suite` selects the key-establishment
+suite (see [tsra_session_suite](#tsra_session_suite)); an unknown value is
+rejected with `TSRA_STATUS_INVALID_ARGUMENT`. A handle to the new session
+is returned.
 
-At API revision 2.0 (Duo), the handshake also derives per-direction
-AES-256-GCM transport keys. The SDK encrypts the handshake's second
-message, every in-session command and the session close with them, and
-the device encrypts each response; this applies to both session types.
+`root_spki_thumbprint` is mandatory: a non-NULL buffer containing exactly
+48 bytes, the SHA-384 digest of the trusted root certificate's **DER-encoded
+SubjectPublicKeyInfo** (not the whole certificate and not raw EC coordinates).
+Provision it from an independently trusted manufacturer/enrollment source;
+hashing the root just received from an untrusted device is not authentication.
+The trusted thumbprint is always required; there is no automatic trust-on-first-use.
+
+Before sending `SessionOpenInit`, the SDK validates the PID certificate's
+signatures, validity and CA constraints, authenticates the resulting path's root
+against this thumbprint, and requires a **non-PID certificate on that validated path**
+with both DICE TCB Info (`2.23.133.5.4.1`) explicitly declaring `layer = 0`
+and EKU `1.3.6.1.4.1.311.102.1.50.1`. The DICE layer is context-specific tag
+`[4]`; an absent layer is not layer zero. Unused certificates in the supplied
+chain do not qualify. The same validated PID key verifies the handshake.
+This proves Tessera provenance under the trusted root, not a particular unit's
+identity or fresh firmware attestation.
+
+Every security-domain session is encrypted. The handshake authenticates
+the device with its partition identity key (an ECDSA P-384 signature over
+the handshake transcript) and the caller with the role PSK, and derives
+per-direction AES-256-GCM transport keys. The SDK encrypts the handshake's
+second message, every in-session command and the session close with them,
+and the device encrypts each response. This holds on every device model.
 Out-of-band data is not covered by this encryption. The transport is
-transparent to callers: no API or parameter changes.
+transparent to callers.
+
+The selected API major/minor appear in the common TBOR header and are
+authenticated in the Init signature and session-key derivation, without
+duplicate Init body fields. Finish and all subsequent session commands use
+that same revision. The SDK rejects a response carrying a different revision.
+This binds the selected revision; discovery does not cryptographically
+negotiate or guarantee selection of the highest supported revision.
+
+Implicit 32-byte AAD binds each response to the original request IV and
+transport context. The SDK retains the expected context locally and checks
+authentication before decoding the result; responses may complete out of
+order. This adds no wire fields and does not provide exactly-once request
+execution or authenticate out-of-band data. Both SDK and firmware must support
+this binding format.
 
 ```cpp
 tsra_status tsra_sess_ex_open(
     tsra_handle dev_handle,
+    const tsra_buffer *root_spki_thumbprint,
     const tsra_session_psk *psk,
-    tsra_session_ex_type session_type,
+    tsra_session_suite suite,
     tsra_handle *sess_handle
     );
 ```
@@ -94,13 +170,18 @@ tsra_status tsra_sess_ex_open(
  | Parameter         | Name                                                | Description                                    |
  | ----------------- | --------------------------------------------------- | ---------------------------------------------- |
  | [in] dev_handle   | [tsra_handle](#tsra_handle)                     | partition handle                               |
+ | [in] root_spki_thumbprint | const tsra_buffer *               | Required 48-byte trusted-root SPKI SHA-384 digest |
  | [in] psk          | const tsra_session_psk *                          | PSK credential (non-NULL); inner `psk` buffer NULL = default |
- | [in] session_type | [tsra_session_ex_type](#tsra_session_ex_type)   | channel integrity profile to pin               |
+ | [in] suite        | [tsra_session_suite](#tsra_session_suite)       | key-establishment suite                        |
  | [out] sess_handle | [tsra_handle *](#tsra_handle)                   | new security-domain session handle      &nbsp; |
 
 **Returns**
 
-`TSRA_STATUS_SUCCESS` on success, error code otherwise
+`TSRA_STATUS_SUCCESS` on success. A NULL root buffer, NULL data pointer or a
+length other than 48 returns `TSRA_STATUS_INVALID_ARGUMENT` before device
+activity. An untrusted root, invalid certificate path or missing/invalid
+Tessera profile returns `TSRA_STATUS_INVALID_SIGNATURE`. Other errors are
+propagated; no session is established on failure.
 
 ### tsra_session_psk
 
@@ -110,6 +191,15 @@ the partition **default** PSK for the slot is used — required for the first
 session, before the default is rotated via
 [`tsra_sess_ex_psk_change`](#tsra_sess_ex_psk_change). After rotation,
 point `psk` at the rotated 32-byte secret.
+
+CU sessions opened with the default PSK are bootstrap-only. Before rotation,
+normal session commands return `TSRA_STATUS_DEFAULT_PSK_MUST_ROTATE`; only PSK
+change and close are permitted. Once any session rotates the partition CU PSK,
+all default-authenticated CU sessions, including the rotating session, return
+`TSRA_STATUS_DEFAULT_PSK_CHANGED` except when closing. Close and explicitly
+open a new session with the rotated credential. The SDK does not automatically
+upgrade or reopen the old session. The same changed-default status can be
+returned if rotation occurs between Init and Finish during session open.
 
 ```cpp
 struct tsra_session_psk {
@@ -128,10 +218,10 @@ struct tsra_session_psk {
 Provision a partition's security domain over a security-domain session.
 
 Initializes the partition from the caller-supplied machine seed
-(`mach_seed`) and unified partition policy (`part_policy`), together with
-the partition-owner (`pota_thumbprint`), security-administrator
-(`sata_thumbprint`), and optional secondary-owner (`sapota_thumbprint`)
-trust-anchor thumbprints. On success it returns the partition's
+(`mach_seed`) and partition policy (`part_policy`). The policy names the
+partition-owner (POTA), security-administrator (SATA), and optional
+secondary-owner (SAPOTA) trust anchors by public-key thumbprint. On
+success it returns the partition's
 certificate-signing request (`pta_csr`) and attestation report
 (`pta_report`).
 
@@ -182,26 +272,19 @@ the C struct layouts, even though the function signatures are unchanged.
 
 Provisioning input buffers for
 [`tsra_sess_ex_part_init`](#tsra_sess_ex_part_init). Each field points
-to an [tsra_buffer](#tsra_buffer); `sapota_thumbprint` is optional and
-may be NULL to omit it.
+to an [tsra_buffer](#tsra_buffer).
 
 ```cpp
 struct tsra_sess_ex_part_init_params {
     const struct tsra_buffer *part_policy;
     const struct tsra_buffer *mach_seed;
-    const struct tsra_buffer *pota_thumbprint;
-    const struct tsra_buffer *sata_thumbprint;
-    const struct tsra_buffer *sapota_thumbprint;
 };
 ```
 
- | Field             | Name                             | Description                              |
- | ----------------- | -------------------------------- | ---------------------------------------- |
- | part_policy       | [tsra_buffer*](#tsra_buffer) | unified partition policy image (see [Partition policy builder](#partition-policy-builder)) |
- | mach_seed         | [tsra_buffer*](#tsra_buffer) | machine seed plaintext                   |
- | pota_thumbprint   | [tsra_buffer*](#tsra_buffer) | POTA public-key thumbprint               |
- | sata_thumbprint   | [tsra_buffer*](#tsra_buffer) | SATA public-key thumbprint               |
- | sapota_thumbprint | [tsra_buffer*](#tsra_buffer) | optional SAPOTA thumbprint (may be NULL) |
+ | Field       | Name                         | Description                                                    |
+ | ----------- | ---------------------------- | -------------------------------------------------------------- |
+ | part_policy | [tsra_buffer*](#tsra_buffer) | partition policy CBOR document, 1-384 B (see [Partition policy](#partition-policy)) |
+ | mach_seed   | [tsra_buffer*](#tsra_buffer) | machine seed plaintext                                         |
 
 ## tsra_sess_ex_part_final
 
@@ -209,7 +292,7 @@ Finalize a partition's security domain over a security-domain session.
 
 Completes provisioning started by
 [`tsra_sess_ex_part_init`](#tsra_sess_ex_part_init): re-supplies the
-unified partition policy and the PTA certificate chain (root to leaf),
+partition policy and the PTA certificate chain (root to leaf),
 optionally restoring a prior `local_mk` backup, and returns the current
 `local_mk` backup envelope the firmware produced.
 
@@ -283,43 +366,50 @@ struct tsra_sess_ex_part_final_params {
 
  | Field                | Name                             | Description                                     |
  | -------------------- | -------------------------------- | ----------------------------------------------- |
- | part_policy          | [tsra_buffer*](#tsra_buffer)     | unified partition policy (must match part_init) |
+ | part_policy          | [tsra_buffer*](#tsra_buffer)     | partition policy (must match part_init)         |
  | pta_cert_chain       | [tsra_buffer*](#tsra_buffer)     | array of DER PTA certificates (root to leaf)    |
  | pta_cert_chain_len   | uint32_t                         | number of certificates in the chain             |
  | prev_local_mk_backup | [tsra_buffer*](#tsra_buffer)     | optional prior local_mk backup (may be NULL)    |
 
 ## Partition policy builder
 
-The `part_policy` image consumed by
-[`tsra_sess_ex_part_init`](#tsra_sess_ex_part_init) and
-[`tsra_sess_ex_part_final`](#tsra_sess_ex_part_final) is a fixed-size
-binary layout. Rather than assemble it by hand, callers may use the
-opaque partition-policy builder to set named, typed fields and then
-serialize the canonical image. The on-wire format is unchanged — the
-builder is a pure convenience that emits exactly the bytes the init /
-final entry points already accept.
+The builder assembles the [partition policy](#partition-policy) from typed
+fields and emits the deterministic CBOR document. The Rust SDK exposes the
+same builder as `PartPolicyBuilder`, plus `policy_key_thumbprint`.
 
 Typical use:
 
 1. [`tsra_part_policy_builder_new`](#tsra_part_policy_builder_new)
-   allocates a builder (its version defaults to `major = 1, minor = 0`,
-   with every other field zeroed).
-2. Set both required POTA and SATA keys with the
-   `tsra_part_policy_builder_set_*` setters, plus any optional fields.
-3. [`tsra_part_policy_build`](#tsra_part_policy_build) serializes the
-   image into a caller-provided [tsra_buffer](#tsra_buffer); it
-   follows the same two-call size-probe contract as other output buffers
-   (an undersized buffer is rejected with
-   `TSRA_STATUS_BUFFER_TOO_SMALL` and `len` set to the required size).
+   allocates an empty builder.
+2. Set the required POTA and SATA keys, and any optional fields, with the
+   `tsra_part_policy_builder_set_*` setters.
+3. [`tsra_part_policy_build`](#tsra_part_policy_build) writes the document
+   into a caller-provided [tsra_buffer](#tsra_buffer), following the
+   two-call size-probe contract.
 4. [`tsra_part_policy_builder_free`](#tsra_part_policy_builder_free)
    releases the builder.
 
-The serialized image may then be passed as the `part_policy` buffer to
-`tsra_sess_ex_part_init` / `tsra_sess_ex_part_final`.
+The document always carries version 1.
+
+### tsra_policy_key_format
+
+Encoding of the key passed to a key setter or to
+[`tsra_policy_key_thumbprint`](#tsra_policy_key_thumbprint). Every format
+resolves to the same 48-byte SPKI thumbprint stored in the policy.
+
+| Value                               | Key bytes                                     |
+|-------------------------------------|-----------------------------------------------|
+| `TSRA_POLICY_KEY_FORMAT_THUMBPRINT` | precomputed thumbprint, exactly 48 bytes      |
+| `TSRA_POLICY_KEY_FORMAT_SPKI_DER`   | DER SubjectPublicKeyInfo of any algorithm     |
+| `TSRA_POLICY_KEY_FORMAT_ECC_P384`   | raw P-384 point `X \|\| Y`, exactly 96 bytes |
+
+`SPKI_DER` is hashed as given and must be one DER SEQUENCE with no trailing
+bytes; it covers algorithms without a dedicated raw format (for example
+ML-DSA or composite keys).
 
 ### tsra_part_policy_builder_new
 
-Allocate a new partition-policy builder.
+Allocate a new, empty partition-policy builder.
 
 ```cpp
 tsra_status tsra_part_policy_builder_new(
@@ -347,33 +437,25 @@ void tsra_part_policy_builder_free(
     );
 ```
 
-### tsra_part_policy_builder_set_* 
+### tsra_part_policy_builder_set_*
 
-Set individual policy fields. Each returns `TSRA_STATUS_SUCCESS`, or
-`TSRA_STATUS_INVALID_ARGUMENT` on a NULL handle or buffer. `kind` is the
-public-key kind discriminant (`0` = ECC P-384).
+Set individual policy fields. A setter returns
+`TSRA_STATUS_INVALID_ARGUMENT` only for a NULL or misaligned handle or
+buffer, or an unknown key `format`. Invalid field values are recorded and
+reported by `tsra_part_policy_build`; the first such error is kept.
 
-Both POTA and SATA keys are mandatory: call
-`tsra_part_policy_builder_set_pota_key` and
-`tsra_part_policy_builder_set_sata_key` before building. If either key
-is unset, `tsra_part_policy_build` returns
-`TSRA_STATUS_INVALID_ARGUMENT`, including for size probes.
-SAPOTA and backing-partition keys remain optional.
+| Setter                  | Policy field                  | Rule                          |
+|-------------------------|-------------------------------|-------------------------------|
+| `set_pota_key`          | `pota_spki_thumbprint`        | required                      |
+| `set_sata_key`          | `sata_spki_thumbprint`        | required                      |
+| `set_sapota_key`        | `sapota_spki_thumbprint`      | optional                      |
+| `set_backup_part_id`    | `backup_part_id`              | exactly 16 bytes; paired      |
+| `set_backup_part_key`   | `backup_part_spki_thumbprint` | paired with `backup_part_id`  |
+| `set_data_key`          | `data_spki_thumbprint`        | optional                      |
+| `set_info`              | `info`                        | at most 64 bytes; empty omits |
+| `set_flags`             | `flags`                       | reserved bits must be zero    |
 
-Fixed-size fields reject input that does not satisfy their length
-requirement rather than truncating or padding it: if a key, `info`, or
-backing-partition id violates its slot's length rule, the setter still
-returns `TSRA_STATUS_SUCCESS`, but the subsequent
-`tsra_part_policy_build` fails with `TSRA_STATUS_INVALID_ARGUMENT`.
-A *known* key kind must be exactly the length that kind requires — an
-ECC P-384 (`kind = 0`) key is `X || Y`, i.e. exactly 96 bytes — because
-the firmware rejects every other length; a shorter key that merely fits
-the slot is therefore rejected too. `info` and the backing-partition id
-must not exceed their respective slots (truncating key material would
-silently yield a *different* key).
-
-The `flags` byte passed to `tsra_part_policy_builder_set_flags` is a
-bitfield:
+The `flags` byte is a bitfield:
 
 | Bit   | Meaning                  |
 |-------|--------------------------|
@@ -382,28 +464,23 @@ bitfield:
 | 2     | `allow_peer_cloning`     |
 | 3 – 7 | reserved (must be zero)  |
 
-The major version must be 1; any minor version is accepted. Setting an
-unsupported major version or any reserved flag bit still returns
-`TSRA_STATUS_SUCCESS` from the setter, but
-`tsra_part_policy_build` rejects the policy with
-`TSRA_STATUS_INVALID_ARGUMENT`, including during size probes.
-
 ```cpp
-tsra_status tsra_part_policy_builder_set_version(
-    struct tsra_part_policy_builder *builder, uint8_t major, uint8_t minor);
 tsra_status tsra_part_policy_builder_set_pota_key(
-    struct tsra_part_policy_builder *builder, uint16_t kind,
+    struct tsra_part_policy_builder *builder, tsra_policy_key_format format,
     const struct tsra_buffer *key);
 tsra_status tsra_part_policy_builder_set_sata_key(
-    struct tsra_part_policy_builder *builder, uint16_t kind,
+    struct tsra_part_policy_builder *builder, tsra_policy_key_format format,
     const struct tsra_buffer *key);
 tsra_status tsra_part_policy_builder_set_sapota_key(
-    struct tsra_part_policy_builder *builder, uint16_t kind,
+    struct tsra_part_policy_builder *builder, tsra_policy_key_format format,
     const struct tsra_buffer *key);
 tsra_status tsra_part_policy_builder_set_backup_part_id(
     struct tsra_part_policy_builder *builder, const struct tsra_buffer *id);
-tsra_status tsra_part_policy_builder_set_backup_part_pub_key(
-    struct tsra_part_policy_builder *builder, uint16_t kind,
+tsra_status tsra_part_policy_builder_set_backup_part_key(
+    struct tsra_part_policy_builder *builder, tsra_policy_key_format format,
+    const struct tsra_buffer *key);
+tsra_status tsra_part_policy_builder_set_data_key(
+    struct tsra_part_policy_builder *builder, tsra_policy_key_format format,
     const struct tsra_buffer *key);
 tsra_status tsra_part_policy_builder_set_info(
     struct tsra_part_policy_builder *builder, const struct tsra_buffer *info);
@@ -413,7 +490,7 @@ tsra_status tsra_part_policy_builder_set_flags(
 
 ### tsra_part_policy_build
 
-Serialize the policy into its canonical wire image.
+Serialize the policy into its deterministic CBOR document.
 
 ```cpp
 tsra_status tsra_part_policy_build(
@@ -424,13 +501,31 @@ tsra_status tsra_part_policy_build(
 
 **Returns**
 
-`TSRA_STATUS_SUCCESS` on success, `TSRA_STATUS_INVALID_ARGUMENT` on a
-NULL or misaligned handle or buffer, or `TSRA_STATUS_BUFFER_TOO_SMALL` if
+`TSRA_STATUS_SUCCESS` on success, or `TSRA_STATUS_BUFFER_TOO_SMALL` if
 `out` is too small (with `out.len` set to the required size).
-Missing a required POTA or SATA key, or a previously recorded setter
-validation error, also returns `TSRA_STATUS_INVALID_ARGUMENT`.
-An unsupported major version or reserved flag bit also returns
-`TSRA_STATUS_INVALID_ARGUMENT`.
+`TSRA_STATUS_INVALID_ARGUMENT` is returned, including during size probes,
+on a NULL or misaligned handle or buffer, a missing POTA or SATA key, an
+unpaired backup id or key, a recorded setter error, or reserved flag bits.
+
+### tsra_policy_key_thumbprint
+
+Compute the 48-byte SPKI thumbprint of a key, the value the policy stores
+for it.
+
+```cpp
+tsra_status tsra_policy_key_thumbprint(
+    tsra_policy_key_format format,
+    const struct tsra_buffer *key,
+    struct tsra_buffer *out
+    );
+```
+
+**Returns**
+
+`TSRA_STATUS_SUCCESS` on success, `TSRA_STATUS_INVALID_ARGUMENT` on a
+NULL buffer, unknown `format` or malformed `key`, or
+`TSRA_STATUS_BUFFER_TOO_SMALL` if `out` is too small (with `out.len` set
+to 48).
 
 ## tsra_sess_ex_psk_change
 
@@ -466,26 +561,28 @@ Create a new security domain and its remote backup over a security-domain
 session.
 
 Creates a security domain under the calling session's partition from the
-unified partition policy, using the sender's masked SD-sealing key (from
-`tsra_key_gen`), the receiver key certificate chain (spec `RcvrCertChain`),
+unified partition policy, the receiver key certificate chain (spec `RcvrCertChain`),
 and — when the policy requires it — the receiver's attestation evidence, and
-returns the three backups the firmware produces: the remote
-partition-owner-key backup (an HPKE-Auth seal of BKS3, 161 bytes), the local
-partition-owner-key backup (276 bytes), and the security-domain masking-key
-backup (260 bytes).
+returns three backups: the remote
+partition-owner-key backup (a PID-signed HPKE Base envelope of BKS3, 431 bytes), the local
+partition-owner-key backup (280 bytes), and the security-domain masking-key
+backup (264 bytes).
 
 The `receiver_cert_chain` is always validated and anchored to the policy SATA
-key; its leaf is the recipient public key (`RcvrPub`) the remote backup is
+key thumbprint; its leaf is the recipient public key (`RcvrPub`) the remote backup is
 sealed to. The `receiver_evidence` attestation is verified only
 when the policy sets `require_trusted_sa_key`: its partition-owner chain is
-anchored to the policy SAPOTA key and its report must attest the same
+anchored to the policy SAPOTA key thumbprint and its report must attest the same
 `RcvrPub` recovered from `receiver_cert_chain`, otherwise the create is
 rejected with `TSRA_STATUS_INVALID_ARGUMENT`. When the flag is clear the
-evidence is ignored (pass empty chains and an empty report).
+evidence is ignored (pass empty chains and an empty report). The host does
+not decode the policy: it forwards the evidence whenever any of it is
+non-empty, and firmware rejects the create if the flag is set and the
+evidence is missing.
 
 The inputs are grouped into an
 [`tsra_sd_create_remote_backup_params`](#tsra_sd_create_remote_backup_params)
-structure. All three output buffers follow the two-call size-probe contract:
+structure. All three distinct output buffers follow the two-call size-probe contract:
 an undersized buffer (or a NULL `ptr` with `len == 0`) is rejected with
 `TSRA_STATUS_BUFFER_TOO_SMALL` and `len` set to the required size, and
 every output buffer is validated **before** the one-shot domain-creation
@@ -510,9 +607,9 @@ tsra_status tsra_sd_create_remote_backup(
  | --------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
  | [in] sess_handle            | [tsra_handle](#tsra_handle)                                                                          | security-domain session handle                    |
  | [in] params                 | [tsra_sd_create_remote_backup_params*](#tsra_sd_create_remote_backup_params)         | create-backup input buffers                       |
- | [in, out] pok_remote_backup | [tsra_buffer *](#tsra_buffer)                                                                        | output buffer for the remote pok backup (161 B)   |
- | [in, out] pok_local_backup  | [tsra_buffer *](#tsra_buffer)                                                                        | output buffer for the local pok backup (276 B)    |
- | [in, out] sd_mk_backup      | [tsra_buffer *](#tsra_buffer)                                                                        | output buffer for the sd masking-key backup (260 B) &nbsp; |
+ | [in, out] pok_remote_backup | [tsra_buffer *](#tsra_buffer)                                                                        | output buffer for the remote pok backup (431 B)   |
+ | [in, out] pok_local_backup  | [tsra_buffer *](#tsra_buffer)                                                                        | output buffer for the local pok backup (280 B)    |
+ | [in, out] sd_mk_backup      | [tsra_buffer *](#tsra_buffer)                                                                        | output buffer for the sd masking-key backup (264 B) &nbsp; |
 
 **Returns**
 
@@ -526,7 +623,6 @@ Input buffers for
 ```cpp
 struct tsra_sd_create_remote_backup_params {
     const struct tsra_buffer *part_policy;
-    const struct tsra_buffer *masked_sealing_key;
     struct tsra_sd_cert_chain receiver_cert_chain;
     const struct tsra_sd_evidence *receiver_evidence;
 };
@@ -534,8 +630,7 @@ struct tsra_sd_create_remote_backup_params {
 
  | Field              | Name                                       | Description                                        |
  | ------------------ | ------------------------------------------ | -------------------------------------------------- |
- | part_policy        | [tsra_buffer*](#tsra_buffer)           | unified partition-policy image (584 B)             |
- | masked_sealing_key | [tsra_buffer*](#tsra_buffer)           | sender's masked SD-sealing key (276 B)             |
+ | part_policy        | [tsra_buffer*](#tsra_buffer)           | unified partition-policy image (1-384 B)             |
  | receiver_cert_chain | [tsra_sd_cert_chain](#tsra_sd_cert_chain) | receiver key chain (spec `RcvrCertChain`), SATA-anchored; always required |
  | receiver_evidence  | [tsra_sd_evidence*](#tsra_sd_evidence) | receiver attestation evidence; verified only when policy sets `require_trusted_sa_key` |
 
@@ -544,11 +639,25 @@ struct tsra_sd_create_remote_backup_params {
 Reseal an existing remote backup to a new recipient over a security-domain
 session.
 
-HPKE-opens the source remote backup with the receiver's masked SD-sealing
-key (authenticated by the source sender in `src_evidence`) and reseals the
-recovered backup to the destination receiver (`dest_evidence`), returning the
-resealed remote backup (161 bytes). Both evidences' partition-owner chains
-must anchor to the POTA key of the client policy in `params`.
+**Verifies both the source backup signature and destination report signature**, not just their certificate
+chains, before HPKE decapsulation of the source backup:
+
+| Evidence | Required verification |
+|---|---|
+| `src_evidence` | Authorize the source PID through these identity chains and verify its direct ES384 signature on the complete input backup. Check its signed header against that PID, the actual input recipient derived from `masked_sealing_key`, and the request's client SD policy hash. A `PublicKey` report is not sufficient. |
+| `dest_evidence` | Verify the `PublicKey` attestation report's ES384 signature under the destination PID certified by its identity chains. Require a P-384 SD-sealing key marked Generated and not Imported, with the same client SD policy hash. Use this attested key as the output recipient. |
+
+For both sides, the partition-owner chain must anchor to the **client
+policy's POTA**. Manufacturer and partition-owner chains are required;
+all supplied chains for each side must certify the same PID. These
+requirements apply regardless of `require_trusted_sa_key`, unlike the
+conditional SAPOTA authorization of remote restore.
+
+Only after these checks pass does the SA Base-open and reseal BKS3.
+It returns one fresh 431-byte `SdBackup` envelope signed directly
+by its own PID, binding that PID, the destination key, complete output
+envelope, and client SD policy hash. The SA-local policy may differ;
+its policy hash is not substituted for the client SD policy hash.
 
 The inputs are grouped into an
 [`tsra_sd_reseal_remote_backup_params`](#tsra_sd_reseal_remote_backup_params)
@@ -570,7 +679,7 @@ tsra_status tsra_sd_reseal_remote_backup(
  | --------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
  | [in] sess_handle            | [tsra_handle](#tsra_handle)                                                                          | security-domain session handle                    |
  | [in] params                 | [tsra_sd_reseal_remote_backup_params*](#tsra_sd_reseal_remote_backup_params)         | reseal-backup input buffers                       |
- | [in, out] dst_remote_backup | [tsra_buffer *](#tsra_buffer)                                                                        | output buffer for the resealed remote backup (161 B) &nbsp; |
+ | [in, out] dst_remote_backup | [tsra_buffer *](#tsra_buffer)                                                                        | output buffer for the resealed remote backup (431 B) &nbsp; |
 
 **Returns**
 
@@ -585,7 +694,7 @@ Input buffers for
 struct tsra_sd_reseal_remote_backup_params {
     const struct tsra_buffer *part_policy;
     const struct tsra_buffer *masked_sealing_key;
-    const struct tsra_sd_evidence *src_evidence;
+    const struct tsra_sd_identity_evidence *src_evidence;
     const struct tsra_sd_evidence *dest_evidence;
     const struct tsra_buffer *src_remote_backup;
 };
@@ -593,41 +702,42 @@ struct tsra_sd_reseal_remote_backup_params {
 
  | Field              | Name                                       | Description                                        |
  | ------------------ | ------------------------------------------ | -------------------------------------------------- |
- | part_policy        | [tsra_buffer*](#tsra_buffer)               | unified partition-policy image (584 B)             |
- | masked_sealing_key | [tsra_buffer*](#tsra_buffer)               | receiver's masked SD-sealing key (276 B)           |
- | src_evidence       | [tsra_sd_evidence*](#tsra_sd_evidence)     | source (sender) attestation evidence               |
+ | part_policy        | [tsra_buffer*](#tsra_buffer)               | unified partition-policy image (1-384 B)             |
+ | masked_sealing_key | [tsra_buffer*](#tsra_buffer)               | receiver's masked SD-sealing key (280 B)           |
+ | src_evidence       | [tsra_sd_identity_evidence*](#tsra_sd_identity_evidence) | source PID identity chains only |
  | dest_evidence      | [tsra_sd_evidence*](#tsra_sd_evidence)     | destination (receiver) attestation evidence        |
- | src_remote_backup  | [tsra_buffer*](#tsra_buffer)               | source remote backup to reseal (161 B)             |
+ | src_remote_backup  | [tsra_buffer*](#tsra_buffer)               | source remote backup to reseal (431 B)             |
 
 ## tsra_sd_restore_remote_backup
 
 Restore a security domain from a remote backup over a security-domain
 session.
 
-HPKE-opens the remote backup with the receiver's masked SD-sealing key
-(authenticated by the sender key recovered from `sender_cert_chain`),
-recovers the security-domain masking key from `prev_sd_mk_backup`, and
+Verifies the `SdBackup` signature, actual recipient, envelope, and
+target SD policy before Base-opening with the receiver's masked key.
+Recovers the security-domain masking key from `prev_sd_mk_backup`, and
 returns the refreshed device-local backups: the local partition-owner-key
-backup (276 bytes) and the security-domain masking-key backup (260 bytes).
+backup (280 bytes) and the security-domain masking-key backup (264 bytes).
 
-The `sender_cert_chain` is always validated and anchored to the policy SATA
-key; its leaf is the sender public key (`SndrPub`) that sealed the remote
-backup. The `sender_evidence` attestation is verified only when
-the policy sets `require_trusted_sa_key`: its partition-owner chain is
-anchored to the policy SAPOTA key and its v2 report must attest the same
-`SndrPub` recovered from `sender_cert_chain`, otherwise the restore is
-rejected with `TSRA_STATUS_INVALID_ARGUMENT`. When the flag is clear the
-evidence is ignored (pass empty chains and an empty report).
+`sender_pid_pub_key` carries the report signer's DER SubjectPublicKeyInfo.
+The current profile accepts only canonical uncompressed P-384 SPKI
+(120 bytes); bare SEC1 points, unsupported algorithms, noncanonical
+encodings, and trailing data are rejected. Its SHA-384 SPKI thumbprint
+must match the signed header's `source_pid_spki_thumbprint`.
+The signed `recipient_spki_thumbprint` similarly binds the actual
+receiving encryption key, not the recipient's PID. Both thumbprints
+are 48 bytes and appear only in the binary envelope header.
+
+SATA sender authorization is removed. Under `require_trusted_sa_key`,
+the source PID chains in `sender_evidence` must anchor to SAPOTA and match
+this supplied key. Otherwise chains may be empty and are ignored, but
+the backup's embedded signature remains required. This establishes signature
+integrity and transfer bindings, not authenticated SA identity.
 
 The trusted sealing authority may have a different partition policy from the
-restored SD. Its report's policy hash is **not** required to equal the
-destination policy hash: SATA endorses the sender key and SAPOTA authorizes
-its attesting partition. Applications that pin a particular authority policy
-must verify the sender report against that policy. The destination still
-requires the request policy to match its own bound policy. Reseal separately
-requires both the original sender and new receiver reports to match the
-requested SD policy; that check is unchanged. No C ABI or wire-format change
-is required.
+restored SD. Its signed header's policy hash **must** equal the transferred
+SD policy, not the authority-local policy. The destination still requires
+the request policy to match its own bound policy.
 
 The inputs are grouped into an
 [`tsra_sd_restore_remote_backup_params`](#tsra_sd_restore_remote_backup_params)
@@ -652,8 +762,8 @@ tsra_status tsra_sd_restore_remote_backup(
  | -------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
  | [in] sess_handle           | [tsra_handle](#tsra_handle)                                                                           | security-domain session handle                    |
  | [in] params                | [tsra_sd_restore_remote_backup_params*](#tsra_sd_restore_remote_backup_params)        | restore-backup input buffers                      |
- | [in, out] pok_local_backup | [tsra_buffer *](#tsra_buffer)                                                                         | output buffer for the local pok backup (276 B)    |
- | [in, out] sd_mk_backup     | [tsra_buffer *](#tsra_buffer)                                                                         | output buffer for the sd masking-key backup (260 B) &nbsp; |
+ | [in, out] pok_local_backup | [tsra_buffer *](#tsra_buffer)                                                                         | output buffer for the local pok backup (280 B)    |
+ | [in, out] sd_mk_backup     | [tsra_buffer *](#tsra_buffer)                                                                         | output buffer for the sd masking-key backup (264 B) &nbsp; |
 
 **Returns**
 
@@ -668,8 +778,8 @@ Input buffers for
 struct tsra_sd_restore_remote_backup_params {
     const struct tsra_buffer *part_policy;
     const struct tsra_buffer *masked_sealing_key;
-    struct tsra_sd_cert_chain sender_cert_chain;
-    const struct tsra_sd_evidence *sender_evidence;
+    const struct tsra_buffer *sender_pid_pub_key;
+    const struct tsra_sd_identity_evidence *sender_evidence;
     const struct tsra_buffer *src_remote_backup;
     const struct tsra_buffer *prev_sd_mk_backup;
 };
@@ -677,23 +787,24 @@ struct tsra_sd_restore_remote_backup_params {
 
  | Field              | Name                                       | Description                                        |
  | ------------------ | ------------------------------------------ | -------------------------------------------------- |
- | part_policy        | [tsra_buffer*](#tsra_buffer)           | unified partition-policy image (584 B)             |
- | masked_sealing_key | [tsra_buffer*](#tsra_buffer)           | receiver's masked SD-sealing key (276 B)           |
- | sender_cert_chain  | [tsra_sd_cert_chain](#tsra_sd_cert_chain) | sender key chain (spec `SndrCertChain`), SATA-anchored; always required |
- | sender_evidence    | [tsra_sd_evidence*](#tsra_sd_evidence) | sender attestation evidence; verified only when policy sets `require_trusted_sa_key` |
- | src_remote_backup  | [tsra_buffer*](#tsra_buffer)           | remote backup to restore (161 B)                   |
- | prev_sd_mk_backup  | [tsra_buffer*](#tsra_buffer)           | previous security-domain masking-key backup (260 B)|
+ | part_policy        | [tsra_buffer*](#tsra_buffer)           | unified partition-policy image (1-384 B)             |
+ | masked_sealing_key | [tsra_buffer*](#tsra_buffer)           | receiver's masked SD-sealing key (280 B)           |
+ | sender_pid_pub_key | [tsra_buffer*](#tsra_buffer) | report signer DER SPKI; currently canonical P-384 (120 B) |
+ | sender_evidence | [tsra_sd_identity_evidence*](#tsra_sd_identity_evidence) | SAPOTA PID chains required only under trusted-SA policy |
+ | src_remote_backup  | [tsra_buffer*](#tsra_buffer)           | remote backup to restore (431 B)                   |
+ | prev_sd_mk_backup  | [tsra_buffer*](#tsra_buffer)           | previous security-domain masking-key backup (264 B)|
 
 ## tsra_sd_create_peer_backup
 
 Create a peer-transferable backup of a security domain over a
 security-domain session.
 
-Recovers BKS3 from `pok_local_backup` and HPKE-Auth-seals it to the
-destination peer named by `dst_evidence` (authenticated by the sender's
-masked SD-sealing key), returning the peer backup (161 bytes). Peer
+Recovers BKS3 from `pok_local_backup` and Base-seals it to the
+POTA-authorized same-policy peer in `dst_evidence`, returning the
+431-byte PID-signed `SdBackup` envelope. No sender key is supplied. Peer
 cloning is gated by the security domain's `allow_peer_cloning` policy flag.
-The `dst_evidence` partition-owner chain must anchor to the policy POTA key.
+The `dst_evidence` partition-owner chain must anchor to the policy POTA
+key thumbprint.
 
 The inputs are grouped into an
 [`tsra_sd_create_peer_backup_params`](#tsra_sd_create_peer_backup_params)
@@ -715,7 +826,7 @@ tsra_status tsra_sd_create_peer_backup(
  | ------------------------ | ------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
  | [in] sess_handle         | [tsra_handle](#tsra_handle)                                                                   | security-domain session handle                  |
  | [in] params              | [tsra_sd_create_peer_backup_params*](#tsra_sd_create_peer_backup_params)      | create-peer-backup input buffers                |
- | [in, out] pok_peer_backup | [tsra_buffer *](#tsra_buffer)                                                                | output buffer for the peer backup (161 B) &nbsp; |
+ | [in, out] pok_peer_backup | [tsra_buffer *](#tsra_buffer)                                                                | output buffer for the peer backup (431 B) &nbsp; |
 
 **Returns**
 
@@ -729,7 +840,6 @@ Input buffers for
 ```cpp
 struct tsra_sd_create_peer_backup_params {
     const struct tsra_buffer *part_policy;
-    const struct tsra_buffer *masked_sealing_key;
     const struct tsra_sd_evidence *dst_evidence;
     const struct tsra_buffer *pok_local_backup;
 };
@@ -737,23 +847,23 @@ struct tsra_sd_create_peer_backup_params {
 
  | Field              | Name                                       | Description                                        |
  | ------------------ | ------------------------------------------ | -------------------------------------------------- |
- | part_policy        | [tsra_buffer*](#tsra_buffer)               | unified partition-policy image (584 B)             |
- | masked_sealing_key | [tsra_buffer*](#tsra_buffer)               | sender's masked SD-sealing key (276 B)             |
+ | part_policy        | [tsra_buffer*](#tsra_buffer)               | unified partition-policy image (1-384 B)             |
  | dst_evidence       | [tsra_sd_evidence*](#tsra_sd_evidence)     | destination (peer) attestation evidence            |
- | pok_local_backup   | [tsra_buffer*](#tsra_buffer)               | device-local partition-owner-key backup (276 B)    |
+ | pok_local_backup   | [tsra_buffer*](#tsra_buffer)               | device-local partition-owner-key backup (280 B)    |
 
 ## tsra_sd_restore_peer_backup
 
 Restore a security domain from a peer backup over a security-domain
 session.
 
-HPKE-opens the peer backup with the receiver's masked SD-sealing key
-(authenticated by the source peer in `src_evidence`), recovers the
+Verifies the POTA-authorized source PID's direct `SdBackup` signature,
+actual recipient, envelope, and SD policy before Base-opening with the receiver key. Recovers the
 security-domain masking key from `prev_sd_mk_backup`, and returns the
 refreshed device-local backups: the local partition-owner-key backup
-(276 bytes) and the security-domain masking-key backup (260 bytes). Peer
+(280 bytes) and the security-domain masking-key backup (264 bytes). Peer
 cloning is gated by the security domain's `allow_peer_cloning` policy flag.
-The `src_evidence` partition-owner chain must anchor to the policy POTA key.
+The `src_evidence` partition-owner chain must anchor to the policy POTA
+key thumbprint.
 
 The inputs are grouped into an
 [`tsra_sd_restore_peer_backup_params`](#tsra_sd_restore_peer_backup_params)
@@ -778,8 +888,8 @@ tsra_status tsra_sd_restore_peer_backup(
  | -------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
  | [in] sess_handle           | [tsra_handle](#tsra_handle)                                                                       | security-domain session handle                    |
  | [in] params                | [tsra_sd_restore_peer_backup_params*](#tsra_sd_restore_peer_backup_params)        | restore-backup input buffers                      |
- | [in, out] pok_local_backup | [tsra_buffer *](#tsra_buffer)                                                                     | output buffer for the local pok backup (276 B)    |
- | [in, out] sd_mk_backup     | [tsra_buffer *](#tsra_buffer)                                                                     | output buffer for the sd masking-key backup (260 B) &nbsp; |
+ | [in, out] pok_local_backup | [tsra_buffer *](#tsra_buffer)                                                                     | output buffer for the local pok backup (280 B)    |
+ | [in, out] sd_mk_backup     | [tsra_buffer *](#tsra_buffer)                                                                     | output buffer for the sd masking-key backup (264 B) &nbsp; |
 
 **Returns**
 
@@ -794,7 +904,7 @@ Input buffers for
 struct tsra_sd_restore_peer_backup_params {
     const struct tsra_buffer *part_policy;
     const struct tsra_buffer *masked_sealing_key;
-    const struct tsra_sd_evidence *src_evidence;
+    const struct tsra_sd_identity_evidence *src_evidence;
     const struct tsra_buffer *pok_peer_backup;
     const struct tsra_buffer *prev_sd_mk_backup;
 };
@@ -802,11 +912,11 @@ struct tsra_sd_restore_peer_backup_params {
 
  | Field              | Name                                       | Description                                         |
  | ------------------ | ------------------------------------------ | --------------------------------------------------- |
- | part_policy        | [tsra_buffer*](#tsra_buffer)               | unified partition-policy image (584 B)              |
- | masked_sealing_key | [tsra_buffer*](#tsra_buffer)               | receiver's masked SD-sealing key (276 B)            |
- | src_evidence       | [tsra_sd_evidence*](#tsra_sd_evidence)     | source (peer) attestation evidence                  |
- | pok_peer_backup    | [tsra_buffer*](#tsra_buffer)               | peer backup to restore (161 B)                      |
- | prev_sd_mk_backup  | [tsra_buffer*](#tsra_buffer)               | previous security-domain masking-key backup (260 B) |
+ | part_policy        | [tsra_buffer*](#tsra_buffer)               | unified partition-policy image (1-384 B)              |
+ | masked_sealing_key | [tsra_buffer*](#tsra_buffer)               | receiver's masked SD-sealing key (280 B)            |
+ | src_evidence       | [tsra_sd_identity_evidence*](#tsra_sd_identity_evidence) | source (peer) PID identity chains |
+ | pok_peer_backup    | [tsra_buffer*](#tsra_buffer)               | peer backup to restore (431 B)                      |
+ | prev_sd_mk_backup  | [tsra_buffer*](#tsra_buffer)               | previous security-domain masking-key backup (264 B) |
 
 ## tsra_sd_restore_local_backup
 
@@ -815,8 +925,8 @@ security-domain session.
 
 Restores the security domain from the device-local partition-owner-key
 backup and security-domain masking-key backup, returning the refreshed
-device-local backups: the local partition-owner-key backup (276 bytes) and
-the security-domain masking-key backup (260 bytes). Unlike the remote/peer
+device-local backups: the local partition-owner-key backup (280 bytes) and
+the security-domain masking-key backup (264 bytes). Unlike the remote/peer
 restores, this carries no attestation evidence — the backups are masked
 under the device-local key.
 
@@ -843,8 +953,8 @@ tsra_status tsra_sd_restore_local_backup(
  | -------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
  | [in] sess_handle           | [tsra_handle](#tsra_handle)                                                                         | security-domain session handle                    |
  | [in] params                | [tsra_sd_restore_local_backup_params*](#tsra_sd_restore_local_backup_params)        | restore-backup input buffers                      |
- | [in, out] pok_local_backup | [tsra_buffer *](#tsra_buffer)                                                                       | output buffer for the local pok backup (276 B)    |
- | [in, out] sd_mk_backup     | [tsra_buffer *](#tsra_buffer)                                                                       | output buffer for the sd masking-key backup (260 B) &nbsp; |
+ | [in, out] pok_local_backup | [tsra_buffer *](#tsra_buffer)                                                                       | output buffer for the local pok backup (280 B)    |
+ | [in, out] sd_mk_backup     | [tsra_buffer *](#tsra_buffer)                                                                       | output buffer for the sd masking-key backup (264 B) &nbsp; |
 
 **Returns**
 
@@ -864,14 +974,15 @@ struct tsra_sd_restore_local_backup_params {
 
  | Field             | Name                             | Description                                        |
  | ----------------- | -------------------------------- | -------------------------------------------------- |
- | pok_local_backup  | [tsra_buffer*](#tsra_buffer)     | device-local partition-owner-key backup (276 B)    |
- | sd_mk_backup      | [tsra_buffer*](#tsra_buffer)     | security-domain masking-key backup (260 B)         |
+ | pok_local_backup  | [tsra_buffer*](#tsra_buffer)     | device-local partition-owner-key backup (280 B)    |
+ | sd_mk_backup      | [tsra_buffer*](#tsra_buffer)     | security-domain masking-key backup (264 B)         |
 
 ### tsra_sd_evidence
 
-Attestation evidence for one security-domain-backup party: three certificate
+Recipient-key attestation evidence: three certificate
 chains (manufacturer, owner, partition-owner) and a COSE_Sign1 attestation
 report. The DER bytes are borrowed, not copied, and must outlive the call.
+The report attests a `PublicKey`, not a transferred backup.
 
 ```cpp
 struct tsra_sd_evidence {
@@ -888,6 +999,21 @@ struct tsra_sd_evidence {
  | owner_cert_chain      | [tsra_sd_cert_chain](#tsra_sd_cert_chain) | owner certificate chain                      |
  | part_owner_cert_chain | [tsra_sd_cert_chain](#tsra_sd_cert_chain) | partition-owner certificate chain            |
  | report                | [tsra_buffer*](#tsra_buffer)             | COSE_Sign1 attestation report                |
+
+### tsra_sd_identity_evidence
+
+Source PID identity for a signed transfer. Certificate bytes are borrowed
+and must outlive the call. The transfer signature is inside the backup,
+not in this structure. The owner chain is optional; the command and policy
+determine whether the manufacturer and partition-owner chains are required.
+
+```cpp
+struct tsra_sd_identity_evidence {
+    struct tsra_sd_cert_chain mfgr_cert_chain;
+    struct tsra_sd_cert_chain owner_cert_chain;
+    struct tsra_sd_cert_chain part_owner_cert_chain;
+};
+```
 
 ### tsra_sd_cert_chain
 

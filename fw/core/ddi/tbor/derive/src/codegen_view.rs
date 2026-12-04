@@ -49,13 +49,13 @@ pub fn gen_view(schema: &Schema) -> TokenStream {
             /// Status code (4-byte LE unsigned integer).
             #[inline]
             pub fn status(&self) -> u32 {
-                u32::from_le_bytes([self.buf[4], self.buf[5], self.buf[6], self.buf[7]])
+                u32::from_le_bytes([self.buf[8], self.buf[9], self.buf[10], self.buf[11]])
             }
 
             /// FIPS_APPROVED flag (bit 0 of flags).
             #[inline]
             pub fn fips_approved(&self) -> bool {
-                self.buf[1] & 0x01 != 0
+                self.buf[5] & 0x01 != 0
             }
         }
     } else {
@@ -78,6 +78,14 @@ pub fn gen_view(schema: &Schema) -> TokenStream {
         }
 
         impl<'a> #view_name<'a> {
+            /// API revision carried in the message header.
+            pub fn api_rev(&self) -> (u16, u16) {
+                (
+                    u16::from_le_bytes([self.buf[0], self.buf[1]]),
+                    u16::from_le_bytes([self.buf[2], self.buf[3]]),
+                )
+            }
+
             /// Construct from a validated buffer. Not public — use
             #[doc = concat!("[`", stringify!(#name), "::decode()`] instead.")]
             fn from_validated(buf: &'a tsra_fw_hsm_pal_traits::HsmDmaBuf) -> Self {
@@ -236,7 +244,7 @@ fn gen_accessor(
 fn data_start_expr(header_len: &TokenStream, _needs_data_start: bool) -> TokenStream {
     quote! {
         {
-            let toc_count = (self.buf[2] & 0x1F) as usize + 1;
+            let toc_count = (self.buf[4] & 0x1F) as usize + 1;
             #header_len + toc_count * 4
         }
     }
@@ -245,16 +253,27 @@ fn data_start_expr(header_len: &TokenStream, _needs_data_start: bool) -> TokenSt
 /// Generate validation code as a standalone block (used by `lib.rs` for
 /// the top-level `decode()` function).
 pub fn gen_validation_standalone(schema: &Schema) -> TokenStream {
-    gen_validation(schema)
+    gen_validation(schema, None)
 }
 
-/// Generate the full validation block for a message schema.
-fn gen_validation(schema: &Schema) -> TokenStream {
+/// [`gen_validation_standalone`] for a request decoded from an earlier
+/// parse's `head` (in scope as `head`), as `decode_from()` takes it: the
+/// schema checks without re-reading and re-validating the frame.
+pub fn gen_validation_from_head(schema: &Schema) -> TokenStream {
+    gen_validation(
+        schema,
+        Some(quote! { tsra_fw_ddi_tbor::RequestView::from_head(buf, head)? }),
+    )
+}
+
+/// Generate the full validation block for a message schema. A request's
+/// view comes from `request_view`, if given, else a full parse.
+fn gen_validation(schema: &Schema, request_view: Option<TokenStream>) -> TokenStream {
     let layout = TocLayout::compute(&schema.fields);
 
     let (parse_call, _header_len_val, opcode_check) = match schema.kind {
         MessageKind::Request { opcode } => (
-            quote! { tsra_fw_ddi_tbor::RequestView::parse(buf)? },
+            request_view.unwrap_or_else(|| quote! { tsra_fw_ddi_tbor::RequestView::parse(buf)? }),
             quote! { tsra_fw_ddi_tbor::REQ_HEADER_LEN },
             quote! {
                 if raw.opcode() != #opcode {

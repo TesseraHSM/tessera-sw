@@ -18,9 +18,7 @@ use anyhow::Context;
 use anyhow::Result;
 use tsra_api::HsmKeyManager;
 use tsra_api::HsmSealingKeyUnmaskAlgo;
-use tsra_api::PartPolicy;
-use tsra_api::PartPolicyBuilder;
-use tsra_api::PolicyKeyKind;
+use tsra_api::PolicyFlags;
 use tsra_ddi_tbor_types::KEY_REPORT_DATA_LEN;
 use tsra_ddi_tbor_types::POK_REMOTE_BACKUP_LEN;
 use tsra_ddi_tbor_types::SD_MK_BACKUP_LEN;
@@ -28,12 +26,16 @@ use tsra_sealing_api::device_cert_chain;
 use tsra_sealing_api::load_local_recovery;
 use tsra_sealing_api::mint_sealing_key;
 use tsra_sealing_api::reseal_remote_backup;
+use tsra_sealing_api::spki_thumbprint;
 use tsra_sealing_api::Evidence;
+use tsra_sealing_api::IdentityEvidence;
+use tsra_sealing_api::PartPolicy;
+use tsra_sealing_api::PolicyFields;
 use tsra_sealing_api::RemoteBackup;
 use tsra_sealing_api::SecurityDomainEnv;
+use tsra_sealing_api::Thumbprint;
 use tsra_sealing_common::key_check;
 use tsra_sealing_report::verify_certificate_chain;
-use zerocopy::IntoBytes;
 
 use super::validate_name;
 use super::JsonValue;
@@ -99,18 +101,22 @@ impl Registration {
         Ok(registration)
     }
 
-    fn policy(&self, pid: &[u8], public: &[u8]) -> Result<PartPolicy> {
-        PartPolicyBuilder::new()
-            .version(1, 0)
-            .pota_key(PolicyKeyKind::Ecc384, &self.pota.raw_pub())
-            .sata_key(PolicyKeyKind::Ecc384, &self.sata.raw_pub())
-            .sapota_key(PolicyKeyKind::Ecc384, &evidence::cert_public(&self.sapota)?)
-            .backup_part_id(pid)
-            .backup_part_pub_key(PolicyKeyKind::Ecc384, public)
-            .require_trusted_sa_key(true)
-            .allow_peer_cloning(false)
-            .build()
-            .context("build leaf policy")
+    fn policy(&self, pid: &[u8], public_thumbprint: Thumbprint) -> Result<PartPolicy> {
+        PartPolicy::new(PolicyFields {
+            pota_spki_thumbprint: spki_thumbprint(&self.pota.raw_pub())?,
+            sata_spki_thumbprint: spki_thumbprint(&self.sata.raw_pub())?,
+            sapota_spki_thumbprint: Some(spki_thumbprint(&evidence::cert_public(&self.sapota)?)?),
+            backup_part: Some((
+                pid.try_into().context("invalid leaf partition id length")?,
+                public_thumbprint,
+            )),
+            flags: PolicyFlags::new()
+                .with_require_trusted_sa_key(true)
+                .with_allow_peer_cloning(false),
+            info: None,
+            data_spki_thumbprint: None,
+        })
+        .context("build leaf policy")
     }
 
     fn binding(&self, store: &FileStore) -> Result<Option<Vec<u8>>> {
@@ -151,7 +157,7 @@ impl Registration {
         let (_, public) = evidence::verify_attested_key(
             &evidence,
             domain.env().policy(),
-            &domain.env().policy().pota_pub_key.data,
+            &domain.env().policy().pota_spki_thumbprint,
         )?;
         anyhow::ensure!(
             evidence::cert_public(
@@ -169,14 +175,12 @@ impl Registration {
 
     fn saved_backup(&self, store: &FileStore) -> Result<(PartPolicy, JsonValue)> {
         let bound = self.binding(store)?.context("leaf has not enrolled")?;
-        let policy = PartPolicy::ref_from_wire(&bound)
-            .context("invalid bound policy")?
-            .clone();
+        let policy = PartPolicy::from_bytes(&bound).context("invalid bound policy")?;
         let record = store
             .load(&filename("remote", &self.name)?)?
             .context("root has no saved remote backup for this leaf")?;
         anyhow::ensure!(
-            wire::blob(&record, "policy")? == bound,
+            record["version"].as_u32() == Some(2) && wire::blob(&record, "policy")? == bound,
             "saved backup policy mismatch"
         );
         anyhow::ensure!(
@@ -188,6 +192,27 @@ impl Registration {
             wire::chain(&record["receiver"], "chain")? == self.receiver_chain,
             "saved backup receiver does not match registration"
         );
+        let source = wire::identity(&record["sender"])?;
+        let recipient = evidence::cert_public(
+            self.receiver_chain
+                .last()
+                .context("missing saved receiver")?,
+        )?;
+        let pid = evidence::verify_transfer_source(
+            &source,
+            &policy,
+            &policy.pota_spki_thumbprint,
+            &wire::blob(&record, "pok_remote_backup")?,
+            Some(&recipient),
+        )?;
+        anyhow::ensure!(
+            spki_thumbprint(&pid)?
+                == policy
+                    .backup_part
+                    .context("policy has no backing partition")?
+                    .1,
+            "saved backup source PID mismatch"
+        );
         Ok((policy, record))
     }
 
@@ -197,11 +222,28 @@ impl Registration {
     fn verify_for_reseal(
         &self,
         store: &FileStore,
-        evidence: &Evidence,
+        evidence: &IdentityEvidence,
         policy: &PartPolicy,
         binding: &JsonValue,
+        envelope: Option<&[u8]>,
     ) -> Result<()> {
-        evidence::verify_attested_key(evidence, policy, &policy.pota_pub_key.data)?;
+        if let Some(envelope) = envelope {
+            let pid = evidence::verify_transfer_source(
+                evidence,
+                policy,
+                &policy.pota_spki_thumbprint,
+                envelope,
+                None,
+            )?;
+            anyhow::ensure!(
+                spki_thumbprint(&pid)?
+                    == policy
+                        .backup_part
+                        .context("policy has no backing partition")?
+                        .1,
+                "creation source PID mismatch"
+            );
+        }
         self.check_binding(store, policy.as_bytes())?;
         let pta = evidence
             .part_owner_cert_chain
@@ -232,19 +274,31 @@ impl Registration {
             wire::blob(request, "policy")? == policy.as_bytes(),
             "reseal request policy mismatch"
         );
-        let original = wire::evidence(&saved["sender"])?;
+        let original = wire::identity(&saved["sender"])?;
         // Never use the target's pin to validate the original creation source.
         let original_binding = store
             .load(&filename("binding", &self.name)?)?
             .context("missing original creation binding")?;
-        self.verify_for_reseal(store, &original, &policy, &original_binding)?;
+        self.verify_for_reseal(
+            store,
+            &original,
+            &policy,
+            &original_binding,
+            Some(&wire::blob(&saved, "pok_remote_backup")?),
+        )?;
         let source = RemoteBackup {
             pok_remote_backup: wire::blob(&saved, "pok_remote_backup")?,
             evidence: original,
         };
         let destination = wire::evidence(&request["receiver"])?;
-        self.verify_for_reseal(store, &destination, &policy, &target_binding)?;
-        let sender = self.receiver(domain, session)?;
+        evidence::verify_peer(&destination, &policy)?;
+        self.verify_for_reseal(
+            store,
+            &destination.identity(),
+            &policy,
+            &target_binding,
+            None,
+        )?;
         let resealed = reseal_remote_backup(
             session,
             &policy,
@@ -252,11 +306,34 @@ impl Registration {
             &source,
             &destination,
         )?;
+        let (partition, _) = load_local_recovery(domain.env().store())?;
+        let sender_evidence = IdentityEvidence {
+            mfgr_cert_chain: device_cert_chain(&session.partition, 0)?,
+            owner_cert_chain: Vec::new(),
+            part_owner_cert_chain: domain
+                .env()
+                .part_owner_cert_chain(&session.partition, &partition.pta_cert_chain)?,
+        };
+        let (_, recipient) =
+            evidence::verify_attested_key(&destination, &policy, &policy.pota_spki_thumbprint)?;
+        let pid = evidence::verify_transfer_source(
+            &sender_evidence,
+            &policy,
+            policy
+                .sapota_spki_thumbprint
+                .as_ref()
+                .context("policy has no SAPOTA")?,
+            &resealed.backup,
+            Some(&recipient),
+        )?;
         Ok(jzon::object! {
-            version: 1, policy: hex::encode(policy.as_bytes()),
-            pok_remote_backup: hex::encode(resealed),
+            version: 2, policy: hex::encode(policy.as_bytes()),
+            pok_remote_backup: hex::encode(resealed.backup),
             sd_mk_backup: saved["sd_mk_backup"].clone(),
-            sender: sender,
+            sender: jzon::object! {
+                pid_pub_key: hex::encode(tsra_sealing_report::p384_spki_from_raw(&pid)?),
+                evidence: wire::encode_identity(&sender_evidence),
+            },
         })
     }
 
@@ -370,7 +447,7 @@ pub(crate) fn handle(
         ("POST", "policy") => {
             let policy = registration.policy(
                 &wire::blob(request, "pid")?,
-                &wire::blob(request, "public")?,
+                spki_thumbprint(&wire::blob(request, "public")?)?,
             )?;
             registration.check_binding(store, policy.as_bytes())?;
             Ok(jzon::object! { policy: hex::encode(policy.as_bytes()) })
@@ -379,9 +456,11 @@ pub(crate) fn handle(
             let instance = request_instance(request)?;
             let binding = registration.instance_binding(store, &instance)?;
             let bytes = wire::blob(request, "policy")?;
-            let policy = PartPolicy::ref_from_wire(&bytes).context("invalid leaf policy")?;
-            let expected =
-                registration.policy(&policy.backup_part_id, &policy.backup_part_pub_key.data)?;
+            let policy = PartPolicy::from_bytes(&bytes).context("invalid leaf policy")?;
+            let (backup_pid, backup_thumbprint) = policy
+                .backup_part
+                .context("leaf policy has no backing partition")?;
+            let expected = registration.policy(&backup_pid, backup_thumbprint)?;
             anyhow::ensure!(
                 policy.as_bytes() == expected.as_bytes(),
                 "unexpected leaf policy"
@@ -391,7 +470,7 @@ pub(crate) fn handle(
             let (pid, public) = evidence::verify_report(
                 &wire::chain(request, "manufacturer")?,
                 &wire::blob(request, "report")?,
-                policy,
+                &policy,
             )?;
             anyhow::ensure!(
                 pki::pta_pub_from_csr(&csr)?[1..] == public,
@@ -406,7 +485,7 @@ pub(crate) fn handle(
                 );
             } else if instance == "primary" {
                 anyhow::ensure!(
-                    pid == policy.backup_part_pub_key.data,
+                    spki_thumbprint(&pid)? == backup_thumbprint,
                     "enrollment PID does not match leaf policy"
                 );
             }
@@ -479,16 +558,31 @@ pub(crate) fn handle(
                 wire::blob(request, "policy")? == bound,
                 "backup policy mismatch"
             );
-            let policy = PartPolicy::ref_from_wire(&bound).context("invalid bound policy")?;
-            let sender = wire::evidence(&request["sender"])?;
+            let policy = &PartPolicy::from_bytes(&bound).context("invalid bound policy")?;
+            let sender = wire::identity(&request["sender"])?;
             let original_binding = registration
                 .instance_binding(store, "primary")?
                 .context("missing original creation binding")?;
-            registration.verify_for_reseal(store, &sender, policy, &original_binding)?;
-            let (pid, _) =
-                evidence::verify_attested_key(&sender, policy, &policy.pota_pub_key.data)?;
+            let envelope = wire::blob(request, "pok_remote_backup")?;
+            registration.verify_for_reseal(
+                store,
+                &sender,
+                policy,
+                &original_binding,
+                Some(&envelope),
+            )?;
+            let pid = evidence::verify_transfer_source(
+                &sender,
+                policy,
+                &policy.pota_spki_thumbprint,
+                &envelope,
+                None,
+            )?;
+            let pid_thumbprint = spki_thumbprint(&pid)?;
             anyhow::ensure!(
-                pid == policy.backup_part_pub_key.data,
+                policy
+                    .backup_part
+                    .is_some_and(|(_, thumbprint)| thumbprint == pid_thumbprint),
                 "backup belongs to another partition"
             );
             anyhow::ensure!(
@@ -504,7 +598,15 @@ pub(crate) fn handle(
             let (_, public) = evidence::verify_attested_key(
                 &receiver,
                 domain.env().policy(),
-                &domain.env().policy().pota_pub_key.data,
+                &domain.env().policy().pota_spki_thumbprint,
+            )?;
+            evidence::verify_peer(&receiver, domain.env().policy())?;
+            evidence::verify_transfer_source(
+                &sender,
+                policy,
+                &policy.pota_spki_thumbprint,
+                &envelope,
+                Some(&public),
             )?;
             anyhow::ensure!(
                 evidence::cert_public(
@@ -516,7 +618,7 @@ pub(crate) fn handle(
                 "backup receiver evidence mismatch"
             );
             anyhow::ensure!(
-                request["version"].as_u32() == Some(1),
+                request["version"].as_u32() == Some(2),
                 "invalid backup version"
             );
             store.write_immutable(&filename("remote", name)?, request)?;

@@ -73,9 +73,9 @@ fn disable_zeroizes_psks_and_default_baking_restores_bootstrap() {
     assert_eq!(&p.psk_cu()[..], &DEFAULT_PSK_CU);
 }
 
-/// `clear_state(Migrate)` must wipe per-tenant runtime state while keeping the
-/// partition's provisioning material intact (mirrors the reference
-/// `state.migrate()`). This is the regression guard for that split.
+/// `clear_state(Migrate)` must wipe per-tenant runtime state and `PartInit`'s
+/// provisioning while keeping the partition's migrated state intact. This is
+/// the regression guard for that split.
 ///
 /// This helper leaves the persistent session table untouched. The Uno PAL
 /// preserves established reservations on disable and NSSR/migrate, and
@@ -86,11 +86,13 @@ fn preserves_provisioning_and_clears_tenant_state() {
     // directly; `store_base()` backs it with real memory under `cfg(test)`.
     let pid = 7usize;
 
-    // Provisioning material — must survive a migrate.
+    // Rotated PSKs — returned to their defaults by a migrate.
     let psk_co = [0x11u8; PSK_LEN];
     let psk_cu = [0x22u8; PSK_LEN];
+    // Migrated state — must survive a migrate.
     let guid = [0x33u8; GUID_LEN];
-    let pta = [0x44u8; PUB_KEY_LEN];
+    // `PartInit` provisioning — must be cleared by a migrate.
+    let policy_hash = [0x44u8; POLICY_HASH_LEN];
 
     // Per-tenant state — must be cleared by a migrate.
     let nonce = [0x55u8; NONCE_LEN];
@@ -103,8 +105,8 @@ fn preserves_provisioning_and_clears_tenant_state() {
         p.set_psk_co(buf(&psk_co)).unwrap();
         p.set_psk_cu(buf(&psk_cu)).unwrap();
         p.set_vm_launch_guid(&guid);
-        p.set_pta_pub_key(buf(&pta)).unwrap();
         p.set_bk3_initialized(true);
+        p.set_policy_hash(buf(&policy_hash)).unwrap();
 
         p.set_nonce(buf(&nonce)).unwrap();
         p.set_credential(buf(&cred)).unwrap();
@@ -135,34 +137,33 @@ fn preserves_provisioning_and_clears_tenant_state() {
 
     let p = Partition(pid);
 
-    // Session PSKs are reset to the well-known defaults, not preserved:
-    // an NSSR returns the partition to its just-allocated state as far as
-    // the PSKs are concerned, so the rotated values seeded above must not
-    // survive.
+    // The PSKs are not migrated: each role rotates its PSK again.
     assert_eq!(
         &p.psk_co()[..],
-        &DEFAULT_PSK_CO[..],
-        "psk_co must be re-baked to the default on migrate"
+        &DEFAULT_PSK_CO,
+        "psk_co must reset to its default"
     );
     assert_eq!(
         &p.psk_cu()[..],
-        &DEFAULT_PSK_CU[..],
-        "psk_cu must be re-baked to the default on migrate"
+        &DEFAULT_PSK_CU,
+        "psk_cu must reset to its default"
     );
 
-    // Provisioning preserved.
+    // Migrated state preserved.
     assert_eq!(
         &p.vm_launch_guid()[..],
         &guid[..],
         "vm_launch_guid must survive migrate"
     );
-    assert!(p.pta_pub_key_valid(), "pta_pub_key must survive migrate");
-    assert_eq!(
-        &p.pta_pub_key()[..],
-        &pta[..],
-        "pta_pub_key bytes must survive migrate"
-    );
     assert!(p.bk3_initialized(), "bk3_initialized must survive migrate");
+
+    // `PartInit` provisioning cleared.
+    assert!(!p.policy_hash_valid(), "policy hash must be cleared");
+    assert_eq!(
+        &p.policy_hash()[..],
+        &[0u8; POLICY_HASH_LEN][..],
+        "policy hash bytes must be zeroed"
+    );
 
     // Per-tenant state cleared.
     assert_eq!(
@@ -215,23 +216,25 @@ fn preserves_provisioning_and_clears_tenant_state() {
 }
 
 /// `clear_identity` must zero the 16-byte id, drop the identity key handle
-/// (dropping `partition_id_valid` with it), and zero the cached public key.
+/// (dropping `partition_id_valid` with it), and zero reserved identity bytes.
 ///
 /// The NSSR migrate path relies on this to erase the stale `id_key_id` before
 /// re-provisioning a fresh identity, so this guards that the identity fields
 /// don't linger and dangle at a deleted vault key.
 #[test]
-fn clear_identity_zeros_id_handle_and_pub_key() {
+fn clear_identity_zeros_id_handle_and_reserved_bytes() {
     let pid = 9usize;
 
     let id = [0x5Au8; ID_LEN];
-    let id_pub = [0xA5u8; PUB_KEY_LEN];
 
     {
         let mut p = Partition(pid);
         p.set_id(buf(&id)).unwrap();
         p.set_id_key_id(Some(HsmKeyId::from(0x1234u16)));
-        p.id_pub_key_mut().copy_from_slice(&id_pub);
+        p.slot_mut()
+            .partition_identifier
+            .reserved_pub_key
+            .fill(0xA5);
     }
 
     // Precondition: identity is present.
@@ -248,9 +251,9 @@ fn clear_identity_zeros_id_handle_and_pub_key() {
     assert!(p.id_key_id().is_none(), "id key handle must be cleared");
     assert_eq!(&p.id()[..], &[0u8; ID_LEN][..], "id must be zeroed");
     assert_eq!(
-        &p.id_pub_key()[..],
-        &[0u8; PUB_KEY_LEN][..],
-        "id public key must be zeroed"
+        &p.slot().partition_identifier.reserved_pub_key[..],
+        &[0u8; ID_PUB_LEN][..],
+        "reserved identity bytes must be zeroed"
     );
 }
 
@@ -320,6 +323,29 @@ fn rearm_sets_gate1_only_for_resourced_partitions() {
 
     assert!(resourced.unwrapping_key_required());
     assert!(!empty.unwrapping_key_required());
+}
+
+/// Warm boots advance the transport epoch, which survives everything but
+/// a power-on `reset`, and report exhaustion once it saturates.
+#[test]
+fn transport_epoch_bumps_and_saturates() {
+    let mut p = Partition(60);
+    p.reset();
+    assert_eq!(p.transport_epoch(), Some(0));
+    PartStore::bump_transport_epochs();
+    assert_eq!(p.transport_epoch(), Some(1));
+    p.clear_state(PartResetKind::Disable);
+    assert_eq!(p.transport_epoch(), Some(1));
+
+    p.slot_mut().transport_epoch = (u16::MAX - 1).to_le_bytes();
+    assert_eq!(p.transport_epoch(), Some(u16::MAX - 1));
+    PartStore::bump_transport_epochs();
+    assert_eq!(p.transport_epoch(), None);
+    PartStore::bump_transport_epochs();
+    assert_eq!(p.transport_epoch(), None);
+
+    p.reset();
+    assert_eq!(p.transport_epoch(), Some(0));
 }
 
 /// The unwrapping-key slot's validity byte decodes to its three states, and

@@ -14,8 +14,6 @@ use tsra_ddi_tbor_test_harness::x509_fixture::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::tbor_int::U16;
 use tsra_ddi_tbor_types::*;
-use zerocopy::IntoBytes;
-use zerocopy::TryFromBytes;
 
 const CHAIN_LEAF_INDEX: usize = 1;
 const POLICY_MUTATION_MASK: u8 = 1;
@@ -31,7 +29,7 @@ enum Mutation {
     EmptySourceChain,
     EmptyDestinationChain,
     PolicyHashMismatch,
-    SourceReportOutOfRange,
+    SourceCertificateOutOfRange,
     DestinationReportOutOfRange,
     TamperSourceEvidence { mask: u8 },
     TamperDestinationEvidence { mask: u8 },
@@ -50,7 +48,6 @@ struct ResealEvidence {
     src_mfgr: Vec<CertDescriptor>,
     src_owner: Vec<CertDescriptor>,
     src_part_owner: Vec<CertDescriptor>,
-    src_report: ReportDescriptor,
     dest_mfgr: Vec<CertDescriptor>,
     dest_owner: Vec<CertDescriptor>,
     dest_part_owner: Vec<CertDescriptor>,
@@ -97,33 +94,19 @@ fn push_chain(items: &mut Vec<Vec<u8>>, chain: &GeneratedChain) -> Vec<CertDescr
 /// Append manufacturer, owner, and POTA-rooted partition-owner chains for
 /// the PID plus a key report. Return the chain descriptors, report descriptor,
 /// and report's OOB index.
-fn push_evidence(
+fn push_identity(
     items: &mut Vec<Vec<u8>>,
     pid_pub: &[u8; RAW_PUB_LEN],
     pota_key: &CaKey,
-    report: &[u8],
 ) -> (
     Vec<CertDescriptor>,
     Vec<CertDescriptor>,
     Vec<CertDescriptor>,
-    ReportDescriptor,
-    usize,
 ) {
     let mfgr = push_chain(items, &make_chain(&CaKey::generate(), pid_pub));
     let owner = push_chain(items, &make_chain(&CaKey::generate(), pid_pub));
     let part_owner = push_chain(items, &make_chain(pota_key, pid_pub));
-    let report_item = push_item(items, report);
-    let report = ReportDescriptor {
-        index: report_item.index,
-        length: report_item.length,
-    };
-    (
-        mfgr,
-        owner,
-        part_owner,
-        report,
-        usize::from(report_item.index),
-    )
+    (mfgr, owner, part_owner)
 }
 
 /// Build source and destination evidence in a shared OOB item list, retaining
@@ -131,26 +114,24 @@ fn push_evidence(
 fn build_reseal_evidence(
     pid_pub: &[u8; RAW_PUB_LEN],
     pota_key: &CaKey,
-    src_report: &[u8],
     dest_report: &[u8],
 ) -> ResealEvidence {
     let mut oob_items = Vec::new();
-    let (src_mfgr, src_owner, src_part_owner, src_report, src_report_index) =
-        push_evidence(&mut oob_items, pid_pub, pota_key, src_report);
+    let (src_mfgr, src_owner, src_part_owner) = push_identity(&mut oob_items, pid_pub, pota_key);
     let src_leaf_index = usize::from(src_mfgr[CHAIN_LEAF_INDEX].index);
-    let (dest_mfgr, dest_owner, dest_part_owner, dest_report, dest_report_index) =
-        push_evidence(&mut oob_items, pid_pub, pota_key, dest_report);
+    let (dest_mfgr, dest_owner, dest_part_owner) = push_identity(&mut oob_items, pid_pub, pota_key);
     let dest_leaf_index = usize::from(dest_mfgr[CHAIN_LEAF_INDEX].index);
-
-    debug_assert_eq!(src_report_index, usize::from(src_report.index));
-    debug_assert_eq!(dest_report_index, usize::from(dest_report.index));
+    let report_item = push_item(&mut oob_items, dest_report);
+    let dest_report = ReportDescriptor {
+        index: report_item.index,
+        length: report_item.length,
+    };
 
     ResealEvidence {
         oob_items,
         src_mfgr,
         src_owner,
         src_part_owner,
-        src_report,
         dest_mfgr,
         dest_owner,
         dest_part_owner,
@@ -220,7 +201,7 @@ fn build_policy_and_finalize(
     session: &tsra_ddi_tbor_test_harness::SessionHandshake,
     sata_key: &CaKey,
     pota_key: &CaKey,
-) -> ([u8; PART_POLICY_LEN], [u8; RAW_PUB_LEN]) {
+) -> (Vec<u8>, [u8; RAW_PUB_LEN]) {
     let part_info = ctx.tbor(&TborPartInfoReq::new()).expect("PartInfo");
     let pid_pub: [u8; RAW_PUB_LEN] = part_info
         .pid_pub_key
@@ -228,26 +209,11 @@ fn build_policy_and_finalize(
         .try_into()
         .expect("PartInfo public key is P-384");
 
-    let mut policy_bytes = common::known_good_part_policy(pota_key.raw_pub());
-    let mut policy =
-        PartPolicy::try_read_from_bytes(&policy_bytes).expect("known-good policy must decode");
-    policy.sata_pub_key = PolicyPubKey::new(
-        PolicyKeyKind::Ecc384,
-        POLICY_MAX_KEY_LEN as u16,
-        sata_key.raw_pub(),
-    );
-    policy.backup_part_id.copy_from_slice(&part_info.pid);
-    policy.backup_part_pub_key =
-        PolicyPubKey::new(PolicyKeyKind::Ecc384, POLICY_MAX_KEY_LEN as u16, pid_pub);
-    policy_bytes.copy_from_slice(policy.as_bytes());
+    let policy_bytes =
+        common::backup_test_policy(pota_key, sata_key, &part_info.pid, &pid_pub).encode();
 
     let init = ctx
-        .part_init(
-            session,
-            &common::mach_seed(),
-            &policy_bytes,
-            &common::pota_thumbprint(),
-        )
+        .part_init(session, &common::mach_seed(), &policy_bytes)
         .expect("PartInit");
     let pta_chain = make_pta_chain(pota_key, &pta_pub_from_csr(&init.pta_csr));
     ctx.part_final(session, &policy_bytes, &[], &pta_chain.der_items())
@@ -267,8 +233,6 @@ fn build_fixture(ctx: &TestCtx, wrong_receiver_key: bool, key_scope: common::Key
 
     let (masked_receiver, receiver_report, receiver_pub) =
         sealing_key_report_and_pub(ctx, session.session_id, key_scope);
-    let (masked_sender, sender_report, _) =
-        sealing_key_report_and_pub(ctx, session.session_id, key_scope);
     let (_masked_destination, destination_report, _) =
         sealing_key_report_and_pub(ctx, session.session_id, key_scope);
     let wrong_receiver_key = wrong_receiver_key
@@ -284,7 +248,6 @@ fn build_fixture(ctx: &TestCtx, wrong_receiver_key: bool, key_scope: common::Key
 
     let request = TborSdCreateRemoteBackupReq {
         session_id: session.session_id,
-        masked_sealing_key: masked_sender,
         receiver_cert_chain: receiver_chain,
         receiver_mfgr_cert_chain: mfgr,
         receiver_owner_cert_chain: owner,
@@ -293,22 +256,21 @@ fn build_fixture(ctx: &TestCtx, wrong_receiver_key: bool, key_scope: common::Key
             index: report_item.index,
             length: report_item.length,
         },
-        policy: PartPolicy::try_read_from_bytes(&policy).expect("policy image is canonical"),
+        policy: policy.clone(),
     };
-    let src_remote_backup = ctx
+    let source = ctx
         .tbor_oob(&request, &oob)
-        .expect("create real source remote backup")
-        .pok_remote_backup;
+        .expect("create real source remote backup");
+    let src_remote_backup = source.pok_remote_backup;
 
-    let evidence = build_reseal_evidence(&pid_pub, &pota_key, &sender_report, &destination_report);
+    let evidence = build_reseal_evidence(&pid_pub, &pota_key, &destination_report);
     let request = TborSdResealRemoteBackupReq {
         session_id: session.session_id,
         masked_sealing_key: masked_receiver,
-        policy: PartPolicy::try_read_from_bytes(&policy).expect("policy image is canonical"),
+        policy: policy.clone(),
         src_mfgr_cert_chain: evidence.src_mfgr.clone(),
         src_owner_cert_chain: evidence.src_owner.clone(),
         src_part_owner_cert_chain: evidence.src_part_owner.clone(),
-        src_report: evidence.src_report,
         dest_mfgr_cert_chain: evidence.dest_mfgr.clone(),
         dest_owner_cert_chain: evidence.dest_owner.clone(),
         dest_part_owner_cert_chain: evidence.dest_part_owner.clone(),
@@ -417,11 +379,11 @@ fn run_case(ctx: &TestCtx, mutation: Mutation, key_scope: common::KeyScope) {
             );
         }
         Mutation::PolicyHashMismatch => {
-            fixture.request.policy.info[0] ^= POLICY_MUTATION_MASK;
+            common::mutate_policy_tail(&mut fixture.request.policy, POLICY_MUTATION_MASK);
             assert_rejected(ctx, &fixture);
         }
-        Mutation::SourceReportOutOfRange => {
-            fixture.request.src_report.index = u8::MAX;
+        Mutation::SourceCertificateOutOfRange => {
+            fixture.request.src_mfgr_cert_chain[0].index = u8::MAX;
             assert_rejected(ctx, &fixture);
         }
         Mutation::DestinationReportOutOfRange => {
