@@ -629,6 +629,7 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
         }
         Expected::Status(status) => {
             let err = result.expect_err("invalid GCM request unexpectedly succeeded");
+            let status = ctx.device_status(&req, status);
             if active_sid != Some(req.session_id) {
                 assertions::assert_session_rejects(&err, status);
             } else {
@@ -681,13 +682,14 @@ mod tests {
     /// padding boundaries and descriptor aliases with reproducible controls.
     fn boundary_scenarios() {
         for scenario in [
-            0, 1, 2, 4, 5, 7, 17, 18, 21, 22, 23, 24, 26, 28, 29, 34, 36, 37, 38, 39,
+            0, 1, 2, 4, 5, 7, 11, 12, 17, 18, 21, 22, 23, 24, 26, 28, 29, 34, 36, 37, 38, 39,
         ] {
             for value in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16, 264, u16::MAX] {
                 let mut input =
                     FuzzInput::arbitrary(&mut Unstructured::new(&[scenario])).expect("seed");
                 input.role = common::FuzzRole::Cu;
                 input.op = 1;
+                input.session_id = value;
                 input.aad_len = value;
                 input.data_len = value;
                 input.in_index = 3;
