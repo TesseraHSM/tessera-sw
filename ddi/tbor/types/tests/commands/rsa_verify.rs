@@ -557,7 +557,7 @@ fn rsa_verify_rejects_signature_exceeding_max_length() {
     }
 }
 
-/// Rejects signatures supplied in host byte order instead of TBOR byte order.
+/// Rejects signatures supplied in the reverse of the expected device byte order.
 #[test]
 fn rsa_verify_rejects_incorrect_signature_byte_order() {
     let ctx = TestCtx::new();
@@ -585,9 +585,10 @@ fn rsa_verify_rejects_incorrect_signature_byte_order() {
     ctx.tbor_oob(&req, &[message])
         .expect("correct byte order verifies");
 
-    assert_ne!(req.signature, signature);
+    let correct_signature = req.signature.clone();
+    req.signature.reverse();
 
-    req.signature = signature;
+    assert_ne!(req.signature, correct_signature);
 
     ctx.expect_fw_reject_oob(&req, &[message], TborStatus::RsaVerifyFailed);
 }
