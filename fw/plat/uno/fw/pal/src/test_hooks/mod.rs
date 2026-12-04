@@ -16,8 +16,9 @@
 //! Nothing above the PAL knows any of this exists: the opcode is in no
 //! core table and the wire types are in no core crate. Test actions are
 //! enabled independently by `tsra_test_hooks` and
-//! `fips_validation_hooks`. With neither feature this module is compiled
-//! out and uno rejects every custom opcode.
+//! `fips_validation_hooks`. `TestCapabilities` is answered in every build,
+//! so a host can tell which of them an image has; with neither feature it
+//! reports none, and every other custom opcode is rejected.
 //!
 //! # Layout
 //!
@@ -25,6 +26,7 @@
 //! - [`mbor_dispatch`] — the router: it decodes the envelope once, checks
 //!   the opcode, and hands the request data to the matching handler.
 //! - [`test_action`] — the `TestAction` (`DdiOp` 2004) handler.
+//! - [`test_capabilities`] — the `TestCapabilities` (`DdiOp` 2009) handler.
 //! - [`get_priv_key`] / [`raw_key_import`] — FIPS-validation action handlers.
 //! - [`get_rng`] — the `GetRng` FIPS-validation action handler.
 //!
@@ -69,6 +71,7 @@ mod get_rng;
 mod raw_key_import;
 #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 mod test_action;
+mod test_capabilities;
 #[cfg(feature = "tsra_test_hooks")]
 mod trigger_crash;
 
@@ -99,10 +102,14 @@ impl<F: Future> Future for Outlined<&mut F> {
 #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 const DDI_OP_TEST_ACTION: u32 = 2004;
 
+/// `TestCapabilities`, answered in every build, production included.
+const DDI_OP_TEST_CAPABILITIES: u32 = 2009;
+
 fn handles_opcode(opcode: u32) -> bool {
     match opcode {
         #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
         DDI_OP_TEST_ACTION => true,
+        DDI_OP_TEST_CAPABILITIES => true,
         _ => false,
     }
 }
@@ -169,6 +176,9 @@ pub(crate) async fn mbor_dispatch<'p>(
             #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
             DDI_OP_TEST_ACTION => {
                 test_action::dispatch(pal, io, &hdr, &mut decoder, request_len).await
+            }
+            DDI_OP_TEST_CAPABILITIES => {
+                test_capabilities::dispatch(pal, io, &hdr, &mut decoder, request_len)
             }
             _ => Err(HsmError::UnsupportedCmd),
         }
