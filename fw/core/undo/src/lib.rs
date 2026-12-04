@@ -376,7 +376,10 @@ impl<'a> UndoLog<'a> {
         self.push_entry(UndoEntry::session_close(id))
     }
 
-    /// Restore a failed recovery handshake to its reserved stale slot.
+    /// Record a recreation of an existing session's slot.
+    ///
+    /// undo → delete its new backing key and restore NeedsRenegotiation,
+    /// retaining the logical ID; commit → keep the recreated session.
     pub fn push_session_reopen(&mut self, id: HsmSessId) -> HsmResult<()> {
         self.push_entry(UndoEntry {
             tag: KIND_SESSION_REOPEN,
@@ -774,6 +777,7 @@ mod tests {
     const OP_SET_BOOL: u8 = 7;
     const OP_SET_BYTES: u8 = 8;
     const OP_SESSION_DESTROY: u8 = 9;
+    const OP_SESSION_ROLLBACK_REOPEN: u8 = 10;
 
     #[derive(Clone, Copy, Default)]
     struct Rec {
@@ -787,7 +791,9 @@ mod tests {
         n: Cell<usize>,
         fail_enable: Cell<bool>,
         fail_delete: Cell<bool>,
+        fail_prop_restore: Cell<bool>,
         fail_session_destroy: Cell<bool>,
+        fail_session_rollback_reopen: Cell<bool>,
         last_bytes: RefCell<[u8; 64]>,
         last_bytes_len: Cell<usize>,
     }
@@ -799,7 +805,9 @@ mod tests {
                 n: Cell::new(0),
                 fail_enable: Cell::new(false),
                 fail_delete: Cell::new(false),
+                fail_prop_restore: Cell::new(false),
                 fail_session_destroy: Cell::new(false),
+                fail_session_rollback_reopen: Cell::new(false),
                 last_bytes: RefCell::new([0u8; 64]),
                 last_bytes_len: Cell::new(0),
             }
@@ -858,7 +866,11 @@ mod tests {
         }
         fn prop_clear(&self, _io: &Self::Io, id: HsmPartPropId) -> HsmResult<()> {
             self.record(OP_CLEAR, id.raw(), 0);
-            Ok(())
+            if self.fail_prop_restore.get() {
+                Err(HsmError::InvalidArg)
+            } else {
+                Ok(())
+            }
         }
         fn prop_set_u8(&self, _io: &Self::Io, id: HsmPartPropId, value: u8) -> HsmResult<()> {
             self.record(OP_SET_U8, id.raw(), u32::from(value));
@@ -866,7 +878,11 @@ mod tests {
         }
         fn prop_set_u16(&self, _io: &Self::Io, id: HsmPartPropId, value: u16) -> HsmResult<()> {
             self.record(OP_SET_U16, id.raw(), u32::from(value));
-            Ok(())
+            if self.fail_prop_restore.get() {
+                Err(HsmError::InvalidArg)
+            } else {
+                Ok(())
+            }
         }
         fn prop_set_u32(&self, _io: &Self::Io, id: HsmPartPropId, value: u32) -> HsmResult<()> {
             self.record(OP_SET_U32, id.raw(), value);
@@ -890,6 +906,14 @@ mod tests {
         async fn session_destroy(&self, _io: &Self::Io, id: HsmSessId) -> HsmResult<()> {
             self.record(OP_SESSION_DESTROY, u16::from(id), 0);
             if self.fail_session_destroy.get() {
+                Err(HsmError::InvalidArg)
+            } else {
+                Ok(())
+            }
+        }
+        async fn session_reopen(&self, _io: &Self::Io, id: HsmSessId) -> HsmResult<()> {
+            self.record(OP_SESSION_ROLLBACK_REOPEN, u16::from(id), 0);
+            if self.fail_session_rollback_reopen.get() {
                 Err(HsmError::InvalidArg)
             } else {
                 Ok(())
@@ -1017,6 +1041,48 @@ mod tests {
     }
 
     #[test]
+    fn provisioning_property_undo_restores_values_and_commit_keeps_them() {
+        let m = MockVerbs::new();
+        let io = FakeIo::default();
+        log!(commit_log);
+        commit_log
+            .push_prop_restore_absent(HsmPartPropId::CREDENTIAL)
+            .unwrap();
+        commit_log
+            .push_prop_restore_scalar(HsmPartPropId::RSA_UNWRAPPING_KEY_ID, 7)
+            .unwrap();
+        assert_eq!(run_commit(commit_log, &m, &io), WalkOutcome::Ok);
+        assert_eq!(m.count(), 0);
+
+        log!(undo_log);
+        undo_log
+            .push_prop_restore_absent(HsmPartPropId::CREDENTIAL)
+            .unwrap();
+        undo_log
+            .push_prop_restore_scalar(HsmPartPropId::RSA_UNWRAPPING_KEY_ID, 7)
+            .unwrap();
+        assert_eq!(run_undo(undo_log, &m, &io), WalkOutcome::Ok);
+        m.assert_rec(0, OP_SET_U16, HsmPartPropId::RSA_UNWRAPPING_KEY_ID.raw(), 7);
+        m.assert_rec(1, OP_CLEAR, HsmPartPropId::CREDENTIAL.raw(), 0);
+    }
+
+    #[test]
+    fn failed_prop_restore_poisons_and_walk_continues() {
+        let m = MockVerbs::new();
+        m.fail_prop_restore.set(true);
+        let io = FakeIo::default();
+        log!(log);
+        log.push_vault_create(key(5)).unwrap();
+        log.push_prop_restore_absent(HsmPartPropId::CREDENTIAL)
+            .unwrap();
+        log.push_prop_restore_scalar(HsmPartPropId::RSA_UNWRAPPING_KEY_ID, 7)
+            .unwrap();
+        assert_eq!(run_undo(log, &m, &io), WalkOutcome::Poisoned);
+        assert_eq!(m.count(), 3);
+        m.assert_rec(2, OP_DELETE, 5, 0);
+    }
+
+    #[test]
     fn session_destroy_undoes_and_commit_noops() {
         let m = MockVerbs::new();
         let io = FakeIo::default();
@@ -1043,6 +1109,36 @@ mod tests {
         m.fail_session_destroy.set(true);
         let io = FakeIo::default();
         assert_eq!(run_undo(log, &m, &io), WalkOutcome::Ok);
+    }
+
+    #[test]
+    fn session_reopen_commit_keeps_session_and_undo_uses_dedicated_inverse() {
+        let m = MockVerbs::new();
+        let io = FakeIo::default();
+        log!(commit_log);
+        commit_log.push_session_reopen(HsmSessId::from(7)).unwrap();
+        assert_eq!(run_commit(commit_log, &m, &io), WalkOutcome::Ok);
+        assert_eq!(m.count(), 0);
+
+        log!(undo_log);
+        undo_log.push_session_reopen(HsmSessId::from(7)).unwrap();
+        assert_eq!(run_undo(undo_log, &m, &io), WalkOutcome::Ok);
+        assert_eq!(m.count(), 1);
+        m.assert_rec(0, OP_SESSION_ROLLBACK_REOPEN, 7, 0);
+    }
+
+    #[test]
+    fn failed_reopen_inverse_poisons_and_walk_continues() {
+        let m = MockVerbs::new();
+        m.fail_session_rollback_reopen.set(true);
+        let io = FakeIo::default();
+        log!(log);
+        log.push_vault_create(HsmKeyId::from(2)).unwrap();
+        log.push_session_reopen(HsmSessId::from(3)).unwrap();
+        assert_eq!(run_undo(log, &m, &io), WalkOutcome::Poisoned);
+        assert_eq!(m.count(), 2);
+        m.assert_rec(0, OP_SESSION_ROLLBACK_REOPEN, 3, 0);
+        m.assert_rec(1, OP_DELETE, 2, 0);
     }
 
     #[test]
