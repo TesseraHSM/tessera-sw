@@ -216,3 +216,287 @@ fn mlkem_encapsulate_rejects_payload_gap() {
 
     ctx.expect_fw_reject(&PayloadGapReq(req), TborStatus::TborNonCanonicalLayout);
 }
+
+/// Generates a valid local ML-KEM public key for the supplied session.
+fn generate_encapsulation_public_key(ctx: &TestCtx, session_id: u16, p: &MlKemParams) -> Vec<u8> {
+    ctx.tbor(&TborMlKemGenerateKeyReq {
+        session_id,
+        scope: SCOPE_LOCAL,
+        key_kind: p.key_kind,
+    })
+    .unwrap_or_else(|e| panic!("MlKemGenerateKey({}): {e:?}", p.name))
+    .pub_key
+}
+
+/// Rejects an empty ML-KEM public key.
+#[test]
+fn mlkem_encapsulate_rejects_empty_public_key() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let result = ctx.tbor(&TborMlKemEncapsulateReq {
+        session_id: session.session_id,
+        scope: SCOPE_LOCAL,
+        pub_key: Vec::new(),
+    });
+
+    assert!(result.is_err(), "empty public key must be rejected");
+}
+
+/// Rejects a one-byte ML-KEM public key.
+#[test]
+fn mlkem_encapsulate_rejects_one_byte_public_key() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let result = ctx.tbor(&TborMlKemEncapsulateReq {
+        session_id: session.session_id,
+        scope: SCOPE_LOCAL,
+        pub_key: vec![0x11],
+    });
+
+    assert!(result.is_err(), "one-byte public key must be rejected");
+}
+
+/// Rejects a generated public key with its final byte removed.
+fn reject_truncated_public_key_case(p: &MlKemParams) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let mut pub_key = generate_encapsulation_public_key(&ctx, session.session_id, p);
+
+    let original_len = pub_key.len();
+
+    assert!(
+        pub_key.pop().is_some(),
+        "{} generated public key is empty",
+        p.name
+    );
+
+    let result = ctx.tbor(&TborMlKemEncapsulateReq {
+        session_id: session.session_id,
+        scope: SCOPE_LOCAL,
+        pub_key,
+    });
+
+    assert!(
+        result.is_err(),
+        "{} truncated public key must be rejected: length {}",
+        p.name,
+        original_len - 1
+    );
+}
+
+/// Rejects a truncated ML-KEM-512 public key.
+#[test]
+fn mlkem_encapsulate_rejects_truncated_public_key_512() {
+    reject_truncated_public_key_case(&ML_KEM_512);
+}
+
+/// Rejects a truncated ML-KEM-768 public key.
+#[test]
+fn mlkem_encapsulate_rejects_truncated_public_key_768() {
+    reject_truncated_public_key_case(&ML_KEM_768);
+}
+
+/// Rejects a truncated ML-KEM-1024 public key.
+#[test]
+fn mlkem_encapsulate_rejects_truncated_public_key_1024() {
+    reject_truncated_public_key_case(&ML_KEM_1024);
+}
+
+/// Rejects a generated public key with one extra byte appended.
+fn reject_oversized_public_key_case(p: &MlKemParams) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let mut pub_key = generate_encapsulation_public_key(&ctx, session.session_id, p);
+
+    pub_key.push(0x00);
+    let invalid_len = pub_key.len();
+
+    let result = ctx.tbor(&TborMlKemEncapsulateReq {
+        session_id: session.session_id,
+        scope: SCOPE_LOCAL,
+        pub_key,
+    });
+
+    assert!(
+        result.is_err(),
+        "{} oversized public key must be rejected: length {}",
+        p.name,
+        invalid_len
+    );
+}
+
+/// Rejects an oversized ML-KEM-512 public key.
+#[test]
+fn mlkem_encapsulate_rejects_oversized_public_key_512() {
+    reject_oversized_public_key_case(&ML_KEM_512);
+}
+
+/// Rejects an oversized ML-KEM-768 public key.
+#[test]
+fn mlkem_encapsulate_rejects_oversized_public_key_768() {
+    reject_oversized_public_key_case(&ML_KEM_768);
+}
+
+/// Rejects an oversized ML-KEM-1024 public key.
+#[test]
+fn mlkem_encapsulate_rejects_oversized_public_key_1024() {
+    reject_oversized_public_key_case(&ML_KEM_1024);
+}
+
+/// Rejects a correctly sized public key containing noncanonical coefficients.
+fn reject_noncanonical_public_key_case(p: &MlKemParams, public_key_len: usize) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let result = ctx.tbor(&TborMlKemEncapsulateReq {
+        session_id: session.session_id,
+        scope: SCOPE_LOCAL,
+        pub_key: vec![0xFF; public_key_len],
+    });
+
+    assert!(
+        result.is_err(),
+        "{} noncanonical public key must be rejected",
+        p.name
+    );
+}
+
+/// Rejects an ML-KEM-512 public key with noncanonical coefficients.
+#[test]
+fn mlkem_encapsulate_rejects_noncanonical_public_key_512() {
+    reject_noncanonical_public_key_case(&ML_KEM_512, 800);
+}
+
+/// Rejects an ML-KEM-768 public key with noncanonical coefficients.
+#[test]
+fn mlkem_encapsulate_rejects_noncanonical_public_key_768() {
+    reject_noncanonical_public_key_case(&ML_KEM_768, 1184);
+}
+
+/// Rejects an ML-KEM-1024 public key with noncanonical coefficients.
+#[test]
+fn mlkem_encapsulate_rejects_noncanonical_public_key_1024() {
+    reject_noncanonical_public_key_case(&ML_KEM_1024, 1568);
+}
+
+/// Rejects encapsulation using an invalid session ID.
+#[test]
+fn mlkem_encapsulate_rejects_invalid_session_id() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let pub_key = generate_encapsulation_public_key(&ctx, session.session_id, &ML_KEM_512);
+
+    let result = ctx.tbor(&TborMlKemEncapsulateReq {
+        session_id: u16::MAX,
+        scope: SCOPE_LOCAL,
+        pub_key,
+    });
+
+    assert!(result.is_err(), "invalid session ID must be rejected");
+}
+
+/// Rejects encapsulation using an invalid key scope.
+#[test]
+fn mlkem_encapsulate_rejects_invalid_scope() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let pub_key = generate_encapsulation_public_key(&ctx, session.session_id, &ML_KEM_512);
+
+    let result = ctx.tbor(&TborMlKemEncapsulateReq {
+        session_id: session.session_id,
+        scope: 0xFF,
+        pub_key,
+    });
+
+    assert!(result.is_err(), "invalid key scope must be rejected");
+}
+
+/// Verifies that repeated encapsulation produces fresh ciphertexts.
+fn repeated_encapsulation_case(p: &MlKemParams) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let pub_key = generate_encapsulation_public_key(&ctx, session.session_id, p);
+
+    let req = TborMlKemEncapsulateReq {
+        session_id: session.session_id,
+        scope: SCOPE_LOCAL,
+        pub_key,
+    };
+
+    let first = ctx
+        .tbor(&req)
+        .unwrap_or_else(|e| panic!("first MlKemEncapsulate({}): {e:?}", p.name));
+
+    let second = ctx
+        .tbor(&req)
+        .unwrap_or_else(|e| panic!("second MlKemEncapsulate({}): {e:?}", p.name));
+
+    for resp in [&first, &second] {
+        assert_eq!(
+            resp.ciphertext.len(),
+            p.ciphertext_len,
+            "{} ciphertext length",
+            p.name
+        );
+
+        assert_eq!(
+            resp.masked_shared_secret.len(),
+            MASKED_MLKEM_SHARED_SECRET_MAX_LEN,
+            "{} masked shared secret length",
+            p.name
+        );
+
+        assert!(
+            resp.ciphertext.iter().any(|&b| b != 0),
+            "{} ciphertext is all zeroes",
+            p.name
+        );
+
+        assert!(
+            resp.masked_shared_secret.iter().any(|&b| b != 0),
+            "{} masked shared secret is all zeroes",
+            p.name
+        );
+
+        assert_not_truncated_at_page(&resp.ciphertext, p.name);
+
+        assert_not_truncated_at_page(&resp.masked_shared_secret, p.name);
+    }
+
+    assert_ne!(
+        first.ciphertext, second.ciphertext,
+        "{} repeated encapsulation must produce fresh ciphertexts",
+        p.name
+    );
+
+    assert_ne!(
+        first.masked_shared_secret, second.masked_shared_secret,
+        "{} repeated encapsulation returned identical masked secrets",
+        p.name
+    );
+}
+
+/// Verifies fresh ciphertext generation for repeated ML-KEM-512 encapsulation.
+#[test]
+fn mlkem_encapsulate_repeated_encapsulation_512() {
+    repeated_encapsulation_case(&ML_KEM_512);
+}
+
+/// Verifies fresh ciphertext generation for repeated ML-KEM-768 encapsulation.
+#[test]
+fn mlkem_encapsulate_repeated_encapsulation_768() {
+    repeated_encapsulation_case(&ML_KEM_768);
+}
+
+/// Verifies fresh ciphertext generation for repeated ML-KEM-1024 encapsulation.
+#[test]
+fn mlkem_encapsulate_repeated_encapsulation_1024() {
+    repeated_encapsulation_case(&ML_KEM_1024);
+}

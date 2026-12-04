@@ -395,3 +395,518 @@ fn mlkem_decapsulate_rejects_bad_masked_key_layout() {
         },
     );
 }
+
+/// Rejects ciphertext lengths that do not match the ML-KEM parameter set.
+fn decapsulate_invalid_ciphertext_length_case(p: &MlKemParams) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let key = ctx
+        .tbor(&TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            key_kind: p.key_kind,
+        })
+        .expect("MlKemGenerateKey");
+
+    for len in [
+        0,
+        1,
+        p.ciphertext_len / 2,
+        p.ciphertext_len - 1,
+        p.ciphertext_len + 1,
+    ] {
+        let result = ctx.tbor(&TborMlKemDecapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            masked_key: key.masked_key.clone(),
+            ciphertext: vec![0x42; len],
+        });
+
+        assert!(
+            result.is_err(),
+            "{}: accepted invalid ciphertext length {}",
+            p.name,
+            len
+        );
+    }
+}
+
+/// Rejects invalid ciphertext lengths for ML-KEM-512.
+#[test]
+fn mlkem_decapsulate_512_rejects_invalid_ciphertext_lengths() {
+    decapsulate_invalid_ciphertext_length_case(&ML_KEM_512);
+}
+
+/// Rejects invalid ciphertext lengths for ML-KEM-768.
+#[test]
+fn mlkem_decapsulate_768_rejects_invalid_ciphertext_lengths() {
+    decapsulate_invalid_ciphertext_length_case(&ML_KEM_768);
+}
+
+/// Rejects invalid ciphertext lengths for ML-KEM-1024.
+#[test]
+fn mlkem_decapsulate_1024_rejects_invalid_ciphertext_lengths() {
+    decapsulate_invalid_ciphertext_length_case(&ML_KEM_1024);
+}
+
+/// Rejects ciphertexts generated for a different ML-KEM parameter set.
+#[test]
+fn mlkem_decapsulate_rejects_cross_parameter_set_ciphertexts() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let params = [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024];
+
+    for key_params in params {
+        let key = ctx
+            .tbor(&TborMlKemGenerateKeyReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                key_kind: key_params.key_kind,
+            })
+            .expect("MlKemGenerateKey");
+
+        for ct_params in params {
+            if key_params.key_kind == ct_params.key_kind {
+                continue;
+            }
+
+            let other_key = ctx
+                .tbor(&TborMlKemGenerateKeyReq {
+                    session_id: session.session_id,
+                    scope: SCOPE_LOCAL,
+                    key_kind: ct_params.key_kind,
+                })
+                .expect("MlKemGenerateKey");
+
+            let encap = ctx
+                .tbor(&TborMlKemEncapsulateReq {
+                    session_id: session.session_id,
+                    scope: SCOPE_LOCAL,
+                    pub_key: other_key.pub_key,
+                })
+                .expect("MlKemEncapsulate");
+
+            let result = ctx.tbor(&TborMlKemDecapsulateReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                masked_key: key.masked_key.clone(),
+                ciphertext: encap.ciphertext,
+            });
+
+            assert!(
+                result.is_err(),
+                "{} key accepted {} ciphertext",
+                key_params.name,
+                ct_params.name
+            );
+        }
+    }
+}
+
+/// Rejects empty and truncated masked private keys.
+#[test]
+fn mlkem_decapsulate_rejects_invalid_masked_key_lengths() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let key = ctx
+        .tbor(&TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            key_kind: ML_KEM_512.key_kind,
+        })
+        .expect("MlKemGenerateKey");
+
+    let encap = ctx
+        .tbor(&TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            pub_key: key.pub_key,
+        })
+        .expect("MlKemEncapsulate");
+
+    for len in [0, 1, 4, key.masked_key.len() / 2, key.masked_key.len() - 1] {
+        let result = ctx.tbor(&TborMlKemDecapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            masked_key: key.masked_key[..len].to_vec(),
+            ciphertext: encap.ciphertext.clone(),
+        });
+
+        assert!(
+            result.is_err(),
+            "accepted masked key with invalid length {}",
+            len
+        );
+    }
+}
+
+/// Rejects corruption of the masked key header and interior bytes.
+#[test]
+fn mlkem_decapsulate_rejects_corrupted_masked_key_bytes() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let key = ctx
+        .tbor(&TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            key_kind: ML_KEM_512.key_kind,
+        })
+        .expect("MlKemGenerateKey");
+
+    let encap = ctx
+        .tbor(&TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            pub_key: key.pub_key,
+        })
+        .expect("MlKemEncapsulate");
+
+    let len = key.masked_key.len();
+
+    for offset in [0, 3, len / 4, len / 2, len * 3 / 4] {
+        let mut tampered = key.masked_key.clone();
+        tampered[offset] ^= 0x01;
+
+        let result = ctx.tbor(&TborMlKemDecapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            masked_key: tampered,
+            ciphertext: encap.ciphertext.clone(),
+        });
+
+        assert!(
+            result.is_err(),
+            "accepted masked key corrupted at offset {}",
+            offset
+        );
+    }
+}
+
+/// Rejects decapsulation using an invalid session ID.
+#[test]
+fn mlkem_decapsulate_rejects_invalid_session_id() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let key = ctx
+        .tbor(&TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            key_kind: ML_KEM_512.key_kind,
+        })
+        .expect("MlKemGenerateKey");
+
+    let encap = ctx
+        .tbor(&TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            pub_key: key.pub_key,
+        })
+        .expect("MlKemEncapsulate");
+
+    let result = ctx.tbor(&TborMlKemDecapsulateReq {
+        session_id: u16::MAX,
+        scope: SCOPE_LOCAL,
+        masked_key: key.masked_key,
+        ciphertext: encap.ciphertext,
+    });
+
+    assert!(
+        result.is_err(),
+        "decapsulation accepted an invalid session ID"
+    );
+}
+
+/// Rejects decapsulation with an invalid key scope.
+#[test]
+fn mlkem_decapsulate_rejects_invalid_scope() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let key = ctx
+        .tbor(&TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            key_kind: ML_KEM_512.key_kind,
+        })
+        .expect("MlKemGenerateKey");
+
+    let encap = ctx
+        .tbor(&TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            pub_key: key.pub_key,
+        })
+        .expect("MlKemEncapsulate");
+
+    let result = ctx.tbor(&TborMlKemDecapsulateReq {
+        session_id: session.session_id,
+        scope: u8::MAX,
+        masked_key: key.masked_key,
+        ciphertext: encap.ciphertext,
+    });
+
+    assert!(result.is_err(), "decapsulation accepted an invalid scope");
+}
+
+/// Returns a well-formed masked secret for corrupted ciphertexts of valid length.
+fn decapsulate_implicit_rejection_case(p: &MlKemParams) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let key = ctx
+        .tbor(&TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            key_kind: p.key_kind,
+        })
+        .expect("MlKemGenerateKey");
+
+    let encap = ctx
+        .tbor(&TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            pub_key: key.pub_key,
+        })
+        .expect("MlKemEncapsulate");
+
+    let mut ciphertexts = vec![
+        ("all zero", vec![0u8; p.ciphertext_len]),
+        ("all FF", vec![0xFF; p.ciphertext_len]),
+    ];
+
+    for (name, offset) in [
+        ("first byte", 0),
+        ("middle byte", p.ciphertext_len / 2),
+        ("last byte", p.ciphertext_len - 1),
+    ] {
+        let mut corrupted = encap.ciphertext.clone();
+        corrupted[offset] ^= 0x01;
+        ciphertexts.push((name, corrupted));
+    }
+
+    for (name, ciphertext) in ciphertexts {
+        let resp = ctx
+            .tbor(&TborMlKemDecapsulateReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                masked_key: key.masked_key.clone(),
+                ciphertext,
+            })
+            .unwrap_or_else(|e| panic!("{}: {} implicit rejection failed: {e:?}", p.name, name));
+
+        assert_eq!(
+            resp.masked_shared_secret.len(),
+            MASKED_MLKEM_SHARED_SECRET_MAX_LEN,
+            "{}: {} returned incorrect secret length",
+            p.name,
+            name
+        );
+
+        assert!(
+            resp.masked_shared_secret.iter().any(|&b| b != 0),
+            "{}: {} returned an all-zero masked secret",
+            p.name,
+            name
+        );
+
+        assert_not_truncated_at_page(&resp.masked_shared_secret, p.name);
+    }
+}
+
+/// Verifies implicit rejection behavior for ML-KEM-512.
+#[test]
+fn mlkem_decapsulate_512_implicit_rejection() {
+    decapsulate_implicit_rejection_case(&ML_KEM_512);
+}
+
+/// Verifies implicit rejection behavior for ML-KEM-768.
+#[test]
+fn mlkem_decapsulate_768_implicit_rejection() {
+    decapsulate_implicit_rejection_case(&ML_KEM_768);
+}
+
+/// Verifies implicit rejection behavior for ML-KEM-1024.
+#[test]
+fn mlkem_decapsulate_1024_implicit_rejection() {
+    decapsulate_implicit_rejection_case(&ML_KEM_1024);
+}
+
+/// Implicitly rejects ciphertext generated for another key of the same parameter set.
+fn decapsulate_wrong_private_key_case(p: &MlKemParams) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let key_a = ctx
+        .tbor(&TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            key_kind: p.key_kind,
+        })
+        .expect("MlKemGenerateKey A");
+
+    let key_b = ctx
+        .tbor(&TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            key_kind: p.key_kind,
+        })
+        .expect("MlKemGenerateKey B");
+
+    assert_ne!(key_a.pub_key, key_b.pub_key);
+
+    let encap = ctx
+        .tbor(&TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            pub_key: key_a.pub_key,
+        })
+        .expect("MlKemEncapsulate");
+
+    let resp = ctx
+        .tbor(&TborMlKemDecapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            masked_key: key_b.masked_key,
+            ciphertext: encap.ciphertext,
+        })
+        .expect("wrong private key must trigger implicit rejection");
+
+    assert_eq!(
+        resp.masked_shared_secret.len(),
+        MASKED_MLKEM_SHARED_SECRET_MAX_LEN
+    );
+
+    assert!(
+        resp.masked_shared_secret.iter().any(|&b| b != 0),
+        "{}: returned an all-zero masked secret",
+        p.name
+    );
+
+    assert_not_truncated_at_page(&resp.masked_shared_secret, p.name);
+}
+
+/// Verifies implicit rejection with a different ML-KEM-512 private key.
+#[test]
+fn mlkem_decapsulate_512_wrong_private_key() {
+    decapsulate_wrong_private_key_case(&ML_KEM_512);
+}
+
+/// Verifies implicit rejection with a different ML-KEM-768 private key.
+#[test]
+fn mlkem_decapsulate_768_wrong_private_key() {
+    decapsulate_wrong_private_key_case(&ML_KEM_768);
+}
+
+/// Verifies implicit rejection with a different ML-KEM-1024 private key.
+#[test]
+fn mlkem_decapsulate_1024_wrong_private_key() {
+    decapsulate_wrong_private_key_case(&ML_KEM_1024);
+}
+
+/// Allows repeated decapsulation with the same masked key and ciphertext.
+#[test]
+fn mlkem_decapsulate_accepts_repeated_requests() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let key = ctx
+        .tbor(&TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            key_kind: ML_KEM_512.key_kind,
+        })
+        .expect("MlKemGenerateKey");
+
+    let encap = ctx
+        .tbor(&TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            pub_key: key.pub_key,
+        })
+        .expect("MlKemEncapsulate");
+
+    for iteration in 0..3 {
+        let resp = ctx
+            .tbor(&TborMlKemDecapsulateReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                masked_key: key.masked_key.clone(),
+                ciphertext: encap.ciphertext.clone(),
+            })
+            .unwrap_or_else(|e| panic!("decapsulation iteration {iteration} failed: {e:?}"));
+
+        assert_eq!(
+            resp.masked_shared_secret.len(),
+            MASKED_MLKEM_SHARED_SECRET_MAX_LEN
+        );
+
+        assert!(
+            resp.masked_shared_secret.iter().any(|&b| b != 0),
+            "iteration {iteration}: returned an all-zero masked secret"
+        );
+
+        assert_not_truncated_at_page(&resp.masked_shared_secret, "repeated decapsulation");
+    }
+}
+
+/// Preserves session usability after rejecting a malformed decapsulation request.
+#[test]
+fn mlkem_decapsulate_accepts_valid_request_after_rejection() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    let key = ctx
+        .tbor(&TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            key_kind: ML_KEM_512.key_kind,
+        })
+        .expect("MlKemGenerateKey");
+
+    let encap = ctx
+        .tbor(&TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            pub_key: key.pub_key,
+        })
+        .expect("MlKemEncapsulate");
+
+    let mut tampered = key.masked_key.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0x01;
+
+    let rejected = ctx.tbor(&TborMlKemDecapsulateReq {
+        session_id: session.session_id,
+        scope: SCOPE_LOCAL,
+        masked_key: tampered,
+        ciphertext: encap.ciphertext.clone(),
+    });
+
+    assert!(rejected.is_err(), "accepted corrupted masked key");
+
+    let resp = ctx
+        .tbor(&TborMlKemDecapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            masked_key: key.masked_key,
+            ciphertext: encap.ciphertext,
+        })
+        .expect("valid decapsulation failed after rejected request");
+
+    assert_eq!(
+        resp.masked_shared_secret.len(),
+        MASKED_MLKEM_SHARED_SECRET_MAX_LEN
+    );
+
+    assert!(
+        resp.masked_shared_secret.iter().any(|&b| b != 0),
+        "returned an all-zero masked secret after recovery"
+    );
+
+    assert_not_truncated_at_page(&resp.masked_shared_secret, "decapsulation after rejection");
+}
