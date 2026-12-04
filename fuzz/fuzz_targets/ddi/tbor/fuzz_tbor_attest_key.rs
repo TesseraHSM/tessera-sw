@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-#![no_main]
+#![cfg_attr(not(test), no_main)]
 
 #[path = "../../common.rs"]
 mod common;
@@ -298,14 +298,8 @@ fn verify_signed_report(
     expected_report_data: &[u8; KEY_REPORT_DATA_LEN],
 ) -> KeyAttestationReport {
     // 1. PID pubkey from the slot-0 chain leaf.
-    let info = ctx.cert_chain_info().expect("GetCertChainInfo");
-    let num_certs = info.data.num_certs;
-    assert!(num_certs >= 1, "cert chain must contain the PID leaf");
-    let leaf = ctx
-        .get_certificate(num_certs - 1)
-        .expect("GetCertificate(PID leaf)");
-    let leaf_bytes = leaf.data.certificate.as_slice();
-    let leaf = X509Certificate::from_der(leaf_bytes).expect("PID leaf parses as X.509");
+    let leaf_der = ctx.leaf_certificate().expect("PID leaf certificate");
+    let leaf = X509Certificate::from_der(&leaf_der).expect("PID leaf parses as X.509");
     let pid_spki = leaf.get_public_key_der().expect("PID leaf SPKI extracts");
     let pid_pub =
         tsra_crypto::EccPublicKey::from_bytes(&pid_spki).expect("PID pubkey loads from leaf SPKI");
@@ -487,3 +481,66 @@ fuzz_target!(|input: FuzzInput| {
             .expect("session close should succeed");
     });
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_ecc_and_rsa_attestations() {
+        common::common_fuzz_test(&|ctx, _| {
+            let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
+            common::finalize_partition(ctx, &session);
+            for scope in [MaskingScope::Ephemeral, MaskingScope::Local] {
+                for key_source in [
+                    KeySource::EccGenerated(EccCurve::P256),
+                    KeySource::EccGenerated(EccCurve::P384),
+                    KeySource::EccGenerated(EccCurve::P521),
+                    KeySource::ImportedRsaKey,
+                ] {
+                    let input = FuzzInput {
+                        use_generated_key: true,
+                        key_source,
+                        scope: match scope {
+                            MaskingScope::Ephemeral => MaskingScope::Ephemeral,
+                            MaskingScope::Local => MaskingScope::Local,
+                        },
+                        fuzzed_key_data: FuzzKeyReportData {
+                            masked_key: Vec::new(),
+                            report_data: core::array::from_fn(|i| i as u8),
+                            hmac_key_length: 0,
+                        },
+                    };
+                    let (masked_key, expected) =
+                        generate_masked_key(ctx, session.session_id, &input);
+                    let report_data = input.fuzzed_key_data.report_data;
+                    let response = ctx
+                        .tbor(&TborKeyReportReq {
+                            session_id: session.session_id,
+                            masked_key,
+                            report_data,
+                            auth_envelope: Vec::new(),
+                        })
+                        .expect("KeyReport");
+                    match expected {
+                        Expected::Report { pub_key, coord_len } => {
+                            verify_key_report(
+                                ctx,
+                                &response.report,
+                                &report_data,
+                                &pub_key,
+                                coord_len,
+                            );
+                        }
+                        Expected::RsaReport { n, e } => {
+                            verify_rsa_key_report(ctx, &response.report, &report_data, &n, &e);
+                        }
+                        _ => panic!("fixture must produce an attestable key"),
+                    }
+                }
+            }
+            ctx.session_close(session.session_id)
+                .expect("close session");
+        });
+    }
+}

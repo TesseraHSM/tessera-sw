@@ -7,7 +7,7 @@
 //! short corpus entries reach firmware. Valid key producers and request
 //! authentication keep deep paths reachable without guessing cryptographic tags.
 
-#![no_main]
+#![cfg_attr(not(test), no_main)]
 
 #[path = "../../common.rs"]
 mod common;
@@ -464,13 +464,8 @@ fn verify_report(
 ) {
     assert!(!response.report.is_empty() && response.report.len() <= KEY_REPORT_MAX_LEN);
     assert_eq!(response.report.first(), Some(&0xD2));
-    let info = ctx.cert_chain_info().expect("certificate-chain info");
-    assert!(info.data.num_certs > 0);
-    let leaf = ctx
-        .get_certificate(info.data.num_certs - 1)
-        .expect("PID leaf");
-    let cert =
-        X509Certificate::from_der(leaf.data.certificate.as_slice()).expect("PID certificate");
+    let leaf_der = ctx.leaf_certificate().expect("PID leaf certificate");
+    let cert = X509Certificate::from_der(&leaf_der).expect("PID certificate");
     let public = EccPublicKey::from_bytes(&cert.get_public_key_der().expect("PID SPKI"))
         .expect("PID public key");
     let cose = CoseSign1Object::decode(&response.report).expect("COSE envelope");
@@ -921,3 +916,26 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
 libfuzzer_sys::fuzz_target!(|input: FuzzInput| {
     common::common_fuzz_test(&|ctx, path| run_case(ctx, path, &input));
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_generated_and_imported_key_reports() {
+        for (source, curve) in [
+            (0, common::EccCurve::P256),
+            (0, common::EccCurve::P384),
+            (0, common::EccCurve::P521),
+            (2, common::EccCurve::P521),
+            (3, common::EccCurve::P256),
+        ] {
+            let mut input =
+                FuzzInput::arbitrary(&mut Unstructured::new(&[])).expect("default input");
+            input.source = source;
+            input.curve = curve;
+            input.report_data = core::array::from_fn(|i| i as u8);
+            common::common_fuzz_test(&|ctx, path| run_case(ctx, path, &input));
+        }
+    }
+}
