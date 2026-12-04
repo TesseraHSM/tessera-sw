@@ -51,6 +51,12 @@ impl Xtask for FuzzSmoke {
         println!("Found fuzz targets:\n{targets}\n");
 
         for (index, target) in targets.split_whitespace().enumerate() {
+            // if running on duo firmware (api_rev == 2_0) & fuzz target is MBOR, skip it
+            if self.api_rev.as_deref() == Some("2_0") && target.starts_with("fuzz_mbor_") {
+                println!("Skipping {target} for API revision 2_0: MBOR targets are not supported on duo firmware");
+                continue;
+            }
+
             let seed = (index + 1).to_string();
             println!("[{seed}] Fuzzing {target} for {fuzz_time} seconds...");
             cmd!(
