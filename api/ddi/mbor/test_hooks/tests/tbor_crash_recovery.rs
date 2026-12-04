@@ -12,8 +12,10 @@
 //!
 //! Behaviour on this firmware:
 //! - Requires a device (PF or VF); the socket simulator is skipped.
-//! - Requires firmware built with `tsra_test_hooks`; otherwise `TriggerCrash`
-//!   returns [`DdiStatus::UnsupportedCmd`] and the case is skipped.
+//! - Reads the firmware's test capabilities first. With Tessera test hooks
+//!   the crash path runs; without them `TriggerCrash` must return exactly
+//!   [`DdiStatus::UnsupportedCmd`] (a production image), and the case ends
+//!   there. Firmware that predates the capability query is skipped.
 //! - The crash is sent as an MBOR `TestAction` on a TBOR CU session, through
 //!   the same device handle that owns that session.
 //! - Holds the test-hook suite's cross-process lock, so it never resets or
@@ -36,10 +38,12 @@ use test_with_tracing::test;
 use tsra_ddi::DdiError;
 use tsra_ddi::DriverError;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
+use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_test_hooks::DdiTestActionCrashReqInfo;
 use tsra_ddi_mbor_test_hooks::DdiTestActionCrashType;
 use tsra_ddi_mbor_test_hooks::DdiTestActionSocCpuId;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
@@ -227,8 +231,21 @@ fn crash_and_recover_body(ctx: &TestCtx, stage: Stage, crashed_cu: &Cell<Option<
     );
     let cu = bootstrap_rotated_cu(ctx, &ROTATED_CU_PSK);
 
+    // Read the test capabilities on the CU session (an in-session command).
+    let caps = helper_test_capabilities(ctx.dev(), cu.session_id);
+    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
+        println!("Firmware has no test-capability query; skipping.");
+        let close = ctx.session_close(cu.session_id);
+        assert!(close.is_ok(), "skip: CU session close failed: {close:?}");
+        return;
+    }
+    assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
+    let has_test_hooks = caps.unwrap() & TEST_CAP_TSRA_TEST_HOOKS != 0;
+
     // Inject the crash through the handle that owns the CU session.
-    crashed_cu.set(Some(cu.session_id));
+    if has_test_hooks {
+        crashed_cu.set(Some(cu.session_id));
+    }
     let resp = helper_test_action_cmd(
         ctx.dev(),
         cu.session_id,
@@ -237,11 +254,15 @@ fn crash_and_recover_body(ctx: &TestCtx, stage: Stage, crashed_cu: &Cell<Option<
             cpu_id: DdiTestActionSocCpuId::Admin,
         }),
     );
-    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &resp {
-        println!("TriggerCrash for Admin not supported by this firmware; skipping.");
-        crashed_cu.set(None);
+    if !has_test_hooks {
+        // A production image must refuse the test action, and nothing else.
+        println!("Firmware has no test hooks; TriggerCrash returned {resp:?}");
+        assert!(
+            matches!(resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))),
+            "without test hooks TriggerCrash must return UnsupportedCmd: {resp:?}"
+        );
         let close = ctx.session_close(cu.session_id);
-        assert!(close.is_ok(), "skip: CU session close failed: {close:?}");
+        assert!(close.is_ok(), "CU session close failed: {close:?}");
         return;
     }
     // A real crash resets the device, so the driver aborts the IO. Any other
