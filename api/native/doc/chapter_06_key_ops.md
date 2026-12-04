@@ -261,6 +261,19 @@ tsra_status tsra_key_derive(
  | [in] key_props   | [const tsra_key_prop_list*](#tsra_key_prop_list)     | key properties             |
  | [out] key_handle | [tsra_handle *](#tsra_handle)                        | key handle for derived key |
 
+**HKDF output attributes**
+
+HKDF accepts secret AES keys with both ENCRYPT and DECRYPT, or secret
+HMAC-SHA256/384/512 keys with both SIGN and VERIFY. Additional operation
+permissions, including derive-only HMAC properties, return
+`TSRA_STATUS_INVALID_KEY_PROPS`. The low-level TBOR command's derive-only
+HMAC mode is not exposed by this API.
+
+SESSION selects the output key's lifetime. LOCAL, SENSITIVE, and EXTRACTABLE
+are read-only: including them in `key_props` returns
+`TSRA_STATUS_INVALID_ARGUMENT`. Other firmware vault-policy attributes are
+not selectable through this API.
+
 **Returns**
 
 `TSRA_STATUS_SUCCESS` on success, error code otherwise
