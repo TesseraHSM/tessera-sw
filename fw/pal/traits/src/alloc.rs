@@ -261,8 +261,7 @@ impl HsmDmaBuf {
         if (src.as_ptr() as usize | dst.as_ptr() as usize) % 4 == 0 {
             // SAFETY: both buffers are word-aligned and hold `src.len()`
             // bytes, and `dst` is exclusively borrowed.
-            let done = unsafe { burst_copy(dst.as_mut_ptr(), src.as_ptr(), src.len()) };
-            dst[done..].copy_from_slice(&src[done..]);
+            unsafe { burst_copy(dst.as_mut_ptr(), src.as_ptr(), src.len()) };
             return true;
         }
         dst.copy_from_slice(src);
@@ -284,17 +283,15 @@ impl HsmDmaBuf {
         let src = self.inner.get(..len)?;
         let d = dst.as_mut_ptr().cast::<u8>();
         #[cfg(target_arch = "arm")]
-        let done = if (src.as_ptr() as usize | d as usize) % 4 == 0 {
+        if (src.as_ptr() as usize | d as usize) % 4 == 0 {
             // SAFETY: both are word-aligned and hold `len` bytes, and are
             // disjoint, `dst` being exclusively borrowed.
-            unsafe { burst_copy(d, src.as_ptr(), len) }
-        } else {
-            0
-        };
-        #[cfg(not(target_arch = "arm"))]
-        let done = 0;
-        // SAFETY: the rest of both, in bounds and disjoint as above.
-        unsafe { core::ptr::copy_nonoverlapping(src.as_ptr().add(done), d.add(done), len - done) };
+            unsafe { burst_copy(d, src.as_ptr(), len) };
+            // SAFETY: all `len` bytes of `dst` were just written.
+            return Some(unsafe { core::slice::from_raw_parts_mut(d, len) });
+        }
+        // SAFETY: both hold `len` bytes and are disjoint, as above.
+        unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), d, len) };
         // SAFETY: all `len` bytes of `dst` were just written.
         Some(unsafe { core::slice::from_raw_parts_mut(d, len) })
     }
@@ -380,10 +377,11 @@ impl HsmDmaBuf {
 #[cfg(target_arch = "arm")]
 const DMA_LINE: usize = 32;
 
-/// Copies the whole words of the first `len` bytes from `src` to `dst`,
-/// one burst per source line: the words up to `src`'s next line boundary,
+/// Copies the first `len` bytes from `src` to `dst`, the whole words one
+/// burst per source line: the words up to `src`'s next line boundary,
 /// then whole lines with eight-word LDM/STM bursts, then the words left.
-/// Returns the bytes copied, `len` rounded down to a word.
+/// The bytes after them, at most three, are copied here too, so callers
+/// need no `memcpy` call for them.
 ///
 /// # Safety
 ///
@@ -391,7 +389,7 @@ const DMA_LINE: usize = 32;
 /// not overlap.
 #[cfg(target_arch = "arm")]
 #[inline(never)]
-unsafe fn burst_copy(dst: *mut u8, src: *const u8, len: usize) -> usize {
+unsafe fn burst_copy(dst: *mut u8, src: *const u8, len: usize) {
     let words = len / 4;
     let head = ((DMA_LINE - src as usize % DMA_LINE) % DMA_LINE / 4).min(words);
     // SAFETY: the first `head` words are in bounds of both, as the caller
@@ -423,7 +421,19 @@ unsafe fn burst_copy(dst: *mut u8, src: *const u8, len: usize) -> usize {
     }
     // SAFETY: the words after the lines are in bounds of both, as above.
     unsafe { burst_copy_words(d, s, rest % 8) };
-    len & !3
+    let at = len & !3;
+    // SAFETY: the bytes from the word-aligned `at` to `len`, at most three,
+    // are in bounds of both.
+    unsafe {
+        if len & 2 != 0 {
+            dst.add(at)
+                .cast::<u16>()
+                .write(src.add(at).cast::<u16>().read());
+        }
+        if len & 1 != 0 {
+            dst.add(len - 1).write(src.add(len - 1).read());
+        }
+    }
 }
 
 /// Copies `words` words, at most ten, from `src` to `dst` with one burst
