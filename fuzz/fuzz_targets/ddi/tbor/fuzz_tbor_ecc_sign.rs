@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-#![no_main]
+#![cfg_attr(not(test), no_main)]
 
 #[path = "../../common.rs"]
 mod common;
@@ -17,6 +17,9 @@ use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
+use tsra_ddi_tbor_test_harness::dev_coord_to_host_be;
+use tsra_ddi_tbor_test_harness::dev_rev;
+use tsra_ddi_tbor_test_harness::device_is_little_endian;
 use tsra_ddi_tbor_types::*;
 
 /// MBOR key availability. TBOR key-generation responses are masked blobs,
@@ -98,8 +101,7 @@ fn wire_digest(input: &FuzzEccSignReq) -> Vec<u8> {
     let mut digest = input.digest.clone();
     digest.truncate(digest_len);
     digest.resize(digest_len, 0);
-    digest.reverse();
-    digest
+    dev_rev(&digest)
 }
 
 fn fuzzed_masked_key(input: &FuzzEccSignReq) -> Vec<u8> {
@@ -108,39 +110,28 @@ fn fuzzed_masked_key(input: &FuzzEccSignReq) -> Vec<u8> {
     masked_key
 }
 
-/// Reverse the low `len` bytes of `src` into a fresh big-endian vec.
-fn rev(src: &[u8], len: usize) -> Vec<u8> {
-    src[..len].iter().rev().copied().collect()
-}
-
-/// Verify a device wire-LE ECDSA signature on the host, mirroring the
+/// Verify a device-order ECDSA signature on the host, mirroring the
 /// `EccSign` integration-test helper.
-///
-/// * `pub_le` — `x_le ‖ y_le`, each padded to the curve's wire coordinate.
-/// * `sig_le` — `r_le ‖ s_le`, each padded to the curve's wire coordinate.
-/// * `digest_le` — the wire-LE digest that was handed to `EccSign`.
-fn verify_wire_ecdsa(curve: EccCurve, pub_le: &[u8], sig_le: &[u8], digest_le: &[u8]) -> bool {
+fn verify_wire_ecdsa(
+    curve: EccCurve,
+    pub_wire: &[u8],
+    sig_wire: &[u8],
+    digest_wire: &[u8],
+) -> bool {
     let wire_coord = curve.wire_sig_len() / 2;
-    let raw_coord = curve.coord_len();
     assert_eq!(
-        pub_le.len(),
+        pub_wire.len(),
         wire_coord * 2,
         "public key length must match the curve wire length"
     );
 
-    // Reverse each full padded coordinate; trailing LE pad becomes leading
-    // BE zeros, which `from_hsm_bytes` tolerates.
-    let (x_le, y_le) = pub_le.split_at(wire_coord);
-    let mut pub_be = rev(x_le, wire_coord);
-    pub_be.extend(rev(y_le, wire_coord));
+    let (x, y) = pub_wire.split_at(wire_coord);
+    let mut pub_be = dev_coord_to_host_be(x);
+    pub_be.extend(dev_coord_to_host_be(y));
     let pub_key = EccPublicKey::from_hsm_bytes(&pub_be).expect("import generated public key");
 
-    let (r_le, s_le) = sig_le.split_at(wire_coord);
-    let mut sig_be = rev(r_le, raw_coord);
-    sig_be.extend(rev(s_le, raw_coord));
-
-    // The device reverses the wire-LE digest to big-endian before signing.
-    let digest_be = rev(digest_le, digest_le.len());
+    let sig_be = curve.wire_pair_to_be(sig_wire);
+    let digest_be = dev_rev(digest_wire);
 
     Verifier::verify(&mut EccAlgo::default(), &pub_key, &digest_be, &sig_be)
         .expect("host ECDSA verify should run")
@@ -178,13 +169,16 @@ fuzz_target!(|input: FuzzInput| {
             )
             && ecc_sign_hash_algo(digest.len()) == Some(hash_algo);
 
-        // The simulator is little-endian: 4-byte lanes.
         let req = TborEccSignReq {
             session_id: session.session_id,
             hash_algo,
             masked_key,
-            input: ecc_sign_input(input.curve.wire_sig_len() / 2, 4, &digest)
-                .expect("bounded ECC signing layout"),
+            input: ecc_sign_input(
+                input.curve.wire_coord_len(),
+                if device_is_little_endian() { 4 } else { 8 },
+                &digest,
+            )
+            .expect("bounded ECC signing layout"),
         };
         let result = ctx.tbor(&req);
 
@@ -215,3 +209,60 @@ fuzz_target!(|input: FuzzInput| {
             .expect("session close should succeed");
     });
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_order_signatures_all_curves_and_sha2_digests() {
+        common::common_fuzz_test(&|ctx, _| {
+            let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
+            for curve in [EccCurve::P256, EccCurve::P384, EccCurve::P521] {
+                let key = ctx
+                    .tbor(&TborEccGenerateKeyReq {
+                        session_id: session.session_id,
+                        scope: common::KEY_SCOPE_SESSION,
+                        curve: curve.to_tbor(),
+                        key_usage: KEY_USAGE_SIGN,
+                        key_label: Vec::new(),
+                    })
+                    .expect("generate signing key");
+                for digest_algo in [
+                    DigestAlgorithm::Sha256,
+                    DigestAlgorithm::Sha384,
+                    DigestAlgorithm::Sha512,
+                ] {
+                    let hash_algo = digest_algo.tbor();
+                    let digest = wire_digest(&FuzzEccSignReq {
+                        key_id: 0,
+                        digest: (0..64).collect(),
+                        digest_algo,
+                        masked_key: Vec::new(),
+                    });
+                    assert_eq!(
+                        dev_rev(&digest),
+                        (0..digest.len() as u8).collect::<Vec<_>>()
+                    );
+                    let signature = ctx
+                        .tbor(&TborEccSignReq {
+                            session_id: session.session_id,
+                            hash_algo,
+                            masked_key: key.masked_key.clone(),
+                            input: ecc_sign_input(
+                                curve.wire_coord_len(),
+                                if device_is_little_endian() { 4 } else { 8 },
+                                &digest,
+                            )
+                            .expect("signing input"),
+                        })
+                        .expect("sign digest")
+                        .signature;
+                    assert!(verify_wire_ecdsa(curve, &key.pub_key, &signature, &digest));
+                }
+            }
+            ctx.session_close(session.session_id)
+                .expect("close session");
+        });
+    }
+}

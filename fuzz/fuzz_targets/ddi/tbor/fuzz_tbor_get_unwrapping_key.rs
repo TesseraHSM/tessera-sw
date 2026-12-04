@@ -9,7 +9,7 @@
 //! Typed requests do not cover malformed wire frames or injected PAL faults;
 //! mismatched and closed-session requests are rejected before the handler.
 
-#![no_main]
+#![cfg_attr(not(test), no_main)]
 
 #[path = "../../common.rs"]
 mod common;
@@ -84,23 +84,34 @@ fn expected_outcome(
     }
 }
 
-/// Validate the little-endian RSA-2048 modulus and standard public exponent.
+/// Validate the device-order RSA-2048 modulus and standard public exponent.
 fn assert_valid_unwrapping_pub_key(pub_key: &[u8]) {
     assert_eq!(pub_key.len(), UNWRAPPING_PUB_KEY_LEN);
     let modulus_len = UNWRAPPING_PUB_KEY_LEN - core::mem::size_of::<u32>();
     let (modulus, exponent) = pub_key.split_at(modulus_len);
+    let modulus = dev_rev(modulus);
+    let exponent = dev_rev(exponent);
     assert!(
         modulus.iter().any(|&byte| byte != 0),
         "unwrapping modulus must not be all zero",
     );
-    assert_ne!(modulus[0] & 1, 0, "unwrapping modulus must be odd");
     assert_ne!(
-        modulus[modulus_len - 1] & 0x80,
+        modulus[modulus_len - 1] & 1,
+        0,
+        "unwrapping modulus must be odd"
+    );
+    assert_ne!(
+        modulus[0] & 0x80,
         0,
         "unwrapping modulus must have exactly 2048 significant bits",
     );
     assert_eq!(
-        u32::from_le_bytes(exponent.try_into().expect("four-byte RSA exponent")),
+        u32::from_be_bytes(
+            exponent
+                .as_slice()
+                .try_into()
+                .expect("four-byte RSA exponent")
+        ),
         65_537,
         "unwrapping key must use the standard RSA public exponent",
     );
@@ -228,3 +239,34 @@ fuzz_target!(|input: FuzzInput| {
         }
     });
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_order_unwrapping_key_and_rsa_import() {
+        common::common_fuzz_test(&|ctx, _| {
+            let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
+            common::finalize_partition(ctx, &session);
+            let key = ctx
+                .tbor(&TborGetUnwrappingKeyReq {
+                    session_id: session.session_id,
+                })
+                .expect("GetUnwrappingKey");
+            assert_valid_unwrapping_pub_key(&key.pub_key);
+            common::import_rsa_private_key(
+                ctx,
+                session.session_id,
+                256,
+                false,
+                common::KEY_SCOPE_SESSION,
+                KEY_USAGE_SIGN | KEY_USAGE_VERIFY,
+                &[],
+            )
+            .expect("import using the device-order unwrapping key");
+            ctx.session_close(session.session_id)
+                .expect("close session");
+        });
+    }
+}

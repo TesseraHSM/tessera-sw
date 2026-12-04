@@ -228,12 +228,8 @@ fn import_zero_key(ctx: &TestCtx, sid: u16) -> Vec<u8> {
     };
     assert_eq!(wire.len(), UNWRAPPING_PUB_KEY_LEN);
     let modulus_len = wire.len() - 4;
-    let be: Vec<_> = wire[..modulus_len]
-        .iter()
-        .rev()
-        .chain(wire[modulus_len..].iter().rev())
-        .copied()
-        .collect();
+    let mut be = dev_rev(&wire[..modulus_len]);
+    be.extend(dev_rev(&wire[modulus_len..]));
     let pub_key = RsaPublicKey::from_hsm_bytes(&be).expect("unwrapping public key");
     let kek_bytes = [0xA7; 32];
     let kek = AesKey::from_bytes(&kek_bytes).expect("AES wrapping key");
@@ -243,7 +239,7 @@ fn import_zero_key(ctx: &TestCtx, sid: u16) -> Vec<u8> {
         &kek_bytes,
     )
     .expect("RSA-OAEP wrap KEK");
-    wrapped.reverse();
+    dev_rev_in_place(&mut wrapped);
     wrapped.extend(
         Encrypter::encrypt_vec(&mut AesKeyWrapPadAlgo::default(), &kek, &[0; 32])
             .expect("AES-KWP wrap known key"),

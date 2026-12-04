@@ -186,18 +186,8 @@ fn create_restore_fixture(ctx: &TestCtx, key_scope: common::KeyScope) -> Option<
         Err(err) => panic!("bootstrap SD sealing-key generation failed: {err}"),
     };
     let mut sealing_pub = [0u8; RAW_PUB_LEN];
-    for (dst, src) in sealing_pub[..COORD_LEN]
-        .iter_mut()
-        .zip(sealing_key.pub_key[..COORD_LEN].iter().rev())
-    {
-        *dst = *src;
-    }
-    for (dst, src) in sealing_pub[COORD_LEN..]
-        .iter_mut()
-        .zip(sealing_key.pub_key[COORD_LEN..].iter().rev())
-    {
-        *dst = *src;
-    }
+    sealing_pub[..COORD_LEN].copy_from_slice(&dev_rev(&sealing_key.pub_key[..COORD_LEN]));
+    sealing_pub[COORD_LEN..].copy_from_slice(&dev_rev(&sealing_key.pub_key[COORD_LEN..]));
 
     let report_bytes = ctx
         .tbor(&TborKeyReportReq {
@@ -240,18 +230,8 @@ fn create_restore_fixture(ctx: &TestCtx, key_scope: common::KeyScope) -> Option<
             .expect("SecurityDomain-scope KeyReport should succeed")
             .report;
         let mut public_key = [0u8; RAW_PUB_LEN];
-        for (dst, src) in public_key[..COORD_LEN]
-            .iter_mut()
-            .zip(sealing_key.pub_key[..COORD_LEN].iter().rev())
-        {
-            *dst = *src;
-        }
-        for (dst, src) in public_key[COORD_LEN..]
-            .iter_mut()
-            .zip(sealing_key.pub_key[COORD_LEN..].iter().rev())
-        {
-            *dst = *src;
-        }
+        public_key[..COORD_LEN].copy_from_slice(&dev_rev(&sealing_key.pub_key[..COORD_LEN]));
+        public_key[COORD_LEN..].copy_from_slice(&dev_rev(&sealing_key.pub_key[COORD_LEN..]));
         (
             sealing_key,
             build_sender_evidence(&pid_pub, &public_key, &sata, &sapota, &report),

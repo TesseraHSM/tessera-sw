@@ -220,7 +220,7 @@ fn expected_outcome(state: &FixtureState, req: &TborDarcKexKeyGenReq) -> Expecte
     }
 }
 
-/// Check the generated envelope and validate the raw little-endian P-384
+/// Check the generated envelope and validate the device-order P-384
 /// public point using the existing crypto backend's big-endian point API.
 fn assert_success(resp: &TborDarcKexKeyGenResp) {
     assert_eq!(resp.masked_key.len(), MASKED_KEX_KEY_LEN);
@@ -237,8 +237,8 @@ fn assert_success(resp: &TborDarcKexKeyGenResp) {
     let curve = EccCurve::P384;
     let mut point = resp.pub_key;
     let (x, y) = point.split_at_mut(curve.point_size());
-    x.reverse();
-    y.reverse();
+    dev_rev_in_place(x);
+    dev_rev_in_place(y);
     assert!(
         curve.coordinate_in_range(x) && curve.coordinate_in_range(y),
         "DarcKex public coordinates must be in the P-384 field"
