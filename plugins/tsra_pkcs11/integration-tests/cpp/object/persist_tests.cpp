@@ -22,6 +22,7 @@
 #include "tsra_pkcs11_key.h"
 #include "tsra_pkcs11_store_record.h"
 #include "utils/aes_helpers.hpp"
+#include "utils/bytes.hpp"
 #include "utils/module.hpp"
 #include "utils/sock_server.hpp"
 #include "utils/store_dir.hpp"
@@ -60,24 +61,29 @@ CK_RV create_data(
     return p11()->C_CreateObject(s, tmpl, sizeof(tmpl) / sizeof(tmpl[0]), out);
 }
 
-/// The objects `s` finds by `label`.
+/// The objects `s` finds by `label`. A failed search fails the test, so it never
+/// passes for an empty result.
 std::vector<CK_OBJECT_HANDLE> find_label(CK_SESSION_HANDLE s, const char *label)
 {
     std::vector<CK_OBJECT_HANDLE> out;
     CK_ATTRIBUTE by_label = { CKA_LABEL,
                               const_cast<char *>(label),
                               static_cast<CK_ULONG>(std::strlen(label)) };
-    if (p11()->C_FindObjectsInit(s, &by_label, 1) != CKR_OK)
+    CK_RV rv = p11()->C_FindObjectsInit(s, &by_label, 1);
+    EXPECT_CKR_OK(rv) << "searching for " << label;
+    if (rv != CKR_OK)
     {
         return out;
     }
     CK_OBJECT_HANDLE found[8];
     CK_ULONG n = 0;
-    if (p11()->C_FindObjects(s, found, 8, &n) == CKR_OK)
+    rv = p11()->C_FindObjects(s, found, std::size(found), &n);
+    EXPECT_CKR_OK(rv) << "searching for " << label;
+    if (rv == CKR_OK)
     {
         out.assign(found, found + n);
     }
-    (void)p11()->C_FindObjectsFinal(s);
+    EXPECT_CKR_OK(p11()->C_FindObjectsFinal(s)) << "the search for " << label << " ends";
     return out;
 }
 
@@ -118,26 +124,6 @@ const CK_BYTE kRecordMagic[] = { 'P', '1', '1', 'O' };
 constexpr size_t kRecordHeaderLen =
     sizeof(kRecordMagic) + (2 * sizeof(uint16_t)) + (3 * sizeof(uint32_t));
 constexpr size_t kRecordKeyAt = kRecordHeaderLen + sizeof(uint32_t);
-
-/// Append `v` to `out` little-endian in `n` bytes, as the record codec does.
-void put_le(std::vector<CK_BYTE> &out, uint64_t v, size_t n)
-{
-    for (size_t i = 0; i < n; i++)
-    {
-        out.push_back(static_cast<CK_BYTE>(v >> (i * CHAR_BIT)));
-    }
-}
-
-/// The `n` bytes of `in` at `at` as a little-endian value, as put_le writes it.
-uint64_t get_le(const std::vector<CK_BYTE> &in, size_t at, size_t n)
-{
-    uint64_t v = 0;
-    for (size_t i = 0; i < n; i++)
-    {
-        v |= static_cast<uint64_t>(in[at + i]) << (i * CHAR_BIT);
-    }
-    return v;
-}
 
 /// The bytes of a fixed-size attribute value, as the module stores them.
 template <typename T> std::vector<CK_BYTE> raw(const T &v)

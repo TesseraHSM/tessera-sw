@@ -42,6 +42,10 @@
 
 #[allow(unsafe_code)]
 mod aes;
+// Host bulk IOs on the BCP; with `bulk_crypto` the FP firmware runs them.
+#[cfg(not(feature = "bulk_crypto"))]
+#[allow(unsafe_code)]
+mod bulk_bcp;
 mod ecc;
 mod ecc_det;
 // AES-GCM: on the BCP by default; in software with `bulk_crypto`, where the
@@ -53,6 +57,8 @@ mod gcm;
 mod gcm_bcp;
 #[cfg(not(feature = "bulk_crypto"))]
 use gcm_bcp as gcm;
+#[cfg(not(feature = "bulk_crypto"))]
+pub(crate) use gcm_bcp::detached_gcm_verdict;
 mod gcm_sgl;
 use tsra_fw_uno_aes_sgl::ghash;
 #[allow(unsafe_code)]

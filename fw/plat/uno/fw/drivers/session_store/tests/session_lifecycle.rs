@@ -18,12 +18,66 @@ use part_store::HsmPartId;
 use part_store::PartResetKind;
 pub use part_store::PartStore;
 pub use part_store::Partition;
+pub use part_store::SessionFieldMut;
 use session_store::SessionStore;
 use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmKeyId;
 use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmSessionRole;
 use tsra_fw_hsm_pal_traits::HsmSessionState;
+
+#[test]
+fn tbor_recovery_retains_identity_and_cannot_be_evicted() {
+    let pid = HsmPartId::from(56u8);
+    let part = PartStore::partition(pid).expect("partition");
+    part.reset();
+    let mut table = SessionStore::partition(pid).expect("sessions");
+    let id = table.create(HsmKeyId::from(1u16)).expect("active");
+    table
+        .set_recovery_binding(id, &[0xA5; 16])
+        .expect("fingerprint");
+    table.set_psk_changed(id, true).expect("consumed");
+    table.mark_all_needs_renego();
+    part.clear_state(PartResetKind::Migrate);
+    table
+        .reopen_pending(id, HsmKeyId::from(2u16))
+        .expect("recovery");
+    assert!(matches!(table.state(id), HsmSessionState::Pending));
+    assert!(table
+        .create_pending(HsmSessionRole::CryptoOfficer, HsmKeyId::from(3u16))
+        .is_err());
+    table
+        .reopen_pending(id, HsmKeyId::from(3u16))
+        .expect("replace");
+    table.mark_all_needs_renego();
+    part.clear_state(PartResetKind::Migrate);
+    assert!(matches!(
+        table.state(id),
+        HsmSessionState::NeedsRenegotiation
+    ));
+    assert_eq!(
+        table.recovery_binding(id).expect("fingerprint"),
+        &[0xA5; 16]
+    );
+    // The NSSR returned the PSKs to their defaults, so the change is
+    // available again.
+    assert!(!table.psk_changed(id).expect("allowance restored"));
+    table.set_psk_changed(id, true).expect("consumed");
+    table
+        .reopen_pending(id, HsmKeyId::from(4u16))
+        .expect("retry");
+    table.rollback_recreation(id).expect("rollback");
+    assert!(table.psk_changed(id).expect("rollback preserves consumed"));
+    table.delete(id).expect("close");
+    let (fresh, _) = table
+        .create_pending(HsmSessionRole::CryptoOfficer, HsmKeyId::from(5u16))
+        .expect("fresh");
+    assert!(!table.psk_changed(fresh).expect("new allowance"));
+    assert_eq!(
+        table.recovery_binding(fresh).expect("no fingerprint"),
+        &[0; 16]
+    );
+}
 
 #[test]
 fn migrate_retains_established_ids_and_releases_pending_handshakes() {
@@ -35,7 +89,6 @@ fn migrate_retains_established_ids_and_releases_pending_handshakes() {
     let (pending, _) = table
         .create_pending(HsmSessionRole::CryptoUser, HsmKeyId::from(1u16))
         .unwrap();
-    table.try_consume_psk_change(active).unwrap();
 
     table.mark_all_needs_renego();
     part.clear_state(PartResetKind::Migrate);
@@ -64,7 +117,6 @@ fn migrate_retains_established_ids_and_releases_pending_handshakes() {
     assert_eq!(table.recreate(active, new_key).unwrap(), active);
     assert!(matches!(table.state(active), HsmSessionState::Active));
     assert_eq!(table.physical_id(active).unwrap(), new_key);
-    table.try_consume_psk_change(active).unwrap();
     assert_eq!(table.create(HsmKeyId::from(3u16)).unwrap(), pending);
 }
 
@@ -212,9 +264,8 @@ fn clear_all_releases_active_pending_and_renegotiating_slots() {
     let (pending, _) = table
         .create_pending(HsmSessionRole::CryptoUser, HsmKeyId::from(2u16))
         .unwrap();
-    table.try_consume_psk_change(active).unwrap();
 
-    // Full teardown must clear both masks, even if some slots already
+    // Full teardown must clear the masks, even if some slots already
     // needed renegotiation before resources were removed.
     table.clear_all();
 
@@ -229,4 +280,32 @@ fn clear_all_releases_active_pending_and_renegotiating_slots() {
     }
     assert!(table.occupied_physical_ids().iter().all(Option::is_none));
     assert_eq!(table.create(HsmKeyId::from(4u16)).unwrap(), renegotiating);
+}
+
+#[test]
+fn lookups_follow_writes_to_the_session_regions() {
+    let pid = HsmPartId::from(57u8);
+    let mut part = PartStore::partition(pid).expect("partition");
+    part.reset();
+    let mut table = SessionStore::partition(pid).expect("sessions");
+    let id = table.create(HsmKeyId::from(7u16)).expect("active");
+    assert_eq!(table.physical_id(id).expect("mapped"), HsmKeyId::from(7u16));
+    assert!(matches!(table.state(id), HsmSessionState::Active));
+
+    let slot = u16::from(id) as usize;
+    part.session_table_mut()[2 + 2 * slot..4 + 2 * slot].copy_from_slice(&9u16.to_le_bytes());
+    assert_eq!(table.physical_id(id).expect("mapped"), HsmKeyId::from(9u16));
+    part.session_meta_mut()[0] = 1 << slot;
+    assert!(matches!(table.state(id), HsmSessionState::Pending));
+
+    // A shadow getter while the guard is held reloads the copy before the
+    // write lands; dropping the guard must drop that copy.
+    let other = part;
+    {
+        let mut meta = part.session_meta_mut();
+        other.state().expect("partition state");
+        meta[0] = 0;
+    }
+    other.state().expect("partition state");
+    assert!(matches!(table.state(id), HsmSessionState::Active));
 }

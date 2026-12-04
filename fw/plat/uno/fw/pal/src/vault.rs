@@ -41,6 +41,8 @@
 
 #![allow(unsafe_code)]
 
+use core::cell::Cell;
+
 use tsra_fw_hsm_pal_traits::HsmAlloc;
 use tsra_fw_hsm_pal_traits::HsmDmaBuf;
 use tsra_fw_hsm_pal_traits::HsmError;
@@ -50,7 +52,6 @@ use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmSessionManager;
 use tsra_fw_hsm_pal_traits::HsmSessionState;
-use tsra_fw_hsm_pal_traits::HsmSqe;
 use tsra_fw_hsm_pal_traits::HsmVault;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyAttrs;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyKind;
@@ -58,6 +59,7 @@ use tsra_fw_hsm_pal_traits::HsmVaultPct;
 use tsra_fw_uno_drivers_part_store::PartStore;
 use tsra_fw_uno_drivers_vault::VaultStorage;
 use tsra_fw_uno_key_vault::KeyVault;
+use tsra_fw_uno_reg_soc::io_gsram::IO_SQ_COUNT;
 use zerocopy::FromBytes;
 use zerocopy::IntoBytes;
 use zeroize::Zeroizing;
@@ -78,8 +80,48 @@ pub(crate) fn vault(io: &UnoHsmIo) -> KeyVault<VaultStorage> {
 fn vault_for_key(io: &UnoHsmIo, key_id: HsmKeyId) -> KeyVault<VaultStorage> {
     let word = KeyVault::<VaultStorage>::key_table(key_id) / 32;
     let bits = PartStore::partition(io.pid()).map_or(0, |p| p.res_mask_word(word));
-    let res_mask = u128::from(bits).checked_shl(32 * word as u32).unwrap_or(0);
-    KeyVault::new(VaultStorage::new(res_mask))
+    KeyVault::new(VaultStorage::with_mask_word(word, bits))
+}
+
+/// Where a lookup found a key's blob, with the vault generation it was
+/// found at and the session the key is bound to, if any.
+#[derive(Clone, Copy)]
+struct KeyLocation {
+    key_id: HsmKeyId,
+    generation: u32,
+    session: Option<u16>,
+    blob: &'static HsmDmaBuf,
+}
+
+/// Per host IO slot, where its IO found its session's key (see
+/// [`session_key_static`](UnoHsmPal::session_key_static)); cleared when the
+/// slot takes a new IO, so only an IO's own lookups share it. A static
+/// rather than a field of the PAL, so the compiler sees that a lookup
+/// writes nothing else.
+struct SessionKeys([Cell<Option<KeyLocation>>; IO_SQ_COUNT as usize]);
+
+// SAFETY: single-core firmware with cooperative scheduling; only the
+// executor's tasks and run loop use it (no interrupt handler does), and no
+// reference into it outlives a lookup.
+unsafe impl Sync for SessionKeys {}
+
+static SESSION_KEYS: SessionKeys = SessionKeys([const { Cell::new(None) }; IO_SQ_COUNT as usize]);
+
+/// Forgets where host IO slot `index`'s last IO found its session's key.
+#[inline(always)]
+pub(crate) fn forget_session_key(index: usize) {
+    if let Some(cell) = SESSION_KEYS.0.get(index) {
+        cell.set(None);
+    }
+}
+
+/// Whether the IO's partition owns the table of key `key_id`, as
+/// [`vault_for_key`] would find it.
+#[inline(always)]
+fn owns_key_table(io: &UnoHsmIo, key_id: HsmKeyId) -> bool {
+    let table = KeyVault::<VaultStorage>::key_table(key_id);
+    let bits = PartStore::partition(io.pid()).map_or(0, |p| p.res_mask_word(table / 32));
+    VaultStorage::owns_table(table, bits)
 }
 
 /// Build a `'static` [`HsmDmaBuf`] over a key's blob location in GSRAM.
@@ -96,6 +138,38 @@ fn blob_ref(table: usize, off: usize, len: usize) -> &'static HsmDmaBuf {
     unsafe { HsmDmaBuf::from_raw(core::slice::from_raw_parts(addr as *const u8, len)) }
 }
 
+/// A bulk key's material, for a bulk IO.
+///
+/// Checks that `bulk_id` names a live key of one of the `accept` kinds and, for
+/// a session-bound key, that `session_id` (from the bulk submission entry)
+/// is the session it is bound to.
+///
+/// # Errors
+/// - [`HsmError::KeyNotFound`] — no such key.
+/// - [`HsmError::InvalidKeyType`] — wrong kind.
+/// - [`HsmError::SessionNotFound`] — session mismatch.
+#[cfg(not(feature = "bulk_crypto"))]
+pub(crate) fn bulk_vault_key(
+    io: &UnoHsmIo,
+    bulk_id: u32,
+    session_id: u16,
+    accept: &[HsmVaultKeyKind],
+) -> HsmResult<(&'static HsmDmaBuf, HsmVaultKeyKind)> {
+    let key_id = HsmKeyId::from(u16::try_from(bulk_id).map_err(|_| HsmError::KeyNotFound)?);
+    let v = vault(io);
+    let kind = v.key_kind(key_id)?;
+    if !accept.contains(&kind) {
+        return Err(HsmError::InvalidKeyType);
+    }
+    if v.key_session(key_id)?
+        .is_some_and(|bound| bound != session_id)
+    {
+        return Err(HsmError::SessionNotFound);
+    }
+    let (table, off, len) = v.key_location(key_id)?;
+    Ok((blob_ref(table, off, len), kind))
+}
+
 impl UnoHsmPal {
     /// Reject cross-session access to a `Session`-scoped key with
     /// [`HsmError::KeyNotFound`]; partition-scoped keys are unaffected.
@@ -103,9 +177,70 @@ impl UnoHsmPal {
         Self::check_key_session(io, vault(io).key_session(key_id)?)
     }
 
+    /// [`vault_key`](HsmVault::vault_key), as a `'static` view.
+    #[inline]
+    pub(crate) fn vault_key_static(
+        io: &UnoHsmIo,
+        key_id: HsmKeyId,
+    ) -> HsmResult<&'static HsmDmaBuf> {
+        Self::locate_key(io, key_id).map(|found| found.blob)
+    }
+
+    /// [`vault_key_static`](Self::vault_key_static) for the key of the
+    /// session of the IO in host IO slot `io.index()`.
+    ///
+    /// The key's entry sits in GSRAM, read uncached, and a sealed IO looks
+    /// up its session's key three times (to open its request, check its API
+    /// revision, and seal its response). So the slot keeps where the IO's
+    /// first lookup found the key, and a later lookup takes it from there
+    /// while the vault is unwritten since, checking again that the IO's
+    /// partition owns the key's table and may use a key bound to a session,
+    /// as reading the entry would. Only the IO's own lookups share it, so it
+    /// saves as much however many partitions and sessions there are. That
+    /// check is inlined; the lookup that reads the entry is not.
+    #[inline(always)]
+    pub(crate) fn session_key_static(
+        io: &UnoHsmIo,
+        key_id: HsmKeyId,
+    ) -> HsmResult<&'static HsmDmaBuf> {
+        let Some(cell) = SESSION_KEYS.0.get(usize::from(io.index())) else {
+            return Self::vault_key_static(io, key_id);
+        };
+        if let Some(found) = cell.get()
+            && found.key_id == key_id
+            && found.generation == VaultStorage::generation()
+            && owns_key_table(io, key_id)
+        {
+            Self::check_key_session(io, found.session)?;
+            return Ok(found.blob);
+        }
+        let found = Self::locate_key(io, key_id)?;
+        cell.set(Some(found));
+        Ok(found.blob)
+    }
+
+    /// Reads key `key_id`'s entry: where its blob is at the vault's current
+    /// generation, once the IO may use the key.
+    #[inline(never)]
+    fn locate_key(io: &UnoHsmIo, key_id: HsmKeyId) -> HsmResult<KeyLocation> {
+        let generation = VaultStorage::generation();
+        // One vault view and one entry read serve both the isolation check
+        // and the location.
+        let ((table, off, len), session) =
+            vault_for_key(io, key_id).key_location_and_session(key_id)?;
+        Self::check_key_session(io, session)?;
+        Ok(KeyLocation {
+            key_id,
+            generation,
+            session,
+            blob: blob_ref(table, off, len),
+        })
+    }
+
     /// The isolation check of
     /// [`enforce_session_key_isolation`](Self::enforce_session_key_isolation)
     /// on a key's already-read session binding.
+    #[inline(always)]
     fn check_key_session(io: &UnoHsmIo, bound: Option<u16>) -> HsmResult<()> {
         let Some(bound) = bound else {
             return Ok(());
@@ -244,12 +379,7 @@ impl HsmVault for UnoHsmPal {
     }
 
     fn vault_key(&self, io: &UnoHsmIo, key_id: HsmKeyId) -> HsmResult<&HsmDmaBuf> {
-        // One vault view and one entry read serve both the isolation check
-        // and the location: the vault sits in GSRAM, read uncached.
-        let ((table, off, len), session) =
-            vault_for_key(io, key_id).key_location_and_session(key_id)?;
-        Self::check_key_session(io, session)?;
-        Ok(blob_ref(table, off, len))
+        Self::vault_key_static(io, key_id)
     }
 
     fn vault_key_len(&self, _io: &UnoHsmIo, kind: HsmVaultKeyKind) -> HsmResult<u16> {
