@@ -98,6 +98,7 @@ use tsra_ddi_sock_proto::ResponseFrame;
 use tsra_ddi_sock_proto::MAX_DMA_BUFFER;
 use tsra_ddi_sock_proto::MAX_OOB_ITEM;
 use tsra_ddi_sock_proto::MAX_OOB_ITEMS;
+use tsra_ddi_sock_proto::TRANSPORT_NO_SESSION;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NEEDS_RENEGOTIATION;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NOT_OWNED;
 use tsra_ddi_tbor_types::TborOpReq;
@@ -612,6 +613,9 @@ impl DdiSockDev {
             TRANSPORT_SESSION_NOT_OWNED => Err(DdiError::DdiStatus(
                 DdiStatus::FileHandleSessionIdDoesNotMatch,
             )),
+            TRANSPORT_NO_SESSION => {
+                Err(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession))
+            }
             TRANSPORT_SESSION_NEEDS_RENEGOTIATION => {
                 Err(DdiError::DdiStatus(DdiStatus::SessionNeedsRenegotiation))
             }
@@ -1462,13 +1466,16 @@ fn copy_oob_outputs(items: &mut [TborOobItem<'_>], out_items: Vec<Vec<u8>>) {
     }
 }
 
-/// Reports the server's session-ownership rejection of a TBOR command as a
+/// Reports the server's session-ownership rejections of a TBOR command as a
 /// [`TborStatus`], as the IOCTL backends do, so TBOR callers see a TBOR
 /// status whichever layer rejected the command.
 fn tbor_transport_err(err: DdiError) -> DdiError {
     match err {
         DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch) => {
             DdiError::TborStatus(TborStatus::FileHandleSessionIdDoesNotMatch)
+        }
+        DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession) => {
+            DdiError::TborStatus(TborStatus::SessionNotFound)
         }
         other => other,
     }
