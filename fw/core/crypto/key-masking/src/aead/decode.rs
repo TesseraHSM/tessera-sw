@@ -91,13 +91,16 @@ struct MetaCopy([MaybeUninit<u8>; META_LEN]);
 ///   version, `key_label_len > KEY_LABEL_MAX`, non-zero pad after
 ///   the label, or non-zero reserved tail.
 /// * Any [`HsmError`] surfaced by the masking PAL or envelope parser.
-pub async fn unmask<'a, P: HsmKeyMasking>(
-    crypto: &P,
-    io: &P::Io,
-    key: &HsmDmaBuf,
+///
+/// Returns the unmasking future itself: an `async fn` awaiting it would
+/// wrap it in one more state machine for every poll to pass through.
+pub fn unmask<'a, 'f, P: HsmKeyMasking>(
+    crypto: &'f P,
+    io: &'f P::Io,
+    key: &'f HsmDmaBuf,
     blob: &'a mut HsmDmaBuf,
-) -> HsmResult<UnmaskedView<'a>> {
-    unmask_in(crypto, io, key, blob, None).await
+) -> impl core::future::Future<Output = HsmResult<UnmaskedView<'a>>> + use<'a, 'f, P> {
+    unmask_in(crypto, io, key, blob, None)
 }
 
 /// [`unmask`] of a blob whose framing [`peek_frame`] has checked, as
@@ -106,14 +109,16 @@ pub async fn unmask<'a, P: HsmKeyMasking>(
 /// `frame` attests only the blob at the address and of the length
 /// [`peek_frame`] saw, unchanged since; for any other, the framing is
 /// checked as [`unmask`] checks it.
-pub async fn unmask_framed<'a, P: HsmKeyMasking>(
-    crypto: &P,
-    io: &P::Io,
-    key: &HsmDmaBuf,
+///
+/// Returns the unmasking future itself, as [`unmask`] does.
+pub fn unmask_framed<'a, 'f, P: HsmKeyMasking>(
+    crypto: &'f P,
+    io: &'f P::Io,
+    key: &'f HsmDmaBuf,
     blob: &'a mut HsmDmaBuf,
     frame: MaskedFrame,
-) -> HsmResult<UnmaskedView<'a>> {
-    unmask_in(crypto, io, key, blob, Some(frame)).await
+) -> impl core::future::Future<Output = HsmResult<UnmaskedView<'a>>> + use<'a, 'f, P> {
+    unmask_in(crypto, io, key, blob, Some(frame))
 }
 
 async fn unmask_in<'a, P: HsmKeyMasking>(
