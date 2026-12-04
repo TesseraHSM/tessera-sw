@@ -236,9 +236,10 @@ static DEFAULTS: OnceLock<Defaults> = OnceLock::new();
 
 /// The captured built-in callbacks.
 fn defaults() -> EngineResult<Defaults> {
-    DEFAULTS.get().copied().ok_or(EngineError::Other(
-        "HMAC pkey method defaults missing".into(),
-    ))
+    DEFAULTS
+        .get()
+        .copied()
+        .ok_or_else(|| EngineError::Other("HMAC pkey method defaults missing".into()))
 }
 
 /// `init` override: the built-in init, plus state for a context on a
@@ -402,7 +403,7 @@ unsafe fn update_inner(
     let mut table = ctx_state().lock();
     let state = table
         .get_mut(&(ctx as usize))
-        .ok_or(EngineError::Other("HMAC context has no HSM key".into()))?;
+        .ok_or_else(|| EngineError::Other("HMAC context has no HSM key".into()))?;
     if count == 0 {
         return Ok(());
     }
@@ -465,7 +466,7 @@ unsafe fn signctx_inner(
         .lock()
         .get(&(ctx as usize))
         .cloned()
-        .ok_or(EngineError::Other("HMAC context has no HSM key".into()))?;
+        .ok_or_else(|| EngineError::Other("HMAC context has no HSM key".into()))?;
     let mac_len = state.key.mac_len();
     if sig.is_null() {
         // SAFETY: siglen is a valid out-param.
@@ -550,7 +551,7 @@ unsafe fn check_md(ctx: *mut ffi::EVP_PKEY_CTX, md: *const ffi::EVP_MD) -> Engin
         .lock()
         .get(&(ctx as usize))
         .map(|state| state.key.md_nid())
-        .ok_or(EngineError::Other("HMAC context has no HSM key".into()))?;
+        .ok_or_else(|| EngineError::Other("HMAC context has no HSM key".into()))?;
     // SAFETY: md is a valid EVP_MD.
     let got = unsafe { ffi::EVP_MD_type(md) };
     if got != want {
