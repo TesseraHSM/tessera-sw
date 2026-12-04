@@ -52,6 +52,7 @@ use tsra_ddi_sock_proto::Request;
 use tsra_ddi_sock_proto::RequestFrame;
 use tsra_ddi_sock_proto::Response;
 use tsra_ddi_sock_proto::ResponseFrame;
+use tsra_ddi_sock_proto::TRANSPORT_NO_SESSION;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NEEDS_RENEGOTIATION;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NOT_OWNED;
 use tsra_ddi_tbor_types::SessionControlKind;
@@ -272,6 +273,20 @@ impl ConnectionState {
             .iter()
             .any(|session| session.id == id && session.is_current(sessions))
     }
+
+    /// Rejection for a session-scoped command naming a session this
+    /// connection does not own. Like the device driver's per-handle session
+    /// bookkeeping, a connection that holds no session at all gets
+    /// `TRANSPORT_NO_SESSION` rather than `TRANSPORT_SESSION_NOT_OWNED`. A
+    /// lease whose slot another connection has since reused still counts, as
+    /// the driver still records that session for the handle.
+    fn not_owned_status(&self) -> u32 {
+        if self.sessions.is_empty() {
+            TRANSPORT_NO_SESSION
+        } else {
+            TRANSPORT_SESSION_NOT_OWNED
+        }
+    }
 }
 
 impl Connection {
@@ -367,7 +382,7 @@ impl Connection {
                 let sessions = server.sessions.read().await;
                 if !state.owns_session(session_id, &sessions) {
                     return Ok(ResponseFrame::Submit(transport_error(
-                        TRANSPORT_SESSION_NOT_OWNED,
+                        state.not_owned_status(),
                     )));
                 }
                 if !(tbor_in_session && is_pending(&sessions, session_id)) {
@@ -382,7 +397,12 @@ impl Connection {
             // Serialize slot mutations through firmware completion and ownership
             // publication; ordinary in-session commands can still run concurrently.
             let mut sessions = server.sessions.write().await;
-            if ((scoped || reopen || plain_close) && !state.owns_session(session_id, &sessions))
+            if scoped && !state.owns_session(session_id, &sessions) {
+                return Ok(ResponseFrame::Submit(transport_error(
+                    state.not_owned_status(),
+                )));
+            }
+            if ((reopen || plain_close) && !state.owns_session(session_id, &sessions))
                 || tbor_reopen.is_some_and(|id| !state.owns_session(id, &sessions))
             {
                 return Ok(ResponseFrame::Submit(transport_error(
