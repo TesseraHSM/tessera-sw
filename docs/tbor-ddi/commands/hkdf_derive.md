@@ -80,6 +80,39 @@ No additional key types or key classes are introduced.
 This changes output permissions only. HKDF inputs must still be ECDH
 shared secrets; a derive-only HMAC output is not accepted as HKDF IKM.
 
+### Attribute selection boundary
+
+`key_usage` uses the seven `KeyUsage` operation bits, not the raw
+`HsmVaultKeyAttrs` bit layout. The SDK maps every defined operation bit
+(`ENCRYPT`, `DECRYPT`, `SIGN`, `VERIFY`, `DERIVE`, `WRAP`, and `UNWRAP`);
+firmware still rejects combinations not listed above.
+
+The other firmware vault attributes do not become caller-selectable merely
+because they are present in masked-key metadata:
+
+| Attribute | HKDF handling |
+|---|---|
+| Key type, length, label | Selected by `key_type`, `key_length`, and `key_label`, subject to their existing validation. |
+| Scope / session lifetime | Selected by the separate `scope` field, not by a usage bit. |
+| `local` | Set by firmware for the on-device derivation; not caller-selectable. |
+| `internal`, legacy `session`, `private`, `modifiable`, `destroyable`, `extractable`, `never_extractable`, `trusted`, `wrap_with_trusted` | Not request fields; retain the HKDF handler's values. In particular, session lifetime is represented by `scope`, not the legacy vault `session` flag. |
+
+At the SDK boundary, `LOCAL`, `SENSITIVE`, and `EXTRACTABLE` are read-only
+properties. The C API rejects attempts to specify them in a derivation property
+list with `TSRA_STATUS_INVALID_ARGUMENT`. SDK sensitivity and extractability
+reporting follows the existing SDK policy; these properties are not direct
+copies of every vault attribute.
+
+The low-level TBOR interface supports the derive-only HMAC mode documented
+above. The Rust `HsmHkdfAlgo` and C `tsra_key_derive` interfaces currently
+accept AES encrypt/decrypt and HMAC sign/verify outputs only. They reject
+derive-only HMAC output properties with `InvalidKeyProps` /
+`TSRA_STATUS_INVALID_KEY_PROPS`.
+
+Exposing additional vault-policy attributes, or derive-only HMAC outputs
+through the SDK, requires an explicit API policy and validation change.
+It is not accomplished by forwarding extra raw attribute bits in `key_usage`.
+
 ## Response
 
 ### TOC entries

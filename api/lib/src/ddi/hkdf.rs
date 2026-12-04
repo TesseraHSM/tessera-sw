@@ -126,6 +126,7 @@ fn hkdf_derive_tbor(
     }
 
     let scope = derived_key_props.tbor_scope();
+    // KeyUsage carries operation permissions, not the raw vault-attribute bitfield.
     let mut key_usage = 0;
     for (enabled, flag) in [
         (derived_key_props.can_encrypt(), KEY_USAGE_ENCRYPT),
