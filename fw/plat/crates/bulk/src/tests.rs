@@ -262,6 +262,27 @@ fn error_status_is_never_success() {
 }
 
 #[test]
+fn xts_mixed_key_scopes_report_ephemeral_flag_mismatch() {
+    use BulkKeyAvailability::App;
+    use BulkKeyAvailability::Session;
+
+    assert!(XtsParams::validate_key_scopes(App, App).is_ok());
+    assert!(XtsParams::validate_key_scopes(Session, Session).is_ok());
+    for (first, second) in [(Session, App), (App, Session)] {
+        let err = XtsParams::validate_key_scopes(first, second)
+            .expect_err("XTS keys with different availability must be rejected");
+        let mut entry = BulkCqeEntry::for_sqe(&xts_sqe().encode());
+        entry.set_err(err);
+        let cqe = BulkCqe::decode(&entry.0);
+        assert_eq!(
+            (cqe.status.sts, cqe.status.err),
+            (sts::INVALID_FIELD_XTS, 0x4)
+        );
+        assert_eq!(cqe.data_len, 0);
+    }
+}
+
+#[test]
 fn xts_length_errors_name_the_length_problem() {
     let cases = [
         (MAX_DATA_LEN + BLOCK_LEN, xts_err::DATA_LENGTH_EXCEEDED),

@@ -209,6 +209,29 @@ pub struct XtsParams {
     pub tweak: [u8; XTS_TWEAK_LEN],
 }
 
+/// Availability of a resolved bulk key, not a field in the host SQE.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BulkKeyAvailability {
+    /// Available to the app across sessions.
+    App,
+    /// Bound to the session that created the key.
+    Session,
+}
+
+impl XtsParams {
+    /// Both keys must be app-scoped or both session-scoped. The vault
+    /// separately checks that each session-scoped key belongs to the caller.
+    pub fn validate_key_scopes(
+        key1: BulkKeyAvailability,
+        key2: BulkKeyAvailability,
+    ) -> HsmResult<()> {
+        if key1 != key2 {
+            return Err(HsmError::SessionNotExpected);
+        }
+        Ok(())
+    }
+}
+
 /// Cipher-specific fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BulkParams {
