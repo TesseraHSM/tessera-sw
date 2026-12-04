@@ -146,6 +146,7 @@ fn main() {
         .allowlist_var("V_ASN1_.*")
         .allowlist_var("OPENSSL_EC_NAMED_CURVE")
         .allowlist_var("EC_PKEY_NO_PARAMETERS")
+        .allowlist_var("EC_PKEY_NO_PUBKEY")
         .allowlist_var("BIO_CTRL_INFO")
         .allowlist_var("EVP_PKEY_.*")
         .allowlist_var("EVP_CIPH_.*")
