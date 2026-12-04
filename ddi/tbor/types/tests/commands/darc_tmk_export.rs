@@ -33,7 +33,7 @@ pub(crate) struct ExportReady {
     pub(crate) pid_chain: Vec<Vec<u8>>,
 }
 
-fn descriptors(items: &[&[u8]]) -> Vec<CertDescriptor> {
+pub(crate) fn descriptors(items: &[&[u8]]) -> Vec<CertDescriptor> {
     items
         .iter()
         .enumerate()
