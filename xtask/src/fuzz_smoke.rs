@@ -1,0 +1,68 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
+#![warn(missing_docs)]
+#![forbid(unsafe_code)]
+
+//! Xtask to smoke-test every fuzz target.
+
+use clap::Parser;
+use xshell::cmd;
+use xshell::Shell;
+
+use crate::Xtask;
+use crate::XtaskCtx;
+
+/// Xtask to smoke-test every fuzz target.
+#[derive(Parser)]
+#[clap(about = "Run fuzz smoke tests")]
+pub struct FuzzSmoke {
+    /// DDI transport to test against (set as `transport` in `TSRA_TEST_ARGS`)
+    #[clap(long, value_parser = crate::common::TRANSPORTS)]
+    pub transport: Option<String>,
+
+    /// API revision to test against (set as `api_rev` in `TSRA_TEST_ARGS`)
+    #[clap(long, value_parser = crate::common::API_REVS)]
+    pub api_rev: Option<String>,
+}
+
+impl Xtask for FuzzSmoke {
+    fn run(self, ctx: XtaskCtx) -> anyhow::Result<()> {
+        log::trace!("running fuzz smoke tests");
+
+        let sh = Shell::new()?;
+        let rust_toolchain = sh.var("RUST_TOOLCHAIN").map(|s| format!("+{s}")).ok();
+
+        crate::common::prepare_test_env(
+            &sh,
+            &rust_toolchain,
+            self.transport.as_deref(),
+            self.api_rev.as_deref(),
+        )?;
+
+        let fuzz_toolchain = sh
+            .var("FUZZ_NIGHTLY_TOOLCHAIN")
+            .unwrap_or_else(|_| "nightly".to_string());
+        let fuzz_toolchain = format!("+{fuzz_toolchain}");
+        let fuzz_time = sh.var("FUZZ_TIME").unwrap_or_else(|_| "10".to_string());
+        let _dir = sh.push_dir(ctx.root.join("fuzz"));
+        let targets = cmd!(sh, "cargo {fuzz_toolchain} fuzz list").read()?;
+
+        println!("Found fuzz targets:\n{targets}\n");
+
+        for (index, target) in targets.split_whitespace().enumerate() {
+            let seed = (index + 1).to_string();
+            println!("[{seed}] Fuzzing {target} for {fuzz_time} seconds...");
+            cmd!(
+                sh,
+                "cargo {fuzz_toolchain} fuzz run {target} --features autostart-isolated --
+                 -max_total_time={fuzz_time} -seed={seed} -print_final_stats=1"
+            )
+            .run()?;
+            println!();
+        }
+
+        log::trace!("done fuzz smoke tests");
+        Ok(())
+    }
+}
