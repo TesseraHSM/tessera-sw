@@ -35,6 +35,8 @@ use core::sync::atomic::Ordering;
 use embassy_futures::select::Either;
 use embassy_futures::select::select;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+#[cfg(feature = "tsra_test_hooks")]
+use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
 use embassy_time::Duration;
 use embassy_time::Instant;
@@ -510,6 +512,14 @@ pub struct UnoHsmPal {
     /// post) found its engine full: retried every run-loop pass.
     pub(crate) detached_retry: Cell<u32>,
 
+    /// One negative self-test request for the periodic task.
+    #[cfg(feature = "tsra_test_hooks")]
+    pub(crate) negative_cast: Channel<NoopRawMutex, crate::self_test::SelfTest, 1>,
+
+    /// Reservation across the HSM and Admin negative-test paths.
+    #[cfg(feature = "tsra_test_hooks")]
+    pub(crate) negative_cast_pending: Cell<bool>,
+
     /// Set while a PCIe reset (PERST / FLR) frees partitions. IO received
     /// while it is set is recycled without being dispatched, so no new host
     /// IO starts while partition keys are being deleted and no pre-reset IO
@@ -762,6 +772,10 @@ impl Default for UnoHsmPal {
             stages: [const { Cell::new(crate::io::Stage::Idle) }; IO_SQ_COUNT as usize],
             bindings: [const { Cell::new(None) }; IO_SQ_COUNT as usize],
             detached_retry: Cell::new(0),
+            #[cfg(feature = "tsra_test_hooks")]
+            negative_cast: Channel::new(),
+            #[cfg(feature = "tsra_test_hooks")]
+            negative_cast_pending: Cell::new(false),
             io_paused: Cell::new(false),
             io_dispatch: Cell::new(None),
             unwrap_pct_busy: [const { Cell::new(false) }; NUM_PARTITIONS],
@@ -1480,19 +1494,13 @@ impl UnoHsmPal {
 
 /// Platform hook for test-only commands.
 ///
-/// With either validation feature this routes its MBOR commands to
-/// `crate::test_hooks`; without both, and for TBOR in all cases, uno
-/// claims nothing.
+/// Routes MBOR commands to `crate::test_hooks`, which answers
+/// `TestCapabilities` in every build and the test actions with their
+/// features. For TBOR, uno claims nothing.
 impl HsmCustomDispatch for UnoHsmPal {
-    #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
     async fn mbor_dispatch(&self, io: &UnoHsmIo, req: &mut HsmDmaBuf) -> HsmResult<&HsmDmaBuf> {
         let future = core::pin::pin!(crate::test_hooks::mbor_dispatch(self, io, req));
         crate::test_hooks::Outlined(future).await
-    }
-
-    #[cfg(not(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks")))]
-    async fn mbor_dispatch(&self, _io: &UnoHsmIo, _req: &mut HsmDmaBuf) -> HsmResult<&HsmDmaBuf> {
-        Err(HsmError::UnsupportedCmd)
     }
 
     async fn tbor_dispatch(
