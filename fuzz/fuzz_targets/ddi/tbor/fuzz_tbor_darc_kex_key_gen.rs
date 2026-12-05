@@ -6,7 +6,7 @@
 //! negative scenarios check transport, dispatcher, and handler precedence.
 //! Typed requests exercise normal decoding, not malformed TBOR framing.
 
-#![no_main]
+#![cfg_attr(not(test), no_main)]
 
 #[path = "../../common.rs"]
 mod common;
@@ -249,7 +249,7 @@ fn assert_success(resp: &TborDarcKexKeyGenResp) {
     );
 }
 
-fuzz_target!(|input: FuzzInput| {
+fn run(input: FuzzInput) {
     common::common_fuzz_test(&|ctx: &TestCtx, _path: &str| {
         let (session, mut state) = prepare_fixture(ctx, &input);
         let (session_id, close_session) = input.request_session(state.session_id);
@@ -293,7 +293,7 @@ fuzz_target!(|input: FuzzInput| {
                 panic!("expected DarcKexKeyGen rejection {status:?}; {req:?}; {input:?}");
             }
             (Expected::Reject(status), Err(err)) => {
-                assert_session_rejects(&err, status);
+                assert_session_rejects(&err, ctx.device_status(&req, status));
             }
         }
 
@@ -301,4 +301,40 @@ fuzz_target!(|input: FuzzInput| {
             session.close().expect("close DarcKexKeyGen session");
         }
     });
+}
+
+fuzz_target!(|input: FuzzInput| {
+    run(input);
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_and_unknown_session_requests() {
+        for scenario in [
+            Scenario::Ephemeral,
+            Scenario::Local,
+            Scenario::MismatchedSession,
+            Scenario::ClosedSession,
+            Scenario::ArbitrarySession,
+            Scenario::Combined,
+        ] {
+            for (fuzzed_session_id, controls) in [
+                (0, 0),
+                (u16::MAX, 3),
+                (u16::MAX, 0x0C),
+                (u16::MAX, 0x2C),
+                (u16::MAX, 0x4C),
+            ] {
+                run(FuzzInput {
+                    scenario,
+                    fuzzed_session_id,
+                    fuzzed_scope: u8::MAX,
+                    controls,
+                });
+            }
+        }
+    }
+}
