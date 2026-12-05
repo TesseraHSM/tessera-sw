@@ -544,6 +544,30 @@ fn firmware_update_waits_for_the_reset_then_resumes() {
 }
 
 #[test]
+fn firmware_update_lets_a_doe_exchange_finish() {
+    let admin = start(Fake::link_up());
+    let fake = admin.pal();
+    let event = |e| fake.doe_events.borrow_mut().push_back(e);
+    run(&admin, async {
+        // The host is writing a request when the update starts.
+        event(DoeEvent::RxReady);
+        idle(fake, 2).await;
+        fake.sp_requests.borrow_mut().push_back(shutdown(2_000, 1));
+        idle(fake, 5).await;
+        assert!(fake.sp_replies.borrow().is_empty());
+        event(DoeEvent::Go);
+        idle(fake, 5).await;
+        event(DoeEvent::TxDone);
+        until(|| !fake.sp_replies.borrow().is_empty()).await;
+        assert_eq!(fake.sp_replies.borrow()[0], (1, 0));
+        let calls = [
+            "ready", "recv", "recv", "end_recv", "send", "end_send", "busy",
+        ];
+        assert_eq!(fake.take_doe_calls(), calls);
+    });
+}
+
+#[test]
 fn failed_firmware_update_resumes_io() {
     let admin = start(Fake::new());
     let fake = admin.pal();

@@ -74,6 +74,15 @@ enum DoeState {
     Error,
 }
 
+impl DoeState {
+    /// Whether a request may be received. A firmware update's hold only
+    /// reports the mailbox busy: an exchange the host started anyway is
+    /// served, and the update's drain waits for it.
+    const fn can_receive(self) -> bool {
+        matches!(self, DoeState::Idle | DoeState::Receiving)
+    }
+}
+
 impl<P: AdminPal> Admin<P> {
     /// Services the DOE mailbox forever.
     pub async fn run_doe(&self) -> ! {
@@ -139,7 +148,7 @@ impl<P: AdminPal> Admin<P> {
                 self.doe.busy.set(false);
                 DoeState::Error
             }
-            DoeEvent::RxReady if self.doe_can_receive(state) => {
+            DoeEvent::RxReady if state.can_receive() => {
                 self.doe.busy.set(true);
                 if self.pal.doe_recv().is_err() {
                     self.doe.busy.set(false);
@@ -147,7 +156,7 @@ impl<P: AdminPal> Admin<P> {
                 }
                 DoeState::Receiving
             }
-            DoeEvent::Go if self.doe_can_receive(state) => {
+            DoeEvent::Go if state.can_receive() => {
                 self.doe.busy.set(true);
                 if self.pal.doe_recv().is_err() || self.pal.doe_end_recv().is_err() {
                     self.doe.busy.set(false);
@@ -183,10 +192,5 @@ impl<P: AdminPal> Admin<P> {
             }
             _ => state,
         }
-    }
-
-    /// Whether a request may be received in `state`.
-    fn doe_can_receive(&self, state: DoeState) -> bool {
-        matches!(state, DoeState::Idle | DoeState::Receiving) && !self.doe.held.get()
     }
 }
