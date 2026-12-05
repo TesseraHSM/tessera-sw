@@ -62,6 +62,9 @@
 | 11/13/2026 | Replaced `tsra_session_ex_type` with `tsra_session_suite`        |
 |            | (`ECDH_P384`); every security-domain session is                 |
 |            | encrypted on every device model                                  |
+| Unreleased | Added API revision 1.2 (Uno): HKDF, KBKDF, and TBOR one-step KDFs |
+|            | over ECDH use the SEC 1 big-endian shared-secret encoding;        |
+|            | revisions 1.0 and 1.1 retain the legacy device-order input       |
 
 | Unreleased | `tsra_sess_ex_open` requires a 48-byte trusted-root SPKI SHA-384 |
 |            | digest and authenticates the PID path before the handshake;    |

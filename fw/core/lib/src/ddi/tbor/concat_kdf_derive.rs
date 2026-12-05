@@ -7,10 +7,10 @@
 //! **masked** ECDH shared secret (from [`EcdhDerive`](super::ecdh_derive))
 //! via a single-step "concatenation" KDF — ANSI X9.63 or NIST SP 800-56A
 //! r3 one-step — and return the derived key as a **masked** blob under the
-//! requested scope's masking key.  The input secret is unmasked **in
-//! place** in the request buffer (no scratch copy); its kind confirms it
-//! is an ECDH shared secret.  This is a TBOR-only command (no MBOR
-//! analogue).
+//! requested scope's masking key. The input secret is unmasked **in
+//! place** in the request buffer; API 1.2 and later stage a SEC 1
+//! big-endian copy for derivation. Its kind confirms it is an ECDH shared
+//! secret. This is a TBOR-only command (no MBOR analogue).
 //!
 //! Available to both Crypto-Officer and Crypto-User sessions.
 
@@ -196,6 +196,7 @@ pub(crate) async fn handle<P: HsmPal>(
     io: &P::Io,
     cmd_buf: &mut HsmCmdBuf<'_>,
 ) -> HsmResult<usize> {
+    let api_rev = tsra_fw_ddi_tbor::api_rev_from_header(cmd_buf.request())?;
     pal.alloc_scoped_async(io, async |alloc| -> HsmResult<usize> {
         let req = TborConcatKdfDeriveReq::decode_mut(cmd_buf.request_mut())?;
         let sess_id = HsmSessId::from(u16::from(req.session_id));
@@ -242,6 +243,23 @@ pub(crate) async fn handle<P: HsmPal>(
         if !view.key_attrs.derive() {
             return Err(HsmError::InvalidPermissions);
         }
+        let standard_ecdh_kdf_input =
+            (u32::from(api_rev.0), u32::from(api_rev.1)) >= crate::ddi::STANDARD_ECDH_KDF_API_REV;
+        let mut ikm_be = if standard_ecdh_kdf_input {
+            let len = crate::ddi::ecdh_secret_len(view.key_kind)?;
+            Some(alloc.dma_alloc(len)?)
+        } else {
+            None
+        };
+        let ikm = match &mut ikm_be {
+            Some(ikm_be) => {
+                let len = ikm_be.len();
+                ikm_be.copy_from_slice(view.target_key.get(..len).ok_or(HsmError::InvalidKeyType)?);
+                crate::ddi::ecdh_secret_to_be::<P>(view.key_kind, ikm_be)?;
+                &**ikm_be
+            }
+            None => view.target_key,
+        };
 
         let masked_len = masked_blob_len(AeadAlg::AesGcm256, target.out_len);
 
@@ -258,7 +276,7 @@ pub(crate) async fn handle<P: HsmPal>(
         };
 
         let okm = alloc.dma_alloc(target.out_len)?;
-        let derived = run_kdf(pal, io, kdf_alg, algo, view.target_key, info, okm).await;
+        let derived = run_kdf(pal, io, kdf_alg, algo, ikm, info, okm).await;
         let derive_and_mask = async {
             derived?;
             let len = cmd_buf.encode_response(|buf| {

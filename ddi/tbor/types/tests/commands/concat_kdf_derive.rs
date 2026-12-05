@@ -19,11 +19,22 @@
 //! KDFs' byte-level correctness is covered by the `tsra_crypto`
 //! known-answer tests, which share the same primitive.
 
+use tsra_crypto as crypto;
+use tsra_crypto::DeriveOp;
+use tsra_crypto::ExportableKey;
+use tsra_crypto::ImportableKey;
+use tsra_crypto::PrivateKey;
+use tsra_ddi_tbor_test_harness::dev_coord_to_host_be;
+use tsra_ddi_tbor_test_harness::device_is_little_endian;
+use tsra_ddi_tbor_test_harness::wire_coord_len;
 use tsra_ddi_tbor_test_harness::TestCtx;
+use tsra_ddi_tbor_types::TborAesEncryptDecryptReq;
 use tsra_ddi_tbor_types::TborConcatKdfDeriveReq;
 use tsra_ddi_tbor_types::TborEccGenerateKeyReq;
 use tsra_ddi_tbor_types::TborEcdhDeriveReq;
 use tsra_ddi_tbor_types::TborStatus;
+use tsra_ddi_tbor_types::AES_MODE_ECB;
+use tsra_ddi_tbor_types::AES_OP_ENCRYPT;
 use tsra_ddi_tbor_types::CONCAT_INFO_MAX_LEN;
 use tsra_ddi_tbor_types::CONCAT_KDF_ALG_SP800_56A;
 use tsra_ddi_tbor_types::CONCAT_KDF_ALG_X963;
@@ -129,6 +140,133 @@ fn concat_kdf(
     .masked_key
 }
 
+fn host_public_key_wire(der: &[u8], coord_len: usize) -> Vec<u8> {
+    let point_len = 1 + 2 * coord_len;
+    let point_start = der
+        .len()
+        .checked_sub(point_len)
+        .expect("host public key DER must contain the uncompressed point");
+    let point = &der[point_start..];
+    assert_eq!(point[0], 0x04, "host public key must use uncompressed form");
+
+    let lane_len = wire_coord_len(coord_len);
+    let mut wire = Vec::with_capacity(2 * lane_len);
+    for coord in point[1..].chunks_exact(coord_len) {
+        if device_is_little_endian() {
+            wire.extend(coord.iter().rev());
+        } else {
+            wire.extend_from_slice(coord);
+        }
+        wire.resize(wire.len() + lane_len - coord_len, 0);
+    }
+    wire
+}
+
+fn host_public_key_from_device_wire(
+    curve: crypto::EccCurve,
+    pub_key: &[u8],
+) -> crypto::EccPublicKey {
+    let coord_len = curve.point_size();
+    let lane_len = pub_key.len() / 2;
+    let x = dev_coord_to_host_be(&pub_key[..lane_len]);
+    let y = dev_coord_to_host_be(&pub_key[lane_len..]);
+    crypto::EccPublicKey::from_coordinates(
+        curve,
+        &x[x.len() - coord_len..],
+        &y[y.len() - coord_len..],
+    )
+    .expect("import device public key")
+}
+
+fn concat_kdf_matches_host(
+    ctx: &TestCtx,
+    session_id: u16,
+    curve_id: u8,
+    curve: crypto::EccCurve,
+    kdf_alg: u8,
+    mode: crypto::ConcatKdfMode,
+) {
+    let coord_len = curve.point_size();
+    let device_key = ctx
+        .tbor(&TborEccGenerateKeyReq {
+            session_id,
+            scope: SCOPE_LOCAL,
+            curve: curve_id,
+            key_usage: KEY_USAGE_DERIVE,
+            key_label: Vec::new(),
+        })
+        .expect("generate device ECDH key");
+    let host_private = crypto::EccPrivateKey::from_curve(curve).expect("generate host ECDH key");
+    let host_public = host_private.public_key().expect("get host public key");
+    let der_len = host_public
+        .to_bytes(None)
+        .expect("query host public key DER size");
+    let mut host_public_der = vec![0; der_len];
+    host_public
+        .to_bytes(Some(&mut host_public_der))
+        .expect("export host public key");
+    let masked_secret = ctx
+        .tbor(&TborEcdhDeriveReq {
+            session_id,
+            scope: SCOPE_LOCAL,
+            masked_key: device_key.masked_key,
+            peer_pub_key: host_public_key_wire(&host_public_der, coord_len),
+            key_label: Vec::new(),
+        })
+        .expect("derive device ECDH secret")
+        .masked_secret;
+
+    let device_public = host_public_key_from_device_wire(curve, &device_key.pub_key);
+    let host_secret = crypto::EcdhAlgo::new(&device_public)
+        .derive(&host_private, coord_len)
+        .expect("derive host ECDH secret");
+    let mut host_secret_bytes = vec![0; coord_len];
+    host_secret
+        .to_bytes(Some(&mut host_secret_bytes))
+        .expect("export host ECDH secret");
+    let host_ikm =
+        crypto::GenericSecretKey::from_bytes(&host_secret_bytes).expect("import host ECDH secret");
+
+    let info = b"ConcatKdf API 1.2 interoperability";
+    let host_key =
+        crypto::ConcatKdfAlgo::new(crypto::HashAlgo::sha256(), mode, Some(info.to_vec()))
+            .derive(&host_ikm, 16)
+            .expect("derive host one-step KDF key");
+    let mut host_key_bytes = vec![0; 16];
+    host_key
+        .to_bytes(Some(&mut host_key_bytes))
+        .expect("export host KDF key");
+    let host_key = crypto::AesKey::from_bytes(&host_key_bytes).expect("import host AES key");
+    let plaintext = [0xA5; 16];
+    let mut host_aes = crypto::AesEcbAlgo::default();
+    let expected_ciphertext = crypto::Encrypter::encrypt_vec(&mut host_aes, &host_key, &plaintext)
+        .expect("encrypt with host KDF key");
+
+    let derived_key = concat_kdf(
+        ctx,
+        session_id,
+        SCOPE_LOCAL,
+        HASH_SHA256,
+        kdf_alg,
+        KDF_KEY_TYPE_AES128,
+        0,
+        masked_secret,
+        info.to_vec(),
+    );
+    let actual_ciphertext = ctx
+        .tbor(&TborAesEncryptDecryptReq {
+            session_id,
+            masked_key: derived_key,
+            op: AES_OP_ENCRYPT,
+            mode: AES_MODE_ECB,
+            iv: Vec::new(),
+            msg: plaintext.to_vec(),
+        })
+        .expect("encrypt with device KDF key")
+        .msg;
+    assert_eq!(actual_ciphertext, expected_ciphertext);
+}
+
 /// Derives every supported output key type with both concatenation-KDF algorithms.
 #[test]
 fn concat_kdf_all_key_types_both_algs() {
@@ -173,6 +311,29 @@ fn concat_kdf_all_key_types_both_algs() {
                 masked.iter().any(|&b| b != 0),
                 "masked derived key must not be all-zero (alg {kdf_alg}, type {key_type})",
             );
+        }
+    }
+}
+
+/// API 1.2 and later use SEC 1 ECDH input for both one-step KDF variants.
+#[test]
+fn concat_kdf_api_1_2_matches_host() {
+    let ctx = TestCtx::new();
+    if ctx.api_revision() < (1, 2) {
+        return;
+    }
+    let session = finalized_co_session(&ctx);
+
+    for (curve_id, curve) in [
+        (ECC_CURVE_P256, crypto::EccCurve::P256),
+        (ECC_CURVE_P384, crypto::EccCurve::P384),
+        (ECC_CURVE_P521, crypto::EccCurve::P521),
+    ] {
+        for (kdf_alg, mode) in [
+            (CONCAT_KDF_ALG_X963, crypto::ConcatKdfMode::X963),
+            (CONCAT_KDF_ALG_SP800_56A, crypto::ConcatKdfMode::Sp800_56a),
+        ] {
+            concat_kdf_matches_host(&ctx, session.session_id, curve_id, curve, kdf_alg, mode);
         }
     }
 }

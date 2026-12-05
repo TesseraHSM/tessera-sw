@@ -488,6 +488,23 @@ fn default_tests(exclude: &[String], profile: Option<String>) -> Vec<Nextest> {
         });
     }
 
+    // Run tsra_api_tests at API revision 1.2
+    // CI job: test_*_api
+    if !exclude.iter().any(|e| e == "tsra_api_tests") {
+        tests.push(Nextest {
+            features: None,
+            package: Some("tsra_api_tests".to_string()),
+            no_default_features: false,
+            filterset: None,
+            profile: profile.clone().or(Some("ci-api-1-2".to_string())),
+            exclude: exclude.to_owned(),
+            test: None,
+            filter: vec![],
+            transport: Some("sock".to_string()),
+            api_rev: Some("1_2".to_string()),
+        });
+    }
+
     // Run tsra_api_tests at API revision 2.0, which the sock server hosts
     // on Duo
     // CI job: test_*_api

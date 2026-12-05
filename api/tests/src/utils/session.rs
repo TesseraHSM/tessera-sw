@@ -33,6 +33,22 @@ pub(crate) fn api_rev_at_least(major: u32, minor: u32) -> bool {
     } >= HsmApiRev { major, minor }
 }
 
+/// Returns `true` when the `api_rev` selected in `TSRA_TEST_ARGS` is exactly
+/// `major.minor`. An unset `api_rev` selects revision 1.1.
+///
+/// # Panics
+///
+/// Panics if `TSRA_TEST_ARGS` is invalid.
+pub(crate) fn api_rev_is(major: u32, minor: u32) -> bool {
+    let (sel_major, sel_minor) = ddi_sock_server::TestArgs::from_env()
+        .api_rev_parts()
+        .unwrap_or((1, 1));
+    HsmApiRev {
+        major: sel_major,
+        minor: sel_minor,
+    } == HsmApiRev { major, minor }
+}
+
 /// Returns `true` when the `api_rev` selected in `TSRA_TEST_ARGS` is at
 /// most `major.minor`. An unset `api_rev` selects revision 1.1.
 ///
@@ -123,7 +139,7 @@ where
 
         let (session_api, rev, session) = if api_rev_at_least(1, 1) {
             let rev = session_ex_revision(range);
-            let session = open_session_ex_test_session(&part_info.path, rev);
+            let session = open_ex_session_test_session_at_rev(&part_info.path, rev);
             ("session_ex", rev, session)
         } else {
             let rev = session_revision(range);
@@ -144,7 +160,15 @@ where
 
 #[allow(clippy::expect_used)]
 pub(crate) fn open_session_test_session(path: &str) -> HsmSession {
-    let part = HsmPartitionManager::open_partition(path, SESSION_TEST_API_REV)
+    open_legacy_session_test_session_at_rev(path, SESSION_TEST_API_REV)
+}
+
+#[allow(clippy::expect_used)]
+pub(crate) fn open_legacy_session_test_session_at_rev(
+    path: &str,
+    api_rev: HsmApiRev,
+) -> HsmSession {
+    let part = HsmPartitionManager::open_partition(path, api_rev)
         .expect("Failed to open the partition for an open_session test");
     let creds = HsmCredentials::new(&APP_ID, &APP_PIN);
 
@@ -152,12 +176,12 @@ pub(crate) fn open_session_test_session(path: &str) -> HsmSession {
     let (obk_info, pota_endorsement) = make_init_params(&part);
     init_with_mobk_fallback(&part, creds, obk_info, pota_endorsement, None);
 
-    part.open_session(SESSION_TEST_API_REV, &creds, None)
+    part.open_session(api_rev, &creds, None)
         .expect("Failed to call open_session for a test")
 }
 
 #[allow(clippy::expect_used)]
-fn open_session_ex_test_session(path: &str, rev: HsmApiRev) -> HsmSession {
+pub(crate) fn open_ex_session_test_session_at_rev(path: &str, rev: HsmApiRev) -> HsmSession {
     let part = HsmPartitionManager::open_partition(path, rev)
         .expect("Failed to open the partition for an open_session_ex test");
 
