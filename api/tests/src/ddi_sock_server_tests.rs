@@ -189,6 +189,7 @@ fn many_sequential_sessions_do_not_exhaust_partition() {
     // Only applicable to the socket transport: the test drives its own
     // `ddi_sock_server` rather than the selected device.
     if !tsra_ddi::sock_selected() {
+        println!("skipping: runs only on the socket transport");
         return;
     }
     if !crate::utils::session::api_rev_at_most(1, 1) {
@@ -241,6 +242,7 @@ fn many_concurrent_sessions_are_all_usable() {
     // Only applicable to the socket transport: the test drives its own
     // `ddi_sock_server` rather than the selected device.
     if !tsra_ddi::sock_selected() {
+        println!("skipping: runs only on the socket transport");
         return;
     }
     if !crate::utils::session::api_rev_at_most(1, 1) {
