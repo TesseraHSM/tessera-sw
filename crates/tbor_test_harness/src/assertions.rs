@@ -73,17 +73,22 @@ pub fn assert_fw_rejects(err: &DdiError, expected: TborStatus) {
     }
 }
 
-/// Assert a session rejection, including host-side ownership checks that
-/// reject unknown or closed sessions before the command reaches firmware
-/// (see [`host_rejected_session`]).
+/// Assert a session rejection for a command the transport may reject
+/// before firmware sees it.
+///
+/// `SessionTransportError` (Uno) and `InvalidSessionControlOpcode` (Duo) are
+/// firmware's checks on an unsealed in-session or close command. Firmware
+/// runs them only if the transport forwards the command; a transport that
+/// does not hold the session rejects it first with its own status (see
+/// [`host_rejected_session`]), so either outcome passes. Every other
+/// expected status, including `SessionNotFound` and
+/// `FileHandleSessionIdDoesNotMatch`, must match exactly: every transport
+/// reports those the way the device driver does.
 #[track_caller]
 pub fn assert_session_rejects(err: &DdiError, expected: TborStatus) {
     if matches!(
         expected,
-        TborStatus::SessionNotFound
-            | TborStatus::FileHandleSessionIdDoesNotMatch
-            | TborStatus::SessionTransportError
-            | TborStatus::InvalidSessionControlOpcode
+        TborStatus::SessionTransportError | TborStatus::InvalidSessionControlOpcode
     ) && host_rejected_session(err)
     {
         return;
