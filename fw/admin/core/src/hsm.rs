@@ -1,0 +1,127 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
+//! Requests from the HSM core.
+//!
+//! The HSM periodically runs a known-answer test of the random number
+//! generator. It first asks for host IO to be quiesced (Prepare); once the
+//! HSM's queues have drained, this core lets the test run, then resumes IO
+//! when the HSM reports the test done. A Prepare that cannot be served in
+//! time is deferred and the HSM retries.
+
+use core::cell::Cell;
+
+use embassy_futures::select::Either;
+use embassy_futures::select::select;
+use tsra_fw_admin_pal_traits::*;
+
+use crate::Admin;
+use crate::quiesce::PauseOwner;
+
+/// Longest the HSM queues may take to drain for the self-test.
+const RNG_DRAIN_BUDGET_MS: u32 = 1_500;
+
+/// Longest the self-test may hold host IO quiesced. The HSM reports Done
+/// right after its test; this only guards against a lost Done.
+const RNG_GUARD_MS: u32 = 5_000;
+
+/// Interval between drain checks.
+const RNG_POLL_MS: u32 = 2;
+
+/// Self-test quiesce bookkeeping.
+pub(crate) struct RngState {
+    /// When the current quiesce window closes (ms), if one is open.
+    deadline: Cell<Option<u64>>,
+    /// The guard expired; the late Done is still to be acknowledged.
+    late_done: Cell<bool>,
+}
+
+impl RngState {
+    pub const fn new() -> Self {
+        Self {
+            deadline: Cell::new(None),
+            late_done: Cell::new(false),
+        }
+    }
+}
+
+impl<P: AdminPal> Admin<P> {
+    /// Serves requests from the HSM forever.
+    pub async fn run_hsm_requests(&self) -> ! {
+        loop {
+            let request = match self.rng.deadline.get() {
+                Some(deadline) => {
+                    let left = deadline.saturating_sub(self.pal.now_ms());
+                    match select(self.pal.hsm_request(), self.pal.sleep_ms(left as u32)).await {
+                        Either::First(request) => request,
+                        Either::Second(()) => {
+                            warn!(self, "rng: self-test done not received, resuming IO");
+                            self.rng_release();
+                            self.rng.late_done.set(true);
+                            continue;
+                        }
+                    }
+                }
+                None => self.pal.hsm_request().await,
+            };
+            match request.kind {
+                HsmRequestKind::RngPrepare => self.rng_prepare(&request).await,
+                HsmRequestKind::RngDone => self.rng_done(&request),
+                HsmRequestKind::TriggerCrash(kind) => {
+                    warn!(self, "hsm: crash requested", kind);
+                    self.pal.hsm_reply(&request, IpcStatus::SUCCESS);
+                    self.pal.trigger_crash(kind);
+                }
+                HsmRequestKind::Unsupported => {
+                    self.pal.hsm_reply(&request, IpcStatus::NOT_SUPPORTED)
+                }
+                HsmRequestKind::Invalid => self.pal.hsm_reply(&request, IpcStatus::INVALID_FIELD),
+            }
+        }
+    }
+
+    /// Quiesces the control path for the HSM's RNG self-test.
+    async fn rng_prepare(&self, request: &HsmRequest) {
+        if self.quiesce.idfu.get() || self.quiesce.rng.get() {
+            self.pal.hsm_reply(request, IpcStatus::DEFERRED);
+            return;
+        }
+        self.quiesce.rng.set(true);
+        self.set_pause(PauseOwner::Rng, true);
+        let start = self.pal.now_ms();
+        loop {
+            if self.pal.inbound_paused() && self.hsm_sqs_drained() {
+                self.rng
+                    .deadline
+                    .set(Some(self.pal.now_ms() + u64::from(RNG_GUARD_MS)));
+                self.pal.hsm_reply(request, IpcStatus::SUCCESS);
+                return;
+            }
+            if self.pal.now_ms().saturating_sub(start) >= u64::from(RNG_DRAIN_BUDGET_MS) {
+                self.rng_release();
+                self.pal.hsm_reply(request, IpcStatus::DEFERRED);
+                return;
+            }
+            self.pal.sleep_ms(RNG_POLL_MS).await;
+        }
+    }
+
+    /// Ends the quiesce after the HSM's RNG self-test.
+    fn rng_done(&self, request: &HsmRequest) {
+        if self.rng.deadline.get().is_some() {
+            self.rng_release();
+            self.pal.hsm_reply(request, IpcStatus::SUCCESS);
+        } else if self.rng.late_done.replace(false) {
+            self.pal.hsm_reply(request, IpcStatus::SUCCESS);
+        } else {
+            self.pal.hsm_reply(request, IpcStatus::INVALID_FIELD);
+        }
+    }
+
+    /// Resumes the control path after the self-test.
+    fn rng_release(&self) {
+        self.rng.deadline.set(None);
+        self.quiesce.rng.set(false);
+        self.set_pause(PauseOwner::Rng, false);
+    }
+}

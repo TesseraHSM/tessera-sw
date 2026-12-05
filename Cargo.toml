@@ -46,6 +46,8 @@ members = [
   "examples/sock/ddi_sock_ecc384_loop",
   "examples/sock/ddi_sock_get_api_rev",
   "fuzz",
+  "fw/admin/core",
+  "fw/admin/pal/traits",
   "fw/core/byte-order",
   "fw/core/crypto/aead-envelope",
   "fw/core/crypto/aes-cbc-pad",
@@ -97,8 +99,9 @@ members = [
 ]
 
 # The Uno firmware trees are cargo workspaces of their own -- `fw/plat/uno/fw`
-# for the HSM core and `fw/plat/uno/pqc` for the fastpath cores -- and are built
-# separately (from within `fw/plat/uno`), not from here.
+# for the HSM core, `fw/plat/uno/pqc` for the fastpath cores and
+# `fw/admin/plat/uno` for the admin core -- and are built separately (from
+# within `fw/plat/uno`), not from here.
 #
 # They have to be excluded explicitly, not merely left out of `members`: a
 # package outside any workspace finds its root by walking up, and cargo takes
@@ -107,7 +110,7 @@ members = [
 # without this it would claim `fw/plat/uno/fw/drivers/*` and their
 # `workspace = true` dependencies would be looked up here instead of in their
 # own workspace.
-exclude = ["fw/plat/uno"]
+exclude = ["fw/admin/plat/uno", "fw/plat/uno"]
 
 [workspace.dependencies]
 # Internal crates
@@ -177,6 +180,10 @@ tsra_fw_core_crypto_x509_builder_gen = { path = "fw/core/crypto/x509-builder/gen
 tsra_fw_core_crypto_x509_chain = { path = "fw/core/crypto/x509-chain" }
 tsra_fw_core_evidence = { path = "fw/core/evidence" }
 
+# Firmware crates — admin
+tsra_fw_admin_core = { path = "fw/admin/core" }
+tsra_fw_admin_pal_traits = { path = "fw/admin/pal/traits" }
+
 # Firmware crates — common
 tsra_crypto_x509_builder_gen = { path = "crates/crypto/x509_builder/gen" }
 tsra_fw_hsm_bulk = { path = "fw/plat/crates/bulk" }
@@ -196,6 +203,7 @@ tsra_fw_hsm_undo = { path = "fw/core/undo" }
 
 # Embassy crates
 embassy-executor = "0.10.0"
+embassy-futures = "0.1.2"
 embassy-sync = "0.8.0"
 
 # Public crates
