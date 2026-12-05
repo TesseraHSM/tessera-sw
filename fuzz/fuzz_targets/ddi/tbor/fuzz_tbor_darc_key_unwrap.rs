@@ -7,7 +7,7 @@
 //! An input/fixture-derived oracle checks exact rejection statuses and public
 //! response semantics. Typed requests do not fuzz malformed TBOR framing.
 
-#![no_main]
+#![cfg_attr(not(test), no_main)]
 
 #[path = "../../common.rs"]
 mod common;
@@ -509,7 +509,7 @@ fn check(ctx: &TestCtx, req: &TborDarcKeyUnwrapReq, expected: Expected, key: &Ho
         }
         Expected::Reject(status) => {
             let err = ctx.tbor(req).expect_err("invalid DarcKeyUnwrap must fail");
-            assert_session_rejects(&err, status);
+            assert_session_rejects(&err, ctx.device_status(req, status));
         }
     }
 }
@@ -713,3 +713,37 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
 fuzz_target!(|input: FuzzInput<'_>| {
     common::common_fuzz_test(&|ctx, _path| run(ctx, &input));
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_and_unknown_session_requests() {
+        for scenario in [
+            Scenario::Sign,
+            Scenario::ArbitrarySession,
+            Scenario::ClosedSession,
+            Scenario::MismatchedSession,
+            Scenario::CryptoUser,
+            Scenario::Unfinalized,
+        ] {
+            for session_id in [0, u16::MAX] {
+                let input = FuzzInput {
+                    scenario,
+                    curve: common::EccCurve::P521,
+                    scope: 0,
+                    controls: 0,
+                    session_id,
+                    usage: 0,
+                    scalar: 1,
+                    offset: 0,
+                    mask: 0,
+                    alg: 0,
+                    extra: &[],
+                };
+                common::common_fuzz_test(&|ctx, _| run(ctx, &input));
+            }
+        }
+    }
+}
