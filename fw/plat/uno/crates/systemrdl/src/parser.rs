@@ -1710,6 +1710,8 @@ pub fn parse(input: &str) -> std::result::Result<Root, anyhow::Error> {
 
 #[cfg(test)]
 mod test {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]

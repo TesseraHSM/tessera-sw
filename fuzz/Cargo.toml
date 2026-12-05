@@ -516,3 +516,6 @@ doc = false
 name = "fuzz_mbor_establish_credential"
 path = "fuzz_targets/ddi/mbor/fuzz_mbor_establish_credential.rs"
 test = false
+
+[lints]
+workspace = true

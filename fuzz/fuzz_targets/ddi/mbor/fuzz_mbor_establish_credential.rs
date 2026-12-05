@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 #![no_main]
+#![allow(clippy::unwrap_used)]
 
 #[path = "../../common.rs"]
 mod common;

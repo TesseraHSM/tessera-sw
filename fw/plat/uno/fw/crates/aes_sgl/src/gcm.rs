@@ -349,6 +349,8 @@ async fn gcm_sgl_scrub<S: GcmSglIo>(io: &mut S, len: usize) -> HsmResult<()> {
 }
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]

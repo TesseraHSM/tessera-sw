@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+#![allow(clippy::unwrap_used)]
+
 //! Self-contained harness for the DDI test-hook integration tests.
 //!
 //! The low-level request helpers are reused from

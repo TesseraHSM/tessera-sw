@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 #![allow(clippy::collapsible_if, clippy::collapsible_match)]
+#![allow(clippy::unwrap_used)]
 
 //! Register code generator.
 //!
