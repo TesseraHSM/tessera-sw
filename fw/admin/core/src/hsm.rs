@@ -83,6 +83,7 @@ impl<P: AdminPal> Admin<P> {
     /// Quiesces the control path for the HSM's RNG self-test.
     async fn rng_prepare(&self, request: &HsmRequest) {
         if self.quiesce.idfu.get() || self.quiesce.rng.get() {
+            warn!(self, "rng: self-test deferred (busy)");
             self.pal.hsm_reply(request, IpcStatus::DEFERRED);
             return;
         }
@@ -91,13 +92,14 @@ impl<P: AdminPal> Admin<P> {
         let start = self.pal.now_ms();
         loop {
             if self.pal.inbound_paused() && self.hsm_sqs_drained() {
-                self.rng
-                    .deadline
-                    .set(Some(self.pal.now_ms() + u64::from(RNG_GUARD_MS)));
+                let now = self.pal.now_ms();
+                self.rng.deadline.set(Some(now + u64::from(RNG_GUARD_MS)));
+                info!(self, "rng: IO quiesced for self-test (ms)", now - start);
                 self.pal.hsm_reply(request, IpcStatus::SUCCESS);
                 return;
             }
             if self.pal.now_ms().saturating_sub(start) >= u64::from(RNG_DRAIN_BUDGET_MS) {
+                warn!(self, "rng: self-test deferred (drain)");
                 self.rng_release();
                 self.pal.hsm_reply(request, IpcStatus::DEFERRED);
                 return;
@@ -110,6 +112,7 @@ impl<P: AdminPal> Admin<P> {
     fn rng_done(&self, request: &HsmRequest) {
         if self.rng.deadline.get().is_some() {
             self.rng_release();
+            info!(self, "rng: self-test done, IO resumed");
             self.pal.hsm_reply(request, IpcStatus::SUCCESS);
         } else if self.rng.late_done.replace(false) {
             self.pal.hsm_reply(request, IpcStatus::SUCCESS);
