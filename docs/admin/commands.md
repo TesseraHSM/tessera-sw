@@ -1,0 +1,333 @@
+<!--
+Copyright (c) Microsoft Corporation.
+Licensed under the MIT License.
+-->
+
+# Admin Commands
+
+The admin commands the admin core serves on the admin queue of every
+function. The handlers are in `fw/admin/core/src/cmd/` and
+`fw/admin/core/src/lm.rs`; the processing of a command (delivery,
+completion, one command in flight per function) is described in
+[Flows](flows.md#admin-command-processing).
+
+## Conventions
+
+- A command is a 64-byte submission queue entry: the opcode in byte 0, the
+  command identifier in bytes 2–3, the data pointer PRP1 in bytes 24–31,
+  and command dwords 10 to 15 (CDW10–CDW15). PRP2 is not used: a data
+  buffer must be physically contiguous.
+- The completion carries dword 0 (DW0), whose meaning depends on the
+  command (0 unless stated), and the status.
+- Functions are named by controller id: 0 for the PF, *n* + 1 for VF *n*.
+  Commands that act on another function take its controller id in CDW10.
+- A command of a function whose controller is not ready gets no completion.
+- Checks are listed in the order the firmware makes them; the first that
+  fails gives the status.
+
+## Command summary
+
+| Opcode | Command | Issued by | Summary |
+|---|---|---|---|
+| `0x00` | [Delete I/O Submission Queue](#delete-io-submission-queue-0x00) | Any function | Deletes an IO submission queue |
+| `0x01` | [Create I/O Submission Queue](#create-io-submission-queue-0x01) | Any function | Creates an IO submission queue |
+| `0x04` | [Delete I/O Completion Queue](#delete-io-completion-queue-0x04) | Any function | Deletes an IO completion queue |
+| `0x05` | [Create I/O Completion Queue](#create-io-completion-queue-0x05) | Any function | Creates an IO completion queue |
+| `0x06` | [Identify](#identify-0x06) | Any function | Returns the controller data structure |
+| `0x09` | [Set Features](#get-features-0x0a-and-set-features-0x09) | Any function | Returns the queue counts; changes nothing |
+| `0x0A` | [Get Features](#get-features-0x0a-and-set-features-0x09) | Any function | Queue counts, runtime capabilities |
+| `0xC3` | [Set Resource Count](#set-resource-count-0xc3) | PF | Assigns queue resources to a function |
+| `0xC4` | [Get Resource Count](#get-resource-count-0xc4) | Any function | Returns a function's resource count |
+| `0xC5`–`0xC9` | [VF Prepare, Stop, Start, Save, Restore](#vf-live-migration-0xc50xc9) | PF | VF live migration |
+
+Any other opcode gets *Invalid Command Opcode*.
+
+## Status codes
+
+The status is the 15-bit status field written to bits 31:17 of completion
+dword 3 (bit 16 is the phase tag). Every error status has Do Not Retry
+(DNR, bit 14) set.
+
+| Value | SCT | SC | Status |
+|---|---|---|---|
+| `0x0000` | 0 | `0x00` | Successful completion |
+| `0x4001` | 0 | `0x01` | Invalid Command Opcode |
+| `0x4002` | 0 | `0x02` | Invalid Field in Command |
+| `0x4004` | 0 | `0x04` | Data Transfer Error |
+| `0x4007` | 0 | `0x07` | Internal error (this device reports internal errors with SC `0x07`) |
+| `0x4100` | 1 | `0x00` | Completion Queue Invalid |
+| `0x4101` | 1 | `0x01` | Invalid Queue Identifier |
+| `0x4102` | 1 | `0x02` | Invalid Queue Size |
+| `0x4108` | 1 | `0x08` | Invalid Interrupt Vector |
+| `0x410C` | 1 | `0x0C` | Invalid Queue Deletion |
+
+## Queue identifiers
+
+IO queue ids map onto the resources the function owns, in table order:
+HSM queue *q* (1..=65) is on the function's (*q* − 1)-th resource, and
+fast-path queue *q* (256..=385) on its ((*q* − 256) / 2)-th resource, even
+ids on the even pair and odd ids on the odd pair. An id outside these
+ranges is an invalid queue identifier; an id beyond the function's resource
+count is an internal error. A submission queue's completions go to the
+completion queue with the same id. See
+[Resources](README.md#resources).
+
+## Create I/O Completion Queue (0x05)
+
+| Field | Bits | Meaning |
+|---|---|---|
+| PRP1 | | Queue base address (physically contiguous) |
+| CDW10 | 15:0 | QID |
+| CDW10 | 31:16 | QSIZE: entries, 0-based |
+| CDW11 | 0 | PC: physically contiguous, must be 1 |
+| CDW11 | 1 | IEN: interrupts enabled |
+| CDW11 | 31:16 | IV: interrupt vector |
+
+| Check | Status |
+|---|---|
+| PC is 0 | Internal error |
+| QSIZE is 0 | Invalid Queue Size |
+| QID is 0 | Invalid Queue Identifier |
+| IEN is 1 and IV is outside 1..=15 (QID 1..=255) or 16..=31 (QID 256 and up) | Invalid Interrupt Vector |
+| QID names no queue of the function | Invalid Queue Identifier or internal error (see [Queue identifiers](#queue-identifiers)) |
+| The completion queue exists | Internal error |
+| The queue controller refuses the queue | Internal error |
+
+## Create I/O Submission Queue (0x01)
+
+| Field | Bits | Meaning |
+|---|---|---|
+| PRP1 | | Queue base address (physically contiguous) |
+| CDW10 | 15:0 | QID |
+| CDW10 | 31:16 | QSIZE: entries, 0-based |
+| CDW11 | 0 | PC: physically contiguous, must be 1 |
+| CDW11 | 31:16 | CQID |
+
+| Check | Status |
+|---|---|
+| PC is 0 | Internal error |
+| QSIZE is 0 | Invalid Queue Size |
+| CQID is 0 | Completion Queue Invalid |
+| QID is 0 | Invalid Queue Identifier |
+| CQID names no queue of the function | Invalid Queue Identifier or internal error |
+| Completion queue CQID does not exist | Internal error |
+| QID names no queue of the function | Invalid Queue Identifier or internal error |
+| The submission queue exists | Internal error |
+| The queue controller refuses the queue | Internal error |
+
+The new queue's completions go to completion queue QID, so hosts set CQID
+to QID. Fetching starts at once.
+
+## Delete I/O Submission Queue (0x00)
+
+| Field | Bits | Meaning |
+|---|---|---|
+| CDW10 | 15:0 | QID |
+
+| Check | Status |
+|---|---|
+| QID is 0 | Invalid Queue Identifier |
+| QID names no queue of the function | Invalid Queue Identifier or internal error |
+| The submission queue does not exist | Internal error |
+
+The admin core stops fetching from the queue and waits up to 2.5 s for the
+commands already fetched to complete, then deletes the queue (also if they
+did not complete in time).
+
+## Delete I/O Completion Queue (0x04)
+
+| Field | Bits | Meaning |
+|---|---|---|
+| CDW10 | 15:0 | QID |
+
+| Check | Status |
+|---|---|
+| QID is 0 | Invalid Queue Identifier |
+| QID names no queue of the function | Invalid Queue Identifier or internal error |
+| Submission queue QID exists | Invalid Queue Deletion |
+| The completion queue does not exist | Internal error |
+
+## Identify (0x06)
+
+| Field | Meaning |
+|---|---|
+| PRP1 | Buffer for the 102-byte data structure (physically contiguous) |
+
+CNS is not checked: every Identify returns the data structure below. A
+failed copy to the host gives *Data Transfer Error*.
+
+| Bytes | Field | Value |
+|---|---|---|
+| 0–1 | PCI vendor id | `0x1414` |
+| 2–3 | PCI subsystem vendor id | `0x1414` |
+| 4–35 | SoC identifier | ASCII, as written by the SP |
+| 36–67 | Firmware package version | ASCII, as written by the SP |
+| 68–71 | — | 0 |
+| 72 | MDTS: maximum data transfer size (power of two of the minimum page size) | 13 |
+| 73 | — | 0 |
+| 74–75 | Controller id | 0 for the PF, *n* + 1 for VF *n* |
+| 76 | — | 0 |
+| 77 | HSM submission queue entry size (maximum and minimum, power of two) | `0x66`: 64 bytes |
+| 78 | HSM completion queue entry size | `0x44`: 16 bytes |
+| 79 | — | 0 |
+| 80–81 | HSM queue maximum outstanding commands | 2 |
+| 82 | Fast-path MDTS | 13 |
+| 83 | Fast-path submission queue entry size | `0x77`: 128 bytes |
+| 84 | Fast-path completion queue entry size | `0x66`: 64 bytes |
+| 85 | — | 0 |
+| 86–87 | Fast-path queue maximum outstanding commands | 4 |
+| 88–95 | Firmware security version number | From the boot key table |
+| 96–99 | Version | `0x0001_0400` (1.4.0) |
+| 100 | Controller type | 1 (IO controller) |
+| 101 | — | 0 |
+
+## Get Features (0x0A) and Set Features (0x09)
+
+| Field | Bits | Meaning |
+|---|---|---|
+| CDW10 | 7:0 | Feature identifier (FID) |
+
+A function that owns no resources gets *Invalid Field in Command*. With *n*
+resources:
+
+| FID | Feature | DW0 |
+|---|---|---|
+| `0x07` | Number of queues: HSM submission and completion queues, 0-based | (*n* − 1) in bits 15:0 and in bits 31:16 |
+| `0xC1` | Number of fast-path submission and completion queues, 0-based | (2*n* − 1) in bits 15:0 and in bits 31:16 |
+| `0xC2` | Runtime firmware capabilities (Get only) | `0x1`: bit 0, AES-GCM unaligned-data workaround |
+
+Any other FID, and Set Features of `0xC2`, gets *Invalid Command Opcode*.
+Set Features changes nothing: the queue counts follow the resources, and
+DW0 is the same as for Get Features.
+
+## Set Resource Count (0xC3)
+
+PF only; from a VF it gets *Invalid Command Opcode*.
+
+| Field | Meaning |
+|---|---|
+| CDW10 | Target controller id |
+| CDW11 | Resource count, 0..=65 |
+| CDW12–CDW15 | VM launch GUID (16 bytes, CDW12 first, little-endian), passed to the HSM |
+
+| Check | Status |
+|---|---|
+| Count above 65 | Invalid Field in Command |
+| Target controller id above 64 | Invalid Field in Command |
+| Not enough free resources | Internal error |
+| The HSM refuses the new resources, or does not reply within 25 s | Internal error |
+
+Under the target's lock:
+
+1. If the target is a VF whose `CC.EN` is set, the admin core clears
+   `CC.EN`, even if the count does not change: the VF's VM is gone. The
+   controller task disables the VF after this command.
+2. If the count does not change, DW0 is the count, and the HSM is not told.
+3. Otherwise a larger count takes the lowest-numbered free resources; a
+   smaller one releases the function's highest-numbered resources and
+   deletes the queues on them, so the queue ids that stay valid keep naming
+   the same queues. The resource table is persisted, and the HSM gets Set
+   Resource with the function's resource bitmap and the GUID. DW0 is 0.
+
+A failure of the HSM leaves the new assignment in place.
+
+## Get Resource Count (0xC4)
+
+| Field | Meaning |
+|---|---|
+| CDW10 | Target controller id |
+
+DW0 is the target's resource count. Any function may ask about any
+function. A target controller id above 64 gets *Invalid Field in Command*.
+
+## VF live migration (0xC5–0xC9)
+
+PF only; from a VF they get *Invalid Field in Command*. The target is a VF.
+
+| Field | Meaning |
+|---|---|
+| CDW10 | Target controller id |
+| PRP1 | VF Save and VF Restore: the 8720-byte [image](#live-migration-image) buffer (physically contiguous) |
+
+| Check | Status |
+|---|---|
+| Target controller id above 64 | Invalid Field in Command |
+| The target is the PF | Internal error |
+
+| Opcode | Command | Action |
+|---|---|---|
+| `0xC5` | VF Prepare | None |
+| `0xC6` | VF Stop | Stops fetching from the VF's IO submission queues and waits up to 2.5 s for the commands already fetched to complete |
+| `0xC7` | VF Start | Starts fetching from the VF's IO submission queues and enables the VF's MSI-X messages |
+| `0xC8` | VF Save | Builds the image, clears the VF's `CC.EN` (the controller task then disables the VF) and copies the image to PRP1 |
+| `0xC9` | VF Restore | Copies the image from PRP1, checks it, and recreates the VF's controller and queue state |
+
+VF Save and VF Restore give *Data Transfer Error* when the copy fails. VF
+Restore also checks:
+
+| Check | Status |
+|---|---|
+| The image CRC is wrong | Internal error |
+| The image's resource count differs from the VF's | Internal error |
+| The image holds more than 195 IO submission or completion queues | Internal error |
+| The HSM refuses to enable the VF, or does not reply within 10 s | Internal error |
+| A queue id of the image names no queue of the VF | Invalid Queue Identifier or internal error |
+| A queue of the image exists already, or a submission queue's completion queue does not exist | Internal error |
+| The queue controller refuses a queue | Internal error |
+
+A Restore that fails part-way keeps what it restored so far. The
+destination VF must first get the same resource count with Set Resource
+Count. Restore leaves the VF's controller enabled and ready, with its admin
+queues running and its IO submission queues stopped until VF Start. See
+[Flows](flows.md#vf-live-migration).
+
+## Live-migration image
+
+8720 bytes, little-endian. The VF's partition state stays with the HSM, so
+the partition fields of the format are written as zero.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | Version: `0x0001_0001` (1.1) |
+| 4 | 4 | Resource count |
+| 8 | 2 | IO submission queue count |
+| 10 | 2 | IO completion queue count |
+| 12 | 40 | Controller registers (below) |
+| 52 | 20 | Admin completion queue entry |
+| 72 | 20 | Admin submission queue entry |
+| 92 | 195 × 20 | IO completion queue entries |
+| 3992 | 195 × 20 | IO submission queue entries |
+| 7892 | 824 | Partition state fields (session mask, FIPS status, masked keys): zero |
+| 8716 | 4 | CRC-32 (ISO-HDLC) of the image, with this field taken as zero |
+
+Controller registers, ten words in this order: `VS`, the interrupt mask
+(`INTMS`/`INTMC`), `CC`, `AQA`, `ASQ` low and high, `ACQ` low and high,
+`CMBLOC`, `CMBSZ`. Restore writes them back except `CC`; the admin core
+sets `CC.EN` itself. Images from earlier admin firmware hold 0 in place of
+`CC`.
+
+Submission queue entry:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | Host queue id |
+| 2 | 2 | Size (entries, 0-based) |
+| 4 | 2 | Completion queue id |
+| 6 | 2 | — |
+| 8 | 8 | Base address (low word first) |
+| 16 | 2 | Head |
+| 18 | 2 | Tail |
+
+Completion queue entry:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | Host queue id |
+| 2 | 2 | Size (entries, 0-based) |
+| 4 | 8 | Base address (low word first) |
+| 12 | 2 | Attributes: bit 0 interrupts enabled, bit 1 phase tag |
+| 14 | 2 | Interrupt vector as programmed (a fast-path queue's host vector minus 16) |
+| 16 | 2 | Head |
+| 18 | 2 | Tail |
+
+The admin queue entries have queue id 0.
