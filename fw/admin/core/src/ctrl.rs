@@ -67,6 +67,10 @@ impl<P: AdminPal> Admin<P> {
 
     /// Enables `f`'s controller: tells the HSM, creates the admin queues
     /// and sets `CSTS.RDY`. The caller holds `f`'s lock.
+    ///
+    /// If the HSM does not accept the function (a VF has no resources yet,
+    /// for example), nothing is programmed: the controller does not become
+    /// ready, and the host times out. It retries by toggling `CC.EN`.
     async fn ctrl_enable(&self, f: Pfn) {
         info!(self, "ctrl: enable", f.cntrl_id());
         match self
@@ -74,11 +78,15 @@ impl<P: AdminPal> Admin<P> {
             .hsm_pfn_action(f, PfnAction::Enable, HSM_PFN_TIMEOUT_MS)
             .await
         {
-            Ok(status) if !status.is_success() => {
-                warn!(self, "ctrl: HSM enable status", f.cntrl_id(), status.0)
+            Ok(status) if status.is_success() => {}
+            Ok(status) => {
+                warn!(self, "ctrl: HSM refused enable", f.cntrl_id(), status.0);
+                return;
             }
-            Err(_) => warn!(self, "ctrl: HSM enable no reply", f.cntrl_id()),
-            Ok(_) => {}
+            Err(_) => {
+                warn!(self, "ctrl: HSM enable no reply", f.cntrl_id());
+                return;
+            }
         }
         if self.create_admin_queues(f).is_err() {
             error!(self, "ctrl: admin queue creation failed", f.cntrl_id());

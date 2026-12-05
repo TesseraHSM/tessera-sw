@@ -40,7 +40,8 @@ impl<P: AdminPal> Admin<P> {
         let guid = sqe.cdw12_15_bytes();
 
         let _guard = self.lock_fn(target).await;
-        // A VF whose resources change is torn down first (its VM is gone).
+        // An enabled VF is torn down first, even if its count does not
+        // change: its VM is gone, and the host re-probes it.
         if !target.is_pf() && self.pal.ctrl_state(target).enabled {
             self.pal.set_enable(target, false);
             self.inject_ctrl_change(target);
