@@ -347,8 +347,9 @@ mod cbc_impl {
         // Generate the IV in place at the front of `ct`, then keep a
         // mutable copy for the AES-CBC engine which advances it.
         pal.rng_fill_bytes(io, &mut ct[..CBC_IV_LEN])?;
-        let mut iv_copy = [0u8; CBC_IV_LEN];
-        iv_copy.copy_from_slice(&ct[..CBC_IV_LEN]);
+        let mut iv_copy: [u8; CBC_IV_LEN] = ct[..CBC_IV_LEN]
+            .try_into()
+            .map_err(|_| HsmError::InvalidArg)?;
 
         // Encrypt plaintext into the middle slot.
         let key_dma = dma_copy_in(alloc, cbc.enc_key)?;
@@ -447,8 +448,7 @@ mod cbc_impl {
         }
 
         // Decrypt + unpad.
-        let mut iv_copy = [0u8; CBC_IV_LEN];
-        iv_copy.copy_from_slice(iv);
+        let mut iv_copy: [u8; CBC_IV_LEN] = iv.try_into().map_err(|_| HsmError::InvalidArg)?;
         let key_dma = dma_copy_in(alloc, cbc.enc_key)?;
         let ct_dma = dma_copy_in(alloc, ciphertext)?;
         let pt_scratch = alloc.dma_alloc(ciphertext.len())?;
