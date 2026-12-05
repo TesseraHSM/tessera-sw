@@ -26,6 +26,7 @@ use crate::setup::Setup;
 use crate::validate_members::ValidateMembers;
 use crate::Xtask;
 use crate::XtaskCtx;
+use crate::NIGHTLY_TOOLCHAIN;
 
 #[derive(Parser, Debug, Clone, Default)]
 struct Stage {
@@ -301,7 +302,7 @@ impl Xtask for Precheck {
                 toolchain: if self.skip_toolchain {
                     None
                 } else {
-                    Some("nightly".to_string()) // Use nightly toolchain by default
+                    Some(NIGHTLY_TOOLCHAIN.to_string()) // Use pinned nightly toolchain by default
                 },
             }
             .run(ctx.clone())?;
