@@ -503,13 +503,14 @@ fn shutdown(drain_ms: u32, header: u32) -> SpRequest {
 }
 
 #[test]
-fn firmware_update_quiesces_until_reset() {
+fn firmware_update_waits_for_the_reset_then_resumes() {
     let admin = start(Fake::new());
     let fake = admin.pal();
     run(&admin, async {
         enable(fake, PF).await;
         fake.sp_requests.borrow_mut().push_back(shutdown(2_000, 7));
         until(|| !fake.sp_replies.borrow().is_empty()).await;
+        let replied = fake.now.get();
         assert_eq!(fake.sp_replies.borrow()[..], [(7, 0)]);
         let drain = fake.hsm_calls.borrow().iter().find_map(|c| match c {
             HsmCall::Shutdown(ms) => Some(*ms),
@@ -520,7 +521,8 @@ fn firmware_update_quiesces_until_reset() {
         assert!(fake.events_masked.get());
         assert_eq!(fake.take_doe_calls(), ["busy"]);
 
-        // Nothing moves until the reset.
+        // Nothing moves while the SP resets the device.
+        let released = fake.released.get();
         let cid = fake.submit(PF, GET_RES_CNT, 0, [0; 6]);
         fake.host_disable(PF);
         fake.pcie(|e| e.ide_insecure = Some(1));
@@ -529,9 +531,15 @@ fn firmware_update_quiesces_until_reset() {
         assert!(fake.ctrl(PF).rdy);
         assert!(fake.tdisp.borrow().is_empty());
 
-        fake.sp_requests.borrow_mut().push_back(shutdown(1_000, 8));
-        until(|| fake.sp_replies.borrow().len() == 2).await;
-        assert_eq!(fake.sp_replies.borrow()[1], (8, IpcStatus::FAILED.0));
+        // No reset came: everything resumes.
+        until(|| fake.paused.get() == (false, false)).await;
+        assert!(fake.now.get() - replied >= 1_000);
+        assert!(fake.has_log("no reset after shutdown"));
+        assert!(!fake.events_masked.get());
+        assert_eq!(fake.take_doe_calls(), ["ready"]);
+        until(|| fake.released.get() == released + 1).await;
+        until(|| !fake.ctrl(PF).rdy).await;
+        until(|| !fake.tdisp.borrow().is_empty()).await;
     });
 }
 

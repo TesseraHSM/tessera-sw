@@ -6,7 +6,8 @@
 //! - Shutdown: prepare for an impactless firmware update. Host IO and
 //!   controller events are stopped, every admin command, DOE exchange and
 //!   TDISP notification finishes, every queue drains, then the HSM is asked
-//!   to shut down. The device then waits, quiesced, for the SP's reset.
+//!   to shut down. The device then waits, quiesced, for the SP's reset, and
+//!   resumes if none comes.
 //! - Stop interface: stop the listed functions' IO (TDISP).
 
 use tsra_fw_admin_pal_traits::*;
@@ -25,6 +26,9 @@ const IDFU_HSM_MIN_MS: u32 = 500;
 
 /// Interval between drain checks.
 const IDFU_POLL_MS: u32 = 2;
+
+/// Least time the SP has to reset the device after a successful shutdown.
+const IDFU_RESET_WAIT_MS: u32 = 1_000;
 
 /// Longest a stop-interface waits for a function's queues to drain. The SP
 /// allows 1.2 s per function.
@@ -48,11 +52,6 @@ impl<P: AdminPal> Admin<P> {
 
     /// Prepares for an impactless firmware update.
     async fn idfu(&self, request: &SpRequest, drain_ms: u32) {
-        if self.quiesce.idfu.get() {
-            // Already quiesced for an update.
-            self.pal.sp_reply(request, IpcStatus::FAILED);
-            return;
-        }
         let budget = if IDFU_DRAIN_RANGE_MS.contains(&drain_ms) {
             drain_ms
         } else {
@@ -109,9 +108,14 @@ impl<P: AdminPal> Admin<P> {
         };
         self.pal.sp_reply(request, status);
         if status.is_success() {
-            // Stay quiesced until the SP resets the device.
+            // The SP resets the device now. It may not (its reset failed, or
+            // it stopped waiting for this reply): then resume after the rest
+            // of the drain budget, as after a failed update.
             info!(self, "idfu: ready for update");
-            return;
+            let elapsed = self.pal.now_ms().saturating_sub(start) as u32;
+            let wait = budget.saturating_sub(elapsed).max(IDFU_RESET_WAIT_MS);
+            self.pal.sleep_ms(wait).await;
+            error!(self, "idfu: no reset after shutdown, resuming");
         }
         self.quiesce.idfu.set(false);
         self.set_pause(PauseOwner::Idfu, false);
