@@ -187,11 +187,13 @@ fn entry_word(i: usize, e: &ResEntry) -> u32 {
     owned | pfn << 8 | u32::from(e.alloc) << 16 | (i as u32) << 24
 }
 
-/// CRC of the table's owner bytes.
+/// CRC of the table's owner bytes, a free entry counting as `[0, 0]`: a
+/// table written by an earlier image may keep a freed entry's function byte.
 fn table_crc(words: &[u32; NUM_RESOURCES]) -> u32 {
-    words
-        .iter()
-        .fold(0, |crc, w| crc32(crc, &(*w as u16).to_le_bytes()))
+    words.iter().fold(0, |crc, w| {
+        let owner = if w & 0xFF == 0 { 0 } else { *w as u16 };
+        crc32(crc, &owner.to_le_bytes())
+    })
 }
 
 impl AdminPlatform for UnoAdminPal {
@@ -238,7 +240,7 @@ impl AdminPlatform for UnoAdminPal {
             };
             *entry = ResEntry {
                 owner,
-                alloc: (w >> 16) as u8,
+                alloc: if owner.is_some() { (w >> 16) as u8 } else { 0 },
             };
         }
         true
