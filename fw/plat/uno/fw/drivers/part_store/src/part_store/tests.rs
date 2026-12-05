@@ -10,6 +10,67 @@
 
 use super::*;
 
+fn ready<T>(future: impl core::future::Future<Output = T>) -> T {
+    let mut future = std::pin::pin!(future);
+    let mut context = core::task::Context::from_waker(std::task::Waker::noop());
+    match future.as_mut().poll(&mut context) {
+        core::task::Poll::Ready(value) => value,
+        core::task::Poll::Pending => panic!("test key factory must not suspend"),
+    }
+}
+
+#[test]
+fn retained_identity_backfill_preserves_state_and_is_idempotent() {
+    let mut p = Partition(63);
+    p.reset();
+    p.set_id_key_id(Some(HsmKeyId::from(0u16)));
+    p.set_pta_key_id(Some(HsmKeyId::from(12u16)));
+    p.set_state(HsmPartState::Initialized);
+    p.id_mut().fill(0xA5);
+    p.set_psk_co(buf(&[0xB6; PSK_LEN])).expect("PSK");
+    p.session_recovery_mut().fill(0xC7);
+    let calls = std::cell::Cell::new(0);
+    for _ in 0..2 {
+        ready(p.ensure_mldsa_identity(async || {
+            calls.set(calls.get() + 1);
+            Ok(Some(HsmKeyId::from(17u16)))
+        }))
+        .expect("backfill");
+    }
+    assert_eq!(calls.get(), 1);
+    assert_eq!(p.id_mldsa_seed_key_id(), Some(HsmKeyId::from(17u16)));
+    assert_eq!(p.id_key_id(), Some(HsmKeyId::from(0u16)));
+    assert_eq!(p.pta_key_id(), Some(HsmKeyId::from(12u16)));
+    assert_eq!(p.state(), Ok(HsmPartState::Initialized));
+    assert!(p.id().iter().all(|&byte| byte == 0xA5));
+    assert_eq!(p.psk_co(), &[0xB6; PSK_LEN]);
+    assert_eq!(p.session_recovery(), &[0xC7; 129]);
+}
+
+#[test]
+fn retained_identity_backfill_retries_failures_and_unavailable_backends() {
+    let p = Partition(63);
+    p.reset();
+    p.set_id_key_id(Some(HsmKeyId::from(0u16)));
+    assert_eq!(
+        ready(p.ensure_mldsa_identity(async || Err(HsmError::NotEnoughSpace))),
+        Err(HsmError::NotEnoughSpace)
+    );
+    assert_eq!(p.id_mldsa_seed_key_id(), None);
+    ready(p.ensure_mldsa_identity(async || Ok(None))).expect("unavailable");
+    assert_eq!(p.id_mldsa_seed_key_id(), None);
+    ready(p.ensure_mldsa_identity(async || Ok(Some(HsmKeyId::from(0u16))))).expect("retry");
+    assert_eq!(p.id_mldsa_seed_key_id(), Some(HsmKeyId::from(0u16)));
+}
+
+#[test]
+fn identity_backfill_does_not_provision_an_unallocated_partition() {
+    let p = Partition(63);
+    p.reset();
+    ready(p.ensure_mldsa_identity(async || panic!("no resource ownership"))).expect("unallocated");
+    assert_eq!(p.id_mldsa_seed_key_id(), None);
+}
+
 #[test]
 fn retained_store_migration_initializes_only_new_handles() {
     let mut p = Partition(63);

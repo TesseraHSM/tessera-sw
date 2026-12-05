@@ -60,6 +60,55 @@ use crate::commands::sd_create_remote_backup::masked_key_report_and_pub;
 use crate::commands::sd_create_remote_backup::ReceiverEvidence;
 use crate::commands::sd_create_remote_backup::SdOob;
 
+#[test]
+fn sd_restore_peer_backup_mldsa_dma_roundtrip() {
+    use super::signed_transfer_mldsa::Fixture;
+    use super::signed_transfer_mldsa::Items;
+    use super::signed_transfer_mldsa::KEMS;
+
+    for kem in KEMS {
+        let ready = Fixture::new();
+        let (masked, report) = ready.sealing_key(kem);
+        let created = ready.create_remote(&report);
+        let peer = ready.create_peer(&report, created.pok_local_backup);
+        let ready = ready.reboot();
+        let mut items = Items::new();
+        let chain = items.chain(&ready.chain);
+        let pok_peer_backup = items.report(&peer.report);
+        let request = TborSdRestorePeerBackupReq {
+            session_id: ready.session.session_id,
+            policy: ready.policy.clone(),
+            masked_sealing_key: masked,
+            src_mfgr_cert_chain: chain.clone(),
+            src_owner_cert_chain: chain.clone(),
+            src_part_owner_cert_chain: chain,
+            pok_peer_backup,
+            prev_sd_mk_backup: created.sd_mk_backup,
+        };
+        *items
+            .0
+            .last_mut()
+            .expect("backup")
+            .last_mut()
+            .expect("signature") ^= 1;
+        ready
+            .ctx
+            .expect_sd_reject(&request, &items.oob(), TborStatus::InvalidArg);
+        *items
+            .0
+            .last_mut()
+            .expect("backup")
+            .last_mut()
+            .expect("signature") ^= 1;
+        let restored = ready
+            .ctx
+            .sd_oob(&request, &items.oob())
+            .expect("ML-DSA RestorePeer");
+        assert_part_state(&ready.ctx, PART_STATE_INITIALIZED, true);
+        assert!(restored.pok_local_backup.iter().any(|byte| *byte != 0));
+    }
+}
+
 /// A peer backup produced by the first device's `CreatePeerBackup`,
 /// replayed on the second (rebooted) device to restore the security domain.
 struct PeerBackup {

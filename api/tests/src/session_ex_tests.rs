@@ -244,7 +244,7 @@ fn open_session_ex_mlkem1024_authenticates_rotates_and_recovers_both_roles() {
         if !all_mldsa {
             assert!(matches!(
                 part.open_session_ex(rev, &root, HsmSessionPsk::new(role), suite),
-                Err(HsmError::InvalidSignature)
+                Err(HsmError::UnsupportedAlgorithm)
             ));
             continue;
         }

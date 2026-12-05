@@ -60,6 +60,20 @@ use crate::commands::sd_create_remote_backup::resign_key_report;
 use crate::commands::sd_create_remote_backup::ReceiverEvidence;
 use crate::commands::sd_create_remote_backup::SdOob;
 
+#[test]
+fn sd_restore_remote_backup_mldsa_dma_roundtrip() {
+    use super::signed_transfer_mldsa::Fixture;
+    use super::signed_transfer_mldsa::KEMS;
+
+    for kem in KEMS {
+        let ready = Fixture::new();
+        let (masked, report) = ready.sealing_key(kem);
+        let created = ready.create_remote(&report);
+        let ready = ready.reboot();
+        ready.restore_remote(masked, &created.report, created.sd_mk_backup);
+    }
+}
+
 /// A remote backup produced by the first device's `CreateSD`, replayed on
 /// the second (rebooted) device to restore the security domain.
 struct RemoteBackup {

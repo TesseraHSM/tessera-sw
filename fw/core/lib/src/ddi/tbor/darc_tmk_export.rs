@@ -59,7 +59,6 @@ pub(crate) async fn handle<P: HsmPal>(
     // Only the authorized recipient and the TMK outlive the request; the
     // envelope is then sealed straight into its response slot.
     let recipient = pal.dma_alloc(io, ATTESTED_KEY_MAX_LEN)?;
-    let blob = pal.dma_alloc(io, MASKED_TMK_LEN)?;
     let recipient_len = pal
         .alloc_scoped_async(io, async |alloc| {
             let req = TborDarcTmkExportReq::decode(cmd.request())?;
@@ -72,10 +71,11 @@ pub(crate) async fn handle<P: HsmPal>(
             let report = req.target_key_report();
             let len =
                 verify_receiver_key_report(pal, io, &leaf[..len], report, true, recipient).await?;
-            blob.copy_from_slice(req.masked_tmk());
             Ok::<_, HsmError>(len)
         })
         .await?;
+    let blob = pal.dma_alloc(io, MASKED_TMK_LEN)?;
+    blob.copy_from_slice(TborDarcTmkExportReq::decode(cmd.request())?.masked_tmk());
     let recipient = &recipient[..recipient_len];
     let view = unmask(pal, io, pal.vault_key(io, tmk_mk_id)?, blob).await?;
     if view.key_kind != HsmVaultKeyKind::DarcTmk {

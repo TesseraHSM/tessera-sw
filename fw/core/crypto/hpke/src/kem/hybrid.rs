@@ -343,7 +343,10 @@ where
     let (ct_t, rest) = rest.split_at_mut(ELEM);
     let (ek_t, label) = rest.split_at_mut(ELEM);
 
-    mlkem::decaps(pal, io, seed_pq, ct_pq, ss_pq, alloc).await?;
+    pal.alloc_scoped_async(io, async |scratch| {
+        mlkem::decaps(pal, io, seed_pq, ct_pq, ss_pq, scratch).await
+    })
+    .await?;
 
     let ct_t_op = alloc_bytes(2 * COORD, alloc)?;
     sec1_to_operand(P::BYTE_ORDER, ct_t_in, ct_t_op, COORD)?;

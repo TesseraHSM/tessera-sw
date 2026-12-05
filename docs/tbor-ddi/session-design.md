@@ -17,6 +17,14 @@ encryption framing; Duo carries encryption fields in its submission and
 completion entries. Both roles use the same encrypted channel. The only
 accepted `session_type` is `Encrypted = 0`.
 
+Current Uno hardware supports classical suite `0x01`, but not
+post-quantum-authenticated suite `0x02`: its bank-1 ML-DSA PID leaf is issued
+by the P-384 alias and chains through classical device certificates. Uno and
+Duo simulators with a PQ-capable crypto provider serve an all-ML-DSA-87 path
+and support suite `0x02`. A valid, correctly pinned mixed path reports
+`UnsupportedAlgorithm` before KEM generation or session-slot allocation;
+an invalid path or incorrect root pin still reports `InvalidSignature`.
+
 This is a description of the current implementation and its security
 arguments, **not an independent security audit, formal proof, or claim that all
 possible implementation vulnerabilities have been excluded**.
@@ -326,8 +334,9 @@ application selects a suite explicitly, without automatic fallback.
 Suite `0x02` uses ML-DSA-87 for both the transcript signature and every
 public key in the validated PID certificate path. The SDK fetches bank `1`,
 checks the same root pin, root self-signature, DICE layer-zero and Tessera
-EKU requirements, and rejects any classical issuer even if the PID itself
-is ML-DSA-87. Bank `1` has its own independently provisioned root pin;
+EKU requirements, and reports unsupported capability for an authentic path
+containing a classical issuer even if the PID itself is ML-DSA-87.
+Bank `1` has its own independently provisioned root pin;
 an ECC-bank pin cannot authorize it. No automatic fallback is permitted.
 The common SHA-384 transcript and key schedule, role PSK, and AES-256-GCM
 transport remain unchanged.

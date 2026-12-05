@@ -100,6 +100,13 @@ which leaves room for future fields.
 independent of the POTA algorithm: either POTA algorithm may certify
 either PTA algorithm.
 
+This flexibility does not establish PQ trust. PQ source authentication for
+SD/DARC transfers requires an ML-DSA-87 signature and an entirely ML-DSA-87
+authorization path through the configured POTA (or SAPOTA for trusted-SA
+transfers). A classical POTA may endorse a classical PTA even when the
+receiving partition's own `pta_alg` is ML-DSA-87. PQ recipient KEM selection
+does not constrain which source signer the anchor authorizes.
+
 | `pta_alg` | PTA key | PTACSR / PTA cert key | PartOwner `GetCert` bank |
 |---|---|---|---|
 | `-35` (ES384) | P-384 | SEC1 uncompressed point | ECC (0) |

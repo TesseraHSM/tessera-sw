@@ -679,9 +679,7 @@ impl StdHsmPal {
             if !entry.mldsa_leaf_cert.is_empty() {
                 return Ok(());
             }
-            let key_id = entry
-                .id_mldsa_seed_key_id
-                .ok_or(HsmError::PartPropNotFound)?;
+            let key_id = entry.id_mldsa_seed_key_id.ok_or(HsmError::UnsupportedCmd)?;
             Zeroizing::new(entry.vault.key(key_id)?.to_vec())
         };
         let kp = self.gen_mldsa_cert_keypair(Some(&seed)).await?;
@@ -1031,6 +1029,46 @@ mod tests {
             );
             assert!(out.iter().all(|&byte| byte == 0xA5));
         }
+        assert!(
+            pal.get_cert(&io, HsmCertSlot::Mfgr, HsmCertBank::Ecc, 0, None)
+                .await?
+                > 0
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn missing_mldsa_identity_rejects_metadata_and_leaf_reads() -> HsmResult<()> {
+        let (_, rx) = async_channel::bounded(1);
+        let pal = StdHsmPal::new(rx, tokio::runtime::Handle::current());
+        let (tx, _) = tokio::sync::oneshot::channel();
+        let io = StdHsmIo::admin(HsmPartId::from(0u8), 0, tx);
+        pal.init_cert_store().await?;
+        // Model a retained classical partition with no PQ identity.
+        unsafe { &mut *pal.part_table.get() }.entries[0].state = HsmPartState::Enabled;
+        assert_eq!(
+            pal.get_cert_chain_info(&io, HsmCertSlot::Mfgr, HsmCertBank::MlDsa)
+                .await,
+            Err(HsmError::UnsupportedCmd)
+        );
+        assert_eq!(
+            pal.get_cert(&io, HsmCertSlot::Mfgr, HsmCertBank::MlDsa, 3, None)
+                .await,
+            Err(HsmError::UnsupportedCmd)
+        );
+        let mut out = [0xA5; 8192];
+        assert_eq!(
+            pal.get_cert(
+                &io,
+                HsmCertSlot::Mfgr,
+                HsmCertBank::MlDsa,
+                3,
+                Some(&mut out)
+            )
+            .await,
+            Err(HsmError::UnsupportedCmd)
+        );
+        assert!(out.iter().all(|&byte| byte == 0xA5));
         assert!(
             pal.get_cert(&io, HsmCertSlot::Mfgr, HsmCertBank::Ecc, 0, None)
                 .await?

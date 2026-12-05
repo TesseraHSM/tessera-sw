@@ -1471,6 +1471,24 @@ impl Partition {
         self.slot_mut().id_mldsa_seed_key_id = write_handle(key);
     }
 
+    /// Backfill only a missing PQ identity on a provisioned partition.
+    ///
+    /// The PAL serializes lifecycle operations and supplies the key factory.
+    /// An unavailable backend returns `None`; failures leave the handle absent
+    /// so a later allocation replay or enable can retry.
+    pub async fn ensure_mldsa_identity(
+        self,
+        provision: impl core::ops::AsyncFnOnce() -> HsmResult<Option<HsmKeyId>>,
+    ) -> HsmResult<()> {
+        if self.id_key_id().is_none() || self.id_mldsa_seed_key_id().is_some() {
+            return Ok(());
+        }
+        if let Some(key) = provision().await? {
+            self.set_id_mldsa_seed_key_id(Some(key));
+        }
+        Ok(())
+    }
+
     /// Reads the PTA ML-DSA-87 seed key handle.
     #[inline(never)]
     pub fn pta_mldsa_seed_key_id(self) -> Option<HsmKeyId> {

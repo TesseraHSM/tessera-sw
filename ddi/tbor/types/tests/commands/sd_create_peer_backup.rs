@@ -46,6 +46,22 @@ use crate::commands::sd_create_remote_backup::masked_key_report_and_pub;
 use crate::commands::sd_create_remote_backup::ReceiverEvidence;
 use crate::commands::sd_create_remote_backup::SdOob;
 
+#[test]
+fn sd_create_peer_backup_mldsa_dma_roundtrip() {
+    use tsra_ddi_tbor_types::TRANSFER_KEM_P384;
+
+    use super::signed_transfer_mldsa::Fixture;
+    use super::signed_transfer_mldsa::KEMS;
+
+    let ready = Fixture::new();
+    let (_, report) = ready.sealing_key(TRANSFER_KEM_P384);
+    let created = ready.create_remote(&report);
+    for kem in KEMS {
+        let (_, report) = ready.sealing_key(kem);
+        ready.create_peer(&report, created.pok_local_backup);
+    }
+}
+
 /// A finalized backing partition ready for the peer-backup commands: the
 /// live CO session, its exact policy image, its PID public key (every
 /// evidence leaf certifies it), and `PartFinal`'s `local_mk_backup`

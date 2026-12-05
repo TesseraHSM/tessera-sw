@@ -63,11 +63,11 @@ pub enum PolicyKeyFormat {
     EccP384,
 }
 
-/// Signature algorithm of the partition's trust anchors (PTA and POTA).
+/// Signature algorithm of the partition trust anchor (PTA).
 ///
 /// Selects the PTA key type `PartInit` derives and the identity bank whose
-/// PID signs the PTA report; `PartFinal` requires the POTA certificate
-/// chain to use the same algorithm.
+/// PID signs the PTA report. The POTA algorithm is independent: either
+/// supported POTA algorithm may certify either PTA algorithm.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PolicyPtaAlg {

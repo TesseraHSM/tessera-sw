@@ -91,6 +91,9 @@
 use core::ptr::read_volatile;
 use core::ptr::write_volatile;
 
+use zeroize::Zeroize;
+use zeroize::Zeroizing;
+
 /// Base of PSRAM in this core's local view.
 const PSRAM_LOCAL_BASE: usize = 0x0001_0000;
 
@@ -378,6 +381,13 @@ pub struct Request {
     pub msg_addr: usize,
 }
 
+impl Drop for Request {
+    fn drop(&mut self) {
+        self.xi.zeroize();
+        self.rnd.zeroize();
+    }
+}
+
 /// The IO DMA heap in shared GSRAM: 34 slots of 0x4000 bytes from
 /// 0x6102_0D60. Mirrors the HSM driver, which only posts an address inside
 /// one slot.
@@ -574,13 +584,15 @@ pub fn take_request(core_id: u8) -> Option<(u8, Request)> {
         // order them here, as the HSM does after `response_seq`.
         cortex_m::asm::dmb();
         let mb = mailbox(lane);
-        let mut xi = [0u8; SEED_LEN];
-        let mut rnd = [0u8; SEED_LEN];
+        let mut xi = Zeroizing::new([0u8; SEED_LEN]);
+        let mut rnd = Zeroizing::new([0u8; SEED_LEN]);
         for i in 0..SEED_LEN / 4 {
             xi[i * 4..i * 4 + 4]
                 .copy_from_slice(&read_volatile(mb.add(word::XI + i)).to_le_bytes());
             rnd[i * 4..i * 4 + 4]
                 .copy_from_slice(&read_volatile(mb.add(word::RND + i)).to_le_bytes());
+            write_volatile(mb.add(word::XI + i), 0);
+            write_volatile(mb.add(word::RND + i), 0);
         }
 
         Some((
@@ -589,8 +601,8 @@ pub fn take_request(core_id: u8) -> Option<(u8, Request)> {
                 seq,
                 op: read_volatile(mb.add(word::OP)),
                 key_kind: read_volatile(mb.add(word::KEY_KIND)),
-                xi,
-                rnd,
+                xi: *xi,
+                rnd: *rnd,
                 msg_len: read_volatile(mb.add(word::MSG_LEN)) as usize,
                 ctx_len: read_volatile(mb.add(word::CTX_LEN)) as usize,
                 sig_len: read_volatile(mb.add(word::SIG_LEN)) as usize,

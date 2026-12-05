@@ -268,17 +268,32 @@ fn pq_session_authenticates_a_pinned_mldsa87_certificate_path() {
 }
 
 #[test]
-fn pq_session_rejects_classical_issuers_even_with_a_valid_pq_leaf_and_root_pin() {
+fn pq_session_reports_unsupported_for_an_authentic_mixed_path() {
     for pq_root in [false, true] {
         let (root, root_key) = certificate_with_algorithm("root", None, true, &[], pq_root);
         let (device, device_key) =
             certificate("classical device", Some((&root, &root_key)), true, PROFILE);
         let (leaf, _) =
             certificate_with_algorithm("PQ PID", Some((&device, &device_key)), false, &[], true);
+        let pem = chain(&[&leaf, &device, &root]);
+        let pin = root_pin(&root);
+        assert!(matches!(
+            validate_session_cert_chain(&pem, &pin, SessionSuite::MlKem1024MlDsa87,),
+            Err(HsmError::UnsupportedAlgorithm)
+        ));
+        let mut wrong_pin = pin;
+        wrong_pin[0] ^= 1;
+        assert!(matches!(
+            validate_session_cert_chain(&pem, &wrong_pin, SessionSuite::MlKem1024MlDsa87),
+            Err(HsmError::InvalidSignature)
+        ));
+        let mut corrupt_leaf = leaf.to_der().expect("DER");
+        *corrupt_leaf.last_mut().expect("signature") ^= 1;
+        let corrupt_leaf = X509::from_der(&corrupt_leaf).expect("intact leaf DER");
         assert!(matches!(
             validate_session_cert_chain(
-                &chain(&[&leaf, &device, &root]),
-                &root_pin(&root),
+                &chain(&[&corrupt_leaf, &device, &root]),
+                &pin,
                 SessionSuite::MlKem1024MlDsa87,
             ),
             Err(HsmError::InvalidSignature)

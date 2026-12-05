@@ -171,11 +171,30 @@ pub(super) async fn seal_signed<P: HsmPal>(
         }
         super::pta::PtaKey::MlDsa87(_) => {
             let seed = part_state::part_id_mldsa_seed_key_id(pal, io)?;
-            pal.alloc_scoped_async(io, async |scratch| {
-                let public = super::pta::mldsa87_public_key(pal, io, scratch, seed).await?;
-                signer_key_id(pal, io, public, source).await
+            // Reuse the not-yet-populated report for the public key and
+            // release expansion scratch before the SPKI thumbprint scratch.
+            let public = &mut signed_envelope[..HsmMlDsaParamSet::MlDsa87.pk_len()];
+            pal.alloc_scoped_async(io, async |expansion| {
+                let seed_copy = expansion.dma_alloc(super::mldsa_generate_key::MLDSA_SEED_LEN)?;
+                let vaulted = pal.vault_key(io, seed)?;
+                if vaulted.len() != seed_copy.len() {
+                    return Err(HsmError::InternalError);
+                }
+                seed_copy.copy_from_slice(vaulted);
+                let private = expansion.dma_alloc(HsmMlDsaParamSet::MlDsa87.sk_len())?;
+                pal.mldsa_gen_keypair(
+                    io,
+                    HsmMlDsaParamSet::MlDsa87,
+                    HsmMlSeedSrc::Caller,
+                    HsmMlDsaPct::None,
+                    seed_copy,
+                    Some((private, &mut *public)),
+                )
+                .await?;
+                Ok::<(), HsmError>(())
             })
             .await?;
+            signer_key_id(pal, io, public, source).await?;
             ReportSigner::MlDsa87Seed(pal.vault_key(io, seed)?)
         }
     };
@@ -268,7 +287,7 @@ pub(super) async fn source<'a, P: HsmPal>(
     evidence: &IdentityRefs<'_>,
     anchor: Option<&[u8; SPKI_THUMBPRINT_LEN]>,
     pid_public: Option<&[u8]>,
-) -> HsmResult<&'a HsmDmaBuf> {
+) -> HsmResult<(&'a mut HsmDmaBuf, usize)> {
     let signer = alloc.dma_alloc(SIGNER_KEY_MAX_LEN)?;
     let len = if let Some(anchor) = anchor {
         let len = verify_evidence_signer(pal, io, evidence, anchor, signer).await?;
@@ -295,7 +314,7 @@ pub(super) async fn source<'a, P: HsmPal>(
         }
     };
     signer_alg(&signer[..len])?;
-    Ok(&signer[..len])
+    Ok((signer, len))
 }
 
 pub(super) struct BackupSource<'r> {
@@ -304,8 +323,60 @@ pub(super) struct BackupSource<'r> {
     pub anchor: Option<&'r [u8; SPKI_THUMBPRINT_LEN]>,
     /// Canonical DER SPKI, when separately supplied.
     pub pid_public: Option<&'r [u8]>,
-    /// Complete signed artifact; must outlive verification scratch.
-    pub envelope: &'r HsmDmaBuf,
+    pub envelope: &'r ReportDescriptor,
+}
+
+/// Signature-only SA verification may consume the request's signer SPKI.
+/// Once authenticated, reuse that storage for the verified recipient key.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn unseal_backup_with_mldsa_spki<P: HsmPal>(
+    pal: &P,
+    io: &P::Io,
+    alloc: &impl HsmScopedAlloc,
+    mk_id: HsmKeyId,
+    blob: &mut HsmDmaBuf,
+    signer_spki: &mut HsmDmaBuf,
+    descriptor: &ReportDescriptor,
+    policy_hash: &HsmDmaBuf,
+    bks3: &mut HsmDmaBuf,
+) -> HsmResult<()> {
+    mldsa87_key_from_spki(signer_spki)?;
+    let signer_offset = signer_spki.len() - SIGNER_KEY_MAX_LEN;
+    let key = unmask(pal, io, pal.vault_key(io, mk_id)?, blob).await?;
+    let kem = sealing_kem(key.key_kind)?;
+    let envelope = receive_backup(pal, io, alloc, descriptor).await?;
+    let hash: &[u8] = policy_hash;
+    let (verified, recipient_len) = pal
+        .alloc_scoped_async(io, async |scratch| {
+            let recipient = sealing_public(pal, io, scratch, kem, key.target_key).await?;
+            let config = TransferVerifyConfig {
+                expected_kind: ReportKind::SdBackup,
+                signer_public_key: &signer_spki[signer_offset..],
+                recipient_public_key: recipient,
+                expected_policy_hash: Some(hash.try_into().map_err(|_| HsmError::InternalError)?),
+            };
+            let verified = verify_transfer(pal, io, &config, envelope, scratch).await?;
+            if recipient.len() > signer_spki.len() {
+                return Err(HsmError::InvalidArg);
+            }
+            signer_spki[..recipient.len()].copy_from_slice(recipient);
+            Ok::<_, HsmError>((verified, recipient.len()))
+        })
+        .await?;
+    let len = open_verified_transfer(
+        pal,
+        io,
+        &verified,
+        key.target_key,
+        &signer_spki[..recipient_len],
+        bks3,
+        alloc,
+    )
+    .await?;
+    if len != 48 {
+        return Err(HsmError::InvalidArg);
+    }
+    Ok(())
 }
 
 pub(super) async fn unseal_backup<P: HsmPal>(
@@ -317,33 +388,39 @@ pub(super) async fn unseal_backup<P: HsmPal>(
     policy_hash: &HsmDmaBuf,
     bks3: &mut HsmDmaBuf,
 ) -> HsmResult<()> {
+    // Authenticate the source before staging either the backup or the
+    // recipient key; chain DER and issuer carry are released by source().
+    let (signer, signer_len) = source(
+        pal,
+        io,
+        alloc,
+        &backup.evidence,
+        backup.anchor,
+        backup.pid_public,
+    )
+    .await?;
+    let envelope = receive_backup(pal, io, alloc, backup.envelope).await?;
     let blob = alloc.dma_alloc(backup.masked_key.len())?;
     blob.copy_from_slice(backup.masked_key);
     let key = unmask(pal, io, pal.vault_key(io, mk_id)?, blob).await?;
-    let recipient =
-        sealing_public(pal, io, alloc, sealing_kem(key.key_kind)?, key.target_key).await?;
+    let kem = sealing_kem(key.key_kind)?;
     let hash: &[u8] = policy_hash;
     let expected_policy_hash = Some(hash.try_into().map_err(|_| HsmError::InternalError)?);
-    let verified = pal
+    let (verified, recipient_len) = pal
         .alloc_scoped_async(io, async |scratch| {
-            let signer = source(
-                pal,
-                io,
-                scratch,
-                &backup.evidence,
-                backup.anchor,
-                backup.pid_public,
-            )
-            .await?;
+            let recipient = sealing_public(pal, io, scratch, kem, key.target_key).await?;
             let config = TransferVerifyConfig {
                 expected_kind: ReportKind::SdBackup,
-                signer_public_key: signer,
+                signer_public_key: &signer[..signer_len],
                 recipient_public_key: recipient,
                 expected_policy_hash,
             };
-            verify_transfer(pal, io, &config, backup.envelope, scratch).await
+            let verified = verify_transfer(pal, io, &config, envelope, scratch).await?;
+            signer[..recipient.len()].copy_from_slice(recipient);
+            Ok::<_, HsmError>((verified, recipient.len()))
         })
         .await?;
+    let recipient = &signer[..recipient_len];
     let len =
         open_verified_transfer(pal, io, &verified, key.target_key, recipient, bks3, alloc).await?;
     if len != 48 {

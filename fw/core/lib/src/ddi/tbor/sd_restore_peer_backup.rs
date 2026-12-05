@@ -46,7 +46,6 @@ pub(crate) async fn handle<'p, P: HsmPal>(
     // Only BKS3 and the previous SDMK backup outlive the request; the
     // refreshed backups are then written straight into their response slots.
     let bks3 = pal.dma_alloc(io, sd_backup::BKS3_LEN)?;
-    let previous = pal.dma_alloc(io, SD_MK_BACKUP_LEN)?;
     // Unmasking, sender verification and decapsulation scratch is released
     // before re-provisioning.
     pal.alloc_scoped_async(io, async |scratch| {
@@ -58,7 +57,6 @@ pub(crate) async fn handle<'p, P: HsmPal>(
             return Err(HsmError::SdPeerCloningNotAllowed);
         }
         let ev = req.src_evidence();
-        let envelope = sd_transfer::receive_backup(pal, io, scratch, req.pok_peer_backup()).await?;
         let source = sd_transfer::BackupSource {
             masked_key: req.masked_sealing_key(),
             evidence: IdentityRefs {
@@ -68,13 +66,15 @@ pub(crate) async fn handle<'p, P: HsmPal>(
             },
             anchor: Some(policy.pota_spki_thumbprint),
             pid_public: None,
-            envelope,
+            envelope: req.pok_peer_backup(),
         };
         sd_transfer::unseal_backup(pal, io, scratch, mk_id, &source, hash, bks3).await?;
-        previous.copy_from_slice(req.prev_sd_mk_backup());
         Ok::<(), HsmError>(())
     })
     .await?;
+    let previous = pal.dma_alloc(io, SD_MK_BACKUP_LEN)?;
+    previous
+        .copy_from_slice(TborSdRestorePeerBackupReq::decode(cmd.request())?.prev_sd_mk_backup());
     let len = cmd.encode_response(|buf| {
         Ok(
             TborSdRestorePeerBackupResp::encode_for_request(buf, 0, false)?

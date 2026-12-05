@@ -181,6 +181,9 @@ impl UnoHsmPal {
         out: Option<&mut [u8]>,
     ) -> HsmResult<usize> {
         let part = PartStore::partition(part_id)?;
+        if bank == HsmCertBank::MlDsa && part.id_mldsa_seed_key_id().is_none() {
+            return Err(HsmError::UnsupportedCmd);
+        }
         if out.is_none() && bank == HsmCertBank::MlDsa {
             // The ML-DSA size bound needs no key, so skip the expansion.
             return mldsa_leaf_cert_ecc_issuer_max_len();
@@ -250,7 +253,9 @@ impl UnoHsmPal {
                     (uncompressed, P384_UNCOMPRESSED_LEN)
                 }
                 HsmCertBank::MlDsa => {
-                    let seed_id = part.id_mldsa_seed_key_id().ok_or(HsmError::InvalidArg)?;
+                    let seed_id = part
+                        .id_mldsa_seed_key_id()
+                        .ok_or(HsmError::UnsupportedCmd)?;
                     let public = scope.dma_alloc(MLDSA87_PUBLIC_KEY_LEN)?;
                     self.mldsa_seed_pub_key(io, seed_id, public).await?;
                     (public, MLDSA87_PUBLIC_KEY_LEN)
@@ -542,6 +547,7 @@ impl HsmCertStore for UnoHsmPal {
     /// * `Ok(HsmCertChainInfo)` — chain length + thumbprint.
     /// * `Err(HsmError::InvalidArg)` — unsupported slot or bank, missing/invalid device-id
     ///   CBLOB, missing GSRAM alias certificate, or unprovisioned partition.
+    /// * `Err(HsmError::UnsupportedCmd)` — the ML-DSA identity is unavailable.
     async fn get_cert_chain_info(
         &self,
         io: &UnoHsmIo,
@@ -551,6 +557,13 @@ impl HsmCertStore for UnoHsmPal {
         let part_id = io.pid();
         if slot != HsmCertSlot::Mfgr || !matches!(bank, HsmCertBank::Ecc | HsmCertBank::MlDsa) {
             return Err(HsmError::InvalidArg);
+        }
+        if bank == HsmCertBank::MlDsa
+            && PartStore::partition(part_id)?
+                .id_mldsa_seed_key_id()
+                .is_none()
+        {
+            return Err(HsmError::UnsupportedCmd);
         }
 
         let cblob = dev_id_cblob::dev_id_cert_blob().ok_or(HsmError::InvalidArg)?;
@@ -610,6 +623,7 @@ impl HsmCertStore for UnoHsmPal {
     /// * `Ok(size)` — DER length that was (or would be) written.
     /// * `Err(HsmError::InvalidArg)` — bad slot/bank/index, small buffer, missing
     ///   CBLOB/alias cert, or unprovisioned partition.
+    /// * `Err(HsmError::UnsupportedCmd)` — the ML-DSA identity is unavailable.
     async fn get_cert(
         &self,
         io: &UnoHsmIo,
@@ -621,6 +635,13 @@ impl HsmCertStore for UnoHsmPal {
         let part_id = io.pid();
         if slot != HsmCertSlot::Mfgr || !matches!(bank, HsmCertBank::Ecc | HsmCertBank::MlDsa) {
             return Err(HsmError::InvalidArg);
+        }
+        if bank == HsmCertBank::MlDsa
+            && PartStore::partition(part_id)?
+                .id_mldsa_seed_key_id()
+                .is_none()
+        {
+            return Err(HsmError::UnsupportedCmd);
         }
 
         let cblob = dev_id_cblob::dev_id_cert_blob().ok_or(HsmError::InvalidArg)?;

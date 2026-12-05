@@ -34,6 +34,87 @@ use crate::commands::sd_sealing_key_gen::finalized_co_session;
 
 const SCOPE_LOCAL: u8 = 3;
 
+#[test]
+fn darc_tmk_export_mldsa_dma_roundtrip() {
+    mldsa_dma_roundtrip(false);
+}
+
+pub(crate) fn mldsa_dma_roundtrip(import: bool) {
+    use super::signed_transfer_mldsa::Fixture;
+    use super::signed_transfer_mldsa::Items;
+    use super::signed_transfer_mldsa::KEMS;
+
+    let ready = Fixture::new();
+    let (_, sealing_report) = ready.sealing_key(TRANSFER_KEM_P384);
+    ready.create_remote(&sealing_report);
+    for kem in KEMS {
+        let kex = ready
+            .ctx
+            .tbor(&TborDarcKexKeyGenReq {
+                session_id: ready.session.session_id,
+                scope: SCOPE_LOCAL,
+                kem,
+            })
+            .expect("DARC KEX");
+        let report = ready
+            .ctx
+            .key_report(&TborKeyReportReq {
+                session_id: ready.session.session_id,
+                auth_envelope: Vec::new(),
+                masked_key: kex.masked_key.clone(),
+                report_data: [0; KEY_REPORT_DATA_LEN],
+            })
+            .expect("ML-DSA KEX report");
+        let tmk = ready
+            .ctx
+            .tbor(&TborDarcTmkGenReq {
+                session_id: ready.session.session_id,
+            })
+            .expect("TMK");
+        let mut items = Items::new();
+        let chain = items.chain(&ready.chain);
+        let target_key_report = items.report(&report);
+        let exported = ready
+            .ctx
+            .sd_oob(
+                &TborDarcTmkExportReq {
+                    session_id: ready.session.session_id,
+                    policy: ready.policy.clone(),
+                    masked_tmk: tmk.masked_tmk.try_into().expect("TMK length"),
+                    target_cert_chain: chain,
+                    target_key_report,
+                },
+                &items.oob(),
+            )
+            .expect("ML-DSA DARC export");
+        ready.verify_signature(&exported.report);
+        if !import {
+            continue;
+        }
+        let mut items = Items::new();
+        let remote_cert_chain = items.chain(&ready.chain);
+        let sealed_tmk = items.report(&exported.report);
+        let request = TborDarcTmkImportReq {
+            session_id: ready.session.session_id,
+            policy: ready.policy.clone(),
+            masked_kex_key: kex.masked_key,
+            remote_cert_chain,
+            sealed_tmk,
+        };
+        let imported = ready
+            .ctx
+            .tbor_oob(&request, &items.oob())
+            .expect("ML-DSA DARC import");
+        assert_eq!(imported.masked_tmk.len(), MASKED_TMK_LEN);
+        let mut tampered = items.0.last().expect("artifact").clone();
+        *tampered.last_mut().expect("signature") ^= 1;
+        *items.0.last_mut().expect("artifact") = tampered;
+        ready
+            .ctx
+            .expect_fw_reject_oob(&request, &items.oob(), TborStatus::InvalidArg);
+    }
+}
+
 /// Every DARC KEM with its ES384-signed encrypted artifact length.
 const KEMS: [(u8, usize); 3] = [
     (TRANSFER_KEM_P384, SEALED_TMK_LEN),

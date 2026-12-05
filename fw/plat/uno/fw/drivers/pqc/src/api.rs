@@ -252,7 +252,8 @@ impl PqcDriver {
 
     /// Return an engine to the pool.
     pub(crate) fn release_engine(&self, id: EngineId) {
-        self.state.with(|s| s.release_engine(id));
+        self.state
+            .with(|s| s.release_completed_engine(id, mailbox::scrub));
     }
 
     /// Withhold an engine whose request `seq` may still be running.

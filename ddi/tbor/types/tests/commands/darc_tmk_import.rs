@@ -81,6 +81,11 @@ use crate::commands::sd_create_remote_backup::SdOob;
 /// `HsmKeyScope`).
 const SCOPE_LOCAL: u8 = 0b011;
 
+#[test]
+fn darc_tmk_import_mldsa_dma_roundtrip() {
+    super::darc_tmk_export::mldsa_dma_roundtrip(true);
+}
+
 /// P-384 coordinate length.
 const COORD_LEN: usize = 48;
 

@@ -25,6 +25,13 @@ A transfer proceeds in two phases:
   [`tsra_darc_key_wrap`](#tsra_darc_key_wrap); the target unwraps and
   installs it with [`tsra_darc_key_unwrap`](#tsra_darc_key_unwrap).
 
+PTA and POTA algorithms are independent, and mixed-algorithm paths remain
+supported. PQ TMK encryption requires a PQ or hybrid recipient KEM; PQ
+source authentication additionally requires an ML-DSA-87 report signature
+and an entirely ML-DSA-87 POTA authorization path. PQ recipient authorization
+likewise requires a PQ DATA path and recipient-key report. An ML-DSA PTA
+alone does not make a classical trust anchor post-quantum.
+
 None of these commands persist state on the device: the KEX keys and TMK are
 returned as masked blobs, not stored on the device. The caller retains them
 for subsequent transfer commands.

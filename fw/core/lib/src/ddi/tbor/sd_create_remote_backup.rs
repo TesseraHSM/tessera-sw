@@ -48,10 +48,18 @@ pub(crate) async fn handle<'p, P: HsmPal>(
         }
     }
     let recipient = pal.dma_alloc(io, ATTESTED_KEY_MAX_LEN)?;
-    let hash = pal.dma_alloc(io, 48)?;
+    // Keep only the small policy digest outside DMA while authenticating
+    // the recipient's potentially all-ML-DSA chain.
+    let mut verified_hash = [0; 48];
     let recipient_len = async {
         let req = TborSdCreateRemoteBackupReq::decode(cmd.request())?;
-        verify_policy_hash(pal, io, req.policy(), hash).await?;
+        pal.alloc_scoped_async(io, async |scratch| {
+            let hash = scratch.dma_alloc(48)?;
+            verify_policy_hash(pal, io, req.policy(), hash).await?;
+            verified_hash.copy_from_slice(hash);
+            Ok::<(), HsmError>(())
+        })
+        .await?;
         let policy = super::policy::from_bytes(req.policy())?;
         let backup = policy.backup_part.ok_or(HsmError::InvalidArg)?;
         if part_state::part_id(pal, io)?[..] != backup.id[..] {
@@ -117,6 +125,8 @@ pub(crate) async fn handle<'p, P: HsmPal>(
         Ok::<_, HsmError>(recipient_len)
     }
     .await?;
+    let hash = pal.dma_alloc(io, 48)?;
+    hash.copy_from_slice(&verified_hash);
     let recipient = &recipient[..recipient_len];
     let (_, report_len) = sd_transfer::backup_lens(pal, io, recipient)?;
     let report_len_wire = U16::new(u16::try_from(report_len).map_err(|_| HsmError::InternalError)?);

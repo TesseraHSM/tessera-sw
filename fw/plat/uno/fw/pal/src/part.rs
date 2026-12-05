@@ -116,13 +116,12 @@ impl UnoHsmPal {
         // its mask and identity, so it never short-circuits: it falls through
         // to retry `part_free` and reprovision, which clears the fault.
         //
-        // Apart from storing the GUID (only after the checks that can still
-        // reject the request), nothing is re-run on this path. Gate 1 in
-        // particular is already re-armed for every partition with a non-zero
-        // `res_mask` by `PartStore::rearm_unwrapping_key_required()` in
-        // `init()`.
+        // Only a missing ML-DSA identity and the GUID binding are updated.
+        // Gate 1 is already re-armed for every partition with a non-zero
+        // `res_mask` by `PartStore::rearm_unwrapping_key_required()` in `init()`.
         let state = part.state()?;
         if state != HsmPartState::Faulted && mask == part.res_mask() && part.id_valid() {
+            self.ensure_mldsa_identity(pid).await?;
             // As in the reference `handle_set_res_cnt`, every SetResource
             // (replays included) binds its VM launch GUID.
             part.set_vm_launch_guid(vm_launch_guid);
@@ -499,12 +498,7 @@ impl UnoHsmPal {
             .await?;
         part.set_id_key_id(Some(key_id));
 
-        if let Some(seed_id) = self
-            .create_internal_mldsa_seed(pid, Self::identity_key_attrs())
-            .await?
-        {
-            part.set_id_mldsa_seed_key_id(Some(seed_id));
-        }
+        self.ensure_mldsa_identity(pid).await?;
 
         // Generate the random partition identity straight into its
         // part_store field (RNG fill is a plain CPU copy, no DMA buffer
@@ -550,6 +544,17 @@ impl UnoHsmPal {
             .await?;
         part.set_id_key_id(Some(key_id));
         Ok(())
+    }
+
+    /// Add the PQ identity to a retained classical partition without replacing
+    /// its existing identifier, keys, credentials, or provisioning state.
+    async fn ensure_mldsa_identity(&self, pid: HsmPartId) -> HsmResult<()> {
+        let part = PartStore::partition(pid)?;
+        part.ensure_mldsa_identity(async || {
+            self.create_internal_mldsa_seed(pid, Self::identity_key_attrs())
+                .await
+        })
+        .await
     }
 
     /// Refreshes the nonce and generates the establish-credential and
@@ -690,7 +695,7 @@ impl UnoHsmPal {
     ///   runs when `SetResource` arrives.
     ///
     /// Re-enabling an already-`Enabled` partition preserves its keys, PSKs,
-    /// and nonce.
+    /// and nonce, adding only a missing ML-DSA identity on retained partitions.
     /// Certificates and BK_BOOT are out of scope.
     ///
     /// A PF left `Faulted` by a failed PCIe-reset free is freed again first,
@@ -710,6 +715,7 @@ impl UnoHsmPal {
         match part.state()? {
             HsmPartState::Allocated | HsmPartState::Disabled => {
                 self.restore_identity(pid).await?;
+                self.ensure_mldsa_identity(pid).await?;
                 self.provision_enabled_keys(pid).await?;
                 part.bake_default_psks();
                 part.set_state(HsmPartState::Enabled);
@@ -724,7 +730,7 @@ impl UnoHsmPal {
                 Ok(())
             }
             // Idempotent re-enable (e.g. an Admin/driver retry).
-            HsmPartState::Enabled => Ok(()),
+            HsmPartState::Enabled => self.ensure_mldsa_identity(pid).await,
             _ => Err(HsmError::InvalidArg),
         }
     }

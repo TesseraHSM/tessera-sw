@@ -91,6 +91,18 @@ use crate::commands::sd_sealing_key_gen::finalized_co_session;
 /// `HsmKeyScope`).
 const SCOPE_LOCAL: u8 = 0b011;
 
+#[test]
+fn sd_create_remote_backup_mldsa_dma_roundtrip() {
+    use super::signed_transfer_mldsa::Fixture;
+    use super::signed_transfer_mldsa::KEMS;
+
+    for kem in KEMS {
+        let ready = Fixture::new();
+        let (_, report) = ready.sealing_key(kem);
+        ready.create_remote(&report);
+    }
+}
+
 /// Build a policy naming **this** partition as the backing partition
 /// (`backup_part_id = PID`, `backup_part_spki_thumbprint = SPKI thumbprint
 /// of the PID public key`) and

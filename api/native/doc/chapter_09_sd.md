@@ -82,6 +82,13 @@ PQ capability: session authentication also requires PQ support in the host
 crypto provider and a supported authenticated certificate path. Other device
 failures must not be treated as an unsupported-capability result.
 
+Current Uno hardware's ML-DSA PID is issued by a P-384 alias. Its valid
+mixed certificate path cannot authenticate PQ session suite `0x02` and
+reports `TSRA_STATUS_UNSUPPORTED_ALGORITHM` before the handshake. Classical
+suite `0x01` remains supported. PQ-capable Uno and Duo simulators serve
+all-ML-DSA-87 paths. An invalid path or wrong root pin still reports
+`TSRA_STATUS_INVALID_SIGNATURE`; there is no automatic suite fallback.
+
  | `bits` | Recipient KEM | Masked key | ES384 signed backup | ML-DSA-87 signed backup |
  | ------ | ------------- | ---------- | ------------------- | ---------------------- |
  | 384 | DHKEM(P-384, HKDF-SHA384) | 280 B | 431 B | 4963 B |
@@ -107,6 +114,14 @@ are unchanged. Legacy Auth transfer envelopes are not supported.
 
 Device-generated ML-DSA-87 reports, certificates, and CSRs use required
 hedging; repeated signing inputs need not yield byte-identical signatures.
+
+The policy's `pta_alg` selects the PTA and PID report-signing algorithm;
+it does not constrain the POTA algorithm. Mixed POTA/PTA algorithms remain
+supported. PQ recipient encryption alone does not provide PQ source
+authentication: the transfer signature and its entire authorization path
+through the POTA (or SAPOTA for trusted-SA transfers) must use ML-DSA-87.
+Selecting an ML-DSA PTA under a classical POTA does not make that trust root
+post-quantum.
 
 Source `tsra_sd_identity_evidence` carries PID certificate chains only.
 Destination/recipient evidence still carries a `PublicKey` report; it cannot

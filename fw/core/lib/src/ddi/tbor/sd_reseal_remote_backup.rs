@@ -43,7 +43,6 @@ pub(crate) async fn handle<P: HsmPal>(
                 .scope(),
         )?
     };
-    let recipient = pal.dma_alloc(io, ATTESTED_KEY_MAX_LEN)?;
     let hash = pal.dma_alloc(io, 48)?;
     let bks3 = pal.dma_alloc(io, sd_backup::BKS3_LEN)?;
     let req = TborSdResealRemoteBackupReq::decode(cmd.request())?;
@@ -51,8 +50,6 @@ pub(crate) async fn handle<P: HsmPal>(
     pal.alloc_scoped_async(io, async |scratch| {
         sd_transfer::hash_policy(pal, io, req.policy(), hash).await?;
         let ev = req.src_evidence();
-        let envelope =
-            sd_transfer::receive_backup(pal, io, scratch, req.src_remote_backup()).await?;
         let source = sd_transfer::BackupSource {
             masked_key: req.masked_sealing_key(),
             evidence: IdentityRefs {
@@ -62,11 +59,12 @@ pub(crate) async fn handle<P: HsmPal>(
             },
             anchor: Some(policy.pota_spki_thumbprint),
             pid_public: None,
-            envelope,
+            envelope: req.src_remote_backup(),
         };
         sd_transfer::unseal_backup(pal, io, scratch, mk_id, &source, hash, bks3).await
     })
     .await?;
+    let recipient = pal.dma_alloc(io, ATTESTED_KEY_MAX_LEN)?;
     let recipient_len = pal
         .alloc_scoped_async(io, async |alloc| {
             let ev = req.dest_evidence();

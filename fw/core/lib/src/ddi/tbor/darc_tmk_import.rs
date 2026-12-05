@@ -58,33 +58,47 @@ pub(crate) async fn handle<P: HsmPal>(
     let masked_tmk = pal.dma_alloc(io, MASKED_TMK_LEN)?;
     pal.alloc_scoped_async(io, async |alloc| {
         let req = TborDarcTmkImportReq::decode(cmd.request())?;
+        let signer = alloc.dma_alloc(SIGNER_KEY_MAX_LEN)?;
+        let signer_len = pal
+            .alloc_scoped_async(io, async |scratch| {
+                verify_policy_hash(pal, io, req.policy(), scratch.dma_alloc(48)?).await?;
+                let policy = super::policy::from_bytes(req.policy())?;
+                verify_receiver_cert_chain(
+                    pal,
+                    io,
+                    req.remote_cert_chain(),
+                    policy.pota_spki_thumbprint,
+                    signer,
+                )
+                .await
+            })
+            .await?;
         let blob = alloc.dma_alloc(req.masked_kex_key().len())?;
         blob.copy_from_slice(req.masked_kex_key());
         let key = unmask(pal, io, pal.vault_key(io, kex_mk_id)?, blob).await?;
         let kem = sd_transfer::darc_kex_kem(key.key_kind)?;
-        let recipient = sd_transfer::sealing_public(pal, io, alloc, kem, key.target_key).await?;
         let artifact =
             sd_transfer::recv_report(pal, io, alloc, req.sealed_tmk(), DARC_REPORT_MAX_LEN).await?;
-        // The source PID chain and report are staged in a nested scope
-        // released before the (ML-KEM) decapsulation scratch.
-        let verified = pal
+        // Chain scratch is gone before staging the authenticated artifact.
+        let (verified, recipient_len) = pal
             .alloc_scoped_async(io, async |scratch| {
-                verify_policy_hash(pal, io, req.policy(), scratch.dma_alloc(48)?).await?;
-                let policy = super::policy::from_bytes(req.policy())?;
-                let pota = policy.pota_spki_thumbprint;
-                let signer = scratch.dma_alloc(SIGNER_KEY_MAX_LEN)?;
-                let len =
-                    verify_receiver_cert_chain(pal, io, req.remote_cert_chain(), pota, signer)
-                        .await?;
+                let recipient =
+                    sd_transfer::sealing_public(pal, io, scratch, kem, key.target_key).await?;
                 let config = TransferVerifyConfig {
                     expected_kind: ReportKind::Darc,
-                    signer_public_key: &signer[..len],
+                    signer_public_key: &signer[..signer_len],
                     recipient_public_key: recipient,
                     expected_policy_hash: None,
                 };
-                verify_transfer(pal, io, &config, artifact, scratch).await
+                let verified = verify_transfer(pal, io, &config, artifact, scratch).await?;
+                // The signer is no longer needed once the signature and all
+                // bindings pass. Retain the exact verified recipient instead,
+                // releasing its derivation and verification scratch for HPKE.
+                signer[..recipient.len()].copy_from_slice(recipient);
+                Ok::<_, HsmError>((verified, recipient.len()))
             })
             .await?;
+        let recipient = &signer[..recipient_len];
         let tmk = alloc.dma_alloc(TMK_LEN)?;
         let len = open_verified_transfer(pal, io, &verified, key.target_key, recipient, tmk, alloc)
             .await?;

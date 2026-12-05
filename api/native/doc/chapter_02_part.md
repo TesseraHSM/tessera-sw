@@ -123,6 +123,14 @@ in-session traffic is encrypted end to end between the SDK and the device.
 Legacy credential operations ([`tsra_part_init`](#tsra_part_init),
 [`tsra_sess_open`](#tsra_sess_open)) are not supported at 2.0.
 
+On Uno, replaying an unchanged resource allocation or re-enabling a retained
+classical partition adds its missing ML-DSA identity when PQC is available.
+The existing PID, ECC identity, credentials, and provisioning state are not
+replaced. Until the PQ identity is available, ML-DSA certificate queries and
+reads report `TSRA_STATUS_UNSUPPORTED_ALGORITHM`, rather than advertising an
+unreadable leaf. This does not remove Uno hardware's classical-issuer
+limitation for PQ sessions described in [Security Domain API](#security-domain-api).
+
 ```cpp
 tsra_status tsra_part_open(
     const struct tsra_str *path,

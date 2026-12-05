@@ -185,6 +185,10 @@ fn validate_session_cert_chain(
             let spki = certificate
                 .subject_public_key_info_der()
                 .map_err(|_| HsmError::InvalidSignature)?;
+            if !spki.starts_with(&x509_builder::der_helpers::MLDSA87_SPKI_HEADER) {
+                // The pinned path is authentic, but cannot authenticate this suite.
+                return Err(HsmError::UnsupportedAlgorithm);
+            }
             SessionIdentityKey::from_spki(suite, spki).map_err(|_| HsmError::InvalidSignature)?;
         }
     }
@@ -230,7 +234,9 @@ fn validate_part_cert_chain(
 /// # Errors
 ///
 /// Returns [`HsmError::UnsupportedApiRevision`] when `rev` does not
-/// support TBOR, and propagates failures from the handshake.
+/// support TBOR, [`HsmError::UnsupportedAlgorithm`] when the authenticated
+/// identity path does not support the selected suite, and propagates
+/// failures from the handshake.
 pub(crate) fn open_session_ex(
     partition: &HsmPartition,
     rev: HsmApiRev,

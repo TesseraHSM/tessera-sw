@@ -4,6 +4,7 @@
 //! Remote restore: SATA does not authorize senders; SAPOTA identity is optional.
 
 use tsra_fw_core_crypto_key_masking::aead::peek_metadata;
+use tsra_fw_core_crypto_x509_chain::MLDSA87_SPKI_LEN;
 use tsra_fw_core_evidence::IdentityRefs;
 use tsra_fw_ddi_tbor_types::*;
 use tsra_fw_hsm_pal_traits::*;
@@ -46,7 +47,6 @@ pub(crate) async fn handle<'p, P: HsmPal>(
     // Only BKS3 and the previous SDMK backup outlive the request; the
     // refreshed backups are then written straight into their response slots.
     let bks3 = pal.dma_alloc(io, sd_backup::BKS3_LEN)?;
-    let previous = pal.dma_alloc(io, SD_MK_BACKUP_LEN)?;
     // Unmasking, sender verification and decapsulation scratch is released
     // before re-provisioning.
     pal.alloc_scoped_async(io, async |scratch| {
@@ -59,9 +59,33 @@ pub(crate) async fn handle<'p, P: HsmPal>(
         } else {
             None
         };
+        if anchor.is_none() && req.sender_pid_pub_key().len() == MLDSA87_SPKI_LEN {
+            let blob = scratch.dma_alloc(req.masked_sealing_key().len())?;
+            blob.copy_from_slice(req.masked_sealing_key());
+            let descriptor = *req.src_remote_backup();
+            let spki_len = req.sender_pid_pub_key().len();
+            let spki_at = (req.sender_pid_pub_key().as_ptr() as usize)
+                .checked_sub(cmd.request().as_ptr() as usize)
+                .ok_or(HsmError::InternalError)?;
+            let spki_end = spki_at
+                .checked_add(spki_len)
+                .ok_or(HsmError::InternalError)?;
+            // All other request inputs needed for opening have been staged.
+            // This field is no longer consumed after signature verification.
+            return sd_transfer::unseal_backup_with_mldsa_spki(
+                pal,
+                io,
+                scratch,
+                mk_id,
+                blob,
+                &mut cmd.buffer_mut()[spki_at..spki_end],
+                &descriptor,
+                hash,
+                bks3,
+            )
+            .await;
+        }
         let ev = req.sender_evidence();
-        let envelope =
-            sd_transfer::receive_backup(pal, io, scratch, req.src_remote_backup()).await?;
         let source = sd_transfer::BackupSource {
             masked_key: req.masked_sealing_key(),
             evidence: IdentityRefs {
@@ -71,13 +95,15 @@ pub(crate) async fn handle<'p, P: HsmPal>(
             },
             anchor,
             pid_public: Some(req.sender_pid_pub_key()),
-            envelope,
+            envelope: req.src_remote_backup(),
         };
         sd_transfer::unseal_backup(pal, io, scratch, mk_id, &source, hash, bks3).await?;
-        previous.copy_from_slice(req.prev_sd_mk_backup());
         Ok::<(), HsmError>(())
     })
     .await?;
+    let previous = pal.dma_alloc(io, SD_MK_BACKUP_LEN)?;
+    previous
+        .copy_from_slice(TborSdRestoreRemoteBackupReq::decode(cmd.request())?.prev_sd_mk_backup());
     let len = cmd.encode_response(|buf| {
         Ok(
             TborSdRestoreRemoteBackupResp::encode_for_request(buf, 0, false)?

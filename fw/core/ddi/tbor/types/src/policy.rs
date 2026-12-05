@@ -71,12 +71,12 @@ pub enum PolicyKey {
     PtaAlg = 10,
 }
 
-/// Signature algorithm of the partition's trust anchors (CBOR key
+/// Signature algorithm of the partition trust anchor (CBOR key
 /// [`PolicyKey::PtaAlg`]), as a COSE algorithm identifier.
 ///
 /// Selects the PTA key type `PartInit` derives and the identity bank whose
-/// PID signs the PTA report; `PartFinal` requires the PTA chain's root
-/// (POTA) to use the same algorithm.
+/// PID signs the PTA report. The PTA chain's root (POTA) may use either
+/// supported algorithm independently of the PTA algorithm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyPtaAlg {
     /// ECDSA P-384 with SHA-384 (COSE `ES384`, -35).
@@ -189,7 +189,7 @@ pub struct PartPolicy<'a> {
     /// the target chain verified by `DarcTmkExport`.
     pub data_spki_thumbprint: Option<&'a PolicyThumbprint>,
 
-    /// Partition trust-anchor (PTA and POTA) signature algorithm.
+    /// Partition trust-anchor (PTA) signature algorithm, independent of POTA.
     pub pta_alg: PolicyPtaAlg,
 }
 

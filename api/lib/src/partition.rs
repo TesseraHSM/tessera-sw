@@ -582,6 +582,14 @@ impl HsmPartition {
     /// * `psk` - PSK credential: the role slot plus an optional
     ///   caller-supplied PSK (`None` selects the partition default PSK).
     /// * `suite` - Key-establishment suite of the handshake.
+    ///
+    /// # Errors
+    ///
+    /// An authentic, correctly pinned path with classical issuers cannot
+    /// authenticate the ML-KEM/ML-DSA suite and returns
+    /// [`HsmError::UnsupportedAlgorithm`] before the handshake. Invalid
+    /// certificate paths and incorrect root pins return
+    /// [`HsmError::InvalidSignature`]. There is no automatic suite fallback.
     #[instrument(skip_all, err, fields(path = self.path().as_str()))]
     pub fn open_session_ex(
         &self,

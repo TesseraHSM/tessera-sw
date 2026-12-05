@@ -122,16 +122,22 @@ where
     if seed.len() != MLKEM_SEED_LEN || ct.len() != CT_LEN {
         return Err(HsmError::InvalidArg);
     }
-    let keys = alloc_bytes(PARAM_SET.sk_len() + PARAM_SET.pk_len(), alloc)?;
-    let (dk, ek) = keys.split_at_mut(PARAM_SET.sk_len());
-    pal.mlkem_gen_keypair(
-        io,
-        PARAM_SET,
-        HsmMlSeedSrc::Caller,
-        HsmMlKemPct::None,
-        seed,
-        Some((&mut *dk, ek)),
-    )
+    let dk = alloc_bytes(PARAM_SET.sk_len(), alloc)?;
+    // The generated public key is only key-generation scratch. Release it
+    // before staging the ciphertext, which has the same ML-KEM-1024 size.
+    pal.alloc_scoped_async(io, async |scratch| {
+        let ek = scratch.dma_alloc(PARAM_SET.pk_len())?;
+        pal.mlkem_gen_keypair(
+            io,
+            PARAM_SET,
+            HsmMlSeedSrc::Caller,
+            HsmMlKemPct::None,
+            seed,
+            Some((&mut *dk, ek)),
+        )
+        .await?;
+        Ok::<(), HsmError>(())
+    })
     .await?;
     let ct = dma_copy_in(alloc, ct)?;
     pal.mlkem_decaps(io, PARAM_SET, HsmMlKemPrivKey::Expanded(dk), ct, Some(ss))

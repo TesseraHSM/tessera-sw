@@ -970,18 +970,9 @@ impl PqcEngine<'_> {
     /// issues a memory-wipe command to scrub the PKA register bank on
     /// every release.
     ///
-    /// The equivalent CSPs here — the ML-DSA seed and expanded private
-    /// key — live in the FP core's DTCM, and the contract is that **FP
-    /// zeroizes its own working memory after sending its response**.  So
-    /// there is nothing for the HSM side to scrub and no round trip to
-    /// wait on.
-    ///
-    /// If that contract ever needs to be enforced from this side (for
-    /// FIPS 140-3 Level 3 assurance, say, where a self-zeroization claim
-    /// resting on FP firmware may not satisfy the evaluator), this is the
-    /// place: `release` would become `async fn release(self) ->
-    /// HsmResult<()>`, send a wipe request, and `Drop` would need the
-    /// same synchronous fallback UPKA uses.
+    /// Completed requests have had their outputs copied back. The driver
+    /// scrubs the shared operand slot and mailbox seeds before handing the
+    /// lane to another caller; the FP core zeroizes its own working copies.
     ///
     /// An engine whose last request is still running (it timed out) is
     /// quarantined rather than returned; see

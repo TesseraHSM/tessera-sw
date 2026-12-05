@@ -50,6 +50,61 @@ use crate::commands::sd_create_remote_backup::resign_key_report;
 use crate::commands::sd_create_remote_backup::sd_oob_items;
 use crate::commands::sd_create_remote_backup::SdOob;
 
+#[test]
+fn sd_reseal_remote_backup_mldsa_dma_roundtrip() {
+    use super::signed_transfer_mldsa::Fixture;
+    use super::signed_transfer_mldsa::Items;
+    use super::signed_transfer_mldsa::KEMS;
+
+    for kem in KEMS {
+        let ready = Fixture::new();
+        let (masked, report) = ready.sealing_key(kem);
+        let source = ready.create_remote(&report);
+        let (destination_masked, destination_report) = ready.sealing_key(kem);
+        let mut items = Items::new();
+        let chain = items.chain(&ready.chain);
+        let dest_report = items.report(&destination_report);
+        let src_remote_backup = items.report(&source.report);
+        let request = TborSdResealRemoteBackupReq {
+            session_id: ready.session.session_id,
+            policy: ready.policy.clone(),
+            masked_sealing_key: masked,
+            src_mfgr_cert_chain: chain.clone(),
+            src_owner_cert_chain: chain.clone(),
+            src_part_owner_cert_chain: chain.clone(),
+            dest_mfgr_cert_chain: chain.clone(),
+            dest_owner_cert_chain: chain.clone(),
+            dest_part_owner_cert_chain: chain,
+            dest_report,
+            src_remote_backup,
+        };
+        *items
+            .0
+            .last_mut()
+            .expect("backup")
+            .last_mut()
+            .expect("signature") ^= 1;
+        ready
+            .ctx
+            .expect_sd_reject(&request, &items.oob(), TborStatus::InvalidArg);
+        *items
+            .0
+            .last_mut()
+            .expect("backup")
+            .last_mut()
+            .expect("signature") ^= 1;
+        let resealed = ready
+            .ctx
+            .sd_oob(&request, &items.oob())
+            .expect("ML-DSA ResealRemote");
+        ready.verify_signature(&resealed.report);
+        assert_ne!(resealed.report, source.report);
+        ready
+            .reboot()
+            .restore_remote(destination_masked, &resealed.report, source.sd_mk_backup);
+    }
+}
+
 /// Both attestation evidences (source sender, destination receiver) laid
 /// out in a single OOB page, with descriptors indexing into it.
 struct ResealEvidence {
