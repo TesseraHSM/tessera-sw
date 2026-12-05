@@ -1,0 +1,46 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+# Microsoft Tessera HSM Key Storage Provider: a CNG key storage provider
+# (KSP) DLL that exposes the TSRA HSM to Windows applications through
+# NCrypt. Windows only; on other targets the crate compiles to nothing.
+
+[package]
+edition = "2024"
+name = "tsra_ksp"
+version = "0.1.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[target.'cfg(windows)'.dependencies]
+minicbor.workspace = true
+parking_lot.workspace = true
+tracing.workspace = true
+tsra_api.workspace = true
+tsra_crypto.workspace = true
+tsra_sealing_report.workspace = true
+windows = { features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+], workspace = true }
+x509.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+ddi_sock_server = { features = ["autostart"], workspace = true }
+hex.workspace = true
+tsra_ddi.workspace = true
+
+[lints]
+workspace = true

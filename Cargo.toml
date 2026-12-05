@@ -91,6 +91,8 @@ members = [
   "plugins/ossl_prov/integration-tests/nginx",
   "plugins/ossl_prov/integration-tests/openssl-capi",
   "plugins/ossl_prov/integration-tests/openssl-cli",
+  "plugins/tsra_ksp/tsra_ksp",
+  "plugins/tsra_ksp/tsra_ksp_admin",
   "plugins/tsra_pkcs11",
   "xtask",
 
@@ -140,6 +142,7 @@ tsra_ddi_tbor_derive = { path = "ddi/tbor/derive" }
 tsra_ddi_tbor_test_harness = { path = "crates/tbor_test_harness" }
 tsra_ddi_tbor_types = { path = "ddi/tbor/types" }
 tsra_ddi_win = { path = "ddi/win" }
+tsra_ksp = { path = "plugins/tsra_ksp/tsra_ksp" }
 tsra_ossl_engine_core = { path = "plugins/ossl_engine/tsra_ossl_engine_core" }
 tsra_ossl_engine_resiliency = { path = "plugins/ossl_engine/tsra_ossl_engine_resiliency" }
 tsra_ossl_engine_sys = { path = "plugins/ossl_engine/tsra_ossl_engine_sys" }

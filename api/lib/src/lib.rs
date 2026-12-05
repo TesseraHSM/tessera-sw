@@ -20,6 +20,7 @@ pub use ddi::DARC_WRAP_WRAPPED_KEY_MAX_LEN;
 pub use ddi::EVIDENCE_CHAIN_MAX_CERTS;
 pub use ddi::KEX_PUB_KEY_LEN;
 pub use ddi::LOCAL_MK_BACKUP_LEN;
+pub use ddi::MACH_SEED_LEN;
 pub use ddi::MASKED_KEX_KEY_LEN;
 pub use ddi::MASKED_SD_LEN;
 pub use ddi::MASKED_TMK_LEN;
