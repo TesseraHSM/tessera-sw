@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-#![no_main]
+#![cfg_attr(not(test), no_main)]
 
 #[path = "../../common.rs"]
 mod common;
@@ -41,7 +41,7 @@ fn next_random(state: &mut u64) -> u64 {
     value ^ (value >> 31)
 }
 
-fuzz_target!(|input: FuzzInput| {
+fn run(input: FuzzInput) {
     common::common_fuzz_test(&|ctx: &TestCtx, _path: &str| {
         let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
         let number_of_reqs = (input.rand_seed as usize
@@ -149,7 +149,7 @@ fuzz_target!(|input: FuzzInput| {
                     panic!("Crash Detected: {err}")
                 }
                 Err(err) if !input.use_valid_header => {
-                    assertions::assert_session_rejects(
+                    ctx.assert_unknown_session_rejects(
                         &err,
                         TborStatus::FileHandleSessionIdDoesNotMatch,
                     );
@@ -179,4 +179,25 @@ fuzz_target!(|input: FuzzInput| {
         ctx.session_close(session.session_id)
             .expect("session close should succeed");
     });
+}
+
+fuzz_target!(|input: FuzzInput| {
+    run(input);
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_and_unknown_session_command_sequences() {
+        for rand_seed in [0, 1, 31, u64::MAX] {
+            for use_valid_header in [false, true] {
+                run(FuzzInput {
+                    rand_seed,
+                    use_valid_header,
+                });
+            }
+        }
+    }
+}
