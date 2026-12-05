@@ -29,6 +29,9 @@ pub struct FwPaths {
     /// Fastpath PQC firmware workspace directory.
     pub pqc_dir: PathBuf,
 
+    /// Admin core firmware workspace directory (`fw/admin/plat/uno`).
+    pub admin_dir: PathBuf,
+
     /// Default release ELF path for the firmware app binary.
     pub elf: PathBuf,
 }
@@ -52,6 +55,14 @@ impl FwPaths {
             pqc_toml.display()
         );
 
+        let admin_dir = ctx.root.join("../../admin/plat/uno");
+        let admin_toml = admin_dir.join("Cargo.toml");
+        anyhow::ensure!(
+            admin_toml.exists(),
+            "no admin firmware workspace at {}",
+            admin_toml.display()
+        );
+
         let app_toml = app_toml_path(&fw_dir);
         let bin_name = read_bin_name(&app_toml).with_context(|| {
             format!(
@@ -68,17 +79,19 @@ impl FwPaths {
         Ok(Self {
             fw_dir,
             pqc_dir,
+            admin_dir,
             elf,
         })
     }
 
     /// Firmware workspace directories that build for the thumb target with
-    /// nightly: the SP firmware and the fastpath PQC firmware. Each entry is
-    /// a `(label, directory)` pair for logging.
-    pub fn firmware_workspaces(&self) -> [(&'static str, &std::path::Path); 2] {
+    /// nightly: the SP firmware, the fastpath PQC firmware and the admin
+    /// core firmware. Each entry is a `(label, directory)` pair for logging.
+    pub fn firmware_workspaces(&self) -> [(&'static str, &std::path::Path); 3] {
         [
             ("firmware", self.fw_dir.as_path()),
             ("fastpath PQC", self.pqc_dir.as_path()),
+            ("admin", self.admin_dir.as_path()),
         ]
     }
 }

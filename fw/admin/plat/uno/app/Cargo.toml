@@ -1,0 +1,30 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+[package]
+edition = "2024"
+name = "tsra_fw_uno_admin_app"
+version = "0.1.0"
+
+[[bin]]
+bench = false
+doctest = false
+name = "tsra_fw_uno_admin_app"
+test = false
+
+[dependencies]
+cortex-m = { features = ["critical-section-single-core"], workspace = true }
+# The previous boot stage loads .data at its run address; see memory.x.
+cortex-m-rt = { features = ["device", "skip-data-copy"], workspace = true }
+embassy-executor = { features = [
+  "executor-thread",
+  "platform-cortex-m",
+], workspace = true }
+embassy-sync = { workspace = true }
+tsra_fw_admin_core = { workspace = true }
+tsra_fw_admin_pal_traits = { workspace = true }
+tsra_fw_uno_admin_fault = { workspace = true }
+tsra_fw_uno_admin_pac = { workspace = true }
+tsra_fw_uno_admin_pal = { workspace = true }
+
+[lints]
+workspace = true

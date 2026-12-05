@@ -64,6 +64,13 @@ impl Xtask for Build {
             log::info!("Fastpath PQC firmware build complete.");
         }
 
+        {
+            let _dir = sh.push_dir(&fw.admin_dir);
+            log::info!("Building admin firmware...");
+            cmd!(sh, "cargo {toolchain} build --release").run()?;
+            log::info!("Admin firmware build complete.");
+        }
+
         Ok(())
     }
 }

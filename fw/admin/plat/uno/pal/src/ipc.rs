@@ -1,0 +1,180 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
+//! Requests to and from the HSM and the SP.
+
+use tsra_fw_admin_pal_traits::*;
+use tsra_fw_uno_admin_drivers_doe as doe;
+use tsra_fw_uno_admin_drivers_ipc::Msg;
+
+use crate::UnoAdminPal;
+use crate::msg;
+use crate::msg::op;
+
+fn status_of(reply: &Msg) -> IpcStatus {
+    IpcStatus(msg::status(reply[0]))
+}
+
+impl AdminHsm for UnoAdminPal {
+    async fn hsm_pfn_action(
+        &self,
+        pfn: Pfn,
+        action: PfnAction,
+        timeout_ms: u32,
+    ) -> AdminResult<IpcStatus> {
+        let action = match action {
+            PfnAction::Disable => 0,
+            PfnAction::Enable => 1,
+            PfnAction::Migrate => 2,
+        };
+        let reply = self
+            .chan
+            .hsm_request(|tag| msg::pfn_action(tag, pfn.raw(), action), timeout_ms)
+            .await?;
+        Ok(status_of(&reply))
+    }
+
+    async fn hsm_set_resource(
+        &self,
+        pfn: Pfn,
+        mask: u128,
+        guid: &[u8; 16],
+        timeout_ms: u32,
+    ) -> AdminResult<IpcStatus> {
+        let reply = self
+            .chan
+            .hsm_request(
+                |tag| msg::set_resource(tag, pfn.raw(), mask, guid),
+                timeout_ms,
+            )
+            .await?;
+        Ok(status_of(&reply))
+    }
+
+    async fn hsm_shutdown(&self, drain_ms: u32, timeout_ms: u32) -> AdminResult<IpcStatus> {
+        let reply = self
+            .chan
+            .hsm_request(|tag| msg::shutdown(tag, drain_ms), timeout_ms)
+            .await?;
+        Ok(status_of(&reply))
+    }
+
+    async fn hsm_reset(&self, reason: ResetReason, timeout_ms: u32) -> AdminResult<()> {
+        self.chan.hsm_reset(reason, timeout_ms).await
+    }
+
+    async fn hsm_request(&self) -> HsmRequest {
+        let m = self.chan.hsm_next().await;
+        let h = m[0];
+        let kind = match msg::opcode(h) {
+            _ if msg::is_response(h) => HsmRequestKind::Invalid,
+            op::RNG_PREPARE | op::RNG_DONE => {
+                if msg::len(h) != 0 || msg::tag(h) != msg::RNG_TAG {
+                    HsmRequestKind::Invalid
+                } else if msg::opcode(h) == op::RNG_PREPARE {
+                    HsmRequestKind::RngPrepare
+                } else {
+                    HsmRequestKind::RngDone
+                }
+            }
+            op::TRIGGER_CRASH => HsmRequestKind::TriggerCrash(m[1]),
+            _ => HsmRequestKind::Unsupported,
+        };
+        HsmRequest { kind, header: h }
+    }
+
+    fn hsm_reply(&self, request: &HsmRequest, status: IpcStatus) {
+        if !self
+            .chan
+            .hsm_reply(&msg::bare_reply(request.header, status.0))
+        {
+            self.log(
+                LogLevel::Warn,
+                "ipc: HSM reply ring full",
+                &[request.header],
+            );
+        }
+    }
+}
+
+/// Source codes of a TDISP notification.
+fn tdisp_source(source: TdispSource) -> u32 {
+    match source {
+        TdispSource::Tdisp => 0,
+        TdispSource::Ide => 1,
+        TdispSource::Flr => 2,
+        TdispSource::PerstUp => 3,
+        TdispSource::PerstDown => 4,
+    }
+}
+
+impl AdminSp for UnoAdminPal {
+    async fn sp_request(&self) -> SpRequest {
+        let m = self.chan.sp_next().await;
+        let h = m[0];
+        let kind = if msg::opcode(h) == op::SHUTDOWN && !msg::is_response(h) {
+            match msg::shutdown_drain(&m) {
+                Some(drain_ms) => SpRequestKind::Shutdown { drain_ms },
+                None => SpRequestKind::Invalid,
+            }
+        } else {
+            SpRequestKind::Unsupported
+        };
+        SpRequest { kind, header: h }
+    }
+
+    fn sp_reply(&self, request: &SpRequest, status: IpcStatus) {
+        let reply = match request.kind {
+            SpRequestKind::Shutdown { .. } => msg::shutdown_reply(request.header, status.0),
+            _ => msg::bare_reply(request.header, status.0),
+        };
+        if !self.chan.sp_reply(&reply) {
+            self.log(LogLevel::Warn, "ipc: SP reply ring full", &[request.header]);
+        }
+    }
+
+    async fn sp_stop_if_request(&self) -> StopIfRequest {
+        let m = self.chan.stop_if_next().await;
+        StopIfRequest {
+            fns: msg::stop_if_fns(&m).map(FnSet::from_bits),
+            header: m[0],
+        }
+    }
+
+    fn sp_stop_if_reply(&self, request: &StopIfRequest, status: IpcStatus) {
+        let reply = if request.fns.is_some() {
+            msg::stop_if_reply(request.header, status.0)
+        } else {
+            msg::bare_reply(request.header, status.0)
+        };
+        if !self.chan.stop_if_reply(&reply) {
+            self.log(
+                LogLevel::Warn,
+                "ipc: SP stop reply ring full",
+                &[request.header],
+            );
+        }
+    }
+
+    async fn sp_doe(&self, timeout_ms: u32) -> AdminResult<IpcStatus> {
+        let reply = self
+            .chan
+            .sp_request(|tag| msg::doe(tag, doe::BUFFER), timeout_ms)
+            .await?;
+        Ok(status_of(&reply))
+    }
+
+    async fn sp_tdisp(&self, notify: &TdispNotify, timeout_ms: u32) -> AdminResult<IpcStatus> {
+        let source = tdisp_source(notify.source);
+        let vf_mask = notify.fns.vf_mask();
+        let pf_mask = u32::from(notify.fns.has_pf());
+        let reply = self
+            .chan
+            .sp_request(
+                |tag| msg::tdisp(tag, source, vf_mask, pf_mask, &notify.regs),
+                timeout_ms,
+            )
+            .await?;
+        Ok(status_of(&reply))
+    }
+}

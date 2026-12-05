@@ -1,0 +1,213 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
+//! Hardware initialization and the boot handshake.
+//!
+//! The admin core owns the SoC-level host interface: it resets the GDMA
+//! and the IO controllers, publishes every controller's capabilities, and
+//! sets up the PCIe controller, before the boot handshake:
+//!
+//! 1. The SP sends *prepare release*: the admin core waits for the HSM to
+//!    finish its init and tells it to boot normally, then answers the SP.
+//! 2. The SP sends *release*: the admin core tells the HSM to start, waits
+//!    for it to run, then answers the SP.
+//!
+//! The SP allows 500 ms for each answer.
+
+use embassy_time::Duration;
+use tsra_fw_admin_pal_traits::*;
+use tsra_fw_uno_admin_drivers_ecc as ecc;
+use tsra_fw_uno_admin_drivers_gdma as gdma;
+use tsra_fw_uno_admin_drivers_log::LOG;
+use tsra_fw_uno_admin_drivers_log::Level;
+use tsra_fw_uno_admin_drivers_msix as msix;
+use tsra_fw_uno_admin_drivers_nvic::Interrupt;
+use tsra_fw_uno_admin_drivers_nvic::Nvic;
+use tsra_fw_uno_admin_drivers_pcie as pcie;
+use tsra_fw_uno_admin_drivers_sys as sys;
+use tsra_fw_uno_admin_drivers_ucd as ucd;
+use tsra_fw_uno_drivers_soc::SocResetType;
+use tsra_fw_uno_drivers_tcon::Tcon;
+
+use crate::UnoAdminPal;
+use crate::io::poll_until;
+use crate::msg;
+use crate::msg::state;
+
+/// HSM boot status: initialized, waiting for the handshake.
+const HSM_DONE: u32 = 2;
+/// HSM boot status: running.
+const HSM_RUN: u32 = 3;
+
+/// Longest wait for the HSM to finish its init.
+const HSM_DONE_TIMEOUT: Duration = Duration::from_millis(2000);
+/// Longest wait for the HSM to run after Start (its self-tests).
+const HSM_RUN_TIMEOUT: Duration = Duration::from_millis(2000);
+/// Longest wait for the HSM to acknowledge a state change.
+const HSM_ACK_TIMEOUT_MS: u32 = 1000;
+
+/// Vectored interrupts: crash notification and error reports.
+const VECTORED: [Interrupt; 7] = [
+    Interrupt::TCON_WAKEUP1,
+    Interrupt::CP1_DTCM_ECC,
+    Interrupt::GSRAM_ECC,
+    Interrupt::CP0_ITCM_ECC,
+    Interrupt::GDMA_ERR,
+    Interrupt::UCD_IB_ERR,
+    Interrupt::UCD_OB_ERR,
+];
+
+fn info(msg: &'static str, args: &[u32]) {
+    LOG.log(Level::Info, 0, msg, args);
+}
+
+fn error(msg: &'static str, args: &[u32]) {
+    LOG.log(Level::Error, 0, msg, args);
+}
+
+/// Brings up the hardware the admin core owns.
+pub fn init(pal: &UnoAdminPal) {
+    sys::init_stack_guard();
+    tsra_fw_uno_drivers_systick::init();
+    sys::heartbeat();
+
+    let reset = match tsra_fw_uno_drivers_soc::reset_type() {
+        SocResetType::WarmReset => ResetType::Warm,
+        SocResetType::FwUpdateWarmReset => ResetType::FwUpdate,
+        _ => ResetType::Por,
+    };
+    pal.reset.set(reset);
+    let (por, fw_update) = (reset == ResetType::Por, reset == ResetType::FwUpdate);
+    info("admin: init, reset type", &[reset as u32]);
+
+    sys::init_sp_log_ring();
+
+    // Crash notification from the other cores, and error interrupts.
+    Tcon::disable_wakeup_timer1();
+    gdma::reset();
+    ecc::init();
+    for irq in VECTORED {
+        Nvic::enable(irq);
+    }
+
+    if !fw_update {
+        sys::zeroize_key_vault();
+    }
+    sys::reset_gdma();
+    if !fw_update {
+        for core in 0..2 {
+            if !ucd::io_init(core) {
+                error(
+                    "admin: IO controller still enabled after reset",
+                    &[core as u32],
+                );
+            }
+        }
+    }
+
+    pal.chan.init();
+    for id in 0..ucd::CONTROLLERS {
+        ucd::ctrl_init(id, por);
+    }
+    gdma::init();
+    if por {
+        msix::enable();
+    }
+    if !fw_update {
+        ucd::ctrl_events_init();
+    }
+    if !(fw_update && ucd::chan_enabled()) && !ucd::chan_create() {
+        error("admin: admin channel already enabled", &[]);
+    }
+    if por {
+        pcie::por_init();
+    }
+    sys::heartbeat();
+    info("admin: init done", &[]);
+}
+
+/// Sends a state change to the HSM and checks its acknowledgement.
+async fn hsm_state(pal: &UnoAdminPal, new_state: u8) -> bool {
+    match pal
+        .chan
+        .hsm_request(|tag| msg::state_change(tag, new_state), HSM_ACK_TIMEOUT_MS)
+        .await
+    {
+        Ok(reply) if msg::status(reply[0]) == 0 => true,
+        Ok(reply) => {
+            error("boot: HSM refused state", &[u32::from(new_state), reply[0]]);
+            false
+        }
+        Err(_) => {
+            error("boot: HSM state change timed out", &[u32::from(new_state)]);
+            false
+        }
+    }
+}
+
+/// Prepare release: the HSM initialized and told to boot normally.
+async fn prepare(pal: &UnoAdminPal) -> bool {
+    pal.chan.init_hsm();
+    // A previous image's "running" may still be there: wait for "done".
+    if !poll_until(HSM_DONE_TIMEOUT, || sys::hsm_boot_status() == HSM_DONE).await {
+        error(
+            "boot: HSM not initialized, status",
+            &[sys::hsm_boot_status()],
+        );
+        return false;
+    }
+    hsm_state(pal, state::NORMAL_BOOT).await
+}
+
+/// Release: the HSM started and running.
+async fn release(pal: &UnoAdminPal) -> bool {
+    if !hsm_state(pal, state::START).await {
+        return false;
+    }
+    if !poll_until(HSM_RUN_TIMEOUT, || sys::hsm_boot_status() == HSM_RUN).await {
+        error("boot: HSM not running, status", &[sys::hsm_boot_status()]);
+        return false;
+    }
+    true
+}
+
+/// Runs the boot handshake with the SP and the HSM.
+pub async fn handshake(pal: &UnoAdminPal) {
+    loop {
+        let request = pal.chan.sp_next().await;
+        let (ok, done) = match msg::state_of(&request) {
+            Some(state::PREPARE_RELEASE) => (prepare(pal).await, false),
+            Some(state::RELEASE) => (release(pal).await, true),
+            _ => {
+                error("boot: unexpected SP request", &[request[0]]);
+                let _ = pal
+                    .chan
+                    .sp_reply(&msg::bare_reply(request[0], IpcStatus::NOT_SUPPORTED.0));
+                continue;
+            }
+        };
+        let status = if ok {
+            IpcStatus::SUCCESS
+        } else {
+            IpcStatus::FAILED
+        };
+        if !pal.chan.sp_reply(&msg::echo(&request, status.0)) {
+            error("boot: SP reply ring full", &[]);
+        }
+        info(
+            "boot: SP state change done (state, ok)",
+            &[request[1] & 0xFF, u32::from(ok)],
+        );
+        if done {
+            break;
+        }
+    }
+    if pal.reset.get() == ResetType::FwUpdate {
+        // The previous image stopped fetching and masked controller events
+        // for the update.
+        ucd::set_inbound_paused(0, false);
+        ucd::set_inbound_paused(1, false);
+        ucd::set_ctrl_events_masked(false);
+    }
+    info("boot: complete", &[]);
+}
