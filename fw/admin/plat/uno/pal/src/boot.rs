@@ -46,9 +46,8 @@ const HSM_RUN_TIMEOUT: Duration = Duration::from_millis(2000);
 /// Longest wait for the HSM to acknowledge a state change.
 const HSM_ACK_TIMEOUT_MS: u32 = 1000;
 
-/// Vectored interrupts: crash notification and error reports.
-const VECTORED: [Interrupt; 7] = [
-    Interrupt::TCON_WAKEUP1,
+/// Vectored error-report interrupts.
+const ERROR_IRQS: [Interrupt; 6] = [
     Interrupt::CP1_DTCM_ECC,
     Interrupt::GSRAM_ECC,
     Interrupt::CP0_ITCM_ECC,
@@ -63,6 +62,31 @@ fn info(msg: &'static str, args: &[u32]) {
 
 fn error(msg: &'static str, args: &[u32]) {
     LOG.log(Level::Error, 0, msg, args);
+}
+
+/// Disarms wakeup timer 1 and enables its interrupt, the crash
+/// notification from the other cores.
+///
+/// The boot stage arms the timer as a held (level) interrupt to stop any
+/// core still running before it resets them, and leaves it armed. The
+/// interrupt is enabled only once the disarm has taken effect.
+fn enable_crash_notification() {
+    Tcon::disable_wakeup_timer1();
+    // Read back so the write has reached the timer.
+    let ctrl = sys::wakeup_ctrl();
+    cortex_m::asm::dsb();
+    for _ in 0..1000 {
+        Nvic::unpend(Interrupt::TCON_WAKEUP1);
+        sys::delay_us(10);
+        if !Nvic::is_pending(Interrupt::TCON_WAKEUP1) {
+            Nvic::enable(Interrupt::TCON_WAKEUP1);
+            return;
+        }
+    }
+    error(
+        "admin: wakeup 1 stays asserted, crash notification off",
+        &[ctrl, sys::wakeup_ctrl()],
+    );
 }
 
 /// Brings up the hardware the admin core owns.
@@ -83,10 +107,10 @@ pub fn init(pal: &UnoAdminPal) {
     sys::init_sp_log_ring();
 
     // Crash notification from the other cores, and error interrupts.
-    Tcon::disable_wakeup_timer1();
+    enable_crash_notification();
     gdma::reset();
     ecc::init();
-    for irq in VECTORED {
+    for irq in ERROR_IRQS {
         Nvic::enable(irq);
     }
 

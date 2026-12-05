@@ -206,7 +206,11 @@ extern "C" fn admin_other_core_crashed(ef: &ExceptionFrame) -> ! {
     // No more host commands or host DMA.
     sys::reset_gdma();
     ucd::pause_inbound_all();
-    LOG.write_now(Level::Error, "#### another core crashed", &[ef.pc()]);
+    LOG.write_now(
+        Level::Error,
+        "#### another core crashed (pc lr r0 wakeup)",
+        &[ef.pc(), ef.lr(), ef.r0(), sys::wakeup_ctrl()],
+    );
     admin_crashdump_save(&frame_context(ef), FailureCode::OtherCore, None);
     LOG.flush();
     halt()

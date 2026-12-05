@@ -8,6 +8,7 @@
 #![allow(unsafe_code)]
 
 use tock_registers::interfaces::ReadWriteable;
+use tock_registers::interfaces::Readable;
 use tock_registers::interfaces::Writeable;
 use tsra_fw_static_ref::StaticRef;
 use tsra_fw_uno_reg_soc::admin_dtcm;
@@ -20,6 +21,8 @@ use tsra_fw_uno_reg_soc::por::regs::PorRegs;
 use tsra_fw_uno_reg_soc::sys_mbx::S2H_MBX_INSTS;
 use tsra_fw_uno_reg_soc::sys_mbx::SYS_MBX_BASE;
 use tsra_fw_uno_reg_soc::sys_mbx::regs::SysMbxRegs;
+use tsra_fw_uno_reg_soc::tcon::TCON_BASE;
+use tsra_fw_uno_reg_soc::tcon::regs::TconRegs;
 
 // SAFETY: fixed MMIO address of the reset controller, always mapped.
 const POR: StaticRef<PorRegs> = unsafe { StaticRef::new(POR_BASE as *const PorRegs) };
@@ -27,6 +30,13 @@ const POR: StaticRef<PorRegs> = unsafe { StaticRef::new(POR_BASE as *const PorRe
 const MBX: StaticRef<SysMbxRegs> = unsafe { StaticRef::new(SYS_MBX_BASE as *const SysMbxRegs) };
 // SAFETY: fixed MMIO address of the bulk crypto block, always mapped.
 const BCP: StaticRef<BcpRegs> = unsafe { StaticRef::new(BCP_BASE as *const BcpRegs) };
+// SAFETY: fixed MMIO address of the timer controller, always mapped.
+const TCON: StaticRef<TconRegs> = unsafe { StaticRef::new(TCON_BASE as *const TconRegs) };
+
+/// The wakeup timer control word (crash notification state).
+pub fn wakeup_ctrl() -> u32 {
+    TCON.wakeup_ctrl.get()
+}
 
 /// Core clock, for busy waits.
 const CORE_HZ: u32 = 450_000_000;
