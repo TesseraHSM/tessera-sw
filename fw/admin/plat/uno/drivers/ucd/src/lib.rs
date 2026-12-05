@@ -172,15 +172,25 @@ pub fn admin_queue_regs(id: usize) -> (u64, u64, u32) {
 /// Controller registers saved for live migration.
 #[derive(Clone, Copy, Default)]
 pub struct CtrlRegs {
+    /// Version (`VS`).
     pub vs: u32,
+    /// Interrupt mask: read from `INTMC`, restored through `INTMS`.
     pub intm: u32,
+    /// Admin queue attributes (`AQA`).
     pub aqa: u32,
+    /// Admin submission queue base (`ASQ`), low.
     pub asq_lo: u32,
+    /// Admin submission queue base, high.
     pub asq_hi: u32,
+    /// Admin completion queue base (`ACQ`), low.
     pub acq_lo: u32,
+    /// Admin completion queue base, high.
     pub acq_hi: u32,
+    /// Controller memory buffer location (`CMBLOC`).
     pub cmbloc: u32,
+    /// Controller memory buffer size (`CMBSZ`).
     pub cmbsz: u32,
+    /// Controller configuration (`CC`): saved, not restored.
     pub cc: u32,
 }
 
@@ -271,7 +281,10 @@ pub fn set_ctrl_events_masked(masked: bool) {
 /// function's host submission and completion queue share one number.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct DevQueue {
+    /// Queue group, the IO controller: 0 for the admin and HSM queues, 1
+    /// for the fast-path queues.
     pub group: usize,
+    /// Queue number in the group.
     pub dev: usize,
 }
 
@@ -450,12 +463,19 @@ pub fn sq_save(q: DevQueue) -> (u16, u64, u16, u16) {
 /// State of a completion queue for live migration.
 #[derive(Clone, Copy, Default)]
 pub struct CqState {
+    /// Size (entries, 0-based).
     pub size: u16,
+    /// Base address.
     pub base: u64,
+    /// MSI-X messages enabled.
     pub msix_en: bool,
+    /// Current phase tag.
     pub phase: bool,
+    /// MSI-X vector as programmed.
     pub vector: u32,
+    /// Consumer index.
     pub head: u16,
+    /// Producer index.
     pub tail: u16,
 }
 
@@ -786,7 +806,9 @@ pub fn tx_push(buf: u32, cqe: &[u32; 4], queue: u32, tag: u16) -> bool {
 /// A posted completion.
 #[derive(Clone, Copy)]
 pub struct TxDone {
+    /// The completion buffer that was posted.
     pub buf: u32,
+    /// The tag it was posted with.
     pub tag: u16,
     /// 0x80 = posted.
     pub status: u8,

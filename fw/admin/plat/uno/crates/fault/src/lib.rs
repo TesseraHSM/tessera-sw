@@ -10,7 +10,7 @@
 //! collects the dumps and resets the device.
 //!
 //! When another core crashes it fires wakeup timer 1, which interrupts this
-//! core ([`TCON_WAKEUP1`]): the admin core stops the host interface (resets
+//! core (`TCON_WAKEUP1`): the admin core stops the host interface (resets
 //! the GDMA and pauses fetching from host queues), saves a dump of what it
 //! was doing and halts.
 //!

@@ -111,11 +111,17 @@ pub const IFC_SOC: u32 = 0;
 /// One copy of `len` bytes.
 #[derive(Clone, Copy)]
 pub struct Transfer {
+    /// Returned with the copy's completion.
     pub tag: u16,
+    /// Source address.
     pub src: u64,
+    /// Interface (memory location) of the source.
     pub src_ifc: u32,
+    /// Destination address.
     pub dst: u64,
+    /// Interface (memory location) of the destination.
     pub dst_ifc: u32,
+    /// Bytes to copy.
     pub len: u32,
 }
 
@@ -175,6 +181,7 @@ pub fn poll() -> Option<(u16, bool)> {
 pub struct ErrorCause(u32);
 
 impl ErrorCause {
+    /// The cause bits.
     pub fn bits(self) -> u32 {
         self.0
     }
@@ -185,14 +192,17 @@ impl ErrorCause {
             && self.0 & (CAUSE_DQ_ERR | CAUSE_CQ_ERR | CAUSE_DATA_ACCESS) == 0
     }
 
+    /// A data access error.
     pub fn is_data_access(self) -> bool {
         self.0 & CAUSE_DATA_ACCESS != 0
     }
 
+    /// A delivery queue error.
     pub fn is_dq(self) -> bool {
         self.0 & CAUSE_DQ_ERR != 0
     }
 
+    /// A completion queue error.
     pub fn is_cq(self) -> bool {
         self.0 & CAUSE_CQ_ERR != 0
     }

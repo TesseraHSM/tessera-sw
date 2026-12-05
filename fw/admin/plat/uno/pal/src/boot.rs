@@ -13,6 +13,10 @@
 //!    for it to run, then answers the SP.
 //!
 //! The SP allows 500 ms for each answer.
+//!
+//! A power-on or warm reset resets the IO controllers, which drops every
+//! host queue. A firmware-update reset keeps them, and the controller
+//! registers, so host queues survive an impactless firmware update.
 
 use embassy_time::Duration;
 use tsra_fw_admin_pal_traits::*;

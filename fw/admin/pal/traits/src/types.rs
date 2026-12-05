@@ -341,9 +341,9 @@ pub enum LogLevel {
 /// Device identity reported by Identify.
 #[derive(Clone, Copy)]
 pub struct Identity {
-    /// Firmware package version, ASCII, space padded.
+    /// Firmware package version, ASCII, as provided by the SP.
     pub fw_version: [u8; 32],
-    /// SoC identifier, ASCII, space padded.
+    /// SoC identifier, ASCII, as provided by the SP.
     pub soc_id: [u8; 32],
     /// Firmware security version number, little-endian.
     pub svn: [u8; 8],
@@ -424,7 +424,8 @@ pub struct LmCtrlRegs {
     pub vs: u32,
     /// Interrupt mask register.
     pub intm: u32,
-    /// Reserved (always 0).
+    /// Controller configuration (`CC`) when saved. Restore does not write
+    /// it: the core sets `CC.EN` itself.
     pub config: u32,
     /// Admin queue attributes.
     pub aqa: u32,

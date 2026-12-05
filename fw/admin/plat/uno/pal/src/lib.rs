@@ -7,10 +7,32 @@
 //! queue controller (UCD), the GDMA, the PCIe controller and its DOE and
 //! IDE blocks, MSI-X, and the IPC channels to the HSM and the SP.
 //!
+//! | Module | Contents |
+//! |---|---|
+//! | `boot` | Hardware bring-up by reset type, and the start-up handshake |
+//! | `chan` | Message channels to the HSM and the SP, and the PCIe reset event |
+//! | `msg` | IPC message encoding |
+//! | `ipc` | `AdminHsm` and `AdminSp`: request decoding and replies |
+//! | `io` | `AdminIo` and `AdminDma`: the admin channel and host copies |
+//! | `hw` | `AdminCtrl`, `AdminPcie` and `AdminDoe` |
+//! | `event` | Event state the run loop hands to the tasks |
+//! | this module | `AdminPlatform`, the persistent resource table, and the event interrupt scan |
+//!
+//! # Event interrupts
+//!
 //! Event interrupts are never enabled in the NVIC. The application's run
 //! loop calls [`UnoAdminPal::poll_once`] after every executor pass; it
 //! checks their pending bits, acknowledges the sources and wakes the tasks
-//! waiting for them.
+//! waiting for them. The IPC channels and the admin command receiver also
+//! re-poll their rings every 100 ms, so a lost interrupt only delays them.
+//!
+//! # Threading
+//!
+//! The platform is used from thread mode only, on one core: by the tasks
+//! of one executor and by the run loop between executor passes. It uses
+//! plain interior mutability; interrupt handlers never touch it.
+//!
+//! The design is described in `docs/admin` at the repository root.
 
 #![no_std]
 #![allow(unsafe_code)]
@@ -59,6 +81,7 @@ pub struct UnoAdminPal {
 unsafe impl Sync for UnoAdminPal {}
 
 impl UnoAdminPal {
+    /// The platform, before [`AdminPal::init`] brings up the hardware.
     pub const fn new() -> Self {
         Self {
             reset: Cell::new(ResetType::Por),

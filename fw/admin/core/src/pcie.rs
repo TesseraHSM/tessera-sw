@@ -48,7 +48,8 @@ impl<P: AdminPal> Admin<P> {
                         Err(_) => error!(self, "pcie: link bring-up failed"),
                     }
                 }
-                // After link bring-up, which re-enables the mailbox hardware.
+                // After the link bring-up attempt, which re-enables the
+                // mailbox hardware when it goes through.
                 self.doe.notify(DoeNotice::PerstUp);
                 self.queue_tdisp(TdispSource::PerstUp, FnSet::EMPTY, [0; 5]);
             }

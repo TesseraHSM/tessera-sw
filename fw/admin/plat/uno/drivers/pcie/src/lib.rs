@@ -408,8 +408,11 @@ pub struct TdispError {
 /// Events of the PCIe controller interrupt.
 #[derive(Clone, Copy, Default)]
 pub struct Events {
+    /// The PF function-level reset started.
     pub flr: bool,
+    /// VF function-level resets started (bit n = VF n).
     pub vflr: u64,
+    /// A TDISP error report.
     pub tdisp: Option<TdispError>,
 }
 

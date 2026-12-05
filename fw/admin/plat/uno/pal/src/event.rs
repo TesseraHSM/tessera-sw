@@ -2,6 +2,11 @@
 // Licensed under the MIT License.
 
 //! Event state shared between the run loop and the tasks.
+//!
+//! The run loop records what an interrupt source reported in a [`Pending`]
+//! value and wakes the value's consumer; the consumer task takes what it
+//! needs when it next runs. Reports accumulate while the consumer is busy,
+//! so none is lost.
 
 use core::cell::Cell;
 use core::future::poll_fn;

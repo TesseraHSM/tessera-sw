@@ -132,6 +132,7 @@ pub struct Ipc {
 unsafe impl Sync for Ipc {}
 
 impl Ipc {
+    /// No doorbell enabled or pending.
     pub const fn new() -> Self {
         Self {
             enabled: Cell::new(0),

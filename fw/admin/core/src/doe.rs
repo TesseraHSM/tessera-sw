@@ -106,7 +106,8 @@ impl<P: AdminPal> Admin<P> {
                 self.doe.busy.set(false);
             }
             if notices & DoeNotice::PerstUp as u8 != 0 && state == DoeState::Standby {
-                // Link bring-up re-enabled the mailbox hardware.
+                // Link bring-up re-enabled the mailbox hardware, unless
+                // it failed.
                 self.doe_idle(false);
                 state = DoeState::Idle;
             }

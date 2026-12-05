@@ -1,7 +1,33 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! Controller, queue, PCIe and DOE services.
+//! Controller, queue, PCIe and DOE services: the `AdminCtrl`, `AdminPcie`
+//! and `AdminDoe` traits.
+//!
+//! # Queues
+//!
+//! Each function queue is a device queue of the queue controller: group 0
+//! holds the admin queues (at the controller id) and the HSM queue pairs (at
+//! 65 + resource), group 1 the fast-path pairs (the even one at the
+//! resource, the odd one at 65 + resource). A submission queue and its
+//! completion queue share one device queue number. The queues are served on
+//! IO channel 2 (admin), 3 (HSM) or 0 (fast path; the last resource's on 1),
+//! with 1 credit (admin, HSM) or 4 (fast path). A submission queue has
+//! drained when all its credits are back.
+//!
+//! # PCIe
+//!
+//! Firmware handles PERST#: on deassertion it resets the controller,
+//! configures the MAC, enables the DOE mailbox and starts link training; on
+//! assertion it resets the controller. A function-level reset
+//! is completed by signalling its end and waiting up to 100 ms for the
+//! controller.
+//!
+//! # DOE
+//!
+//! [`DoeXfer`] tracks the exchange in the DOE buffer, in words: the object
+//! length (from the second header word, once received) and the words
+//! received or sent. The transmit FIFO is filled 512 words at a time.
 
 use embassy_time::Duration;
 use tsra_fw_admin_pal_traits::*;

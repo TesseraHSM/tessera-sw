@@ -39,23 +39,36 @@ pub const TX_FIFO_WORDS: u32 = 512;
 
 /// Interrupt status bits.
 pub mod irq {
+    /// Request data is waiting in the receive FIFO.
     pub const RX_READY: u32 = 1 << 1;
+    /// The transmit FIFO can take more data.
     pub const TX_READY: u32 = 1 << 2;
+    /// The host finished writing a request (DOE Go).
     pub const GO: u32 = 1 << 3;
+    /// The host aborted the exchange (DOE Abort).
     pub const ABORT: u32 = 1 << 4;
+    /// The host read the whole response.
     pub const TX_DONE: u32 = 1 << 7;
+    /// The receive FIFO underflowed.
     pub const RX_UNDERFLOW: u32 = 1 << 8;
+    /// The transmit FIFO overflowed.
     pub const TX_OVERFLOW: u32 = 1 << 9;
+    /// A poisoned configuration write hit the mailbox.
     pub const POISONED: u32 = 1 << 10;
+    /// Every interrupt status bit.
     pub const ALL: u32 = 0x7FF;
 }
 
 /// Mailbox status words written by firmware (whole-word writes; the
 /// write-1-to-clear interrupt bit is never written).
 pub mod status {
+    /// No exchange: the host may write a request.
     pub const IDLE: u32 = 0;
+    /// DOE Busy: the mailbox cannot take a request now.
     pub const BUSY: u32 = 1;
+    /// DOE Error.
     pub const ERROR: u32 = 1 << 2;
+    /// Data Object Ready: a response is waiting.
     pub const READY: u32 = 1 << 31;
 }
 

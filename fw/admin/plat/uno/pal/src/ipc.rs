@@ -1,7 +1,22 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! Requests to and from the HSM and the SP.
+//! Requests to and from the HSM and the SP: the `AdminHsm` and `AdminSp`
+//! traits.
+//!
+//! Requests from the peers are decoded here:
+//!
+//! - HSM: RNG self-test Prepare and Done (tag `0x52`, no payload), and
+//!   Trigger Crash (the kind in word 1). A message with the response flag,
+//!   or a malformed RNG request, is invalid; any other opcode is
+//!   unsupported.
+//! - SP: Shutdown (the drain time in word 1, payload length 4); any other
+//!   message is unsupported. Stop Interface arrives on its own channel
+//!   (VFs in words 1 and 2, the PF in word 3).
+//!
+//! A reply is the request's header with the response flag and the status.
+//! Shutdown and Stop Interface replies carry their message's payload length
+//! (4 and 12) with a zero payload.
 
 use tsra_fw_admin_pal_traits::*;
 use tsra_fw_uno_admin_drivers_doe as doe;

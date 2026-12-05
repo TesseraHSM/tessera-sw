@@ -3,8 +3,10 @@
 
 //! Admin core firmware for the Uno platform: entry point and tasks.
 //!
+//! # Task architecture
+//!
 //! ```text
-//!  main ──► PAL init ──► Admin::start ──► spawn boot, heartbeat ──► executor + NVIC scan loop
+//!  main ──► PAL init ──► Admin::start ──► spawn boot, heartbeat ──► run loop
 //!                                            │
 //!                                 boot handshake (SP, HSM)
 //!                                            │
@@ -12,10 +14,41 @@
 //! ```
 //!
 //! Every service of the admin core is an async method of [`Admin`] that
-//! runs forever; each gets its own Embassy task. The run loop polls the
-//! executor and then scans the NVIC pending bits of the platform's event
-//! interrupts, which are never enabled, to wake the drivers waiting for
-//! them ([`UnoAdminPal::poll_once`]).
+//! runs forever; each gets its own Embassy task:
+//!
+//! - **`heartbeat`**: refreshes the liveliness word the SP checks. It is
+//!   spawned with `boot`, so the word is refreshed during the handshake too.
+//! - **`boot`**: runs the start-up handshake with the SP and the HSM
+//!   ([`AdminPal::boot`]), then spawns the other tasks and ends.
+//! - **`cmd_dispatch`**, and **`cmd_worker`** (`CMD_WORKERS` instances):
+//!   admin commands. A function has one command in flight at most, so the
+//!   workers serve different functions concurrently.
+//! - **`ctrl`**, **`pcie`**, **`vflr`**: controller events, PCIe resets and
+//!   VF function-level resets.
+//! - **`sp_requests`**, **`stop_interface`**, **`hsm_requests`**: requests
+//!   from the SP and the HSM.
+//! - **`doe`**, **`tdisp`**: the DOE mailbox, and TDISP notifications to
+//!   the SP.
+//! - **`telemetry`**: logs PCIe link changes.
+//!
+//! # Run loop and interrupts
+//!
+//! `main` polls the executor in thread mode and, after every pass, calls
+//! [`UnoAdminPal::poll_once`]: it sends queued log bytes and services the
+//! event interrupts (PCIe, queue controller, IPC, admin channel, GDMA, DOE
+//! and IDE). Those are never enabled in the NVIC; `poll_once` scans their
+//! pending bits, acknowledges the sources and wakes the tasks waiting for
+//! them. The loop never sleeps. Only the error interrupts are vectored (the
+//! crash notification, ECC, GDMA and queue engine errors); their handlers
+//! are in `tsra_fw_uno_admin_fault`.
+//!
+//! # Shared state
+//!
+//! The one [`Admin`] instance lives in a static [`OnceLock`] that `main`
+//! fills before the executor starts. Only thread-mode code (the tasks and
+//! the run loop) uses it.
+//!
+//! The design is described in `docs/admin` at the repository root.
 
 #![no_std]
 #![no_main]

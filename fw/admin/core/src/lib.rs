@@ -32,6 +32,11 @@
 //! | [`Admin::run_tdisp`] | TDISP notifications to the security processor |
 //! | [`Admin::run_heartbeat`] | Liveliness indicator |
 //! | [`Admin::run_telemetry`] | Link monitoring |
+//!
+//! # Documentation
+//!
+//! The design, the flows, the admin command set and the inter-core
+//! messages are described in `docs/admin` at the repository root.
 
 #![no_std]
 
