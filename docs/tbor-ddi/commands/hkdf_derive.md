@@ -11,7 +11,7 @@ Licensed under the MIT License.
 ## Description
 
 Derives key material (AES or HMAC) from a caller-held **masked** ECDH
-shared secret (from [`EcdhDerive`](./ecdh_derive.md)) via HKDF
+or ML-KEM shared secret via HKDF
 ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869): Extract-then-Expand),
 and returns the derived key as a **masked** blob under the requested
 scope's masking key.
@@ -24,8 +24,8 @@ Firmware without SHA-1 support rejects hash selector `0` with `InvalidArg`;
 existing SHA-2 selectors and wire layouts are unchanged.
 
 The device unmasks the input secret **in place** in the request buffer,
-checks that its kind is an ECDH shared secret (`Secret256` / `Secret384` /
-`Secret521`) carrying the `derive` usage attribute, runs
+checks that its kind is `Secret256` / `Secret384` / `Secret521` and it
+carries the `derive` usage attribute, runs
 HKDF-Extract(`salt`, IKM) then HKDF-Expand(PRK, `info`) into scratch,
 re-masks the output key under the target scope. IO teardown scrubs the
 recovered IKM and derived scratch. This is the TBOR analogue of
@@ -53,7 +53,7 @@ Available to **both Crypto-Officer and Crypto-User** sessions.
 | 24 | `key_type` | `u8` (inline) | [`KdfKeyType`] output key type (AES-128/192/256 = `10`/`11`/`12`; HMAC-SHA-256/384/512 = `25`/`26`/`27`; variable HMAC-256/384/512 = `30`/`31`/`32`). |
 | 28 | `key_length` | `u8` (inline) | Output length in bytes for the `VarHmac*` types; `0` means absent (required for `VarHmac*`, ignored otherwise). |
 | 32 | (padding) | `padding` (0..=3 B) | Places `masked_secret` on a 4-byte boundary from the start of the message. See [Alignment padding](../README.md#alignment-padding). |
-| 36 | `masked_secret` | `buffer` (260..=294 B) | The masked ECDH shared secret IKM; unmasked in place. |
+| 36 | `masked_secret` | `buffer` (264..=312 B) | The masked ECDH or ML-KEM shared secret IKM; unmasked in place. |
 | 40 | `salt` | `buffer` (0..=256 B) | Optional HKDF-Extract salt; empty selects the RFC 5869 default salt. |
 | 44 | `info` | `buffer` (0..=256 B) | Optional HKDF-Expand context/application info; empty means none. |
 | 48 | `key_label` | `buffer` (0..=128 B) | Caller-supplied key label stamped into the derived key's `MaskedKeyMetadata.key_label`; empty for an unlabeled key. |
@@ -83,7 +83,7 @@ where `okm_len` is the derived key length (16 / 24 / 32 for AES-128/192/256;
 |---|---|
 | `SessionNotFound` | `session_id` does not refer to an `Active` slot |
 | `InvalidArg` | Unknown `hash_algo`, or a non-`Session` scope requested before the partition is `Initialized` |
-| `InvalidKeyType` | Unknown / unsupported `key_type`, a `VarHmac*` output with `key_length = 0`, or the input blob is not an ECDH shared secret |
+| `InvalidKeyType` | Unknown / unsupported `key_type`, a `VarHmac*` output with `key_length = 0`, or the input blob is not a supported shared secret |
 | `InvalidKeyLength` | A `VarHmac*` `key_length` outside the per-variant range (256: 32..=64, 384: 48..=128, 512: 64..=128) |
 | `InvalidPermissions` | The input secret's `derive` usage attribute is not set |
 | `UnsupportedKeyScope` | The requested target scope's masking key is not provisioned |
@@ -94,4 +94,5 @@ where `okm_len` is the derived key length (16 / 24 / 32 for AES-128/192/256;
 ## See also
 
 - Derive the input secret: [`ecdh_derive.md`](./ecdh_derive.md)
+- Establish an ML-KEM secret: [`mlkem_encapsulate.md`](./mlkem_encapsulate.md), [`mlkem_decapsulate.md`](./mlkem_decapsulate.md)
 - Wire schema: `fw/core/ddi/tbor/types/src/hkdf_derive.rs`
