@@ -12,6 +12,7 @@ doctest = false
 [dependencies]
 bitfield-struct = { workspace = true }
 tsra_fw_hsm_pal_traits.workspace = true
+tsra_fw_hsm_vault_layout.workspace = true
 zerocopy = { workspace = true }
 
 [features]
