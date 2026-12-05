@@ -114,6 +114,7 @@ pub(crate) fn mldsa_keygen_req(session_id: u16, p: &MlDsaParams) -> TborMlDsaGen
         session_id,
         scope: SCOPE_LOCAL,
         key_kind: p.key_kind,
+        key_label: Vec::new(),
     }
 }
 
@@ -123,6 +124,7 @@ pub(crate) fn mlkem_keygen_req(session_id: u16, p: &MlKemParams) -> TborMlKemGen
         session_id,
         scope: SCOPE_LOCAL,
         key_kind: p.key_kind,
+        key_label: Vec::new(),
     }
 }
 

@@ -68,6 +68,7 @@ fn generate(ctx: &TestCtx, session_id: u16, p: &MlDsaParams) -> (Vec<u8>, Vec<u8
             session_id,
             scope: SCOPE_LOCAL,
             key_kind: p.key_kind,
+            key_label: Vec::new(),
         })
         .unwrap_or_else(|e| panic!("MlDsaGenerateKey({}): {e:?}", p.name));
     (key.masked_key, key.pub_key)

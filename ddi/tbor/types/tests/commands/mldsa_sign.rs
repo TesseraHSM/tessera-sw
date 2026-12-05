@@ -75,6 +75,7 @@ fn sign_case(p: &MlDsaParams) {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
             key_kind: p.key_kind,
+            key_label: Vec::new(),
         })
         .unwrap_or_else(|e| panic!("MlDsaGenerateKey({}): {e:?}", p.name));
 
@@ -134,6 +135,7 @@ fn masking_case(p: &MlDsaParams) {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
             key_kind: p.key_kind,
+            key_label: Vec::new(),
         })
         .unwrap_or_else(|e| panic!("MlDsaGenerateKey({}): {e:?}", p.name));
 
@@ -191,6 +193,7 @@ fn mldsa_sign_wrong_key_class_rejected() {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
             key_kind: ML_KEM_512.key_kind,
+            key_label: Vec::new(),
         })
         .expect("MlKemGenerateKey");
 
@@ -216,6 +219,7 @@ fn mldsa_sign_rejects_payload_gap() {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
             key_kind: ML_DSA_44.key_kind,
+            key_label: Vec::new(),
         })
         .expect("MlDsaGenerateKey");
     let req = TborMlDsaSignReq {
@@ -238,6 +242,7 @@ fn mldsa_sign_rejects_bad_masked_key_layout() {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
             key_kind: ML_DSA_44.key_kind,
+            key_label: Vec::new(),
         })
         .expect("MlDsaGenerateKey");
     assert_masked_key_layout_rejected(

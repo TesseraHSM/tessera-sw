@@ -46,7 +46,7 @@ pub const MLKEM_KEY_KIND_1024_SEED: u8 = 57;
 
 /// Host-facing TBOR `MlKemGenerateKey` request.
 #[tbor(opcode = TBOR_OP_MLKEM_GENERATE_KEY, session_ctrl = in_session)]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TborMlKemGenerateKeyReq {
     /// CO/CU session id this request is bound to.
     #[tbor(session_id)]
@@ -60,6 +60,11 @@ pub struct TborMlKemGenerateKeyReq {
     /// seed-only today (see [`MLKEM_KEY_KIND_512_SEED`] /
     /// [`MLKEM_KEY_KIND_768_SEED`] / [`MLKEM_KEY_KIND_1024_SEED`]).
     pub key_kind: u8,
+
+    /// Label authenticated in the masked blob, up to 128 bytes.
+    /// Empty selects the legacy `MlKemKey` label.
+    #[tbor(max_len = 128)]
+    pub key_label: Vec<u8>,
 }
 
 /// Host-facing TBOR `MlKemGenerateKey` response.
@@ -93,6 +98,7 @@ mod tests {
             session_id: 7,
             scope: 0b011,
             key_kind: MLKEM_KEY_KIND_768_SEED,
+            key_label: Vec::new(),
         };
         let mut buf = [0u8; 256];
         let frame = req.encode_request(&mut buf, (1, 1)).expect("encode");
@@ -113,6 +119,7 @@ mod tests {
                 session_id: 7,
                 scope: 0b011,
                 key_kind: kind,
+                key_label: Vec::new(),
             };
             let mut buf = [0u8; 256];
             let frame = req.encode_request(&mut buf, (1, 1)).expect("encode");

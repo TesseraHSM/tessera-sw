@@ -66,6 +66,7 @@ fn encapsulate_case(p: &MlKemParams, scope: u8) {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
             key_kind: p.key_kind,
+            key_label: Vec::new(),
         })
         .unwrap_or_else(|e| panic!("MlKemGenerateKey({}): {e:?}", p.name));
 
@@ -206,6 +207,7 @@ fn mlkem_encapsulate_rejects_payload_gap() {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
             key_kind: ML_KEM_512.key_kind,
+            key_label: Vec::new(),
         })
         .expect("MlKemGenerateKey");
     let req = TborMlKemEncapsulateReq {

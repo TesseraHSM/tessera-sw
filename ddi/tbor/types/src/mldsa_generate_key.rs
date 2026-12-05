@@ -69,7 +69,7 @@ pub const MLDSA_KEY_KIND_87_SEED: u8 = 48;
 
 /// Host-facing TBOR `MlDsaGenerateKey` request.
 #[tbor(opcode = TBOR_OP_MLDSA_GENERATE_KEY, session_ctrl = in_session)]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TborMlDsaGenerateKeyReq {
     /// CO/CU session id this request is bound to.
     #[tbor(session_id)]
@@ -83,6 +83,11 @@ pub struct TborMlDsaGenerateKeyReq {
     /// seed-only today (see [`MLDSA_KEY_KIND_44_SEED`] /
     /// [`MLDSA_KEY_KIND_65_SEED`] / [`MLDSA_KEY_KIND_87_SEED`]).
     pub key_kind: u8,
+
+    /// Label authenticated in the masked blob, up to 128 bytes.
+    /// Empty selects the legacy `MlDsaKey` label.
+    #[tbor(max_len = 128)]
+    pub key_label: Vec<u8>,
 }
 
 /// Host-facing TBOR `MlDsaGenerateKey` response.
@@ -115,6 +120,7 @@ mod tests {
             session_id: 7,
             scope: 0b011,
             key_kind: MLDSA_KEY_KIND_65_SEED,
+            key_label: Vec::new(),
         };
         let mut buf = [0u8; 256];
         let frame = req.encode_request(&mut buf, (1, 1)).expect("encode");
@@ -135,6 +141,7 @@ mod tests {
                 session_id: 7,
                 scope: 0b011,
                 key_kind: kind,
+                key_label: Vec::new(),
             };
             let mut buf = [0u8; 256];
             let frame = req.encode_request(&mut buf, (1, 1)).expect("encode");

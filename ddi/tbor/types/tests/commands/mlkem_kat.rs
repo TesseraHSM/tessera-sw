@@ -65,6 +65,7 @@ fn kem_host_encaps_device_decaps(p: &MlKemParams, rounds: usize) {
                 session_id: session.session_id,
                 scope: SCOPE_LOCAL,
                 key_kind: p.key_kind,
+                key_label: Vec::new(),
             })
             .unwrap_or_else(|e| panic!("MlKemGenerateKey({}): {e:?}", p.name));
 
@@ -171,6 +172,7 @@ fn mlkem_session_scope_matches_ecc() {
             session_id: session.session_id,
             scope: SCOPE_SESSION,
             key_kind: ML_KEM_512.key_kind,
+            key_label: Vec::new(),
         })
         .expect("MlKemGenerateKey at Session scope");
     let ecc = ctx

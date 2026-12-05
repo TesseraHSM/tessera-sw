@@ -92,6 +92,7 @@ fn decapsulate_case(p: &MlKemParams, key_scope: u8, scope: u8) {
             session_id: session.session_id,
             scope: key_scope,
             key_kind: p.key_kind,
+            key_label: Vec::new(),
         })
         .unwrap_or_else(|e| panic!("MlKemGenerateKey({}): {e:?}", p.name));
 
@@ -272,6 +273,7 @@ fn masking_case(p: &MlKemParams) {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
             key_kind: p.key_kind,
+            key_label: Vec::new(),
         })
         .unwrap_or_else(|e| panic!("MlKemGenerateKey({}): {e:?}", p.name));
 
@@ -352,6 +354,7 @@ fn mlkem_decapsulate_wrong_key_class_rejected() {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
             key_kind: ML_DSA_44.key_kind,
+            key_label: Vec::new(),
         })
         .expect("MlDsaGenerateKey");
 
@@ -376,6 +379,7 @@ fn mlkem_decapsulate_rejects_bad_masked_key_layout() {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
             key_kind: ML_KEM_512.key_kind,
+            key_label: Vec::new(),
         })
         .expect("MlKemGenerateKey");
     let encap = ctx

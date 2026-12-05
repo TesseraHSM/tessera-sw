@@ -145,6 +145,7 @@ fn dsa_device_to_host(p: &MlDsaParams, rounds: usize) {
                 session_id: session.session_id,
                 scope: SCOPE_LOCAL,
                 key_kind: p.key_kind,
+                key_label: Vec::new(),
             })
             .unwrap_or_else(|e| panic!("MlDsaGenerateKey({}): {e:?}", p.name));
 
