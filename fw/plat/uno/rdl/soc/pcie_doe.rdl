@@ -1,0 +1,207 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+//
+// PCIE_DOE — PCIe Data Object Exchange mailbox (firmware side)
+//
+// Firmware side of the DOE extended capability (ID 0x2E). The host writes
+// request DWORDs into the DOE write mailbox, which land in the RX FIFO; the
+// Admin drains them into the GSRAM DOE buffer, has the SP process the
+// request in place, then streams the response into the TX FIFO (at most
+// 512 DWORDs / 2 KB per burst) for the host to read.
+//
+// Base address: 0xB01D_0000 (all registers at +0x1000)
+//
+// Internal layout:
+//   EXT_CAP_HDR       @ 0x1000
+//   CAPABILITY        @ 0x1004
+//   CONTROL           @ 0x1008   (host-written; RO here)
+//   STATUS            @ 0x100C
+//   CFG1              @ 0x1018
+//   CFG2              @ 0x101C
+//   INT_EN            @ 0x1020
+//   INT_STATUS        @ 0x1024   (W1C)
+//   RX_FIFO_RD_DATA   @ 0x1038   (RO, pops one DWORD)
+//   TX_FIFO_WR_DATA   @ 0x103C   (WO, pushes one DWORD)
+//   CFG3              @ 0x1040
+//   FIFO_STS          @ 0x1050   (RO)
+//
+// Interrupt bits (INT_EN / INT_STATUS, IRQ 172):
+//   [0] elbi_to  [1] rx_rdy  [2] tx_rdy  [3] doe_go  [4] doe_abort
+//   [5] ecc_err_rxfifo  [6] ecc_err_txfifo  [7] tx_done
+//   [8] rxfifo_underflow  [9] txfifo_overflow  [10] poison_cfgwr
+//
+// Firmware flow (enable / reset; must follow PCIE_TOP MISC_CTRL1 setup):
+//   CFG3.DOE_FW_RST_N: 1 -> 0 -> 1      (pulse the DOE firmware reset)
+//   CAPABILITY = 0
+//   CFG1       = 0x03A8_3300
+//   CFG2       = 0
+//   INT_STATUS = 0x7FF                  (W1C everything)
+//   INT_EN     = 0x79E
+//   STATUS     = 0                      (busy = ready = err = 0)
+// STATUS is always written as a whole word with bit 1 (INT, W1C) clear:
+// 0x0 idle, 0x1 busy, 0x8000_0000 ready, 0x4 error.
+
+
+reg pcie_doe_ext_cap_hdr_t {
+    desc = "PCIe extended capability header (reset 0x0001_002E):
+            [15:0] capability ID (0x2E = DOE), [19:16] version,
+            [31:24] next capability offset.";
+
+    field {} VALUE[31:0] = 0x0001002E;
+};
+
+reg pcie_doe_capability_t {
+    desc = "DOE capability: [0] MSI support, [11:1] MSI number. Firmware
+            writes 0 (no MSI/MSI-X for DOE).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_doe_control_t {
+    sw = r;
+    desc = "DOE control as written by the host (read-only here).";
+
+    field {
+        desc = "DOE abort.";
+    } ABORT[0:0] = 0x0;
+
+    field {
+        desc = "DOE interrupt enable.";
+    } INT_EN[1:1] = 0x0;
+
+    field {
+        desc = "DOE go: the host finished writing a request.";
+    } GO[31:31] = 0x0;
+};
+
+reg pcie_doe_status_t {
+    desc = "DOE status (reset 0x1). Written as a whole word with INT clear.";
+
+    field {
+        desc = "DOE busy.";
+    } BUSY[0:0] = 0x1;
+
+    field {
+        desc = "DOE interrupt status (W1C; never written by firmware).";
+    } INT[1:1] = 0x0;
+
+    field {
+        desc = "DOE error.";
+    } ERR[2:2] = 0x0;
+
+    field {
+        desc = "Data object ready (response available to the host).";
+    } READY[31:31] = 0x0;
+};
+
+reg pcie_doe_cfg1_t {
+    desc = "DOE configuration 1 (reset 0x02FF_AD09). Firmware writes the
+            whole word 0x03A8_3300 at enable. Enable bits: [8]
+            abort_busy_en, [9] rx_rdy_busy_en, [10] rx_ecc_err_busy_en,
+            [11] ecc_err_en, [12] elbi_to_err_en, [13] abort_ready_en,
+            [14] tx_rdy_ready_en, [15] tx_ecc_ready_en, [16]
+            rxfifo_ecc_pslverr_en, [17] rxfifo_ecc_int_en, [18]
+            rx_underflow_pslverr_en, [19] rx_underflow_int_en, [20]
+            tx_overflow_pslverr_en, [21] tx_overflow_int_en, [22]
+            tx_err_hold_ebli_en, [23] abort_err_en, [24] go_busy_en, [25]
+            tx_done_ready_en, [26] elbi_to_ack_en.";
+
+    field {
+        desc = "ELBI timeout threshold (0 = 10 us ... 9 = 1 ms, A = 4 ms,
+                B = 10 ms).";
+    } TO_THRESHOLD[3:0] = 0x9;
+
+    field {
+        desc = "Last DWORD of the response written to the TX FIFO
+                (self-clears when the TX FIFO drains).";
+    } LAST_DW[31:31] = 0x0;
+};
+
+reg pcie_doe_cfg2_t {
+    desc = "DOE configuration 2 (reset 0x3000_0404). Firmware writes the
+            whole word 0 at enable. RX_FIFO_CNT is read-only in hardware;
+            it is left writable here so the register stays ReadWrite. Other
+            fields: [1:0]/[3:2]/[5:4] RX FIFO WTSEL/RTSEL/MTSEL,
+            [9:8]/[11:10]/[13:12] TX FIFO WTSEL/RTSEL/MTSEL, [28] rx_ecc_en,
+            [29] tx_ecc_en, [30] rxfifo_ran_en, [31] txfifo_ran_en.";
+
+    field {
+        desc = "Number of DWORDs in the RX FIFO (read-only).";
+    } RX_FIFO_CNT[25:16] = 0x0;
+};
+
+reg pcie_doe_int_en_t {
+    desc = "DOE interrupt enable (see header for the bit layout). Firmware
+            writes 0x79E.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_doe_int_status_t {
+    desc = "DOE interrupt status (W1C; same bit layout as INT_EN).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_doe_rx_fifo_rd_data_t {
+    sw = r;
+    desc = "RX FIFO read data: each read pops one request DWORD.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_doe_tx_fifo_wr_data_t {
+    sw = w;
+    desc = "TX FIFO write data: each write pushes one response DWORD.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_doe_cfg3_t {
+    desc = "DOE configuration 3 (reset 0x1). Also [3:2] doe_mon_sel,
+            [9:8]/[11:10] RX/TX FIFO ECC error injection.";
+
+    field {
+        desc = "DOE firmware reset (active low, reset 1).";
+    } DOE_FW_RST_N[0:0] = 0x1;
+
+    field {
+        desc = "DOE reset disable.";
+    } DOE_RST_DIS[1:1] = 0x0;
+};
+
+reg pcie_doe_fifo_sts_t {
+    sw = r;
+    desc = "FIFO status (read-only): [0] TX underflow, [1] TX overflow,
+            [2] TX ready, [3] TX empty, [4] TX full, [16] RX underflow,
+            [17] RX overflow, [18] RX ready, [19] RX empty, [20] RX full.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+
+// ── Top-level Address Map ──
+
+addrmap pcie_doe {
+    name = "PCIe DOE Mailbox";
+    desc = "PCIe Data Object Exchange mailbox, firmware side (registers at
+            +0x1000).
+
+            Base address: 0xB01D_0000.";
+
+    default hw = na;
+    default sw = rw;
+
+    pcie_doe_ext_cap_hdr_t      EXT_CAP_HDR      @ 0x1000;
+    pcie_doe_capability_t       CAPABILITY       @ 0x1004;
+    pcie_doe_control_t          CONTROL          @ 0x1008;
+    pcie_doe_status_t           STATUS           @ 0x100C;
+    pcie_doe_cfg1_t             CFG1             @ 0x1018;
+    pcie_doe_cfg2_t             CFG2             @ 0x101C;
+    pcie_doe_int_en_t           INT_EN           @ 0x1020;
+    pcie_doe_int_status_t       INT_STATUS       @ 0x1024;
+    pcie_doe_rx_fifo_rd_data_t  RX_FIFO_RD_DATA  @ 0x1038;
+    pcie_doe_tx_fifo_wr_data_t  TX_FIFO_WR_DATA  @ 0x103C;
+    pcie_doe_cfg3_t             CFG3             @ 0x1040;
+    pcie_doe_fifo_sts_t         FIFO_STS         @ 0x1050;
+};

@@ -1,0 +1,133 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+//
+// GSRAM_ECC — GSRAM controller ECC status and error logs
+//
+// The GSRAM controller (not the SRAM itself; see gsram_map.rdl for the
+// layout of the 2 MiB GSRAM at 0x6100_0000) reports single- and double-bit
+// ECC errors. The Admin enables the double-bit interrupt (NVIC 75) and, on
+// an error, logs the address and spins (the SP recovers the system).
+//
+// Base address: 0xB000_C000
+//
+// Internal layout:
+//   MEMINTSTT   @ 0x50   interrupt status
+//   MEMINTSET   @ 0x58   interrupt enable set   (WO)
+//   MEMINTCLR   @ 0x5C   interrupt enable clear (WO)
+//   ERRSLOG0/1  @ 0x80 / 0x84   single-bit error log (RO)
+//   ERRDLOG0    @ 0xA0          double-bit error log (RO)
+//   ERRDSTS     @ 0xB0          double-bit error status
+//   ERRDTHR     @ 0xB4          double-bit error threshold
+//
+// Interrupt bits (MEMINTSTT / MEMINTSET / MEMINTCLR): [0] single-bit
+// error, [1] double-bit error, [2] memory init done.
+//
+// Firmware flow:
+//   Init: ERRDTHR = 0 (interrupt on the first double-bit error)
+//         MEMINTSET = 0x2 (enable the double-bit interrupt)
+//   IRQ:  if MEMINTSTT.DBE: ERRDSTS.LOG_VALID = 1 (W1C); MEMINTCLR = 0x2
+
+
+reg gsram_ecc_memintstt_t {
+    desc = "Memory interrupt status.";
+
+    field {
+        desc = "Single-bit error.";
+    } SBE[0:0] = 0x0;
+
+    field {
+        desc = "Double-bit error.";
+    } DBE[1:1] = 0x0;
+
+    field {
+        desc = "Memory init done.";
+    } INIT_DONE[2:2] = 0x0;
+};
+
+reg gsram_ecc_memintset_t {
+    sw = w;
+    desc = "Memory interrupt enable set (write-only, write 1 to set).";
+
+    field {
+        desc = "[0] single-bit, [1] double-bit, [2] init done.";
+    } VALUE[2:0] = 0x0;
+};
+
+reg gsram_ecc_memintclr_t {
+    sw = w;
+    desc = "Memory interrupt enable clear (write-only, write 1 to clear).";
+
+    field {
+        desc = "[0] single-bit, [1] double-bit, [2] init done.";
+    } VALUE[2:0] = 0x0;
+};
+
+reg gsram_ecc_errslog0_t {
+    sw = r;
+    desc = "Single-bit error log 0 (read-only): [0] channel, [20:5]
+            address, [27:24] segment.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg gsram_ecc_errslog1_t {
+    sw = r;
+    desc = "Single-bit error log 1 (read-only): syndromes [6:0], [14:8],
+            [22:16], [30:24].";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg gsram_ecc_errdlog0_t {
+    sw = r;
+    desc = "Double-bit error log 0 (read-only): [0] channel, [20:5]
+            address, [27:24] segment.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg gsram_ecc_errdsts_t {
+    desc = "Double-bit error status. Reading clears COUNT and the HWID
+            ([21:16], not modeled).";
+
+    field {
+        sw = r;
+        desc = "Double-bit error counter (read-clear).";
+    } COUNT[15:0] = 0x0;
+
+    field {
+        desc = "Double-bit error log valid (W1C).";
+    } LOG_VALID[31:31] = 0x0;
+};
+
+reg gsram_ecc_errdthr_t {
+    desc = "Double-bit error threshold (reset 1): the interrupt fires when
+            the error count exceeds it.";
+
+    field {
+        desc = "Double-bit error threshold.";
+    } THRESHOLD[15:0] = 0x1;
+};
+
+
+// ── Top-level Address Map ──
+
+addrmap gsram_ecc {
+    name = "GSRAM ECC Controller";
+    desc = "GSRAM controller ECC interrupt status/enables, error logs and
+            double-bit error status/threshold.
+
+            Base address: 0xB000_C000.";
+
+    default hw = na;
+    default sw = rw;
+
+    gsram_ecc_memintstt_t  MEMINTSTT  @ 0x50;
+    gsram_ecc_memintset_t  MEMINTSET  @ 0x58;
+    gsram_ecc_memintclr_t  MEMINTCLR  @ 0x5C;
+    gsram_ecc_errslog0_t   ERRSLOG0   @ 0x80;
+    gsram_ecc_errslog1_t   ERRSLOG1   @ 0x84;
+    gsram_ecc_errdlog0_t   ERRDLOG0   @ 0xA0;
+    gsram_ecc_errdsts_t    ERRDSTS    @ 0xB0;
+    gsram_ecc_errdthr_t    ERRDTHR    @ 0xB4;
+};

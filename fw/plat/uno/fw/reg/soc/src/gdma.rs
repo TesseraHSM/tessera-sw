@@ -4,12 +4,22 @@
 
 //! Register definitions for gdma.
 //!
-//! 'GDMA Channel register map — single bank (4 channels).  Multi-bank SoCs instantiate at stride 0x200. bank[0] = channels 0-3 bank[1] = channels 4-7 (at +0x200)  SQ entry = 64 bytes, CQ entry = 16 bytes. Depth is raw 13-bit (max 4096). Head/Tail are 12-bit.'
+//! 'GDMA Channel register map — single bank (4 channels).  Multi-bank SoCs instantiate at stride 0x200. bank[0] = channels 0-3 bank[1] = channels 4-7 (at +0x200)  SQ entry = 64 bytes, CQ entry = 16 bytes. Depth is raw 13-bit (max 4096). Head/Tail are 12-bit.  The global configuration, control, interrupt-enable-1 and error registers are owned by the Admin core.'
 
 pub const GDMA_BASE: u32 = 0xA0000000;
+pub const CONFIG_OFFSET: u32 = 0x00;
+pub const CONTROL_STATUS_OFFSET: u32 = 0x04;
+pub const DQ_CTRL_OFFSET: u32 = 0x08;
 pub const SQ_CTRL_OFFSET: u32 = 0x20;
 pub const CQ_CTRL_OFFSET: u32 = 0x30;
+pub const INT_CAUSE_OFFSET: u32 = 0x480;
 pub const IRQ_ENABLE_OFFSET: u32 = 0x484;
+pub const INT_EN1_OFFSET: u32 = 0x488;
+pub const DS_ERR_CAUSE_OFFSET: u32 = 0x48C;
+pub const DS_ERR_EN_OFFSET: u32 = 0x490;
+pub const DP_ERR_CTRL_OFFSET: u32 = 0x4A4;
+pub const DA_ERR_CAUSE_OFFSET: u32 = 0x4C0;
+pub const DA_ERR_EN_OFFSET: u32 = 0x4C4;
 pub const SQ_OFFSET: u32 = 0x40;
 pub const SQ_COUNT: u32 = 4;
 pub const SQ_STRIDE: u32 = 0x20;
@@ -18,6 +28,33 @@ pub const CQ_COUNT: u32 = 4;
 pub const CQ_STRIDE: u32 = 0x20;
 
 tock_registers::register_bitfields! [u32,
+    /// 'GDMA configuration (reset 0x5): [1:0] RAM read timing control, [3:2] RAM write timing control. Not written by firmware.'
+    pub CONFIG [
+        VALUE OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'GDMA control/status (reset 0x0003_000E). Also RW [7:6]/[9:8] DPE0/1 max outstanding reads, [10]/[11] DPE0/1 halt enable; RO [28]/[29] DPE0/1 error halt, [30]/[31] DPE0/1 command running.'
+    pub CONTROL_STATUS [
+        /// 'Enable the engine.'
+        GDMA_EN OFFSET(0) NUMBITS(1) [],
+        /// 'Engine reset (reset 1; firmware clears it during init).'
+        GDMA_RST OFFSET(1) NUMBITS(1) [],
+        /// 'AXI read enable.'
+        AXI_RD_EN OFFSET(2) NUMBITS(1) [],
+        /// 'AXI write enable.'
+        AXI_WR_EN OFFSET(3) NUMBITS(1) [],
+        /// 'Data-path engine 0 reset.'
+        DPE0_RST OFFSET(4) NUMBITS(1) [],
+        /// 'Data-path engine 1 reset.'
+        DPE1_RST OFFSET(5) NUMBITS(1) [],
+        /// 'AXI read side idle.'
+        AXI_RD_IDLE OFFSET(16) NUMBITS(1) [],
+        /// 'AXI write side idle.'
+        AXI_WR_IDLE OFFSET(17) NUMBITS(1) [],
+    ],
+    /// 'Delivery-queue control/status: [7:0] DQn pause, [15:8] DQn reset, RO [23:16] DQn pausing, RO [31:24] DQn error. Not written by firmware.'
+    pub DQ_CTRL [
+        VALUE OFFSET(0) NUMBITS(32) [],
+    ],
     /// 'SQ enable, head-shadow enable, depth, interface select.'
     pub SQ_CTRL [
         /// 'Queue depth (max 4096 entries).'
@@ -40,9 +77,46 @@ tock_registers::register_bitfields! [u32,
         TAIL_SHADOW_EN OFFSET(30) NUMBITS(1) [],
         EN OFFSET(31) NUMBITS(1) [],
     ],
+    /// 'GDMA interrupt cause (read-only view). Bits [31:24] (coalescing interrupt generated, CQ 0-7) are W1C in hardware and are not modeled.'
+    pub INT_CAUSE [
+        /// 'CQn not empty (bit n = CQ n).'
+        CQ_NOT_EMPTY OFFSET(0) NUMBITS(8) [],
+        /// 'Delivery-queue error.'
+        DQ_ERR OFFSET(16) NUMBITS(1) [],
+        /// 'Completion-queue error.'
+        CQ_ERR OFFSET(17) NUMBITS(1) [],
+        /// 'Data access error (see DA_ERR_CAUSE).'
+        DATA_ACCESS_ERR OFFSET(22) NUMBITS(1) [],
+        /// 'Data structure error (see DS_ERR_CAUSE).'
+        DATA_STRCTR_ERR OFFSET(23) NUMBITS(1) [],
+    ],
     /// 'Per-channel CQ interrupt enable. Bit N = channel N.'
     pub IRQ_ENABLE [
         IRQ_EN OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'Interrupt enable 1: INT_CAUSE bits routed to the error IRQ (NVIC 64). Reset 0x00FF_0000. Firmware enables bits 16, 17, 22 and 23.'
+    pub INT_EN1 [
+        VALUE OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'Data structure error cause (all W1C): [0] SGL crosses 4K, [1] data underrun, [2] zero field, [3] illegal SGL descriptor, [4] undefined SGL descriptor type, [5] SGL/PRP table length, [6] length alignment, [7] data overrun, [8] command src/dst count, [16] PRP offset, [17] PRP alignment, [18] invalid opcode.'
+    pub DS_ERR_CAUSE [
+        VALUE OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'Data structure error enable (same bit layout as DS_ERR_CAUSE).'
+    pub DS_ERR_EN [
+        VALUE OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'Data-path error control (reset 0x7C0): [1] DQ parity error enable, [2] DQ AXI-stream read error enable, [3] CQ AXI-stream write error enable, [6] memory parity check, [7] AXI register parity check, [8] AXI read-bus parity check, [9] AXI RRESP check, [10] AXI BRESP check.'
+    pub DP_ERR_CTRL [
+        VALUE OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'Data access error cause (all W1C): [0] DPE parity error, [1] DPE AXI-stream write error, [2] DPE AXI-stream read error, [4] source memory parity error, [5] destination memory parity error.'
+    pub DA_ERR_CAUSE [
+        VALUE OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'Data access error enable (same bit layout as DA_ERR_CAUSE).'
+    pub DA_ERR_EN [
+        VALUE OFFSET(0) NUMBITS(32) [],
     ],
     /// 'SQ Tail — SW advances after enqueuing a descriptor.'
     pub SQ_CHANNEL_TAIL [
@@ -92,15 +166,27 @@ pub mod regs {
     //! MMIO register struct for firmware use.
     tock_registers::register_structs! {
         pub GdmaRegs {
-            (0x0 => _reserved0),
+            (0x0 => pub config: crate::RW<u32, super::CONFIG::Register>),
+            (0x4 => pub control_status: crate::RW<u32, super::CONTROL_STATUS::Register>),
+            (0x8 => pub dq_ctrl: crate::RW<u32, super::DQ_CTRL::Register>),
+            (0xc => _reserved0),
             (0x20 => pub sq_ctrl: [crate::RW<u32, super::SQ_CTRL::Register>; 4]),
             (0x30 => pub cq_ctrl: [crate::RW<u32, super::CQ_CTRL::Register>; 4]),
             (0x40 => pub sq: [super::SqChannel; 4]),
             (0xc0 => _reserved1),
             (0x100 => pub cq: [super::CqChannel; 4]),
             (0x180 => _reserved2),
+            (0x480 => pub int_cause: crate::RO<u32, super::INT_CAUSE::Register>),
             (0x484 => pub irq_enable: crate::RW<u32, super::IRQ_ENABLE::Register>),
-            (0x488 => @END),
+            (0x488 => pub int_en1: crate::RW<u32, super::INT_EN1::Register>),
+            (0x48c => pub ds_err_cause: crate::RW<u32, super::DS_ERR_CAUSE::Register>),
+            (0x490 => pub ds_err_en: crate::RW<u32, super::DS_ERR_EN::Register>),
+            (0x494 => _reserved3),
+            (0x4a4 => pub dp_err_ctrl: crate::RW<u32, super::DP_ERR_CTRL::Register>),
+            (0x4a8 => _reserved4),
+            (0x4c0 => pub da_err_cause: crate::RW<u32, super::DA_ERR_CAUSE::Register>),
+            (0x4c4 => pub da_err_en: crate::RW<u32, super::DA_ERR_EN::Register>),
+            (0x4c8 => @END),
         }
     }
 }
