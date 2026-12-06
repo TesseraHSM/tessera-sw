@@ -56,6 +56,12 @@ pub mod state {
 /// Tag the HSM uses for its random-number-generator self-test requests.
 pub const RNG_TAG: u8 = 0x52;
 
+/// Trigger Crash payload length: the kind, then the target core.
+pub const TRIGGER_CRASH_LEN: u8 = 8;
+
+/// Target core of a Trigger Crash for the admin core.
+pub const CRASH_TARGET_ADMIN: u32 = 0;
+
 /// Stop-interface payload length.
 const STOP_IF_LEN: u8 = 12;
 
@@ -196,7 +202,7 @@ pub fn shutdown_reply(request: u32, status: u8) -> Msg {
 /// formed.
 pub fn stop_if_fns(msg: &Msg) -> Option<u128> {
     let h = msg[0];
-    if opcode(h) != op::STOP_INTERFACE || len(h) != STOP_IF_LEN || msg[3] > 1 {
+    if opcode(h) != op::STOP_INTERFACE || is_response(h) || len(h) != STOP_IF_LEN || msg[3] > 1 {
         return None;
     }
     let vf = u64::from(msg[1]) | u64::from(msg[2]) << 32;

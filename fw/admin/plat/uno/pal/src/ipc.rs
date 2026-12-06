@@ -6,13 +6,15 @@
 //!
 //! Requests from the peers are decoded here:
 //!
-//! - HSM: RNG self-test Prepare and Done (tag `0x52`, no payload), and
-//!   Trigger Crash (the kind in word 1). A message with the response flag,
-//!   or a malformed RNG request, is invalid; any other opcode is
-//!   unsupported.
+//! - HSM: RNG self-test Prepare and Done (tag `0x52`, no payload), Trigger
+//!   Crash (payload length 8: the kind in word 1, the target core in word
+//!   2, 0 for the admin core) and Negative Self-Test (payload length 4: the
+//!   test ID in word 1). A message with the response flag, or a malformed
+//!   one of these, is invalid; any other opcode is unsupported.
 //! - SP: Shutdown (the drain time in word 1, payload length 4); any other
 //!   message is unsupported. Stop Interface arrives on its own channel
-//!   (VFs in words 1 and 2, the PF in word 3).
+//!   (VFs in words 1 and 2, the PF in word 3; a message with the response
+//!   flag or another layout is invalid).
 //!
 //! A reply is the request's header with the response flag and the status.
 //! Shutdown and Stop Interface replies carry their message's payload length
@@ -92,7 +94,12 @@ impl AdminHsm for UnoAdminPal {
                     HsmRequestKind::RngDone
                 }
             }
-            op::TRIGGER_CRASH => HsmRequestKind::TriggerCrash(m[1]),
+            op::TRIGGER_CRASH
+                if msg::len(h) == msg::TRIGGER_CRASH_LEN && m[2] == msg::CRASH_TARGET_ADMIN =>
+            {
+                HsmRequestKind::TriggerCrash(m[1])
+            }
+            op::TRIGGER_CRASH => HsmRequestKind::Invalid,
             op::NEGATIVE_SELF_TEST if msg::len(h) == 4 => HsmRequestKind::NegativeSelfTest(m[1]),
             op::NEGATIVE_SELF_TEST => HsmRequestKind::Invalid,
             _ => HsmRequestKind::Unsupported,
