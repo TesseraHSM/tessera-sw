@@ -35,5 +35,11 @@ tsra_fw_uno_drivers_systick = { workspace = true }
 tsra_fw_uno_drivers_tcon = { workspace = true }
 tsra_fw_uno_reg_soc = { workspace = true }
 
+[features]
+# Validation builds only: select the HSM's pre-operational negative self-test
+# at start-up, from the SP's request. Enable it with the HSM's
+# fips_validation_hooks, never in a production build.
+fips_validation_hooks = []
+
 [lints]
 workspace = true

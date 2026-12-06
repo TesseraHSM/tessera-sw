@@ -16,6 +16,7 @@
 //   0x00B10 - 0x00B30  SOC_ID (Admin; SP-written, 32 B)
 //   0x01000 - 0x01004  LOGGER_LOCK (Admin; Admin/HSM UART logger spin-lock)
 //   0x01004 - 0x0110C  Admin resource table (65 × 4 B) + CRC32
+//   0x0110C - 0x01110  NEGATIVE_SELF_TEST (Admin; SP-written, validation builds)
 //   0x01110 - 0x012FC  BKS table (device-global, 12 × 41-byte entries)
 //   0x012FC - 0x01360  FIPS provisioned keys (SP KDF key + CP mask key + flag)
 //   0x01360 - 0x013C0  HSM seed table (UDS + FMC-CDI, 2 × 48-byte seeds)
@@ -807,6 +808,17 @@ reg admin_res_table_crc_t {
     field { sw = rw; hw = na; } VAL[31:0] = 0x0;
 };
 
+reg negative_self_test_t {
+    name = "Negative Self-Test Request";
+    desc = "Validation builds only. A pre-operational negative self-test
+            request the SP stores before a reset; zero means none. The Admin
+            consumes it at boot and selects the test in the HSM's
+            NEGATIVE_SELF_TEST_ID word (hsm_dtcm).";
+    field { sw = rw; hw = na; desc = "Self-test ID."; } TEST_ID[15:0] = 0x0;
+    field { sw = rw; hw = na; desc = "Health-test kind: 0 none, 1 RNG RCT, 2 RNG APT."; } NEG_KIND[18:16] = 0x0;
+    field { sw = rw; hw = na; desc = "Core the request is for: 1 Admin."; } CORE_ID[26:24] = 0x0;
+};
+
 mem admin_log_ring_desc_t {
     desc = "CP0 debug-log ring descriptor (4 words): +0x0 ring size (170;
             the SP collector requires exactly 170), +0x4 head (consumer
@@ -925,6 +937,7 @@ addrmap io_gsram {
     admin_logger_lock_t   LOGGER_LOCK          @ 0x01000;
     admin_res_entry_t     ADMIN_RES_TABLE[65]  @ 0x01004 += 0x04;  // 0x1004 - 0x1108
     admin_res_table_crc_t ADMIN_RES_TABLE_CRC  @ 0x01108;
+    negative_self_test_t  NEGATIVE_SELF_TEST   @ 0x0110C;
 
     // ─── BKS table (device-global, SP-populated): 12 × 41-byte entries ───
     bks_table_entry_t BKS_TABLE[12]    @ 0x01110 += 0x29;  // 0x1110 - 0x12FC

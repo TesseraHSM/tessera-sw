@@ -26,5 +26,9 @@ tsra_fw_uno_admin_fault = { workspace = true }
 tsra_fw_uno_admin_pac = { workspace = true }
 tsra_fw_uno_admin_pal = { workspace = true }
 
+[features]
+# Validation builds only; see the PAL's feature.
+fips_validation_hooks = ["tsra_fw_uno_admin_pal/fips_validation_hooks"]
+
 [lints]
 workspace = true

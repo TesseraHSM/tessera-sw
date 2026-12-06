@@ -26,6 +26,10 @@ pub struct Build {
     /// Build without the crate's default features.
     #[clap(long)]
     pub no_default_features: bool,
+
+    /// Features to include in the admin firmware build.
+    #[clap(long)]
+    pub admin_features: Option<String>,
 }
 
 impl Xtask for Build {
@@ -66,8 +70,19 @@ impl Xtask for Build {
 
         {
             let _dir = sh.push_dir(&fw.admin_dir);
+
+            let mut args = vec![toolchain.as_str(), "build", "--release"];
+            if let Some(features) = self
+                .admin_features
+                .as_ref()
+                .filter(|features| !features.trim().is_empty())
+            {
+                args.push("--features");
+                args.push(features);
+            }
+
             log::info!("Building admin firmware...");
-            cmd!(sh, "cargo {toolchain} build --release").run()?;
+            cmd!(sh, "cargo {args...}").run()?;
             log::info!("Admin firmware build complete.");
         }
 

@@ -14,6 +14,7 @@ use tsra_fw_static_ref::StaticRef;
 use tsra_fw_uno_reg_soc::admin_dtcm;
 use tsra_fw_uno_reg_soc::bcp::BCP_BASE;
 use tsra_fw_uno_reg_soc::bcp::regs::BcpRegs;
+use tsra_fw_uno_reg_soc::hsm_dtcm::NEGATIVE_SELF_TEST_ID_OFFSET;
 use tsra_fw_uno_reg_soc::io_gsram::*;
 use tsra_fw_uno_reg_soc::por::POR_BASE;
 use tsra_fw_uno_reg_soc::por::RESET_CONTROL;
@@ -147,6 +148,25 @@ pub fn res_table_write(table: &[u32; RES_TABLE_ENTRIES], crc: u32) {
         );
     }
     gsram_write(ADMIN_RES_TABLE_CRC_OFFSET, crc);
+}
+
+/// The HSM's DTCM as the other cores reach it (see `dtcm_map.rdl`).
+const HSM_DTCM_GLOBAL_BASE: u32 = 0x6060_0000;
+
+/// Takes the SP's negative self-test request (validation builds), leaving
+/// none.
+pub fn take_negative_self_test_request() -> u32 {
+    let request = gsram_read(NEGATIVE_SELF_TEST_OFFSET);
+    gsram_write(NEGATIVE_SELF_TEST_OFFSET, 0);
+    request
+}
+
+/// Selects the self-test the HSM makes fail, `u32::MAX` for none
+/// (validation builds).
+pub fn select_hsm_negative_self_test(id: u32) {
+    let word = HSM_DTCM_GLOBAL_BASE + NEGATIVE_SELF_TEST_ID_OFFSET;
+    // SAFETY: the HSM DTCM word reserved for this selection, always mapped.
+    unsafe { (word as *mut u32).write_volatile(id) }
 }
 
 unsafe extern "C" {

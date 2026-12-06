@@ -184,6 +184,7 @@ impl Xtask for Precheck {
             if let Err(e) = (crate::build::Build {
                 features: Some(crate::fw_util::BULK_CRYPTO_FEATURE.to_string()),
                 no_default_features: false,
+                admin_features: None,
             })
             .run(ctx.clone())
             {
@@ -194,6 +195,7 @@ impl Xtask for Precheck {
             if let Err(e) = (crate::build::Build {
                 features: None,
                 no_default_features: false,
+                admin_features: None,
             })
             .run(ctx.clone())
             {

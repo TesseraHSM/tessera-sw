@@ -276,6 +276,8 @@ status 1.
 | Liveliness | Admin DTCM `0x2003_FB00` | The admin core writes 1 every 250 ms; the SP reads and clears it, and a word still clear at its next check means a hung core |
 | Crash dump | Admin DTCM `0x2003_FB04`, 1 KB | Written when the admin core crashes, read by the SP |
 | HSM boot status | Shared SRAM `0x7000` | 2: the HSM is initialized and waits for the handshake; 3: it runs |
+| Negative self-test request | Shared SRAM `0x110C` | Validation builds: a request the SP stores before a reset (test ID in bits 15:0, health-test kind in bits 18:16, core in bits 26:24), 0 for none. The admin core takes it at start-up, leaving 0 |
+| Negative self-test selection | HSM DTCM `0x2003_F834` (global `0x6063_F834`) | Validation builds: the self-test the HSM makes fail, `0xFFFF_FFFF` for none. The admin core writes it at start-up: the test ID of a request for core 1 (the admin core) that is not a health test and is a self-test ID the HSM knows (0 to 76), else none |
 
 A crashing core notifies the others with TCON wakeup timer 1 (see
 [Faults](README.md#faults)).

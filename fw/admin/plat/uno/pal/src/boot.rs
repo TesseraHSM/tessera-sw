@@ -93,6 +93,38 @@ fn enable_crash_notification() {
     );
 }
 
+/// Validation builds: selects the HSM self-test the SP asked to fail.
+///
+/// The HSM reads the selection, `u32::MAX` for none, before its
+/// pre-operational self-tests, which it runs once told to start. A request
+/// for the admin core (core 1) selects its test ID, as in the reference
+/// firmware; health-test requests and IDs past the HSM's last self-test
+/// select none. The request is consumed, so the test fails once.
+#[cfg(feature = "fips_validation_hooks")]
+fn select_negative_self_test() {
+    use tsra_fw_uno_reg_soc::io_gsram::NEGATIVE_SELF_TEST as REQ;
+    /// Core ID of requests for the admin core.
+    const ADMIN_CORE: u32 = 1;
+    /// The HSM's last self-test ID.
+    const LAST_TEST_ID: u32 = 76;
+
+    let request = sys::take_negative_self_test_request();
+    let id = REQ::TEST_ID.read(request);
+    let for_admin = REQ::CORE_ID.read(request) == ADMIN_CORE;
+    let selected = if for_admin && REQ::NEG_KIND.read(request) == 0 && id <= LAST_TEST_ID {
+        id
+    } else {
+        u32::MAX
+    };
+    sys::select_hsm_negative_self_test(selected);
+    if request != 0 {
+        info(
+            "admin: negative self-test request, selected",
+            &[request, selected],
+        );
+    }
+}
+
 /// Brings up the hardware the admin core owns.
 pub fn init(pal: &UnoAdminPal) {
     sys::init_stack_guard();
@@ -107,6 +139,8 @@ pub fn init(pal: &UnoAdminPal) {
     pal.reset.set(reset);
     let (por, fw_update) = (reset == ResetType::Por, reset == ResetType::FwUpdate);
     info("admin: init, reset type", &[reset as u32]);
+    #[cfg(feature = "fips_validation_hooks")]
+    select_negative_self_test();
 
     sys::init_sp_log_ring();
 

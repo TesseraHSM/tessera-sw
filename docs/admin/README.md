@@ -177,6 +177,7 @@ interface running, so it skips the steps that would disturb it.
 | Step | Power-on | Warm | Firmware update |
 |---|---|---|---|
 | Stack guard, SysTick, liveliness word | ✓ | ✓ | ✓ |
+| Validation builds: the SP's negative self-test request taken, the HSM's selection written ([words](ipc.md#shared-status-words)) | ✓ | ✓ | ✓ |
 | SP debug-log ring reset to empty | ✓ | ✓ | ✓ |
 | Crash-notification interrupt (wakeup timer 1) enabled; GDMA stopped; ECC and error interrupts enabled | ✓ | ✓ | ✓ |
 | Bulk-crypto key vault zeroized | ✓ | ✓ | — |
@@ -364,6 +365,12 @@ workspace too. To build the admin firmware alone, run
 nightly toolchain named by `NIGHTLY_TOOLCHAIN` in
 `fw/plat/uno/crates/reggen/src/lib.rs`. The ELF is
 `fw/admin/plat/uno/target/thumbv7em-none-eabi/release/tsra_fw_uno_admin_app`.
+
+`cargo xtask build --admin-features <features>` passes features to the
+admin build. The only one, `fips_validation_hooks`, is for validation builds
+and goes with the HSM's feature of the same name:
+`--features tsra_fw_uno_pal/fips_validation_hooks --admin-features
+tsra_fw_uno_admin_app/fips_validation_hooks`.
 
 The boot stage loads the image as two blobs, which packaging extracts from
 the ELF:
