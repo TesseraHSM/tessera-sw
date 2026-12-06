@@ -23,13 +23,12 @@
 // K-bit fields: [0] posted (PR), [1] non-posted (NPR), [2] completion
 // (CPL), stream 0.
 //
-// Firmware flow (IRQ 168, one cause per call):
-//   st = IO_IRQ_STATUS
-//   [8] RX K-bit toggled: IO_IRQ_STATUS = 0x100; copy RX_*_KBIT_CURRENT to
-//       TX_LNK_KBIT_CFG / TX_SLT_KBIT1_CFG for the toggled stream(s)
-//   [7] TX K-bit toggled: IO_IRQ_STATUS = 0x80
-//   [12] insecure stream: IO_IRQ_STATUS = 0x1000; notify the SP
-//   else: IO_IRQ_STATUS = st
+// Firmware flow (IRQ 168):
+//   st = IO_IRQ_STATUS; IO_IRQ_STATUS = st (every cause seen)
+//   [8] RX K-bit toggled: for each stream with RX_*_KBIT_TOGGLED bits set,
+//       write them back (W1C), then copy RX_*_KBIT_CURRENT to
+//       TX_LNK_KBIT_CFG / TX_SLT_KBIT1_CFG
+//   [12] insecure stream: notify the SP
 
 
 reg pcie_ide_tx_lnk_kbit_cfg_t {

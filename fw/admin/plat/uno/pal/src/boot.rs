@@ -12,7 +12,8 @@
 //! 2. The SP sends *release*: the admin core tells the HSM to start, waits
 //!    for it to run, then answers the SP.
 //!
-//! The SP allows 500 ms for each answer.
+//! The SP allows 500 ms for each answer. A failed release keeps the admin
+//! core in the handshake: no service starts, and the SP reboots the device.
 //!
 //! A power-on or warm reset resets the IO controllers, which drops every
 //! host queue. A firmware-update reset keeps them, and the controller
@@ -51,11 +52,12 @@ const HSM_RUN_TIMEOUT: Duration = Duration::from_millis(2000);
 const HSM_ACK_TIMEOUT_MS: u32 = 1000;
 
 /// Vectored error-report interrupts.
-const ERROR_IRQS: [Interrupt; 6] = [
+const ERROR_IRQS: [Interrupt; 7] = [
     Interrupt::CP1_DTCM_ECC,
     Interrupt::GSRAM_ECC,
     Interrupt::CP0_ITCM_ECC,
     Interrupt::GDMA_ERR,
+    Interrupt::UCD_CMN_ERR,
     Interrupt::UCD_IB_ERR,
     Interrupt::UCD_OB_ERR,
 ];
@@ -239,7 +241,10 @@ pub async fn handshake(pal: &UnoAdminPal) {
         let request = pal.chan.sp_next().await;
         let (ok, done) = match msg::state_of(&request) {
             Some(state::PREPARE_RELEASE) => (prepare(pal).await, false),
-            Some(state::RELEASE) => (release(pal).await, true),
+            Some(state::RELEASE) => {
+                let ok = release(pal).await;
+                (ok, ok)
+            }
             _ => {
                 error("boot: unexpected SP request", &[request[0]]);
                 let _ = pal

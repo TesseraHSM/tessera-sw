@@ -89,6 +89,9 @@ const CTRL_EVENTS: u32 = 0x3300;
 /// Parity-error interrupts of the controller common block.
 const CTRL_ERRORS: u32 = 0xC000_0000;
 
+/// Largest queue size the controllers advertise (`CAP.MQES`, zero-based).
+pub const MQES: u16 = 0x3FF;
+
 /// Controllers (PF and 64 VFs).
 pub const CONTROLLERS: usize = 65;
 
@@ -109,8 +112,8 @@ fn ctrl(id: usize) -> &'static NvmeCtrlRegs {
 pub fn ctrl_init(id: usize, full: bool) {
     let c = ctrl(id);
     if full {
-        // MQES 1023, CQR, AMS weighted round robin, TO 20 (10 s).
-        c.cap_lo.set(0x1403_03FF);
+        // MQES, CQR, AMS weighted round robin, TO 20 (10 s).
+        c.cap_lo.set(0x1403_0000 | u32::from(MQES));
         c.cap_hi.modify(NVME_CTRL_REGS_CAP_HI::NSSRS::SET);
         c.csts.modify(NVME_CTRL_REGS_CSTS::RDY::CLEAR);
     }
@@ -575,20 +578,23 @@ pub fn pause_inbound_all() {
     set_inbound_paused(1, true);
 }
 
-/// Masks the error interrupts of both IO controllers and returns their
-/// causes: inbound 0, inbound 1, outbound 0, outbound 1.
-pub fn mask_error_irqs() -> [u32; 4] {
+/// Masks the error interrupts of both IO controllers and of the common
+/// block, and returns their causes: inbound 0, inbound 1, outbound 0,
+/// outbound 1, common.
+pub fn mask_error_irqs() -> [u32; 5] {
     for core in 0..2 {
         let ib = &IB[core];
         ib.int1_en_clr.set(ib.int1_en_set.get());
         let ob = &OB[core];
         ob.int1_en_clr.set(ob.int1_en_set.get());
     }
+    GEN.int1_en.set(0);
     [
         IB[0].int_cause.get(),
         IB[1].int_cause.get(),
         OB[0].int_cause.get(),
         OB[1].int_cause.get(),
+        GEN.int_cause.get(),
     ]
 }
 

@@ -25,24 +25,32 @@ const KBITS: u32 = 0x7;
 
 /// Services the pending IDE interrupt causes. Returns the interrupt
 /// status if a stream became insecure.
+///
+/// Every cause seen is acknowledged first, then the per-stream receive
+/// toggles seen: a toggle after either acknowledgement raises the
+/// interrupt again.
 pub fn service() -> Option<u32> {
     let status = IDE.io_irq_status.get();
     if status == 0 {
         return None;
     }
+    // Transmit-side toggles follow our own swap: nothing else to do.
+    IDE.io_irq_status.set(status);
     if status & RX_KBIT_TOGGLED != 0 {
-        let link = IDE.rx_lnk_kbit_toggled.get();
-        let selective = IDE.rx_slt_kbit_toggled.get();
+        // Latched per stream: a stale toggle would swap its stream again
+        // on the next interrupt.
+        let link = IDE.rx_lnk_kbit_toggled.get() & KBITS;
+        let selective = IDE.rx_slt_kbit_toggled.get() & KBITS;
         if link != 0 {
+            IDE.rx_lnk_kbit_toggled.set(link);
             IDE.tx_lnk_kbit_cfg
                 .set(IDE.rx_lnk_kbit_current.get() & KBITS);
         }
         if selective != 0 {
+            IDE.rx_slt_kbit_toggled.set(selective);
             IDE.tx_slt_kbit1_cfg
                 .set(IDE.rx_slt_kbit_current.get() & KBITS);
         }
     }
-    // Clear every cause seen (transmit-side toggles follow our own swap).
-    IDE.io_irq_status.set(status);
     (status & INSECURE_STREAM != 0).then_some(status)
 }

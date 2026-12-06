@@ -4,10 +4,11 @@
 //! Panic, exception and error-interrupt handlers of the admin core, and the
 //! FIPS error state.
 //!
-//! On its own crash the admin core logs the cause, saves a crash dump in
-//! its reserved DTCM slot (read by the SP), notifies the other cores over
-//! TCON wakeup timer 1 and halts. The heartbeat stops with it, so the SP
-//! collects the dumps and resets the device.
+//! On its own crash the admin core masks its interrupts, logs the cause,
+//! notifies the other cores over TCON wakeup timer 1, saves a crash dump in
+//! its reserved DTCM slot (read by the SP) and halts. The heartbeat stops
+//! with it, so the SP collects the dumps and resets the device. A fault in
+//! the crash path itself halts at once: the dump is saved at most once.
 //!
 //! When another core crashes it fires wakeup timer 1, which interrupts this
 //! core (`TCON_WAKEUP1`): the admin core stops the host interface (resets
@@ -21,6 +22,8 @@
 
 use core::arch::global_asm;
 use core::fmt::Write;
+use core::sync::atomic::AtomicBool;
+use core::sync::atomic::Ordering;
 
 use cortex_m_rt::ExceptionFrame;
 use cortex_m_rt::exception;
@@ -70,12 +73,36 @@ fn frame_context(ef: &ExceptionFrame) -> CpuRegisterContext {
     ctx
 }
 
+/// Set once this core started handling a crash.
+static CRASHING: AtomicBool = AtomicBool::new(false);
+
+/// Proof that this core is handling its only crash, with interrupts masked.
+struct Crashing(());
+
+/// Starts handling a crash: masks interrupts, so that nothing preempts the
+/// crash path, and halts at once on a fault in the crash path itself.
+fn crash_begin() -> Crashing {
+    cortex_m::interrupt::disable();
+    if CRASHING.swap(true, Ordering::Relaxed) {
+        halt()
+    }
+    Crashing(())
+}
+
+/// Saves this core's crash dump.
+fn save_dump(_: Crashing, ctx: &CpuRegisterContext, code: FailureCode, info: Option<&str>) {
+    // SAFETY: this is the admin core, and `Crashing` proves that interrupts
+    // are masked and that this is the only crash being handled, so the dump
+    // slot is borrowed once.
+    unsafe { admin_crashdump_save(ctx, code, info) }
+}
+
 /// Records this core's crash and notifies the other cores. Never returns.
-fn crash(ctx: &CpuRegisterContext, code: FailureCode, info: Option<&str>) -> ! {
+fn crash(c: Crashing, ctx: &CpuRegisterContext, code: FailureCode, info: Option<&str>) -> ! {
     // Our own notification must not interrupt us.
     Nvic::disable(Interrupt::TCON_WAKEUP1);
     Tcon::fire_wakeup_timer1();
-    admin_crashdump_save(ctx, code, info);
+    save_dump(c, ctx, code, info);
     LOG.flush();
     halt()
 }
@@ -83,8 +110,9 @@ fn crash(ctx: &CpuRegisterContext, code: FailureCode, info: Option<&str>) -> ! {
 /// Crashes on purpose, recorded as an explicit failure (test support and
 /// unrecoverable conditions).
 pub fn explicit_crash(info: &str) -> ! {
+    let c = crash_begin();
     LOG.write_now(Level::Error, "#### explicit crash", &[]);
-    crash(&here(), FailureCode::ExplicitFailure, Some(info))
+    crash(c, &here(), FailureCode::ExplicitFailure, Some(info))
 }
 
 /// Crashes on request: 1 = hard fault, 2 = explicit failure, 3 = panic,
@@ -126,10 +154,10 @@ impl Write for UartNow {
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
-    Nvic::disable(Interrupt::TCON_WAKEUP1);
+    let c = crash_begin();
     LOG.flush();
     let _ = writeln!(UartNow, "[0:ERROR] #### PANIC: {info}");
-    crash(&here(), FailureCode::Panic, None)
+    crash(c, &here(), FailureCode::Panic, None)
 }
 
 /// # Safety
@@ -137,6 +165,7 @@ fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
 /// Called by the hardware only.
 #[exception]
 unsafe fn HardFault(ef: &ExceptionFrame) -> ! {
+    let c = crash_begin();
     let scb = scb();
     let cfsr = scb.cfsr.get();
     let hfsr = scb.hfsr.get();
@@ -153,14 +182,14 @@ unsafe fn HardFault(ef: &ExceptionFrame) -> ! {
             ..Default::default()
         };
         LOG.write_now(Level::Error, "stack overflow, msp", &[ctx.sp]);
-        crash(&ctx, FailureCode::MemoryFault, None)
+        crash(c, &ctx, FailureCode::MemoryFault, None)
     }
     LOG.write_now(
         Level::Error,
         "pc lr sp",
         &[ef.pc(), ef.lr(), ef as *const _ as u32],
     );
-    crash(&frame_context(ef), FailureCode::HardFault, None)
+    crash(c, &frame_context(ef), FailureCode::HardFault, None)
 }
 
 /// # Safety
@@ -168,9 +197,10 @@ unsafe fn HardFault(ef: &ExceptionFrame) -> ! {
 /// Called by the hardware only.
 #[exception]
 unsafe fn DefaultHandler(irqn: i16) -> ! {
+    let c = crash_begin();
     LOG.write_now(Level::Error, "#### unexpected exception", &[irqn as u32]);
     let code = FailureCode::from(tsra_fw_uno_crashdump::failure_code::IRQn::from(irqn));
-    crash(&here(), code, None)
+    crash(c, &here(), code, None)
 }
 
 // Another core crashed. An assembly trampoline passes the interrupted
@@ -200,6 +230,7 @@ global_asm!(
 #[allow(dead_code)]
 #[unsafe(no_mangle)]
 extern "C" fn admin_other_core_crashed(ef: &ExceptionFrame) -> ! {
+    let c = crash_begin();
     Tcon::disable_wakeup_timer1();
     Nvic::disable(Interrupt::TCON_WAKEUP1);
     Nvic::unpend(Interrupt::TCON_WAKEUP1);
@@ -211,7 +242,7 @@ extern "C" fn admin_other_core_crashed(ef: &ExceptionFrame) -> ! {
         "#### another core crashed (pc lr r0 wakeup)",
         &[ef.pc(), ef.lr(), ef.r0(), sys::wakeup_ctrl()],
     );
-    admin_crashdump_save(&frame_context(ef), FailureCode::OtherCore, None);
+    save_dump(c, &frame_context(ef), FailureCode::OtherCore, None);
     LOG.flush();
     halt()
 }
@@ -219,15 +250,17 @@ extern "C" fn admin_other_core_crashed(ef: &ExceptionFrame) -> ! {
 /// Double-bit ECC error in a TCM (the shared ITCM or the HSM's DTCM).
 #[unsafe(no_mangle)]
 extern "C" fn TCM_ECC() {
+    let c = crash_begin();
     Nvic::disable(Interrupt::CP0_ITCM_ECC);
     Nvic::disable(Interrupt::CP1_DTCM_ECC);
     LOG.write_now(Level::Error, "#### TCM double-bit ECC error", &[]);
-    crash(&here(), FailureCode::DoubleBitErr, Some("TCM ECC"))
+    crash(c, &here(), FailureCode::DoubleBitErr, Some("TCM ECC"))
 }
 
 /// Double-bit ECC error in the shared SRAM.
 #[unsafe(no_mangle)]
 extern "C" fn GSRAM_ECC() {
+    let c = crash_begin();
     Nvic::disable(Interrupt::GSRAM_ECC);
     let (log0, log1) = tsra_fw_uno_admin_drivers_ecc::gsram_error_log();
     LOG.write_now(
@@ -235,7 +268,7 @@ extern "C" fn GSRAM_ECC() {
         "#### GSRAM double-bit ECC error",
         &[log0, log1],
     );
-    crash(&here(), FailureCode::DoubleBitErr, Some("GSRAM ECC"))
+    crash(c, &here(), FailureCode::DoubleBitErr, Some("GSRAM ECC"))
 }
 
 /// GDMA error. A malformed descriptor fails only its transfer (which
@@ -249,6 +282,7 @@ extern "C" fn GDMA_ERR() {
         Nvic::unpend(Interrupt::GDMA_ERR);
         return;
     }
+    let c = crash_begin();
     Nvic::disable(Interrupt::GDMA_ERR);
     sys::reset_gdma();
     LOG.write_now(Level::Error, "#### GDMA error", &[cause.bits()]);
@@ -261,19 +295,27 @@ extern "C" fn GDMA_ERR() {
     } else {
         FailureCode::GdmaDataStructureError
     };
-    crash(&here(), code, Some("GDMA"))
+    crash(c, &here(), code, Some("GDMA"))
 }
 
-/// Inbound or outbound queue engine error.
+/// Queue controller error: an inbound or outbound queue engine error, or a
+/// parity error of the common block.
 #[unsafe(no_mangle)]
 extern "C" fn UCD_ERR() {
+    let c = crash_begin();
+    Nvic::disable(Interrupt::UCD_CMN_ERR);
     Nvic::disable(Interrupt::UCD_IB_ERR);
     Nvic::disable(Interrupt::UCD_OB_ERR);
     let causes = ucd::mask_error_irqs();
     LOG.write_now(
         Level::Error,
-        "#### queue engine error ib0 ib1 ob0 ob1",
+        "#### queue controller error ib0 ib1 ob0 ob1 cmn",
         &causes,
     );
-    crash(&here(), FailureCode::UcdIbQueueOverflowError, Some("UCD"))
+    crash(
+        c,
+        &here(),
+        FailureCode::UcdIbQueueOverflowError,
+        Some("UCD"),
+    )
 }

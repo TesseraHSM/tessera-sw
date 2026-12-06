@@ -31,6 +31,8 @@ pub enum Interrupt {
     CP1_DTCM_ECC = 93,
     /// Queue controller common: controller enable / subsystem reset (polled).
     UCD = 96,
+    /// Queue controller common: AXI parity error (vectored).
+    UCD_CMN_ERR = 97,
     /// Inbound queue engine error (vectored).
     UCD_IB_ERR = 99,
     /// Inbound completion queue of channel 2: admin commands (polled).
@@ -86,6 +88,7 @@ pub static __INTERRUPTS: [Option<unsafe extern "C" fn()>; NUM_VECTORS] = {
     table[Interrupt::TCON_WAKEUP1 as usize] = Some(TCON_WAKEUP1);
     table[Interrupt::CP0_ITCM_ECC as usize] = Some(TCM_ECC);
     table[Interrupt::CP1_DTCM_ECC as usize] = Some(TCM_ECC);
+    table[Interrupt::UCD_CMN_ERR as usize] = Some(UCD_ERR);
     table[Interrupt::UCD_IB_ERR as usize] = Some(UCD_ERR);
     table[Interrupt::UCD_OB_ERR as usize] = Some(UCD_ERR);
     table

@@ -126,13 +126,17 @@ pub fn crashdump_save_fmt(
 }
 
 /// Borrow the reserved crash-dump slot in the admin core's DTCM.
-fn admin_crashdump_region() -> &'static mut [u8] {
+///
+/// # Safety
+///
+/// Same as [`admin_crashdump_save`].
+unsafe fn admin_crashdump_region() -> &'static mut [u8] {
     // Absolute base `0x2003_FB04`; length `0x400`.
     const ADDR: u32 = admin_dtcm::ADMIN_DTCM_BASE + admin_dtcm::CRASHDUMP_BASE_OFFSET;
     // SAFETY: the admin crash-dump slot is reserved at the top of the admin
-    // core's DTCM, outside its linked image, and always mapped there. It is
-    // only written from a halting fault context on that core, so no other
-    // reference to it is live.
+    // core's DTCM, outside its linked image, and always mapped there. The
+    // caller runs on that core, once and with interrupts masked, so no
+    // other reference to the slot is live.
     unsafe {
         core::slice::from_raw_parts_mut(ADDR as *mut u8, admin_dtcm::CRASHDUMP_BASE_SIZE as usize)
     }
@@ -142,12 +146,20 @@ fn admin_crashdump_region() -> &'static mut [u8] {
 ///
 /// The admin-core counterpart of [`crashdump_save`]: same format, with the
 /// admin core type.
-pub fn admin_crashdump_save(
+///
+/// # Safety
+///
+/// Call it on the admin core only (the slot is in its DTCM), with
+/// interrupts masked, and at most once: the save borrows the slot mutably
+/// until it returns, and nothing else may borrow it.
+pub unsafe fn admin_crashdump_save(
     cpu_register_context: &CpuRegisterContext,
     failure_code: FailureCode,
     additional_info: Option<&str>,
 ) {
-    let mut mgr = CrashDumpManager::new(admin_crashdump_region());
+    // SAFETY: the caller upholds this function's contract, which is
+    // `admin_crashdump_region`'s.
+    let mut mgr = CrashDumpManager::new(unsafe { admin_crashdump_region() });
 
     // SAFETY: `SCB::PTR` is the fixed architectural System Control Block
     // address, always mapped on ARMv7-M; the borrow is read-only and used
