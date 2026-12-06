@@ -193,8 +193,14 @@ impl Channels {
     /// - [`AdminError::Timeout`] if it was sent but not answered.
     async fn request(&self, client: &Client, request: Msg, timeout_ms: u32) -> AdminResult<Msg> {
         let _guard = client.lock.lock().await;
-        let header = request[0];
         let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms));
+        self.exchange(client, request, deadline).await
+    }
+
+    /// Sends `request` on `client`, whose lock the caller holds, and waits
+    /// until `deadline` for its reply. Errors as for [`Self::request`].
+    async fn exchange(&self, client: &Client, request: Msg, deadline: Instant) -> AdminResult<Msg> {
+        let header = request[0];
         // The peer may still hold an earlier request that timed out.
         while !client.chan.send(&self.ipc, &request) {
             if Instant::now() >= deadline {
@@ -241,11 +247,20 @@ impl Channels {
     }
 
     /// Sends a DOE request to the SP (built with a fresh tag) and returns
-    /// the reply. A request the SP did not answer is remembered (see
-    /// [`Self::sp_doe_pending`]).
+    /// the reply. The time limit also covers the wait for the channel, which
+    /// a TDISP notification may hold for long: if the channel stays busy,
+    /// the request is not sent ([`AdminError::NoResource`]). A request the
+    /// SP did not answer is remembered (see [`Self::sp_doe_pending`]).
     pub async fn sp_doe(&self, build: impl FnOnce(u8) -> Msg, timeout_ms: u32) -> AdminResult<Msg> {
+        let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms));
+        let Either::First(_guard) = select(self.sp.lock.lock(), Timer::at(deadline)).await else {
+            return Err(AdminError::NoResource);
+        };
+        if Instant::now() >= deadline {
+            return Err(AdminError::NoResource);
+        }
         let request = build(self.sp.next_tag());
-        let result = self.request(&self.sp, request, timeout_ms).await;
+        let result = self.exchange(&self.sp, request, deadline).await;
         if let Err(AdminError::Timeout) = result {
             self.sp_doe_late.set(Some(request[0]));
         }
