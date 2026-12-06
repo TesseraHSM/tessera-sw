@@ -34,6 +34,9 @@ pub enum HsmRequestKind {
     RngDone,
     /// Crash this core (test support), with the crash kind.
     TriggerCrash(u32),
+    /// Make one of this core's self-tests fail (test support), with the
+    /// self-test ID. The reply carries the ID back.
+    NegativeSelfTest(u32),
     /// A request this core does not serve.
     Unsupported,
     /// A malformed request.

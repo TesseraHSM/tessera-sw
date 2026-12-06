@@ -663,6 +663,8 @@ fn rng_self_test_quiesce() {
         assert_eq!(reply(7).await, (8, IpcStatus::NOT_SUPPORTED.0));
         request(HsmRequestKind::Invalid, 9);
         assert_eq!(reply(8).await, (9, IpcStatus::INVALID_FIELD.0));
+        request(HsmRequestKind::NegativeSelfTest(6), 10);
+        assert_eq!(reply(9).await, (10, IpcStatus::NOT_SUPPORTED.0));
     });
 }
 

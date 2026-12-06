@@ -93,16 +93,20 @@ impl AdminHsm for UnoAdminPal {
                 }
             }
             op::TRIGGER_CRASH => HsmRequestKind::TriggerCrash(m[1]),
+            op::NEGATIVE_SELF_TEST if msg::len(h) == 4 => HsmRequestKind::NegativeSelfTest(m[1]),
+            op::NEGATIVE_SELF_TEST => HsmRequestKind::Invalid,
             _ => HsmRequestKind::Unsupported,
         };
         HsmRequest { kind, header: h }
     }
 
     fn hsm_reply(&self, request: &HsmRequest, status: IpcStatus) {
-        if !self
-            .chan
-            .hsm_reply(&msg::bare_reply(request.header, status.0))
-        {
+        let mut reply = msg::bare_reply(request.header, status.0);
+        if let HsmRequestKind::NegativeSelfTest(id) = request.kind {
+            // The HSM checks that the reply carries the test ID.
+            reply[1] = id;
+        }
+        if !self.chan.hsm_reply(&reply) {
             self.log(
                 LogLevel::Warn,
                 "ipc: HSM reply ring full",

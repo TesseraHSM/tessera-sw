@@ -72,6 +72,11 @@ impl<P: AdminPal> Admin<P> {
                     self.pal.hsm_reply(&request, IpcStatus::SUCCESS);
                     self.pal.trigger_crash(kind);
                 }
+                HsmRequestKind::NegativeSelfTest(id) => {
+                    // The admin core runs no self-tests of its own.
+                    warn!(self, "hsm: negative self-test not supported", id);
+                    self.pal.hsm_reply(&request, IpcStatus::NOT_SUPPORTED)
+                }
                 HsmRequestKind::Unsupported => {
                     self.pal.hsm_reply(&request, IpcStatus::NOT_SUPPORTED)
                 }

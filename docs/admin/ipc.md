@@ -255,6 +255,15 @@ explicit failure, 3 panic, 4 hang (the heartbeat stops); any other value is
 a hard fault. The admin core replies with status 0, then crashes (or, for
 kind 4, hangs).
 
+### Negative Self-Test
+
+Opcode `0x48`, a test hook, payload length 4. Word 1 is the ID of a
+self-test to make fail: the HSM sends the IDs it assigns to the admin core
+when the host asks for a negative self-test. The admin core runs no
+self-tests, so it replies with status 1, and the HSM fails the host's
+request. Word 1 of the reply carries the ID back, which the HSM checks. A
+request with another payload length gets status 2.
+
 ### Other requests
 
 A request with the response flag set gets status 2; any other opcode gets

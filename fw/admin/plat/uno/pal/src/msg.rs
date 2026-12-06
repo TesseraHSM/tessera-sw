@@ -29,6 +29,8 @@ pub mod op {
     pub const STOP_INTERFACE: u8 = 0x43;
     /// Crash on request, a test hook (HSM to admin).
     pub const TRIGGER_CRASH: u8 = 0x47;
+    /// Make a self-test fail, a test hook (HSM to admin).
+    pub const NEGATIVE_SELF_TEST: u8 = 0x48;
     /// TDISP notification (admin to SP).
     pub const TDISP_INTERRUPT: u8 = 0x49;
     /// Quiesce host IO for the RNG self-test (HSM to admin).

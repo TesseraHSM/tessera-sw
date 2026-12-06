@@ -144,7 +144,7 @@ its own Embassy task.
 | `run_vflr` | 1 | VF FLRs |
 | `run_sp_requests` | 1 | SP shutdown requests (firmware update) |
 | `run_stop_interface` | 1 | SP stop-interface requests |
-| `run_hsm_requests` | 1 | HSM requests (RNG self-test quiesce, test crash) |
+| `run_hsm_requests` | 1 | HSM requests (RNG self-test quiesce, test crash, negative self-test) |
 | `run_doe` | 1 | DOE mailbox |
 | `run_tdisp` | 1 | TDISP notifications to the SP |
 | `run_telemetry` | 1 | Logs PCIe link changes (checked every second) |
