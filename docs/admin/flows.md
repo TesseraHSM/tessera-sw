@@ -14,20 +14,21 @@ implements the flow, under `fw/admin/core/src`.
 
 Messages to the HSM go one at a time
 ([channels](ipc.md#requests-the-admin-core-sends)); each time limit on an
-HSM reply below starts once the message has the channel. The PCIe reset
-event does not use the channel.
+HSM reply below starts once the message has the channel, unless it is said
+to include the wait for the channel. The PCIe reset event does not use the
+channel.
 
 ## Controller enable, disable and subsystem reset
 
 `ctrl.rs` (`run_ctrl`).
 
 The queue controller reports the functions whose `CC.EN` the host wrote,
-and the functions that received an NVM subsystem reset (NSSR). The admin
-core also queues the `CC.EN` changes it makes itself (Set Resource Count of
-an enabled VF, VF Save), in case the hardware does not report firmware
-writes. Changes are handled one function at a time, lowest wire index first
-(so the PF last); pending subsystem resets come after pending enable and
-disable changes.
+and the functions that received an NVM subsystem reset (NSSR). Set Resource
+Count of a VF and VF Save clear the VF's `CC.EN` themselves, and run the
+disable steps below on the spot, under the VF's lock, if the VF is ready.
+Changes are handled one function at a time, lowest wire index first (so the
+PF last); pending subsystem resets come after pending enable and disable
+changes.
 
 Each change runs under the function's lock and compares `CC.EN` with
 `CSTS.RDY`:
@@ -87,13 +88,20 @@ in `fw/admin/plat/uno/pal/src/io.rs`.
      without a completion;
    - any other command is queued (8 deep) for the workers, with the
      function's epoch.
-3. A worker executes the command.
+3. A worker executes the command, unless the function's epoch changed
+   meanwhile (its controller was disabled or reset): then the command is
+   dropped, with no completion. A command that waits for a function's lock
+   checks the epoch again once it holds it, and is dropped the same way if
+   it changed.
 4. If the function's epoch has not changed, the worker posts the
-   completion: it writes the completion entry into a completion buffer and
-   hands it to the queue controller, which writes it to the function's
-   admin completion queue (filling in the submission queue head and
-   identifier and the phase tag) and reports back. The worker waits up to
-   1 s for the report; a failure is logged.
+   completion: it takes a completion buffer (waiting up to 1 s for one),
+   writes the completion entry into it and hands it to the queue controller,
+   which writes it to the function's admin completion queue (filling in the
+   submission queue head and identifier and the phase tag) and reports
+   back. The completion is dropped if the function's admin queues are
+   deleted or recreated while it waits for the queue controller. The worker
+   waits up to 1 s for the report; a failure is logged, unless the epoch
+   changed meanwhile.
 5. The worker releases the command: the command buffer goes back to the
    free list, and the credit returns to the function's admin submission
    queue, unless that queue was deleted or recreated since the command was
@@ -112,9 +120,11 @@ stream. Each also queues a [TDISP notification](#tdisp-notifications).
 1. The DOE mailbox goes to standby, dropping any exchange in progress. A
    *PERST# asserted* notification is queued.
 2. If the link was up:
-   1. Send the PCIe reset event (*PERST#*) to the HSM, and wait up to 10 s
-      for its acknowledgement (the HSM releases every partition). A timeout
-      is logged.
+   1. Send the PCIe reset event (*PERST#*) to the HSM, and wait for its
+      acknowledgement (the HSM releases every partition), however long it
+      takes: a warning is logged every 10 s without it. Nothing is freed
+      before it; if the HSM hangs, the SP's crash monitor resets the
+      device.
    2. Take every function's lock, which waits for the commands and flows
       in progress (a Set Resource Count, for example, holds its target's
       lock while it waits for the HSM). For every function, delete its IO and
@@ -130,15 +140,16 @@ stream. Each also queues a [TDISP notification](#tdisp-notifications).
    DOE mailbox and start link training. If PERST# does not stay deasserted,
    nothing is done; if the PHY clock does not run, the MAC is not
    configured. Either is logged.
-2. In any case, the DOE mailbox leaves standby, and a *PERST# deasserted*
-   notification is queued.
+2. If the link is up (configured now or before), the DOE mailbox leaves
+   standby. In any case, a *PERST# deasserted* notification is queued.
 
 ### PF FLR
 
 1. The DOE mailbox drops any exchange in progress, resetting the mailbox.
    An *FLR* notification is queued.
-2. If the link is up: send the PCIe reset event (*FLR*) to the HSM and
-   reset every function as for PERST# (step 2.2 above). Then complete the
+2. If the link is up: send the PCIe reset event (*FLR*) to the HSM, wait
+   for its acknowledgement and reset every function as for PERST# (steps
+   2.1 and 2.2 above). Then complete the
    FLR: signal its end to the PCIe controller, wait up to 100 ms for the
    controller to finish it, and clear its state. The controller retries
    configuration requests to the function until then. A timeout is logged.
@@ -159,6 +170,12 @@ A TDISP error interrupt (functions whose TDISP state moved to ERROR, and
 the captured registers) and an insecure IDE stream only queue a
 notification.
 
+The IDE interrupt also reports the host swapping receive key sets (a
+K-bit toggle). The admin core acknowledges the interrupt causes, then the
+per-stream toggles it saw, and copies the current receive K-bits of each
+toggled stream (link stream 0, selective stream 0) to its transmit side.
+A toggle after either acknowledgement raises the interrupt again.
+
 ## Impactless firmware update
 
 `sp.rs` (`run_sp_requests`).
@@ -173,19 +190,22 @@ with a drain budget. The admin core:
    holds back the TDISP notifications not yet sent.
 3. Waits, checking every 2 ms, until no admin command is in progress, no
    RNG self-test quiesce is active, no DOE exchange or TDISP notification
-   is in progress, and every submission queue has its credits back (the
-   admin queues of ready controllers and every IO queue). If the budget runs
-   out first, the status is *timeout*.
+   is in progress, no controller change or VF FLR is pending or in
+   progress, and every submission queue has its credits back (the admin
+   queues of ready controllers and every IO queue). If the budget runs out
+   first, the status is *timeout*.
 4. If less than 500 ms of the budget is left, the status is *timeout*.
    Otherwise it sends Shutdown to the HSM with the remaining budget as the
-   HSM's drain time, and waits that long for the reply: *success* if the
-   HSM agrees, *failed* otherwise.
+   HSM's drain time, and waits that long for the reply, the wait for the
+   HSM channel included: *success* if the HSM agrees, *failed* otherwise.
 5. Replies to the SP with the status.
 6. On success, waits for the SP's reset: for the rest of the budget, at
    least 1 s. If none comes (the SP's reset failed, or the SP stopped
    waiting for the reply), it logs an error and resumes.
 7. Resumes (after a failure, or when no reset came): restarts fetching,
-   unmasks controller events and releases the DOE mailbox.
+   unmasks controller events and releases the DOE mailbox (which stays busy
+   while the SP may still be using the DOE buffer, see
+   [DOE mailbox](#doe-mailbox)).
 
 While the mailbox is held it reports Busy whenever no exchange is in
 progress, so the host does not start one. An exchange in progress, or one
@@ -202,19 +222,27 @@ host's queues survive the update.
 `sp.rs` (`run_stop_interface`).
 
 The SP sends Stop Interface with a set of functions (a VF bitmap and the PF)
-when it stops their TDISP interfaces. For each listed function, lowest wire
-index first and under the function's lock, the admin core:
+when it stops their TDISP interfaces. The admin core first stops fetching
+from the IO submission queues of every listed function. Then it stops the
+listed functions one at a time, lowest wire index first, spending at most
+1.1 s on each, the wait for its lock included (the SP allows 1.2 s per
+function). For each function, the admin core:
 
-1. stops fetching from the function's IO submission queues and waits up to
-   700 ms for the commands already fetched (the SP allows 1.2 s per
-   function); a timeout is logged;
-2. sends PFN Enable/Disable (*disable*) to the HSM and waits up to 1 s; a
-   refusal or no reply is logged.
+1. takes the function's lock; if that does not happen in time, the
+   function has failed, and the admin core goes on with the next one;
+2. stops fetching from the function's IO submission queues again (a queue
+   created meanwhile included) and waits for the commands already fetched,
+   for the time left minus 400 ms; a timeout is logged, and the function
+   has failed;
+3. sends PFN Enable/Disable (*disable*) to the HSM and waits for the rest
+   of the 1.1 s, the wait for the HSM channel included; a refusal or no
+   reply is logged, and the function has failed.
 
-Then it replies *success*. The controllers stay ready and keep their queues
-and resources; their IO submission queues stay stopped until they are
-recreated (or, for a VF, until VF Start). A malformed request gets *invalid
-field*.
+Then it replies *success*, or *failed* if any function failed. The
+controllers stay ready and keep their queues and resources; their IO
+submission queues stay stopped until they are recreated (or, for a VF,
+until VF Start). A malformed request (also one with the response flag set)
+gets *invalid field*.
 
 ## RNG self-test quiesce
 
@@ -267,15 +295,22 @@ Events, highest priority first when several are pending:
 | Poisoned write, TX overflow, RX underflow | Any but Standby | Report an error | Error |
 | TX done | Sending | Clear the buffer; report idle | Idle |
 | TX ready | Sending | Send the next part of the response | Sending |
-| Go | Idle, Receiving | Move the rest of the request into the buffer, check that it is complete (its length is in the DOE header), report busy, and ask the SP to process it (up to 5 s). On success, fill the transmit FIFO (512 words at a time, the last word flagged) and report ready. On failure, report an error | Sending or Error |
+| Go | Idle, Receiving | Move the rest of the request into the buffer, check that it is complete (its length is in the DOE header), report busy, and ask the SP to process it (up to 5 s). If an abort, an FLR or PERST# came meanwhile, drop the response and handle that event next. On success, fill the transmit FIFO (512 words at a time, the last word flagged) and report ready. On failure, report an error | Sending or Error |
 | RX ready | Idle, Receiving | Move the received words into the buffer | Receiving |
 
 A request longer than the buffer (4 KB) is an error. PERST# assertion
 puts the mailbox in standby (dropping any exchange); PERST# deassertion
-returns it to idle after the link bring-up attempt, even when the attempt
-failed (a successful bring-up re-enables the mailbox hardware); a PF FLR
-drops any exchange and resets the mailbox. *Report idle* means
-reporting Busy instead while a firmware update holds the mailbox.
+returns it to idle once the link is up (the link bring-up re-enables the
+mailbox hardware), and leaves it in standby if the bring-up failed; a PF
+FLR drops any exchange and resets the mailbox. *Report idle* means
+reporting Busy instead while a firmware update holds the mailbox or the SP
+may still be using the buffer.
+
+If the SP does not answer within 5 s, the exchange ends with an error, but
+the SP may still be working in the buffer. Until its late answer comes
+(checked every 100 ms), the mailbox reports Busy when idle, a new request
+(RX ready or Go) is an error, and an abort, an FLR or PERST# leaves the
+buffer as it is. The buffer is cleared when the answer comes.
 
 ## TDISP notifications
 
@@ -313,10 +348,11 @@ On the source device:
 2. **VF Stop**: stop fetching from the VF's IO submission queues, and wait
    up to 2.5 s for them to drain.
 3. **VF Save**: build the [live-migration image](commands.md#live-migration-image)
-   (resource count, controller registers, admin and IO queue state), clear
-   the VF's `CC.EN`, and copy the image to the PF's buffer. The controller
-   task then disables the VF as for a host disable (draining, the HSM's
-   *disable*, teardown).
+   (resource count, controller registers, admin and IO queue state) and
+   copy it to the PF's buffer. If the copy fails, the VF is left as it was,
+   for a retry. Otherwise clear the VF's `CC.EN` and, if the VF is ready,
+   disable it as for a host disable (draining, the HSM's *disable*,
+   teardown) before the command completes.
 
 On the destination device:
 

@@ -22,6 +22,10 @@ completion, one command in flight per function) is described in
 - Functions are named by controller id: 0 for the PF, *n* + 1 for VF *n*.
   Commands that act on another function take its controller id in CDW10.
 - A command of a function whose controller is not ready gets no completion.
+  A command whose controller is disabled or reset after it was fetched and
+  before it takes its target's lock is dropped: it does not act and gets
+  no completion. The completion of a command that runs while its controller
+  is disabled or reset is dropped as well.
 - Checks are listed in the order the firmware makes them; the first that
   fails gives the status.
 
@@ -86,7 +90,7 @@ completion queue with the same id. See
 | Check | Status |
 |---|---|
 | PC is 0 | Internal error |
-| QSIZE is 0 | Invalid Queue Size |
+| QSIZE is 0, or above 1023 (`CAP.MQES`) | Invalid Queue Size |
 | QID is 0 | Invalid Queue Identifier |
 | IEN is 1 and IV is outside 1..=15 (QID 1..=255) or 16..=31 (QID 256 and up) | Invalid Interrupt Vector |
 | QID names no queue of the function | Invalid Queue Identifier or internal error (see [Queue identifiers](#queue-identifiers)) |
@@ -106,17 +110,17 @@ completion queue with the same id. See
 | Check | Status |
 |---|---|
 | PC is 0 | Internal error |
-| QSIZE is 0 | Invalid Queue Size |
+| QSIZE is 0, or above 1023 (`CAP.MQES`) | Invalid Queue Size |
 | CQID is 0 | Completion Queue Invalid |
 | QID is 0 | Invalid Queue Identifier |
-| CQID names no queue of the function | Invalid Queue Identifier or internal error |
-| Completion queue CQID does not exist | Internal error |
+| CQID is not QID | Completion Queue Invalid |
 | QID names no queue of the function | Invalid Queue Identifier or internal error |
+| Completion queue QID does not exist | Internal error |
 | The submission queue exists | Internal error |
 | The queue controller refuses the queue | Internal error |
 
-The new queue's completions go to completion queue QID, so hosts set CQID
-to QID. Fetching starts at once.
+The new queue's completions go to completion queue QID, so CQID must be
+QID. Fetching starts at once.
 
 ## Delete I/O Submission Queue (0x00)
 
@@ -214,22 +218,29 @@ PF only; from a VF it gets *Invalid Command Opcode*.
 |---|---|
 | Count above 65 | Invalid Field in Command |
 | Target controller id above 64 | Invalid Field in Command |
-| Not enough free resources | Internal error |
+| Not enough free resources (see step 3) | Internal error |
 | The HSM refuses the new resources, or does not reply within 25 s | Internal error |
 
 Under the target's lock:
 
-1. If the target is a VF whose `CC.EN` is set, the admin core clears
-   `CC.EN`, even if the count does not change: the VF's VM is gone. The
-   controller task disables the VF after this command.
-2. If the count does not change, DW0 is the count, and the HSM is not told.
-3. Otherwise a larger count takes the lowest-numbered free resources; a
-   smaller one releases the function's highest-numbered resources and
-   deletes the queues on them, so the queue ids that stay valid keep naming
-   the same queues. The resource table is persisted, and the HSM gets Set
-   Resource with the function's resource bitmap and the GUID. DW0 is 0.
+1. If the target is a VF, the admin core clears its `CC.EN`, even if the
+   count does not change: the VF's VM is gone. If the VF's controller is
+   ready, the admin core then disables it before any resource changes: its
+   IO submission queues drain (up to 5 s), the HSM disables its partition
+   (up to 10 s), and its queues are deleted.
+2. If the count does not change and the HSM confirmed the function's last
+   change, DW0 is the count, and the HSM is not told.
+3. Otherwise a larger count takes the lowest-numbered free resources above
+   the function's highest-numbered resource that has queues (any free
+   resources if none has); a smaller one releases the function's
+   highest-numbered resources and deletes the queues on them. Either way,
+   the queue ids that stay valid keep naming the same queues. The resource
+   table is persisted, and the HSM gets Set Resource with the function's
+   resource bitmap and the GUID. DW0 is 0.
 
-A failure of the HSM leaves the new assignment in place.
+A failure of the HSM leaves the new assignment in place, and the next Set
+Resource Count for the function sends it to the HSM again, even with the
+same count.
 
 ## Get Resource Count (0xC4)
 
@@ -259,11 +270,11 @@ PF only; from a VF they get *Invalid Field in Command*. The target is a VF.
 | `0xC5` | VF Prepare | None |
 | `0xC6` | VF Stop | Stops fetching from the VF's IO submission queues and waits up to 2.5 s for the commands already fetched to complete |
 | `0xC7` | VF Start | Starts fetching from the VF's IO submission queues and enables the VF's MSI-X messages |
-| `0xC8` | VF Save | Builds the image, clears the VF's `CC.EN` (the controller task then disables the VF) and copies the image to PRP1 |
+| `0xC8` | VF Save | Builds the image and copies it to PRP1, then clears the VF's `CC.EN` and, if its controller is ready, disables it (as Set Resource Count does) |
 | `0xC9` | VF Restore | Copies the image from PRP1, checks it, and recreates the VF's controller and queue state |
 
-VF Save and VF Restore give *Data Transfer Error* when the copy fails. VF
-Restore also checks:
+VF Save and VF Restore give *Data Transfer Error* when the copy fails. A
+failed VF Save leaves the VF as it was. VF Restore also checks:
 
 | Check | Status |
 |---|---|
@@ -271,6 +282,7 @@ Restore also checks:
 | The image's resource count differs from the VF's | Internal error |
 | The image holds more than 195 IO submission or completion queues | Internal error |
 | The HSM refuses to enable the VF, or does not reply within 10 s | Internal error |
+| A queue of the image has size 0 or above 1023, or a submission queue's completion queue id is not its own id | Internal error |
 | A queue id of the image names no queue of the VF | Invalid Queue Identifier or internal error |
 | A queue of the image exists already, or a submission queue's completion queue does not exist | Internal error |
 | The queue controller refuses a queue | Internal error |

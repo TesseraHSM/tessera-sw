@@ -127,6 +127,7 @@ Error interrupts are vectored and handled in `crates/fault`
 | 92, 93 | Double-bit ECC error in the shared ITCM or in the HSM core's DTCM |
 | 75 | Double-bit ECC error in the shared SRAM |
 | 64 | GDMA error |
+| 97 | Queue controller common block: parity error |
 | 99, 106 | Inbound or outbound queue engine error |
 
 ### Tasks
@@ -164,7 +165,8 @@ its own Embassy task.
   though: while Set Resource Count waits for the HSM (up to 25 s), every
   other flow that sends the HSM a message waits too.
 - A function's epoch changes whenever its admin queues are created or
-  deleted. A command fetched before the change gets no completion.
+  deleted. A command fetched before the change gets no completion, and
+  does not act unless it already holds its target's lock.
 
 ## Start-up
 
@@ -215,10 +217,12 @@ The boot task runs the handshake with the SP and the HSM core
 2. The SP sends *release*. The admin core tells the HSM to start, waits (up
    to 2 s) for its boot status to read 3 (running), and answers the SP.
 
-The SP allows 500 ms for each answer. After a firmware-update reset, the
-admin core then resumes fetching from host queues and unmasks controller
-events, which the previous image stopped for the update. The boot task then
-spawns the services and ends.
+The SP allows 500 ms for each answer. A failed release keeps the admin core
+in the handshake, with no service started; the SP reboots the device. After
+a successful release following a firmware-update reset, the admin core
+resumes fetching from host queues and unmasks controller events, which the
+previous image stopped for the update. The boot task then spawns the
+services and ends.
 
 ## Functions and resources
 
@@ -311,22 +315,29 @@ layout is defined in `fw/plat/uno/rdl/soc/gsram_map.rdl`.
 | `0x1AC60` | Bounce buffer for host copies (`0x4FE0` bytes) |
 
 The GDMA cannot reach the admin core's DTCM, so host copies go through the
-bounce buffer, in pieces that never cross a 4 KB host page.
+bounce buffer, in pieces that never cross a 4 KB host page. A host range
+that wraps around the address space is refused. A piece the GDMA does not
+finish within 1 s fails its copy; since the GDMA may still use the bounce
+buffer, the next copy first waits up to 1 s for that piece to finish, and
+fails if it does not.
 
 ## Faults
 
 The handlers are in `fw/admin/plat/uno/crates/fault`.
 
 - **Own crash** (panic, HardFault, an unexpected exception, a fatal error
-  interrupt, a requested test crash other than a hang): the admin core logs
-  the cause on the UART (in lines containing `####`), disables its own
-  crash notification, fires wakeup timer 1 to notify the other cores, saves
-  a crash dump in its DTCM slot (failure code and registers), flushes the
-  log and halts. The heartbeat stops with it; the SP collects the dumps and
-  resets the device.
-- **Another core crashed** (wakeup timer 1, IRQ 89): the admin core disarms
-  the timer, resets the GDMA, stops fetching from every host queue, saves
-  an `OtherCore` dump with the interrupted context and halts.
+  interrupt, a requested test crash other than a hang): the admin core
+  masks its interrupts, logs the cause on the UART (in lines containing
+  `####`), disables its own crash notification, fires wakeup timer 1 to
+  notify the other cores, saves a crash dump in its DTCM slot (failure code
+  and registers), flushes the log and halts. The heartbeat stops with it;
+  the SP collects the dumps and resets the device.
+- **Another core crashed** (wakeup timer 1, IRQ 89): the admin core masks
+  its interrupts, disarms the timer, resets the GDMA, stops fetching from
+  every host queue, saves an `OtherCore` dump with the interrupted context
+  and halts.
+- **A fault while handling a crash** (a fault in the crash path itself):
+  the core halts at once. The crash dump slot is written at most once.
 - **Stack overflow**: a write into the MPU guard below the stack faults; the
   HardFault handler records it as a memory fault.
 - **ECC**: a double-bit error in the TCMs or the shared SRAM crashes the
@@ -334,8 +345,12 @@ The handlers are in `fw/admin/plat/uno/crates/fault`.
 - **GDMA error**: an error in a descriptor only fails that copy (it completes
   with an error and the command reports a data transfer error). Any other
   GDMA error resets the GDMA and crashes the core.
-- **Queue engine error**: crashes the core.
-- **Test crash**: the HSM's Trigger Crash request. Kinds 1 (hard fault), 2
+- **Queue controller error** (an inbound or outbound queue engine error, or
+  a parity error of the common block): the admin core masks the queue
+  controller's error interrupts, logs their causes (inbound 0 and 1,
+  outbound 0 and 1, common) and crashes.
+- **Test crash**: the HSM's Trigger Crash request (for the admin core: see
+  [Trigger Crash](ipc.md#trigger-crash)). Kinds 1 (hard fault), 2
   (explicit failure) and 3 (panic), and any other value (hard fault), take
   the crash path above. Kind 4 hangs: the core logs, masks interrupts and
   spins, with no crash notification and no dump; only the stopped heartbeat
@@ -405,13 +420,16 @@ services and the scenario together and advances the clock 1 ms per round,
 with a 300 s budget. A failing scenario prints the core's log.
 
 The scenarios cover PF bring-up and the admin commands, IO queue commands,
-an HSM refusing a function, VF resources and commands, concurrent commands
-of different functions and stale completions, controller disable and NVM
-subsystem reset, PERST#, PF and VF FLRs, TDISP notification priority, stop
-interface, firmware update (success, a missing reset, a DOE exchange in
-progress, failure and drain timeout), the RNG self-test quiesce, DOE
-exchanges, a live-migration round trip, and warm and firmware-update
-resets. A new scenario looks like this:
+an HSM refusing a function, VF resources and commands, resource changes the
+HSM did not confirm, concurrent commands of different functions, stale
+completions and commands of a disabled controller, controller disable and
+NVM subsystem reset, PERST# (also with a late HSM acknowledgement), PF and
+VF FLRs, TDISP notification priority, stop interface (also with functions
+that fail in time), firmware update (success, a missing reset, a DOE
+exchange or controller change in progress, failure and drain timeout), the
+RNG self-test quiesce, DOE exchanges (also outlived by an abort or an SP
+timeout), a live-migration round trip and a failed VF Save, and warm and
+firmware-update resets. A new scenario looks like this:
 
 ```rust
 #[test]

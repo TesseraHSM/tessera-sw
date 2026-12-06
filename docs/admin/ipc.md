@@ -62,6 +62,9 @@ carries the event value itself.
   the request's opcode and the request's tag; other messages are
   discarded. Its status is the result. No reply within the timeout is a
   timeout ([Timeouts](#timeouts)).
+- A [DOE](#doe) request that got no reply in time is remembered until its
+  late reply turns up among the discarded messages: the SP works in the DOE
+  buffer until it replies.
 
 ### Requests the admin core serves
 
@@ -96,8 +99,9 @@ the state:
 | `0x0B` | Release | Tells the HSM to start and waits for it to run |
 
 The reply echoes the request (payload included) with the response flag and
-status 0 (done) or 5 (failed). Other requests during the handshake get
-status 1. See [Start-up](README.md#start-up).
+status 0 (done) or 5 (failed). The handshake ends only with a successful
+Release; after a failed one the SP reboots the device. Other requests during
+the handshake get status 1. See [Start-up](README.md#start-up).
 
 ### Shutdown
 
@@ -132,10 +136,11 @@ Opcode `0x43`, on the stop-interface channel
 | 2 | VFs 32 to 63 |
 | 3 | PF: 1 to include it, 0 not to |
 
-The payload length must be 12 and word 3 at most 1. The reply has opcode
-`0x43`, the response flag, the SP's tag, payload length 12 (the payload
-itself zero) and status 0 once every listed function is stopped. A
-malformed request gets status 2.
+The payload length must be 12, word 3 at most 1, and the response flag
+clear. The reply has opcode `0x43`, the response flag, the SP's tag,
+payload length 12 (the payload itself zero) and the status: 0 once every
+listed function is stopped, 5 if any of them did not drain or was not
+disabled in time. A malformed request gets status 2.
 
 ## Messages to the SP
 
@@ -151,7 +156,8 @@ in the DOE buffer and writes its response there
 
 Payload length 4. A reply with status 0 means the response is in the
 buffer; any other status, or no reply within 5 s, makes the admin core
-report a mailbox error to the host.
+report a mailbox error to the host. After no reply, the admin core keeps
+the mailbox busy and leaves the buffer alone until the late reply comes.
 
 ### TDISP Interrupt
 
@@ -190,7 +196,7 @@ Opcode `0x05`, payload length 2.
 | Action | Sent for |
 |---|---|
 | Enable | A controller enable; a VF Restore |
-| Disable | A controller disable; a VF FLR of a ready VF; each function of a Stop Interface |
+| Disable | A controller disable; a Set Resource Count or VF Save of a ready VF; a VF FLR of a ready VF; each function of a Stop Interface |
 | Migrate | An NVM subsystem reset |
 
 Status 0 accepts. For an enable, any other status keeps the controller not
@@ -219,8 +225,8 @@ impactless firmware update.
 |---|---|
 | 1 | The drain budget left, in ms |
 
-The admin core waits for the reply for the same time. Status 0: the HSM is
-ready for the update.
+The admin core waits for the reply for the same time, the wait for the
+channel included. Status 0: the HSM is ready for the update.
 
 ### PCIe reset event
 
@@ -250,10 +256,15 @@ A request with another tag or a payload gets status 2.
 
 ### Trigger Crash
 
-Opcode `0x47`, a test hook. Word 1 is the kind of crash: 1 hard fault, 2
-explicit failure, 3 panic, 4 hang (the heartbeat stops); any other value is
-a hard fault. The admin core replies with status 0, then crashes (or, for
-kind 4, hangs).
+Opcode `0x47`, a test hook, payload length 8.
+
+| Word | Field |
+|---|---|
+| 1 | Kind of crash: 1 hard fault, 2 explicit failure, 3 panic, 4 hang (the heartbeat stops); any other value is a hard fault |
+| 2 | Target core: 0, the admin core |
+
+The admin core replies with status 0, then crashes (or, for kind 4, hangs).
+A request with another payload length or target core gets status 2.
 
 ### Negative Self-Test
 
@@ -289,16 +300,17 @@ A crashing core notifies the others with TCON wakeup timer 1 (see
 | HSM boot status 2, then 3 (handshake) | 2 s each | The handshake step fails |
 | HSM acknowledgement of a State Change | 1 s | The handshake step fails |
 | HSM reply to PFN Enable/Disable: controller enable, controller disable, NSSR, VF FLR | 10 s | Enable: the controller stays not ready. Otherwise logged; the flow goes on |
-| HSM reply to PFN Enable/Disable: stop interface | 1 s per function | Logged; the flow goes on |
+| HSM reply to PFN Enable/Disable: stop interface | What is left of 1.1 s per function, the waits for the function's lock, its drain and the channel included | Logged; the reply to the SP is status 5 |
 | HSM reply to PFN Enable/Disable: VF Restore | 10 s | VF Restore fails |
 | HSM reply to Set Resource | 25 s | Set Resource Count fails |
-| HSM reply to Shutdown | The drain budget left | The update fails (status 5 to the SP) |
-| HSM acknowledgement of a PCIe reset event | 10 s | Logged; the reset goes on |
-| SP reply to DOE | 5 s | Mailbox error to the host |
+| HSM reply to Shutdown | The drain budget left, the wait for the channel included | The update fails (status 5 to the SP) |
+| HSM acknowledgement of a PCIe reset event | None | A warning every 10 s; the reset waits for it |
+| SP reply to DOE | 5 s | Mailbox error to the host; the mailbox stays busy until the late reply |
 | SP reply to TDISP Interrupt | 30 s | Logged |
 
-Each limit starts once the request has its channel; retries while the
-peer's request ring is full count against it. A channel carries one request
+Each limit starts once the request has its channel, unless the table says
+the wait for the channel is included; retries while the peer's request ring
+is full count against it. A channel carries one request
 at a time, so a request first waits until the channel is free, possibly
 behind several others: a Set Resource alone can hold the HSM channel for up
 to 25 s. The PCIe reset event does not use a message channel.
