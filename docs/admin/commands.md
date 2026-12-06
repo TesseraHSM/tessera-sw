@@ -228,8 +228,16 @@ Under the target's lock:
    ready, the admin core then disables it before any resource changes: its
    IO submission queues drain (up to 5 s), the HSM disables its partition
    (up to 10 s), and its queues are deleted.
-2. If the count does not change and the HSM confirmed the function's last
-   change, DW0 is the count, and the HSM is not told.
+2. If the count does not change, no resource moves, and DW0 is the count.
+   The HSM gets Set Resource with the function's unchanged resource bitmap
+   and the GUID only if the HSM did not confirm the function's last change,
+   or if the count is not 0 and the GUID differs from the one the HSM last
+   confirmed for the function (a new VM): the HSM keeps the partition and
+   binds the new VM launch GUID. A replay of the same count and GUID, which
+   the host sends whenever it re-initializes the controller, is not sent:
+   the HSM keeps the GUID across disables and resets of the controller. The
+   admin core forgets the confirmed GUIDs when it restarts and on PERST# or
+   a PF FLR, so the next request is sent.
 3. Otherwise a larger count takes the lowest-numbered free resources above
    the function's highest-numbered resource that has queues (any free
    resources if none has); a smaller one releases the function's
@@ -281,15 +289,17 @@ failed VF Save leaves the VF as it was. VF Restore also checks:
 | The image CRC is wrong | Internal error |
 | The image's resource count differs from the VF's | Internal error |
 | The image holds more than 195 IO submission or completion queues | Internal error |
-| The HSM refuses to enable the VF, or does not reply within 10 s | Internal error |
-| A queue of the image has size 0 or above 1023, or a submission queue's completion queue id is not its own id | Internal error |
+| An IO queue of the image has size 0 or above 1023, or a submission queue's completion queue id is not its own id | Internal error |
 | A queue id of the image names no queue of the VF | Invalid Queue Identifier or internal error |
-| A queue of the image exists already, or a submission queue's completion queue does not exist | Internal error |
+| An IO queue of the image exists already or appears twice, or a submission queue's completion queue is not in the image | Internal error |
+| The HSM refuses to enable the VF, or does not reply within 10 s | Internal error |
 | The queue controller refuses a queue | Internal error |
 
-A Restore that fails part-way keeps what it restored so far. The
-destination VF must first get the same resource count with Set Resource
-Count. Restore leaves the VF's controller enabled and ready, with its admin
+The image is checked in full before anything changes. If the queue
+controller then refuses a queue, the restore is undone: the queues created
+are deleted, and the HSM is told to disable the VF (the restored controller
+registers stay). The destination VF must first get the same resource count
+with Set Resource Count. Restore leaves the VF's controller enabled and ready, with its admin
 queues running and its IO submission queues stopped until VF Start. See
 [Flows](flows.md#vf-live-migration).
 

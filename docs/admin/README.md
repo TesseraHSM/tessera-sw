@@ -157,7 +157,7 @@ its own Embassy task.
 - Every function has an async lock. Everything that changes a function's
   state takes it: admin commands that act on the function, controller
   events, FLRs, stop-interface and live migration. PERST# and the PF FLR
-  take every function's lock.
+  take every function's lock, before they tell the HSM.
 - A function has at most one admin command in flight: its admin submission
   queue has one credit, which returns when the command is released after
   its completion is posted. Commands of different functions run
@@ -357,8 +357,10 @@ The handlers are in `fw/admin/plat/uno/crates/fault`.
   shows it.
 
 The platform also provides the FIPS error state (`AdminPlatform::fips_error`:
-raise the Mailbox0 error interrupt to the SP and halt). No admin core flow
-enters it at present.
+raise the Mailbox0 error interrupt to the SP and halt, interrupts left
+enabled for the SP's crash notification). The admin core enters it when the
+HSM's RNG self-test does not report Done in time
+([flow](flows.md#rng-self-test-quiesce)).
 
 ## Logging
 
@@ -420,16 +422,18 @@ services and the scenario together and advances the clock 1 ms per round,
 with a 300 s budget. A failing scenario prints the core's log.
 
 The scenarios cover PF bring-up and the admin commands, IO queue commands,
-an HSM refusing a function, VF resources and commands, resource changes the
-HSM did not confirm, concurrent commands of different functions, stale
-completions and commands of a disabled controller, controller disable and
-NVM subsystem reset, PERST# (also with a late HSM acknowledgement), PF and
-VF FLRs, TDISP notification priority, stop interface (also with functions
-that fail in time), firmware update (success, a missing reset, a DOE
-exchange or controller change in progress, failure and drain timeout), the
-RNG self-test quiesce, DOE exchanges (also outlived by an abort or an SP
-timeout), a live-migration round trip and a failed VF Save, and warm and
-firmware-update resets. A new scenario looks like this:
+an HSM refusing a function, VF resources and commands, resource counts sent
+to the HSM (unconfirmed changes, a new VM's GUID), concurrent commands of
+different functions, stale completions and commands of a disabled
+controller, controller disable and NVM subsystem reset, PERST# (also with a
+late HSM acknowledgement), PF and VF FLRs (also with a flow in progress),
+TDISP notifications (priority, time limits), stop interface (also with
+functions that fail in time), firmware update (success, a missing reset, a
+DOE exchange or controller change in progress, a new DOE exchange refused,
+failure and drain timeout), the RNG self-test quiesce (also without Done),
+DOE exchanges (also outlived by an abort or an SP timeout), a live-migration
+round trip, a failed VF Save and a VF Restore that fails its checks or its
+programming, and warm and firmware-update resets. A new scenario looks like this:
 
 ```rust
 #[test]

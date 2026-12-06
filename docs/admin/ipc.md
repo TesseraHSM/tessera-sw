@@ -156,8 +156,10 @@ in the DOE buffer and writes its response there
 
 Payload length 4. A reply with status 0 means the response is in the
 buffer; any other status, or no reply within 5 s, makes the admin core
-report a mailbox error to the host. After no reply, the admin core keeps
-the mailbox busy and leaves the buffer alone until the late reply comes.
+report a mailbox error to the host. The 5 s include the wait for the
+channel: a request that does not get it in time is not sent. After a request
+that got no reply, the admin core keeps the mailbox busy and leaves the
+buffer alone until the late reply comes.
 
 ### TDISP Interrupt
 
@@ -205,8 +207,10 @@ the PF's enable before its Set Resource.
 
 ### Set Resource
 
-Opcode `0x7F`, payload length 33, sent when Set Resource Count changes a
-function's resource count.
+Opcode `0x7F`, payload length 33, sent by Set Resource Count: for a changed
+resource count, for an unchanged nonzero one with a VM launch GUID the HSM
+has not confirmed for the function (a new VM, which the HSM binds), and
+again after a change the HSM did not confirm.
 
 | Bytes | Field |
 |---|---|
@@ -305,8 +309,9 @@ A crashing core notifies the others with TCON wakeup timer 1 (see
 | HSM reply to Set Resource | 25 s | Set Resource Count fails |
 | HSM reply to Shutdown | The drain budget left, the wait for the channel included | The update fails (status 5 to the SP) |
 | HSM acknowledgement of a PCIe reset event | None | A warning every 10 s; the reset waits for it |
-| SP reply to DOE | 5 s | Mailbox error to the host; the mailbox stays busy until the late reply |
-| SP reply to TDISP Interrupt | 30 s | Logged |
+| HSM's RNG self-test Done, after the Prepare reply | 5 s | The admin core enters the FIPS error state, host IO still paused |
+| SP reply to DOE | 5 s, the wait for the channel included | Mailbox error to the host; if the request was sent, the mailbox stays busy until the late reply |
+| SP reply to TDISP Interrupt | 30 s, plus 1.2 s per function of a TDISP error | Logged |
 
 Each limit starts once the request has its channel, unless the table says
 the wait for the channel is included; retries while the peer's request ring
