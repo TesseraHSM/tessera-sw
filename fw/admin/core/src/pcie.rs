@@ -3,12 +3,12 @@
 
 //! PCIe resets: PERST#, PF function-level reset (FLR) and VF FLRs.
 //!
-//! PERST# assertion and a PF FLR reset every function: the HSM is told
-//! first (it releases every partition), then every queue is deleted,
-//! every controller register set is reset and every resource is freed.
-//! Nothing is freed before the HSM acknowledges, however long it takes (a
-//! hung HSM gets the device reset by the SP). A VF FLR disables only that
-//! VF.
+//! PERST# assertion and a PF FLR reset every function: once the flows in
+//! progress on any function have finished, the HSM is told (it releases
+//! every partition), then every queue is deleted, every controller register
+//! set is reset and every resource is freed. Nothing is freed before the
+//! HSM acknowledges, however long it takes (a hung HSM gets the device
+//! reset by the SP). A VF FLR disables only that VF.
 
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::mutex::MutexGuard;
@@ -85,6 +85,14 @@ impl<P: AdminPal> Admin<P> {
 
     /// Resets every function for PERST# or a PF FLR.
     async fn reset_all(&self, reason: ResetReason) {
+        // Hold every function first: no command or controller change is
+        // half done while the functions are reset, and none reaches the HSM
+        // after it released the partitions.
+        let mut guards: [Option<MutexGuard<'_, NoopRawMutex, ()>>; NUM_FUNCTIONS] =
+            [const { None }; NUM_FUNCTIONS];
+        for f in Pfn::all() {
+            guards[f.index()] = Some(self.lock_fn(f).await);
+        }
         let mut acked = self
             .pal
             .hsm_reset(reason, HSM_RESET_TIMEOUT_MS)
@@ -93,13 +101,6 @@ impl<P: AdminPal> Admin<P> {
         while !acked {
             warn!(self, "pcie: HSM reset acknowledgement late, waiting");
             acked = self.pal.hsm_reset_wait(HSM_RESET_TIMEOUT_MS).await.is_ok();
-        }
-        // Hold every function so that no command or controller change is
-        // half done while the functions are reset.
-        let mut guards: [Option<MutexGuard<'_, NoopRawMutex, ()>>; NUM_FUNCTIONS] =
-            [const { None }; NUM_FUNCTIONS];
-        for f in Pfn::all() {
-            guards[f.index()] = Some(self.lock_fn(f).await);
         }
         for f in Pfn::all() {
             {

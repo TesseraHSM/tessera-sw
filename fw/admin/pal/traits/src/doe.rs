@@ -36,6 +36,10 @@ pub trait AdminDoe {
     /// pending, not yet returned by [`Self::doe_event`].
     fn doe_abort_pending(&self) -> bool;
 
+    /// Drops the events not yet returned by [`Self::doe_event`]: they belong
+    /// to an exchange that was aborted or reset.
+    fn doe_discard_events(&self);
+
     /// Moves request data from the receive FIFO into the buffer.
     fn doe_recv(&self) -> AdminResult<()>;
 

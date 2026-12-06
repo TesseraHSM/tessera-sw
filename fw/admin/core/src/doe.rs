@@ -8,9 +8,12 @@
 //! response is then streamed back to the host. The mailbox is idle while
 //! the link is down, and an abort, an FLR or PERST# drops an exchange in
 //! progress, also one the security processor is working on: its response is
-//! not sent. If the security processor does not answer in time, it may
-//! still be using the buffer, so the mailbox reports busy (and refuses
-//! requests) and leaves the buffer alone until its answer comes.
+//! not sent, and the mailbox events still pending are dropped with it. If
+//! the security processor does not answer in time, it may still be using
+//! the buffer, so the mailbox reports busy (and refuses requests) and leaves
+//! the buffer alone until its answer comes. A firmware update holds the
+//! mailbox: it reports busy and refuses new exchanges, and an exchange in
+//! progress runs to its end.
 
 use core::cell::Cell;
 
@@ -46,12 +49,13 @@ pub(crate) struct DoeShared {
     kick: Signal<NoopRawMutex, ()>,
     /// An exchange is in progress.
     pub busy: Cell<bool>,
-    /// A firmware update holds the mailbox busy so the host does not start
-    /// an exchange.
-    pub held: Cell<bool>,
+    /// A firmware update holds the mailbox (see [`Self::hold`]).
+    held: Cell<bool>,
     /// The security processor may still be using the buffer: it did not
     /// answer a request in time.
     pub sp_owns: Cell<bool>,
+    /// What the idle mailbox last reported: busy, or ready.
+    idle_busy: Cell<bool>,
 }
 
 impl DoeShared {
@@ -62,12 +66,20 @@ impl DoeShared {
             busy: Cell::new(false),
             held: Cell::new(false),
             sp_owns: Cell::new(false),
+            idle_busy: Cell::new(false),
         }
     }
 
     /// Tells the mailbox task about a PCIe event.
     pub fn notify(&self, notice: DoeNotice) {
         self.notices.set(self.notices.get() | notice as u8);
+        self.kick.signal(());
+    }
+
+    /// Holds (or releases) the mailbox for a firmware update: the mailbox
+    /// task reports it busy while idle and refuses new exchanges.
+    pub fn hold(&self, held: bool) {
+        self.held.set(held);
         self.kick.signal(());
     }
 }
@@ -88,9 +100,7 @@ enum DoeState {
 }
 
 impl DoeState {
-    /// Whether a request may be received. A firmware update's hold only
-    /// reports the mailbox busy: an exchange the host started anyway is
-    /// served, and the update's drain waits for it.
+    /// Whether a request may be received.
     const fn can_receive(self) -> bool {
         matches!(self, DoeState::Idle | DoeState::Receiving)
     }
@@ -129,28 +139,44 @@ impl<P: AdminPal> Admin<P> {
                 // No exchange used the buffer since: clear what the SP left.
                 self.pal.doe_abort();
                 if state == DoeState::Idle {
-                    self.pal.doe_set_busy(self.doe.held.get());
+                    self.doe_report_idle();
                 }
             }
             let notices = self.doe.notices.replace(0);
+            let mut reset = false;
             if notices & DoeNotice::PerstDown as u8 != 0 {
                 if state != DoeState::Standby && state != DoeState::Idle {
                     self.doe_drop();
                 }
                 state = DoeState::Standby;
                 self.doe.busy.set(false);
+                reset = true;
             }
             if notices & DoeNotice::PerstUp as u8 != 0 && state == DoeState::Standby {
-                // Link bring-up re-enabled the mailbox hardware, unless
-                // it failed.
+                // The link bring-up re-enabled the mailbox hardware: what
+                // was latched before is stale.
+                self.pal.doe_discard_events();
                 self.doe_idle(false);
                 state = DoeState::Idle;
+                reset = true;
             }
             if notices & DoeNotice::Flr as u8 != 0 && state != DoeState::Standby {
+                self.pal.doe_discard_events();
                 self.doe_idle(state != DoeState::Idle);
                 state = DoeState::Idle;
+                reset = true;
+            }
+            // An event taken before a reset belongs to the dropped exchange.
+            if reset {
+                continue;
             }
             let Some(event) = event else {
+                // The firmware update's hold may have changed what the idle
+                // mailbox reports.
+                let busy = self.doe.held.get() || self.doe.sp_owns.get();
+                if state == DoeState::Idle && busy != self.doe.idle_busy.get() {
+                    self.doe_report_idle();
+                }
                 continue;
             };
             if state == DoeState::Standby {
@@ -169,8 +195,15 @@ impl<P: AdminPal> Admin<P> {
             self.pal.doe_reset();
         }
         self.doe.busy.set(false);
-        self.pal
-            .doe_set_busy(self.doe.held.get() || self.doe.sp_owns.get());
+        self.doe_report_idle();
+    }
+
+    /// Reports the idle mailbox ready, or busy while a firmware update holds
+    /// it or the security processor may still be using the buffer.
+    fn doe_report_idle(&self) {
+        let busy = self.doe.held.get() || self.doe.sp_owns.get();
+        self.doe.idle_busy.set(busy);
+        self.pal.doe_set_busy(busy);
     }
 
     /// Drops the exchange and clears the buffer, unless the security
@@ -186,6 +219,9 @@ impl<P: AdminPal> Admin<P> {
     async fn doe_on_event(&self, state: DoeState, event: DoeEvent) -> DoeState {
         match event {
             DoeEvent::Abort => {
+                // What was latched with the abort belongs to the old
+                // exchange.
+                self.pal.doe_discard_events();
                 self.doe_idle(state != DoeState::Idle);
                 DoeState::Idle
             }
@@ -198,6 +234,13 @@ impl<P: AdminPal> Admin<P> {
             DoeEvent::RxReady | DoeEvent::Go if self.doe.sp_owns.get() => {
                 // The host ignored busy: the buffer is not free yet.
                 warn!(self, "doe: request while the SP holds the buffer");
+                self.pal.doe_set_error();
+                self.doe.busy.set(false);
+                DoeState::Error
+            }
+            DoeEvent::RxReady | DoeEvent::Go if state == DoeState::Idle && self.doe.held.get() => {
+                // The host ignored busy: no new exchange during an update.
+                warn!(self, "doe: request during a firmware update");
                 self.pal.doe_set_error();
                 self.doe.busy.set(false);
                 DoeState::Error

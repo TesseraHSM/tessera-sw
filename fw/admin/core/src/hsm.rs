@@ -7,7 +7,9 @@
 //! generator. It first asks for host IO to be quiesced (Prepare); once the
 //! HSM's queues have drained, this core lets the test run, then resumes IO
 //! when the HSM reports the test done. A Prepare that cannot be served in
-//! time is deferred and the HSM retries.
+//! time is deferred and the HSM retries. The HSM stops without reporting
+//! Done when its test fails: if Done does not come in time, host IO stays
+//! paused and this core enters the FIPS error state.
 
 use core::cell::Cell;
 
@@ -22,7 +24,7 @@ use crate::quiesce::PauseOwner;
 const RNG_DRAIN_BUDGET_MS: u32 = 1_500;
 
 /// Longest the self-test may hold host IO quiesced. The HSM reports Done
-/// right after its test; this only guards against a lost Done.
+/// right after its test passes.
 const RNG_GUARD_MS: u32 = 5_000;
 
 /// Interval between drain checks.
@@ -32,15 +34,12 @@ const RNG_POLL_MS: u32 = 2;
 pub(crate) struct RngState {
     /// When the current quiesce window closes (ms), if one is open.
     deadline: Cell<Option<u64>>,
-    /// The guard expired; the late Done is still to be acknowledged.
-    late_done: Cell<bool>,
 }
 
 impl RngState {
     pub const fn new() -> Self {
         Self {
             deadline: Cell::new(None),
-            late_done: Cell::new(false),
         }
     }
 }
@@ -55,10 +54,9 @@ impl<P: AdminPal> Admin<P> {
                     match select(self.pal.hsm_request(), self.pal.sleep_ms(left as u32)).await {
                         Either::First(request) => request,
                         Either::Second(()) => {
-                            warn!(self, "rng: self-test done not received, resuming IO");
-                            self.rng_release();
-                            self.rng.late_done.set(true);
-                            continue;
+                            // The test did not finish: IO stays paused.
+                            error!(self, "rng: self-test done not received");
+                            self.pal.fips_error()
                         }
                     }
                 }
@@ -118,8 +116,6 @@ impl<P: AdminPal> Admin<P> {
         if self.rng.deadline.get().is_some() {
             self.rng_release();
             info!(self, "rng: self-test done, IO resumed");
-            self.pal.hsm_reply(request, IpcStatus::SUCCESS);
-        } else if self.rng.late_done.replace(false) {
             self.pal.hsm_reply(request, IpcStatus::SUCCESS);
         } else {
             self.pal.hsm_reply(request, IpcStatus::INVALID_FIELD);

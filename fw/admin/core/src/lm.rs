@@ -254,7 +254,9 @@ impl<P: AdminPal> Admin<P> {
     }
 
     /// VF Restore: recreates a saved VF's controller and queues. IO
-    /// submission queues stay stopped until VF Start.
+    /// submission queues stay stopped until VF Start. The whole image is
+    /// checked before anything changes; if the queue controller then refuses
+    /// a queue, the restore is undone.
     async fn lm_restore(&self, issuer: Issuer, target: Pfn, prp1: u64) -> CmdResult {
         let _guard = self.lock_for(target, issuer).await?;
         info!(self, "lm: restore", target.cntrl_id());
@@ -278,6 +280,7 @@ impl<P: AdminPal> Admin<P> {
         if sq_cnt > MAX_IO_QUEUES || cq_cnt > MAX_IO_QUEUES {
             return Err(AdminStatus::INTERNAL_ERROR);
         }
+        self.lm_check_queues(target, &buf, cq_cnt, sq_cnt)?;
         match self
             .pal
             .hsm_pfn_action(target, PfnAction::Enable, LM_HSM_TIMEOUT_MS)
@@ -287,58 +290,131 @@ impl<P: AdminPal> Admin<P> {
             _ => return Err(AdminStatus::INTERNAL_ERROR),
         }
 
-        self.pal.lm_restore_ctrl(target, &buf.get_ctrl());
-        let admin = QueueRef::Admin(target);
-        if self
-            .pal
-            .lm_restore_cq(target, admin, &buf.get_cq(ADMIN_CQ_OFF))
-            .is_err()
-            || self
+        if self.lm_program(target, &buf, cq_cnt, sq_cnt).is_err() {
+            // Undo: delete what was created, and disable the partition.
+            warn!(self, "lm: queue restore refused", target.cntrl_id());
+            self.teardown_fn(target);
+            match self
                 .pal
-                .lm_restore_sq(target, admin, &buf.get_sq(ADMIN_SQ_OFF))
-                .is_err()
-        {
+                .hsm_pfn_action(target, PfnAction::Disable, LM_HSM_TIMEOUT_MS)
+                .await
+            {
+                Ok(status) if status.is_success() => {}
+                _ => warn!(
+                    self,
+                    "lm: HSM disable after a failed restore failed",
+                    target.cntrl_id()
+                ),
+            }
             return Err(AdminStatus::INTERNAL_ERROR);
-        }
-        self.pal.set_sq_enabled(admin, true);
-
-        for i in 0..cq_cnt {
-            let info = buf.get_cq(IO_CQ_OFF + i * ENTRY_SIZE);
-            if info.len == 0 || info.len > MAX_QUEUE_SIZE {
-                return Err(AdminStatus::INTERNAL_ERROR);
-            }
-            let queue = self.funcs.borrow().lookup(target, info.id)?;
-            if self.funcs.borrow().cq_allocated(queue)
-                || self.pal.lm_restore_cq(target, queue, &info).is_err()
-            {
-                return Err(AdminStatus::INTERNAL_ERROR);
-            }
-            self.funcs.borrow_mut().set_cq_allocated(queue, true);
-        }
-        for i in 0..sq_cnt {
-            let info = buf.get_sq(IO_SQ_OFF + i * ENTRY_SIZE);
-            // As for Create I/O Submission Queue: completions go to the
-            // completion queue with the same id.
-            if info.len == 0 || info.len > MAX_QUEUE_SIZE || info.cq_id != info.id {
-                return Err(AdminStatus::INTERNAL_ERROR);
-            }
-            let queue = self.funcs.borrow().lookup(target, info.id)?;
-            if !self.funcs.borrow().cq_allocated(queue)
-                || self.funcs.borrow().sq_allocated(queue)
-                || self.pal.lm_restore_sq(target, queue, &info).is_err()
-            {
-                return Err(AdminStatus::INTERNAL_ERROR);
-            }
-            self.funcs.borrow_mut().set_sq_allocated(queue, true);
         }
         self.store_table();
 
         // The controller resumes enabled and ready, as it was saved.
+        self.pal.set_sq_enabled(QueueRef::Admin(target), true);
         self.pal.set_enable(target, true);
         self.pal.set_ready(target, true);
         self.funcs.borrow_mut().set_admin_valid(target, true);
         self.pal.msix_enable(target);
         Ok(AdminCompletion::ok(0))
+    }
+
+    /// Checks the image's IO queues against `target`'s resources before the
+    /// restore changes anything: valid sizes and ids, no queue that exists
+    /// already or appears twice, and each submission queue's completion
+    /// queue (the one with its id, as for Create I/O Submission Queue) in
+    /// the image.
+    fn lm_check_queues(&self, target: Pfn, buf: &LmBuf, cq_cnt: usize, sq_cnt: usize) -> CmdCheck {
+        let funcs = self.funcs.borrow();
+        let mut cqs = QidSet::new();
+        for i in 0..cq_cnt {
+            let info = buf.get_cq(IO_CQ_OFF + i * ENTRY_SIZE);
+            if info.len == 0 || info.len > MAX_QUEUE_SIZE {
+                return Err(AdminStatus::INTERNAL_ERROR);
+            }
+            let queue = funcs.lookup(target, info.id)?;
+            if funcs.cq_allocated(queue) || !cqs.insert(info.id) {
+                return Err(AdminStatus::INTERNAL_ERROR);
+            }
+        }
+        let mut sqs = QidSet::new();
+        for i in 0..sq_cnt {
+            let info = buf.get_sq(IO_SQ_OFF + i * ENTRY_SIZE);
+            if info.len == 0 || info.len > MAX_QUEUE_SIZE || info.cq_id != info.id {
+                return Err(AdminStatus::INTERNAL_ERROR);
+            }
+            let queue = funcs.lookup(target, info.id)?;
+            if funcs.sq_allocated(queue) || !cqs.contains(info.id) || !sqs.insert(info.id) {
+                return Err(AdminStatus::INTERNAL_ERROR);
+            }
+        }
+        Ok(())
+    }
+
+    /// Programs the image's controller registers and queues (checked by
+    /// [`Self::lm_check_queues`]). Each IO queue is marked allocated before
+    /// it is programmed, so that a teardown also deletes one that failed.
+    fn lm_program(
+        &self,
+        target: Pfn,
+        buf: &LmBuf,
+        cq_cnt: usize,
+        sq_cnt: usize,
+    ) -> AdminResult<()> {
+        self.pal.lm_restore_ctrl(target, &buf.get_ctrl());
+        let admin = QueueRef::Admin(target);
+        self.pal
+            .lm_restore_cq(target, admin, &buf.get_cq(ADMIN_CQ_OFF))?;
+        self.pal
+            .lm_restore_sq(target, admin, &buf.get_sq(ADMIN_SQ_OFF))?;
+        for i in 0..cq_cnt {
+            let info = buf.get_cq(IO_CQ_OFF + i * ENTRY_SIZE);
+            let queue = self
+                .funcs
+                .borrow()
+                .lookup(target, info.id)
+                .map_err(|_| AdminError::InvalidArg)?;
+            self.funcs.borrow_mut().set_cq_allocated(queue, true);
+            self.pal.lm_restore_cq(target, queue, &info)?;
+        }
+        for i in 0..sq_cnt {
+            let info = buf.get_sq(IO_SQ_OFF + i * ENTRY_SIZE);
+            let queue = self
+                .funcs
+                .borrow()
+                .lookup(target, info.id)
+                .map_err(|_| AdminError::InvalidArg)?;
+            self.funcs.borrow_mut().set_sq_allocated(queue, true);
+            self.pal.lm_restore_sq(target, queue, &info)?;
+        }
+        Ok(())
+    }
+}
+
+/// Result of a check that only fails a command.
+type CmdCheck = Result<(), AdminStatus>;
+
+/// A set of host queue ids (IO queue ids are below 448).
+struct QidSet([u64; 7]);
+
+impl QidSet {
+    const fn new() -> Self {
+        Self([0; 7])
+    }
+
+    fn contains(&self, qid: u16) -> bool {
+        let i = usize::from(qid);
+        i < 448 && self.0[i / 64] & 1 << (i % 64) != 0
+    }
+
+    /// Adds `qid`; `false` if it was there already (or is out of range).
+    fn insert(&mut self, qid: u16) -> bool {
+        let i = usize::from(qid);
+        if i >= 448 || self.contains(qid) {
+            return false;
+        }
+        self.0[i / 64] |= 1 << (i % 64);
+        true
     }
 }
 

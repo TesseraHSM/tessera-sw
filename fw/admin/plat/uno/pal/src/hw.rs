@@ -435,6 +435,12 @@ impl AdminDoe for UnoAdminPal {
         self.doe_irqs.get() & doe::irq::ABORT != 0
     }
 
+    fn doe_discard_events(&self) {
+        // Also those the hardware latched since the last poll.
+        doe::take_irqs();
+        self.doe_irqs.update(|bits| *bits = 0);
+    }
+
     fn doe_recv(&self) -> AdminResult<()> {
         doe::set_status(doe::status::BUSY);
         let mut x = self.doe.get();

@@ -104,6 +104,9 @@ pub(crate) struct Func {
     pub epoch: u32,
     /// The HSM has not confirmed the function's last resource change.
     pub res_unacked: bool,
+    /// The VM launch GUID the HSM last confirmed with the function's
+    /// resources, if known.
+    pub guid: Option<[u8; 16]>,
 }
 
 /// The function manager: the resource table and per-function state.
@@ -125,6 +128,7 @@ impl FuncMgr {
                 admin_valid: false,
                 epoch: 0,
                 res_unacked: false,
+                guid: None,
             }; NUM_FUNCTIONS],
         }
     }
@@ -136,6 +140,7 @@ impl FuncMgr {
         for func in self.funcs.iter_mut() {
             func.res_cnt = 0;
             func.res_unacked = false;
+            func.guid = None;
         }
         for entry in self.res.iter() {
             if let Some(owner) = entry.owner {
@@ -165,6 +170,11 @@ impl FuncMgr {
     /// change.
     pub fn set_res_unacked(&mut self, f: Pfn, unacked: bool) {
         self.funcs[f.index()].res_unacked = unacked;
+    }
+
+    /// Records the VM launch GUID the HSM confirmed with `f`'s resources.
+    pub fn set_guid(&mut self, f: Pfn, guid: Option<[u8; 16]>) {
+        self.funcs[f.index()].guid = guid;
     }
 
     /// Whether a command fetched from `f` at `epoch` may still complete.
@@ -357,6 +367,7 @@ impl FuncMgr {
             func.admin_valid = false;
             func.epoch = func.epoch.wrapping_add(1);
             func.res_unacked = false;
+            func.guid = None;
         }
     }
 

@@ -159,6 +159,12 @@ pub struct Fake {
     pub hsm_calls: RefCell<Vec<HsmCall>>,
     /// The HSM's reply status to a request (`None`: no reply).
     pub hsm_policy: RefCell<Box<dyn Fn(HsmCall) -> Option<u8>>>,
+    /// How long the HSM takes to answer a request (ms).
+    pub hsm_delay: Cell<u64>,
+    /// VM launch GUIDs of the Set Resource requests, in order.
+    pub guids: RefCell<Vec<[u8; 16]>>,
+    /// The queue controller refuses to restore the IO queues with this id.
+    pub restore_fail_qid: Cell<Option<u16>>,
     pub hsm_requests: RefCell<VecDeque<HsmRequest>>,
     /// Replies to HSM requests: (header, status).
     pub hsm_replies: RefCell<Vec<(u32, u8)>>,
@@ -178,6 +184,8 @@ pub struct Fake {
     pub last_reset: Cell<u8>,
     /// TDISP notifications: (source priority, functions, first register).
     pub tdisp: RefCell<Vec<(u8, u128, u32)>>,
+    /// Time limits of the TDISP notifications, in order.
+    pub tdisp_timeouts: RefCell<Vec<u32>>,
     pub pcie_events: RefCell<Option<PcieEvents>>,
     pub link: Cell<Option<LinkStatus>>,
     pub perst_ups: Cell<u32>,
@@ -214,6 +222,9 @@ impl Fake {
             dma_fail: Cell::new(false),
             hsm_calls: RefCell::new(Vec::new()),
             hsm_policy: RefCell::new(Box::new(|_| Some(0))),
+            hsm_delay: Cell::new(0),
+            guids: RefCell::new(Vec::new()),
+            restore_fail_qid: Cell::new(None),
             hsm_requests: RefCell::new(VecDeque::new()),
             hsm_replies: RefCell::new(Vec::new()),
             sp_requests: RefCell::new(VecDeque::new()),
@@ -226,6 +237,7 @@ impl Fake {
             sp_doe_late: Cell::new(false),
             last_reset: Cell::new(0),
             tdisp: RefCell::new(Vec::new()),
+            tdisp_timeouts: RefCell::new(Vec::new()),
             pcie_events: RefCell::new(None),
             link: Cell::new(None),
             perst_ups: Cell::new(0),
@@ -374,7 +386,13 @@ impl Fake {
         self.hsm_calls.borrow_mut().push(call);
         let reply = (self.hsm_policy.borrow())(call);
         match reply {
-            Some(status) => Ok(IpcStatus(status)),
+            Some(status) => {
+                let delay = self.hsm_delay.get();
+                if delay != 0 {
+                    idle(self, delay).await;
+                }
+                Ok(IpcStatus(status))
+            }
             None => {
                 self.sleep_ms(timeout_ms).await;
                 Err(AdminError::Timeout)
@@ -576,7 +594,7 @@ impl AdminPlatform for Fake {
     }
 
     fn fips_error(&self) -> ! {
-        panic!("FIPS error state");
+        panic!("FIPS error state, paused {:?}", self.paused.get());
     }
 
     fn trigger_crash(&self, kind: u32) -> ! {
@@ -816,6 +834,9 @@ impl AdminCtrl for Fake {
     }
 
     fn lm_restore_cq(&self, pfn: Pfn, queue: QueueRef, info: &LmCqInfo) -> AdminResult<()> {
+        if self.restore_fail_qid.get() == Some(info.id) {
+            return Err(AdminError::Hardware);
+        }
         let cq = Cq {
             pfn: pfn.raw(),
             qid: info.id,
@@ -831,6 +852,9 @@ impl AdminCtrl for Fake {
     }
 
     fn lm_restore_sq(&self, pfn: Pfn, queue: QueueRef, info: &LmSqInfo) -> AdminResult<()> {
+        if self.restore_fail_qid.get() == Some(info.id) {
+            return Err(AdminError::Hardware);
+        }
         let sq = Sq {
             pfn: pfn.raw(),
             qid: info.id,
@@ -892,6 +916,11 @@ impl AdminDoe for Fake {
         self.doe_events.borrow().contains(&DoeEvent::Abort)
     }
 
+    fn doe_discard_events(&self) {
+        self.doe_events.borrow_mut().clear();
+        self.doe_calls.borrow_mut().push("discard");
+    }
+
     fn doe_recv(&self) -> AdminResult<()> {
         self.doe_calls.borrow_mut().push("recv");
         Ok(())
@@ -948,9 +977,10 @@ impl AdminHsm for Fake {
         &self,
         pfn: Pfn,
         mask: u128,
-        _guid: &[u8; 16],
+        guid: &[u8; 16],
         timeout_ms: u32,
     ) -> AdminResult<IpcStatus> {
+        self.guids.borrow_mut().push(*guid);
         self.hsm(HsmCall::SetResource(pfn.raw(), mask), timeout_ms)
             .await
     }
@@ -1039,7 +1069,8 @@ impl AdminSp for Fake {
         self.sp_doe_late.get()
     }
 
-    async fn sp_tdisp(&self, notify: &TdispNotify, _timeout_ms: u32) -> AdminResult<IpcStatus> {
+    async fn sp_tdisp(&self, notify: &TdispNotify, timeout_ms: u32) -> AdminResult<IpcStatus> {
+        self.tdisp_timeouts.borrow_mut().push(timeout_ms);
         let source = match notify.source {
             TdispSource::Tdisp => 0,
             TdispSource::Ide => 1,

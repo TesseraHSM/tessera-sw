@@ -13,10 +13,12 @@ use tsra_fw_admin_pal_traits::*;
 
 use crate::Admin;
 
-/// Longest the security processor may take to answer a notification. A
-/// TDISP error makes it stop the affected interfaces first, up to 1.2 s per
-/// function.
+/// Longest the security processor may take to answer a notification, on
+/// top of stopping the interfaces of a TDISP error's functions first.
 const SP_TDISP_TIMEOUT_MS: u32 = 30_000;
+
+/// Time the security processor allows per function to stop interfaces.
+const SP_STOP_IF_FN_MS: u32 = 1_200;
 
 /// Interval between checks while a firmware update holds notifications.
 const HOLD_POLL_MS: u32 = 20;
@@ -117,7 +119,8 @@ impl<P: AdminPal> Admin<P> {
                 continue;
             };
             self.tdisp.borrow().busy.set(true);
-            match self.pal.sp_tdisp(&notify, SP_TDISP_TIMEOUT_MS).await {
+            let timeout = SP_TDISP_TIMEOUT_MS + SP_STOP_IF_FN_MS * notify.fns.len();
+            match self.pal.sp_tdisp(&notify, timeout).await {
                 Ok(status) if !status.is_success() => {
                     warn!(self, "tdisp: SP status", priority(notify.source), status.0)
                 }

@@ -65,10 +65,7 @@ impl<P: AdminPal> Admin<P> {
         self.quiesce.idfu.set(true);
         self.set_pause(PauseOwner::Idfu, true);
         self.pal.set_ctrl_events_masked(true);
-        self.doe.held.set(true);
-        if !self.doe.busy.get() {
-            self.pal.doe_set_busy(true);
-        }
+        self.doe.hold(true);
 
         let mut status = None;
         loop {
@@ -132,10 +129,7 @@ impl<P: AdminPal> Admin<P> {
         self.quiesce.idfu.set(false);
         self.set_pause(PauseOwner::Idfu, false);
         self.pal.set_ctrl_events_masked(false);
-        self.doe.held.set(false);
-        if !self.doe.busy.get() {
-            self.pal.doe_set_busy(self.doe.sp_owns.get());
-        }
+        self.doe.hold(false);
     }
 
     /// Serves the SP's stop-interface requests forever.

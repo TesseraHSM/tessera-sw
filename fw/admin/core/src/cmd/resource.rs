@@ -3,11 +3,14 @@
 
 //! Set Resource Count (0xC3) and Get Resource Count (0xC4).
 //!
-//! The PF assigns queue resources to itself and its VFs. A changed count is
-//! passed to the HSM (as the function's resource bitmap, with the VM launch
-//! GUID), which provisions the function's partition accordingly. A change
-//! the HSM did not confirm is sent again by the next Set Resource Count for
-//! the function, even one with the same count.
+//! The PF assigns queue resources to itself and its VFs. The HSM gets the
+//! function's resource bitmap with the VM launch GUID and provisions the
+//! function's partition accordingly; for an unchanged bitmap it keeps the
+//! partition and binds the new GUID. An unchanged count is sent only with a
+//! GUID the HSM has not confirmed for the function (a new VM), or after a
+//! change the HSM did not confirm: the host replays Set Resource Count
+//! verbatim whenever it re-initializes a controller, and the HSM keeps the
+//! GUID across controller disables and resets.
 
 use tsra_fw_admin_pal_traits::*;
 
@@ -56,29 +59,34 @@ impl<P: AdminPal> Admin<P> {
             }
         }
         let func = self.funcs.borrow().func(target);
-        if count == func.res_cnt && !func.res_unacked {
+        let unchanged = count == func.res_cnt;
+        // The HSM holds this assignment already (without resources there is
+        // no partition to bind a GUID to).
+        if unchanged && !func.res_unacked && (count == 0 || func.guid == Some(guid)) {
             return Ok(AdminCompletion::ok(u32::from(count)));
         }
-        let fits = self
-            .funcs
-            .borrow_mut()
-            .set_res_cnt(target, count, |res, alloc| {
-                // Queues left on a released resource are unreachable now.
-                for (i, kind) in crate::func::KINDS.iter().enumerate() {
-                    let queue = QueueRef::Io { res, kind: *kind };
-                    if alloc & (1 << i) != 0 {
-                        self.pal.delete_sq(queue);
+        if !unchanged {
+            let fits = self
+                .funcs
+                .borrow_mut()
+                .set_res_cnt(target, count, |res, alloc| {
+                    // Queues left on a released resource are unreachable now.
+                    for (i, kind) in crate::func::KINDS.iter().enumerate() {
+                        let queue = QueueRef::Io { res, kind: *kind };
+                        if alloc & (1 << i) != 0 {
+                            self.pal.delete_sq(queue);
+                        }
+                        if alloc & (1 << (i + 3)) != 0 {
+                            self.pal.delete_cq(queue);
+                        }
                     }
-                    if alloc & (1 << (i + 3)) != 0 {
-                        self.pal.delete_cq(queue);
-                    }
-                }
-            });
-        if !fits {
-            return Err(AdminStatus::INTERNAL_ERROR);
+                });
+            if !fits {
+                return Err(AdminStatus::INTERNAL_ERROR);
+            }
+            self.funcs.borrow_mut().set_res_unacked(target, true);
+            self.store_table();
         }
-        self.funcs.borrow_mut().set_res_unacked(target, true);
-        self.store_table();
         let mask = self.funcs.borrow().res_mask(target);
         info!(
             self,
@@ -92,8 +100,14 @@ impl<P: AdminPal> Admin<P> {
             .await
         {
             Ok(status) if status.is_success() => {
-                self.funcs.borrow_mut().set_res_unacked(target, false);
-                Ok(AdminCompletion::ok(0))
+                let mut funcs = self.funcs.borrow_mut();
+                funcs.set_res_unacked(target, false);
+                funcs.set_guid(target, (count != 0).then_some(guid));
+                Ok(AdminCompletion::ok(if unchanged {
+                    u32::from(count)
+                } else {
+                    0
+                }))
             }
             Ok(status) => {
                 warn!(
