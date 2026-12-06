@@ -12,6 +12,8 @@ mod identify;
 mod queue;
 mod resource;
 
+use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+use embassy_sync::mutex::MutexGuard;
 use tsra_fw_admin_pal_traits::*;
 
 use crate::Admin;
@@ -38,6 +40,14 @@ pub(crate) mod opc {
 /// Shorthand for a handler's early error return.
 pub(crate) type CmdResult = Result<AdminCompletion, AdminStatus>;
 
+/// The function that issued a command, with its epoch when the command was
+/// fetched.
+#[derive(Clone, Copy)]
+pub(crate) struct Issuer {
+    pub pfn: Pfn,
+    pub epoch: u32,
+}
+
 impl<P: AdminPal> Admin<P> {
     /// Receives admin commands forever and queues them for the workers.
     pub async fn run_cmd_dispatch(&self) -> ! {
@@ -60,42 +70,74 @@ impl<P: AdminPal> Admin<P> {
     }
 
     /// Executes queued admin commands forever.
+    ///
+    /// A command whose controller was disabled or reset after it was
+    /// fetched is dropped: it neither acts nor completes. Handlers that wait
+    /// for a function's lock check again once they hold it (see
+    /// [`Self::lock_for`]).
     pub async fn run_cmd_worker(&self) -> ! {
         loop {
             let CmdJob { cmd, epoch } = self.cmds.receive().await;
-            let completion = self.execute(&cmd).await;
-            // A command whose controller was disabled (or reset) meanwhile
-            // has no queue to complete into.
-            if self.funcs.borrow().cmd_current(cmd.pfn, epoch)
-                && self.pal.post_cqe(&cmd, completion).await.is_err()
-            {
-                warn!(
-                    self,
-                    "cmd: completion post failed",
-                    cmd.pfn.cntrl_id(),
-                    cmd.sqe.opcode()
-                );
+            let issuer = Issuer {
+                pfn: cmd.pfn,
+                epoch,
+            };
+            if self.issuer_current(issuer) {
+                let completion = self.execute(&cmd, issuer).await;
+                if self.issuer_current(issuer)
+                    && self.pal.post_cqe(&cmd, completion).await.is_err()
+                    && self.issuer_current(issuer)
+                {
+                    warn!(
+                        self,
+                        "cmd: completion post failed",
+                        cmd.pfn.cntrl_id(),
+                        cmd.sqe.opcode()
+                    );
+                }
             }
             self.pal.release_cmd(cmd);
             self.cmds_busy.set(self.cmds_busy.get().saturating_sub(1));
         }
     }
 
+    /// Whether `issuer`'s controller still has the admin queues the command
+    /// was fetched from.
+    fn issuer_current(&self, issuer: Issuer) -> bool {
+        self.funcs.borrow().cmd_current(issuer.pfn, issuer.epoch)
+    }
+
+    /// Takes `f`'s lock for a command of `issuer`. Fails if the issuer's
+    /// controller was disabled or reset meanwhile: the command must not act
+    /// (and its completion is dropped).
+    pub(crate) async fn lock_for(
+        &self,
+        f: Pfn,
+        issuer: Issuer,
+    ) -> Result<MutexGuard<'_, NoopRawMutex, ()>, AdminStatus> {
+        let guard = self.lock_fn(f).await;
+        if self.issuer_current(issuer) {
+            Ok(guard)
+        } else {
+            Err(AdminStatus::INTERNAL_ERROR)
+        }
+    }
+
     /// Executes one admin command.
-    async fn execute(&self, cmd: &AdminCmd) -> AdminCompletion {
+    async fn execute(&self, cmd: &AdminCmd, issuer: Issuer) -> AdminCompletion {
         let f = cmd.pfn;
         let sqe = &cmd.sqe;
         let result = match sqe.opcode() {
-            opc::DELETE_SQ => self.cmd_delete_sq(f, sqe).await,
-            opc::CREATE_SQ => self.cmd_create_sq(f, sqe).await,
-            opc::DELETE_CQ => self.cmd_delete_cq(f, sqe).await,
-            opc::CREATE_CQ => self.cmd_create_cq(f, sqe).await,
+            opc::DELETE_SQ => self.cmd_delete_sq(issuer, sqe).await,
+            opc::CREATE_SQ => self.cmd_create_sq(issuer, sqe).await,
+            opc::DELETE_CQ => self.cmd_delete_cq(issuer, sqe).await,
+            opc::CREATE_CQ => self.cmd_create_cq(issuer, sqe).await,
             opc::IDENTIFY => self.cmd_identify(f, sqe).await,
             opc::SET_FEATURES => self.cmd_features(f, sqe, false),
             opc::GET_FEATURES => self.cmd_features(f, sqe, true),
-            opc::SET_RES_CNT => self.cmd_set_res_cnt(f, sqe).await,
+            opc::SET_RES_CNT => self.cmd_set_res_cnt(issuer, sqe).await,
             opc::GET_RES_CNT => self.cmd_get_res_cnt(sqe),
-            opc::VF_PREPARE..=opc::VF_RESTORE => self.cmd_lm(f, sqe).await,
+            opc::VF_PREPARE..=opc::VF_RESTORE => self.cmd_lm(issuer, sqe).await,
             _ => Err(AdminStatus::INVALID_OPCODE),
         };
         result.unwrap_or_else(AdminCompletion::err)

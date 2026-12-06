@@ -5,11 +5,12 @@
 //!
 //! IO queue ids name queue pairs on the resources the function owns (see
 //! [`crate::func`]). A submission queue's completions go to the completion
-//! queue with the same id.
+//! queue with the same id, so Create I/O Submission Queue requires that id.
 
 use tsra_fw_admin_pal_traits::*;
 
 use super::CmdResult;
+use super::Issuer;
 use crate::Admin;
 use crate::func::QidType;
 use crate::func::qid_type;
@@ -55,12 +56,13 @@ impl CreateQueue {
 
 impl<P: AdminPal> Admin<P> {
     /// Create I/O Completion Queue (0x05).
-    pub(super) async fn cmd_create_cq(&self, f: Pfn, sqe: &AdminSqe) -> CmdResult {
+    pub(super) async fn cmd_create_cq(&self, issuer: Issuer, sqe: &AdminSqe) -> CmdResult {
+        let f = issuer.pfn;
         let cq = CreateQueue::parse(sqe);
         if !cq.pc {
             return Err(AdminStatus::INTERNAL_ERROR);
         }
-        if cq.qsize == 0 {
+        if cq.qsize == 0 || cq.qsize > MAX_QUEUE_SIZE {
             return Err(AdminStatus::INVALID_QSIZE);
         }
         let iv = cq.cdw11_hi;
@@ -74,7 +76,7 @@ impl<P: AdminPal> Admin<P> {
             }
             _ => {}
         }
-        let _guard = self.lock_fn(f).await;
+        let _guard = self.lock_for(f, issuer).await?;
         let queue = self.funcs.borrow().lookup(f, cq.qid)?;
         if self.funcs.borrow().cq_allocated(queue) {
             return Err(AdminStatus::INTERNAL_ERROR);
@@ -93,13 +95,14 @@ impl<P: AdminPal> Admin<P> {
     }
 
     /// Create I/O Submission Queue (0x01).
-    pub(super) async fn cmd_create_sq(&self, f: Pfn, sqe: &AdminSqe) -> CmdResult {
+    pub(super) async fn cmd_create_sq(&self, issuer: Issuer, sqe: &AdminSqe) -> CmdResult {
+        let f = issuer.pfn;
         let sq = CreateQueue::parse(sqe);
         let cqid = sq.cdw11_hi;
         if !sq.pc {
             return Err(AdminStatus::INTERNAL_ERROR);
         }
-        if sq.qsize == 0 {
+        if sq.qsize == 0 || sq.qsize > MAX_QUEUE_SIZE {
             return Err(AdminStatus::INVALID_QSIZE);
         }
         if cqid == 0 {
@@ -108,12 +111,14 @@ impl<P: AdminPal> Admin<P> {
         if sq.qid == 0 {
             return Err(AdminStatus::INVALID_QID);
         }
-        let _guard = self.lock_fn(f).await;
-        let cq = self.funcs.borrow().lookup(f, cqid)?;
-        if !self.funcs.borrow().cq_allocated(cq) {
+        if cqid != sq.qid {
+            return Err(AdminStatus::INVALID_CQ);
+        }
+        let _guard = self.lock_for(f, issuer).await?;
+        let queue = self.funcs.borrow().lookup(f, sq.qid)?;
+        if !self.funcs.borrow().cq_allocated(queue) {
             return Err(AdminStatus::INTERNAL_ERROR);
         }
-        let queue = self.funcs.borrow().lookup(f, sq.qid)?;
         if self.funcs.borrow().sq_allocated(queue) {
             return Err(AdminStatus::INTERNAL_ERROR);
         }
@@ -130,12 +135,13 @@ impl<P: AdminPal> Admin<P> {
     }
 
     /// Delete I/O Completion Queue (0x04).
-    pub(super) async fn cmd_delete_cq(&self, f: Pfn, sqe: &AdminSqe) -> CmdResult {
+    pub(super) async fn cmd_delete_cq(&self, issuer: Issuer, sqe: &AdminSqe) -> CmdResult {
+        let f = issuer.pfn;
         let qid = sqe.cdw(10) as u16;
         if qid == 0 {
             return Err(AdminStatus::INVALID_QID);
         }
-        let _guard = self.lock_fn(f).await;
+        let _guard = self.lock_for(f, issuer).await?;
         let queue = self.funcs.borrow().lookup(f, qid)?;
         if self.funcs.borrow().sq_allocated(queue) {
             return Err(AdminStatus::INVALID_QUEUE_DELETION);
@@ -154,12 +160,13 @@ impl<P: AdminPal> Admin<P> {
     /// Stops fetching from the queue and waits for the commands already
     /// fetched to complete before deleting it. If they do not complete in
     /// time the queue is deleted anyway; their completions are discarded.
-    pub(super) async fn cmd_delete_sq(&self, f: Pfn, sqe: &AdminSqe) -> CmdResult {
+    pub(super) async fn cmd_delete_sq(&self, issuer: Issuer, sqe: &AdminSqe) -> CmdResult {
+        let f = issuer.pfn;
         let qid = sqe.cdw(10) as u16;
         if qid == 0 {
             return Err(AdminStatus::INVALID_QID);
         }
-        let _guard = self.lock_fn(f).await;
+        let _guard = self.lock_for(f, issuer).await?;
         let queue = self.funcs.borrow().lookup(f, qid)?;
         if !self.funcs.borrow().sq_allocated(queue) {
             return Err(AdminStatus::INTERNAL_ERROR);

@@ -82,6 +82,10 @@ pub trait AdminSp {
     /// waits for its reply.
     async fn sp_doe(&self, timeout_ms: u32) -> AdminResult<IpcStatus>;
 
+    /// Whether the SP may still be processing a DOE request whose reply
+    /// timed out: the mailbox buffer is not free until its reply arrives.
+    fn sp_doe_pending(&self) -> bool;
+
     /// Sends a TDISP notification to the SP and waits for its reply.
     async fn sp_tdisp(&self, notify: &TdispNotify, timeout_ms: u32) -> AdminResult<IpcStatus>;
 }

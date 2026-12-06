@@ -10,8 +10,6 @@
 //! function at a time, lowest first; subsystem resets after pending
 //! enable/disable changes.
 
-use embassy_futures::select::Either;
-use embassy_futures::select::select;
 use tsra_fw_admin_pal_traits::*;
 
 use crate::Admin;
@@ -30,15 +28,12 @@ impl<P: AdminPal> Admin<P> {
         let mut changed = FnSet::EMPTY;
         let mut nssr = FnSet::EMPTY;
         loop {
-            changed.merge(self.ctrl_injected.take());
             if changed.is_empty() && nssr.is_empty() {
-                match select(self.pal.ctrl_events(), self.ctrl_kick.wait()).await {
-                    Either::First(events) => {
-                        changed.merge(events.en_changed);
-                        nssr.merge(events.nssr);
-                    }
-                    Either::Second(()) => {}
-                }
+                self.ctrl_idle.set(true);
+                let events = self.pal.ctrl_events().await;
+                self.ctrl_idle.set(false);
+                changed.merge(events.en_changed);
+                nssr.merge(events.nssr);
                 continue;
             }
             if let Some(f) = changed.pop_first() {
@@ -54,15 +49,6 @@ impl<P: AdminPal> Admin<P> {
                 self.ctrl_disable(f, PfnAction::Migrate).await;
             }
         }
-    }
-
-    /// Queues a controller-enable change the firmware made itself, in case
-    /// the hardware does not report firmware writes.
-    pub(crate) fn inject_ctrl_change(&self, f: Pfn) {
-        let mut set = self.ctrl_injected.get();
-        set.insert(f);
-        self.ctrl_injected.set(set);
-        self.ctrl_kick.signal(());
     }
 
     /// Enables `f`'s controller: tells the HSM, creates the admin queues

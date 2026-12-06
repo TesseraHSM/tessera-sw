@@ -142,6 +142,9 @@ fn cq_config(f: Pfn, qid: u16, base: u64, size: u16, vector: Option<u32>) -> CqC
     }
 }
 
+// The admin core's queue-size checks follow what the controllers advertise.
+const _: () = assert!(ucd::MQES == MAX_QUEUE_SIZE);
+
 impl AdminCtrl for UnoAdminPal {
     fn ctrl_init(&self, full: bool) {
         for id in 0..ucd::CONTROLLERS {
@@ -426,6 +429,10 @@ impl AdminDoe for UnoAdminPal {
                 Some(*event)
             })
             .await
+    }
+
+    fn doe_abort_pending(&self) -> bool {
+        self.doe_irqs.get() & doe::irq::ABORT != 0
     }
 
     fn doe_recv(&self) -> AdminResult<()> {

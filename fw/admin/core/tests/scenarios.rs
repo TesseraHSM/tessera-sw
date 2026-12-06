@@ -97,6 +97,11 @@ fn io_queue_commands() {
             AdminStatus::INTERNAL_ERROR.0
         );
         assert_eq!(cq(2, ien(1)).await.status, AdminStatus::INVALID_QSIZE.0);
+        let too_big = 2 | 1024 << 16;
+        assert_eq!(
+            cq(too_big, ien(1)).await.status,
+            AdminStatus::INVALID_QSIZE.0
+        );
         assert_eq!(
             cq(2 | sz, ien(16)).await.status,
             AdminStatus::INVALID_VECTOR.0
@@ -127,6 +132,12 @@ fn io_queue_commands() {
         assert_eq!(sq(2, 0).await.status, AdminStatus::INVALID_CQ.0);
         assert_eq!(sq(2, 2).await.status, AdminStatus::INTERNAL_ERROR.0);
         assert_eq!(sq(1, 1).await.status, AdminStatus::INTERNAL_ERROR.0);
+        // Completions go to the completion queue with the SQ's own id.
+        assert_eq!(sq(2, 1).await.status, AdminStatus::INVALID_CQ.0);
+        assert!(fake.find_sq(PF, 2).is_none());
+        let sq_cdw = [2 | 1024 << 16, 1 | 2 << 16, 0, 0, 0, 0];
+        let cqe = exec(fake, PF, CREATE_SQ, 0xA000, sq_cdw).await;
+        assert_eq!(cqe.status, AdminStatus::INVALID_QSIZE.0);
 
         let delete = |opcode: u8, qid: u32| exec(fake, PF, opcode, 0, [qid, 0, 0, 0, 0, 0]);
         let status = delete(DELETE_CQ, 1).await.status;
@@ -235,6 +246,83 @@ fn vf_commands_and_resources() {
         assert!(fake.find_sq(vf(0), 1).is_none());
         assert!(!fake.sqs.borrow().contains_key(&(0, 0)));
         assert_eq!(owned_by(fake, vf(0)), 1);
+
+        // With a new count too, the VF's IO drains and the HSM disables it
+        // before its resources move.
+        enable(fake, vf(0)).await;
+        create_pair(fake, vf(0), 1, 1).await;
+        fake.update_sq(vf(0), 1, |q| q.in_flight = 1);
+        let calls = fake.hsm_calls.borrow().len();
+        let cid = fake.submit(PF, SET_RES_CNT, 0, [1, 2, 0, 0, 0, 0]);
+        idle(fake, 100).await;
+        assert!(fake.cqe(PF, cid).is_none());
+        assert_eq!(fake.hsm_calls.borrow().len(), calls);
+        fake.update_sq(vf(0), 1, |q| q.in_flight = 0);
+        until(|| fake.cqe(PF, cid).is_some()).await;
+        let order = [HsmCall::Pfn(0, 0), HsmCall::SetResource(0, 0b11)];
+        assert_eq!(fake.hsm_calls.borrow()[calls..], order);
+        assert!(!fake.ctrl(vf(0)).rdy);
+    });
+}
+
+#[test]
+fn unconfirmed_resources_are_sent_again() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        fake.on_hsm(|call| match call {
+            HsmCall::SetResource(..) => Some(IpcStatus::FAILED.0),
+            _ => Some(0),
+        });
+        let cqe = set_res(fake, vf(0), 2).await;
+        assert_eq!(cqe.status, AdminStatus::INTERNAL_ERROR.0);
+
+        // The retry with the same count still reaches the HSM.
+        fake.on_hsm(|_| Some(0));
+        let calls = fake.hsm_calls.borrow().len();
+        let cqe = set_res(fake, vf(0), 2).await;
+        assert_eq!((cqe.status, cqe.dw0), (0, 0));
+        assert_eq!(
+            fake.hsm_calls.borrow()[calls..],
+            [HsmCall::SetResource(0, 0b11)]
+        );
+
+        // Once confirmed, the same count changes nothing.
+        let cqe = set_res(fake, vf(0), 2).await;
+        assert_eq!((cqe.status, cqe.dw0), (0, 2));
+        assert_eq!(fake.hsm_calls.borrow().len(), calls + 1);
+    });
+}
+
+#[test]
+fn commands_of_a_disabled_controller_do_not_act() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    // The controller task holds the PF while the HSM does not answer its
+    // disable.
+    fake.on_hsm(|call| match call {
+        HsmCall::Pfn(64, 0) => None,
+        _ => Some(0),
+    });
+    run(&admin, async {
+        enable(fake, PF).await;
+        set_res(fake, PF, 1).await;
+        fake.host_disable(PF);
+        until(|| fake.hsm_called(HsmCall::Pfn(64, 0))).await;
+
+        // Fetched before the teardown, a Create CQ waits for the PF, then
+        // finds its controller gone.
+        let released = fake.released.get();
+        let cq = [1 | 15 << 16, 3 | 1 << 16, 0, 0, 0, 0];
+        let cid = fake.submit(PF, CREATE_CQ, queue_base(PF, 1, false), cq);
+        until(|| fake.released.get() == released + 1).await;
+        assert!(!fake.ctrl(PF).rdy);
+        assert!(fake.cqe(PF, cid).is_none());
+        assert!(fake.find_cq(PF, 1).is_none());
+
+        enable(fake, PF).await;
+        create_pair(fake, PF, 1, 1).await;
     });
 }
 
@@ -495,6 +583,54 @@ fn stop_interface_disables_partitions() {
     });
 }
 
+#[test]
+fn stop_interface_reports_failures_in_time() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        for n in [0, 1] {
+            set_res(fake, vf(n), 1).await;
+            enable(fake, vf(n)).await;
+        }
+        create_pair(fake, vf(0), 1, 1).await;
+        // The HSM refuses to disable VF0, and holds VF1 in a Set Resource
+        // Count it does not answer.
+        fake.on_hsm(|call| match call {
+            HsmCall::Pfn(0, 0) => Some(IpcStatus::FAILED.0),
+            HsmCall::SetResource(1, _) => None,
+            _ => Some(0),
+        });
+        fake.submit(PF, SET_RES_CNT, 0, [2, 2, 0, 0, 0, 0]);
+        until(|| {
+            let calls = fake.hsm_calls.borrow();
+            calls
+                .iter()
+                .any(|c| matches!(c, HsmCall::SetResource(1, _)))
+        })
+        .await;
+
+        let mut fns = FnSet::EMPTY;
+        for f in [vf(0), vf(1), PF] {
+            fns.insert(f);
+        }
+        let request = StopIfRequest {
+            fns: Some(fns),
+            header: 7,
+        };
+        let start = fake.now.get();
+        fake.stop_if_requests.borrow_mut().push_back(request);
+        until(|| !fake.stop_if_replies.borrow().is_empty()).await;
+        // Within the SP's 1.2 s per function, VF1's lock included.
+        assert!(fake.now.get() - start <= 3 * 1_200);
+        let reply = (7, IpcStatus::FAILED.0);
+        assert_eq!(fake.stop_if_replies.borrow()[0], reply);
+        assert!(fake.has_log("stopif: function busy"));
+        assert!(fake.hsm_called(HsmCall::Pfn(64, 0)));
+        assert!(!fake.find_sq(vf(0), 1).unwrap().1.enabled);
+    });
+}
+
 fn shutdown(drain_ms: u32, header: u32) -> SpRequest {
     SpRequest {
         kind: SpRequestKind::Shutdown { drain_ms },
@@ -561,9 +697,33 @@ fn firmware_update_lets_a_doe_exchange_finish() {
         until(|| !fake.sp_replies.borrow().is_empty()).await;
         assert_eq!(fake.sp_replies.borrow()[0], (1, 0));
         let calls = [
-            "ready", "recv", "recv", "end_recv", "send", "end_send", "busy",
+            "ready", "recv", "recv", "end_recv", "sp", "send", "end_send", "busy",
         ];
         assert_eq!(fake.take_doe_calls(), calls);
+    });
+}
+
+#[test]
+fn firmware_update_waits_for_controller_changes() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    // The HSM does not answer VF0's enable: the controller task waits 10 s.
+    fake.on_hsm(|call| match call {
+        HsmCall::Pfn(0, 1) => None,
+        _ => Some(0),
+    });
+    run(&admin, async {
+        enable(fake, PF).await;
+        set_res(fake, vf(0), 1).await;
+        fake.host_enable(vf(0));
+        until(|| fake.hsm_called(HsmCall::Pfn(0, 1))).await;
+        let start = fake.now.get();
+        fake.sp_requests.borrow_mut().push_back(shutdown(20_000, 1));
+        until(|| !fake.sp_replies.borrow().is_empty()).await;
+        assert!(fake.now.get() - start >= 9_000);
+        assert!(fake.has_log("HSM enable no reply"));
+        assert_eq!(fake.sp_replies.borrow()[0], (1, 0));
+        assert!(matches!(fake.last_hsm_call(), Some(HsmCall::Shutdown(_))));
     });
 }
 
@@ -680,7 +840,10 @@ fn doe_exchanges() {
         event(DoeEvent::RxReady);
         event(DoeEvent::Go);
         idle(fake, 5).await;
-        assert_eq!(fake.take_doe_calls(), ["recv", "recv", "end_recv", "send"]);
+        assert_eq!(
+            fake.take_doe_calls(),
+            ["recv", "recv", "end_recv", "sp", "send"]
+        );
         event(DoeEvent::TxReady);
         event(DoeEvent::TxDone);
         idle(fake, 5).await;
@@ -690,7 +853,7 @@ fn doe_exchanges() {
         fake.sp_doe_status.set(IpcStatus::FAILED.0);
         event(DoeEvent::Go);
         idle(fake, 5).await;
-        assert_eq!(fake.take_doe_calls(), ["recv", "end_recv", "error"]);
+        assert_eq!(fake.take_doe_calls(), ["recv", "end_recv", "sp", "error"]);
         event(DoeEvent::Go);
         idle(fake, 5).await;
         assert!(fake.take_doe_calls().is_empty());
@@ -702,7 +865,7 @@ fn doe_exchanges() {
         fake.sp_doe_status.set(0);
         event(DoeEvent::Go);
         idle(fake, 5).await;
-        assert_eq!(fake.take_doe_calls(), ["recv", "end_recv", "send"]);
+        assert_eq!(fake.take_doe_calls(), ["recv", "end_recv", "sp", "send"]);
         fake.pcie(|e| e.perst_down = true);
         until(|| fake.perst_downs.get() == 1).await;
         event(DoeEvent::Go);
@@ -712,6 +875,64 @@ fn doe_exchanges() {
         until(|| fake.perst_ups.get() == 1).await;
         idle(fake, 5).await;
         assert_eq!(fake.take_doe_calls(), ["ready"]);
+
+        // A failed link bring-up leaves the mailbox alone.
+        fake.pcie(|e| e.perst_down = true);
+        until(|| fake.perst_downs.get() == 2).await;
+        fake.perst_up_fail.set(true);
+        fake.pcie(|e| e.perst_up = true);
+        until(|| fake.perst_ups.get() == 2).await;
+        idle(fake, 5).await;
+        assert!(fake.take_doe_calls().is_empty());
+        fake.perst_up_fail.set(false);
+        fake.pcie(|e| e.perst_up = true);
+        until(|| fake.perst_ups.get() == 3).await;
+        idle(fake, 5).await;
+        assert_eq!(fake.take_doe_calls(), ["ready"]);
+    });
+}
+
+#[test]
+fn doe_exchange_outlived_by_abort_or_sp_timeout() {
+    let admin = start(Fake::link_up());
+    let fake = admin.pal();
+    let event = |e| fake.doe_events.borrow_mut().push_back(e);
+    run(&admin, async {
+        idle(fake, 1).await;
+        fake.take_doe_calls();
+
+        // The host aborts while the SP works: the response is not sent.
+        fake.sp_doe_delay.set(100);
+        event(DoeEvent::Go);
+        idle(fake, 20).await;
+        event(DoeEvent::Abort);
+        idle(fake, 200).await;
+        let calls = ["recv", "end_recv", "sp", "abort", "reset", "ready"];
+        assert_eq!(fake.take_doe_calls(), calls);
+
+        // The SP does not answer: the mailbox stays busy, refuses requests
+        // and leaves the buffer alone, until it does.
+        fake.sp_doe_delay.set(0);
+        fake.sp_doe_silent.set(true);
+        event(DoeEvent::Go);
+        idle(fake, 5_100).await;
+        assert_eq!(fake.take_doe_calls(), ["recv", "end_recv", "sp", "error"]);
+        event(DoeEvent::Abort);
+        idle(fake, 5).await;
+        assert_eq!(fake.take_doe_calls(), ["reset", "busy"]);
+        event(DoeEvent::Go);
+        idle(fake, 5).await;
+        assert_eq!(fake.take_doe_calls(), ["error"]);
+        event(DoeEvent::Abort);
+        idle(fake, 5).await;
+        assert_eq!(fake.take_doe_calls(), ["reset", "busy"]);
+        fake.sp_doe_silent.set(false);
+        fake.sp_doe_late.set(false);
+        idle(fake, 150).await;
+        assert_eq!(fake.take_doe_calls(), ["abort", "ready"]);
+        event(DoeEvent::Go);
+        idle(fake, 5).await;
+        assert_eq!(fake.take_doe_calls(), ["recv", "end_recv", "sp", "send"]);
     });
 }
 
@@ -878,5 +1099,64 @@ fn firmware_update_reset_keeps_queues() {
         assert_eq!(cqe.status, AdminStatus::INTERNAL_ERROR.0);
         let cqe = exec(fake, PF, DELETE_SQ, 0, [1, 0, 0, 0, 0, 0]).await;
         assert_eq!(cqe.status, 0);
+    });
+}
+
+#[test]
+fn pcie_reset_waits_for_the_hsm() {
+    let admin = start(Fake::link_up());
+    let fake = admin.pal();
+    fake.on_hsm(|call| match call {
+        HsmCall::Reset(_) => None,
+        _ => Some(0),
+    });
+    run(&admin, async {
+        enable(fake, PF).await;
+        set_res(fake, PF, 1).await;
+        create_pair(fake, PF, 1, 1).await;
+        fake.pcie(|e| e.flr = true);
+        idle(fake, 25_000).await;
+        // Nothing is freed before the HSM has released its partitions.
+        assert!(fake.has_log("HSM reset acknowledgement late"));
+        assert_eq!(owned_by(fake, PF), 1);
+        assert!(fake.find_sq(PF, 1).is_some());
+        assert!(fake.flrs.borrow().is_empty());
+        fake.on_hsm(|_| Some(0));
+        until(|| fake.flrs.borrow().contains(&64)).await;
+        assert_eq!(owned_by(fake, PF), 0);
+        assert!(fake.sqs.borrow().is_empty());
+        let resets = fake
+            .hsm_calls
+            .borrow()
+            .iter()
+            .filter(|c| matches!(c, HsmCall::Reset(_)))
+            .count();
+        assert_eq!(resets, 1);
+    });
+}
+
+#[test]
+fn failed_vf_save_keeps_the_vf() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        set_res(fake, vf(0), 1).await;
+        enable(fake, vf(0)).await;
+        create_pair(fake, vf(0), 1, 1).await;
+        let lm = |opcode| exec(fake, PF, opcode, 0x8_0000, [1, 0, 0, 0, 0, 0]);
+        assert_eq!(lm(VF_STOP).await.status, 0);
+
+        // The image cannot be copied: the VF stays, for a retry.
+        fake.dma_fail.set(true);
+        let status = lm(VF_SAVE).await.status;
+        assert_eq!(status, AdminStatus::DATA_TRANSFER_ERROR.0);
+        assert!(fake.ctrl(vf(0)).rdy && fake.ctrl(vf(0)).en);
+        assert!(fake.find_sq(vf(0), 1).is_some());
+
+        fake.dma_fail.set(false);
+        assert_eq!(lm(VF_SAVE).await.status, 0);
+        assert!(!fake.ctrl(vf(0)).rdy && !fake.ctrl(vf(0)).en);
+        assert!(fake.find_sq(vf(0), 1).is_none());
     });
 }

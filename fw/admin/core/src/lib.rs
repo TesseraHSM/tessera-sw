@@ -126,10 +126,11 @@ pub struct Admin<P: AdminPal> {
     cmds_busy: Cell<u32>,
     /// Live-migration image buffer.
     lm_buf: Mutex<NoopRawMutex, lm::LmBuf>,
-    /// Controllers whose `CC.EN` the firmware wrote itself.
-    ctrl_injected: Cell<FnSet>,
-    ctrl_kick: Signal<NoopRawMutex, ()>,
+    /// The controller task has no change pending or in progress.
+    ctrl_idle: Cell<bool>,
     vflr_pending: Cell<u64>,
+    /// The VF FLR task is resetting VFs.
+    vflr_busy: Cell<bool>,
     vflr_kick: Signal<NoopRawMutex, ()>,
     tdisp: RefCell<tdisp::TdispQueue>,
     tdisp_kick: Signal<NoopRawMutex, ()>,
@@ -148,9 +149,9 @@ impl<P: AdminPal> Admin<P> {
             cmds: Channel::new(),
             cmds_busy: Cell::new(0),
             lm_buf: Mutex::new(lm::LmBuf::new()),
-            ctrl_injected: Cell::new(FnSet::EMPTY),
-            ctrl_kick: Signal::new(),
+            ctrl_idle: Cell::new(true),
             vflr_pending: Cell::new(0),
+            vflr_busy: Cell::new(false),
             vflr_kick: Signal::new(),
             tdisp: RefCell::new(tdisp::TdispQueue::new()),
             tdisp_kick: Signal::new(),

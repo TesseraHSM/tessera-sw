@@ -5,11 +5,14 @@
 //!
 //! The PF assigns queue resources to itself and its VFs. A changed count is
 //! passed to the HSM (as the function's resource bitmap, with the VM launch
-//! GUID), which provisions the function's partition accordingly.
+//! GUID), which provisions the function's partition accordingly. A change
+//! the HSM did not confirm is sent again by the next Set Resource Count for
+//! the function, even one with the same count.
 
 use tsra_fw_admin_pal_traits::*;
 
 use super::CmdResult;
+use super::Issuer;
 use crate::Admin;
 
 /// Longest the HSM may take to provision a partition (key generation).
@@ -27,8 +30,8 @@ impl<P: AdminPal> Admin<P> {
     /// Set Resource Count (0xC3), PF only.
     ///
     /// DW0 is the count when it did not change, and 0 when it changed.
-    pub(super) async fn cmd_set_res_cnt(&self, issuer: Pfn, sqe: &AdminSqe) -> CmdResult {
-        if !issuer.is_pf() {
+    pub(super) async fn cmd_set_res_cnt(&self, issuer: Issuer, sqe: &AdminSqe) -> CmdResult {
+        if !issuer.pfn.is_pf() {
             return Err(AdminStatus::INVALID_OPCODE);
         }
         let count = sqe.cdw(11);
@@ -39,14 +42,21 @@ impl<P: AdminPal> Admin<P> {
         let target = Pfn::from_cntrl_id(sqe.cdw(10)).ok_or(AdminStatus::INVALID_FIELD)?;
         let guid = sqe.cdw12_15_bytes();
 
-        let _guard = self.lock_fn(target).await;
+        let _guard = self.lock_for(target, issuer).await?;
         // An enabled VF is torn down first, even if its count does not
-        // change: its VM is gone, and the host re-probes it.
-        if !target.is_pf() && self.pal.ctrl_state(target).enabled {
-            self.pal.set_enable(target, false);
-            self.inject_ctrl_change(target);
+        // change: its VM is gone, and the host re-probes it. Its IO drains
+        // and the HSM disables its partition before any resource moves.
+        if !target.is_pf() {
+            let state = self.pal.ctrl_state(target);
+            if state.enabled {
+                self.pal.set_enable(target, false);
+            }
+            if state.ready {
+                self.ctrl_disable(target, PfnAction::Disable).await;
+            }
         }
-        if count == self.funcs.borrow().func(target).res_cnt {
+        let func = self.funcs.borrow().func(target);
+        if count == func.res_cnt && !func.res_unacked {
             return Ok(AdminCompletion::ok(u32::from(count)));
         }
         let fits = self
@@ -67,6 +77,7 @@ impl<P: AdminPal> Admin<P> {
         if !fits {
             return Err(AdminStatus::INTERNAL_ERROR);
         }
+        self.funcs.borrow_mut().set_res_unacked(target, true);
         self.store_table();
         let mask = self.funcs.borrow().res_mask(target);
         info!(
@@ -80,7 +91,10 @@ impl<P: AdminPal> Admin<P> {
             .hsm_set_resource(target, mask, &guid, HSM_SET_RESOURCE_TIMEOUT_MS)
             .await
         {
-            Ok(status) if status.is_success() => Ok(AdminCompletion::ok(0)),
+            Ok(status) if status.is_success() => {
+                self.funcs.borrow_mut().set_res_unacked(target, false);
+                Ok(AdminCompletion::ok(0))
+            }
             Ok(status) => {
                 warn!(
                     self,

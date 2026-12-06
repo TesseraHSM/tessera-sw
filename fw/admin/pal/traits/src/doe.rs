@@ -32,6 +32,10 @@ pub trait AdminDoe {
     /// Waits for the next mailbox event.
     async fn doe_event(&self) -> DoeEvent;
 
+    /// Whether the host aborted the exchange: an [`DoeEvent::Abort`] is
+    /// pending, not yet returned by [`Self::doe_event`].
+    fn doe_abort_pending(&self) -> bool;
+
     /// Moves request data from the receive FIFO into the buffer.
     fn doe_recv(&self) -> AdminResult<()>;
 

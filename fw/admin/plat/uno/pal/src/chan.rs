@@ -15,6 +15,8 @@
 //! Each requester has one request in flight at a time: an async mutex
 //! serializes its users, and a reply is matched on opcode and tag. Rings
 //! are re-polled periodically, so a lost doorbell only delays a message.
+//! A late reply is discarded, but a DOE request to the SP is remembered
+//! until its reply comes: the SP works in the DOE buffer until then.
 
 use core::cell::Cell;
 
@@ -95,6 +97,8 @@ pub struct Channels {
     sp_srv: Responder,
     stop_if: Responder,
     reset_lock: Mutex<NoopRawMutex, ()>,
+    /// Header of a DOE request to the SP that got no reply in time.
+    sp_doe_late: Cell<Option<u32>>,
 }
 
 // SAFETY: single core; only thread-mode code (tasks and the run loop)
@@ -156,6 +160,7 @@ impl Channels {
                 tx_desc: 9,
             },
             reset_lock: Mutex::new(()),
+            sp_doe_late: Cell::new(None),
         }
     }
 
@@ -182,6 +187,10 @@ impl Channels {
 
     /// Sends `request` on `client` and waits up to `timeout_ms` for its
     /// reply.
+    ///
+    /// # Errors
+    /// - [`AdminError::NoResource`] if the request could not be sent.
+    /// - [`AdminError::Timeout`] if it was sent but not answered.
     async fn request(&self, client: &Client, request: Msg, timeout_ms: u32) -> AdminResult<Msg> {
         let _guard = client.lock.lock().await;
         let header = request[0];
@@ -189,12 +198,15 @@ impl Channels {
         // The peer may still hold an earlier request that timed out.
         while !client.chan.send(&self.ipc, &request) {
             if Instant::now() >= deadline {
-                return Err(AdminError::Timeout);
+                return Err(AdminError::NoResource);
             }
             self.doorbell(client.chan.rx_desc).await;
         }
         loop {
-            if let Some(reply) = client.chan.poll_reply(|m| msg::is_reply_to(m, header)) {
+            if let Some(reply) = client.chan.poll_reply(|m| {
+                self.note_reply(m);
+                msg::is_reply_to(m, header)
+            }) {
                 return Ok(reply);
             }
             if Instant::now() >= deadline {
@@ -228,6 +240,45 @@ impl Channels {
         self.request(&self.sp, request, timeout_ms).await
     }
 
+    /// Sends a DOE request to the SP (built with a fresh tag) and returns
+    /// the reply. A request the SP did not answer is remembered (see
+    /// [`Self::sp_doe_pending`]).
+    pub async fn sp_doe(&self, build: impl FnOnce(u8) -> Msg, timeout_ms: u32) -> AdminResult<Msg> {
+        let request = build(self.sp.next_tag());
+        let result = self.request(&self.sp, request, timeout_ms).await;
+        if let Err(AdminError::Timeout) = result {
+            self.sp_doe_late.set(Some(request[0]));
+        }
+        result
+    }
+
+    /// Whether the SP has not yet answered a DOE request that timed out.
+    pub fn sp_doe_pending(&self) -> bool {
+        if self.sp_doe_late.get().is_none() {
+            return false;
+        }
+        // With no request in flight, any reply in the ring is a late one.
+        if let Ok(_guard) = self.sp.lock.try_lock() {
+            self.sp.chan.poll_reply(|m| {
+                self.note_reply(m);
+                false
+            });
+        }
+        self.sp_doe_late.get().is_some()
+    }
+
+    /// Notes a reply taken from a ring: the late reply to a DOE request
+    /// frees the DOE buffer.
+    fn note_reply(&self, reply: &Msg) {
+        if self
+            .sp_doe_late
+            .get()
+            .is_some_and(|late| msg::is_reply_to(reply, late))
+        {
+            self.sp_doe_late.set(None);
+        }
+    }
+
     /// Reports a PCIe reset to the HSM and waits for its acknowledgement.
     pub async fn hsm_reset(&self, reason: ResetReason, timeout_ms: u32) -> AdminResult<()> {
         let _guard = self.reset_lock.lock().await;
@@ -237,6 +288,21 @@ impl Channels {
         };
         self.ipc.clear(DESC_RESET_ACK);
         self.ipc.ring(DESC_RESET_EVENT, value);
+        match select(
+            self.ipc.wait(DESC_RESET_ACK),
+            Timer::after(Duration::from_millis(u64::from(timeout_ms))),
+        )
+        .await
+        {
+            Either::First(_) => Ok(()),
+            Either::Second(()) => Err(AdminError::Timeout),
+        }
+    }
+
+    /// Waits on for the HSM's acknowledgement of the PCIe reset event sent
+    /// last (an acknowledgement that came meanwhile is latched).
+    pub async fn hsm_reset_wait(&self, timeout_ms: u32) -> AdminResult<()> {
+        let _guard = self.reset_lock.lock().await;
         match select(
             self.ipc.wait(DESC_RESET_ACK),
             Timer::after(Duration::from_millis(u64::from(timeout_ms))),

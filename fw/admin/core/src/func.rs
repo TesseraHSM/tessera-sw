@@ -102,6 +102,8 @@ pub(crate) struct Func {
     /// command fetched before the change does not complete into the new
     /// queues.
     pub epoch: u32,
+    /// The HSM has not confirmed the function's last resource change.
+    pub res_unacked: bool,
 }
 
 /// The function manager: the resource table and per-function state.
@@ -122,6 +124,7 @@ impl FuncMgr {
                 res_cnt: 0,
                 admin_valid: false,
                 epoch: 0,
+                res_unacked: false,
             }; NUM_FUNCTIONS],
         }
     }
@@ -132,6 +135,7 @@ impl FuncMgr {
         self.res = *table;
         for func in self.funcs.iter_mut() {
             func.res_cnt = 0;
+            func.res_unacked = false;
         }
         for entry in self.res.iter() {
             if let Some(owner) = entry.owner {
@@ -155,6 +159,12 @@ impl FuncMgr {
         let func = &mut self.funcs[f.index()];
         func.admin_valid = valid;
         func.epoch = func.epoch.wrapping_add(1);
+    }
+
+    /// Records whether the HSM has yet to confirm `f`'s last resource
+    /// change.
+    pub fn set_res_unacked(&mut self, f: Pfn, unacked: bool) {
+        self.funcs[f.index()].res_unacked = unacked;
     }
 
     /// Whether a command fetched from `f` at `epoch` may still complete.
@@ -283,21 +293,33 @@ impl FuncMgr {
 
     /// Sets `f`'s resource count to `count`.
     ///
-    /// Growth takes the lowest-numbered free resources. Shrinking releases
-    /// the function's highest-numbered resources, so that the queue ids that
-    /// stay valid keep naming the same queues; `released` is called for each
-    /// released resource with its allocation bits, before they are cleared.
+    /// Queue ids follow the order of the function's resources, so both
+    /// directions keep the ids of existing queues naming the same queues.
+    /// Growth takes the lowest-numbered free resources above the highest one
+    /// with queues of `f`. Shrinking releases the function's highest-numbered
+    /// resources; `released` is called for each released resource with its
+    /// allocation bits, before they are cleared.
     ///
-    /// Returns `false` (and changes nothing) if too few resources are free.
+    /// Returns `false` (and changes nothing) if too few resources are free
+    /// for that.
     pub fn set_res_cnt(&mut self, f: Pfn, count: u8, mut released: impl FnMut(u8, u8)) -> bool {
         let cur = self.funcs[f.index()].res_cnt;
         if count > cur {
             let need = count - cur;
-            if self.free_count() < need {
+            let floor = self
+                .res
+                .iter()
+                .rposition(|e| e.owner == Some(f) && e.alloc != 0)
+                .map_or(0, |i| i + 1);
+            let free = self.res[floor..]
+                .iter()
+                .filter(|e| e.owner.is_none())
+                .count();
+            if free < usize::from(need) {
                 return false;
             }
             let mut taken = 0;
-            for entry in self.res.iter_mut() {
+            for entry in self.res[floor..].iter_mut() {
                 if taken == need {
                     break;
                 }
@@ -334,6 +356,7 @@ impl FuncMgr {
             func.res_cnt = 0;
             func.admin_valid = false;
             func.epoch = func.epoch.wrapping_add(1);
+            func.res_unacked = false;
         }
     }
 
@@ -419,6 +442,36 @@ mod tests {
         assert_eq!(&released[..n], &[2, 1]);
         assert!(mgr.lookup(Pfn::PF, 1).ok() == q1);
         assert_eq!(mgr.func(Pfn::PF).res_cnt, 1);
+    }
+
+    #[test]
+    fn growth_keeps_live_queue_ids() {
+        let mut mgr = FuncMgr::new();
+        assert!(mgr.set_res_cnt(vf(0), 2, |_, _| {}));
+        assert!(mgr.set_res_cnt(Pfn::PF, 1, |_, _| {}));
+        let q1 = mgr.lookup(Pfn::PF, 1).ok();
+        mgr.set_sq_allocated(
+            QueueRef::Io {
+                res: 2,
+                kind: IoQueueKind::Hsm,
+            },
+            true,
+        );
+        assert!(mgr.set_res_cnt(vf(0), 0, |_, _| {}));
+        // Resources 0 and 1 are free again, below the PF's live queue.
+        assert!(mgr.set_res_cnt(Pfn::PF, 2, |_, _| {}));
+        assert!(mgr.lookup(Pfn::PF, 1).ok() == q1);
+        assert_eq!(mgr.res_mask(Pfn::PF), 0b1100);
+        // Without queues, growth takes the lowest free resources.
+        assert!(mgr.set_res_cnt(vf(1), 2, |_, _| {}));
+        assert_eq!(mgr.res_mask(vf(1)), 0b11);
+        // Too few free resources above the live queue: nothing changes,
+        // even with free resources below it.
+        assert!(mgr.set_res_cnt(vf(2), 61, |_, _| {}));
+        assert!(mgr.set_res_cnt(vf(1), 0, |_, _| {}));
+        assert!(!mgr.set_res_cnt(Pfn::PF, 3, |_, _| {}));
+        assert_eq!(mgr.func(Pfn::PF).res_cnt, 2);
+        assert_eq!(mgr.free_count(), 2);
     }
 
     #[test]

@@ -81,6 +81,10 @@ pub trait AdminHsm {
     /// affected state.
     async fn hsm_reset(&self, reason: ResetReason, timeout_ms: u32) -> AdminResult<()>;
 
+    /// Waits again, after [`Self::hsm_reset`] timed out, for the HSM to
+    /// acknowledge the reset it was told about (nothing is sent).
+    async fn hsm_reset_wait(&self, timeout_ms: u32) -> AdminResult<()>;
+
     /// Waits for the next request from the HSM.
     async fn hsm_request(&self) -> HsmRequest;
 

@@ -10,6 +10,10 @@ pub const NUM_FUNCTIONS: usize = 65;
 /// one HSM queue pair and two fast-path queue pairs.
 pub const NUM_RESOURCES: usize = 65;
 
+/// Largest queue size a controller supports (`CAP.MQES`, zero-based: 1024
+/// entries).
+pub const MAX_QUEUE_SIZE: u16 = 1023;
+
 /// A PCIe function of the device.
 ///
 /// The raw value is the function's index on the inter-core wire: 0..=63 for

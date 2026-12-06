@@ -5,7 +5,7 @@
 //!
 //! The PF moves a VF between devices. On the source, Stop quiesces the VF's
 //! IO queues and Save copies the VF's controller and queue state to the
-//! host (and tears the VF down). On the destination, after Set Resource
+//! host, then tears the VF down. On the destination, after Set Resource
 //! Count gives the VF the same number of resources, Restore recreates that
 //! state and Start resumes the IO queues.
 //!
@@ -17,6 +17,7 @@ use tsra_fw_admin_pal_traits::*;
 
 use crate::Admin;
 use crate::cmd::CmdResult;
+use crate::cmd::Issuer;
 use crate::cmd::opc;
 
 /// Size of the live-migration image.
@@ -164,8 +165,8 @@ impl LmBuf {
 
 impl<P: AdminPal> Admin<P> {
     /// VF Prepare/Stop/Start/Save/Restore, PF only, targeting a VF.
-    pub(crate) async fn cmd_lm(&self, issuer: Pfn, sqe: &AdminSqe) -> CmdResult {
-        if !issuer.is_pf() {
+    pub(crate) async fn cmd_lm(&self, issuer: Issuer, sqe: &AdminSqe) -> CmdResult {
+        if !issuer.pfn.is_pf() {
             return Err(AdminStatus::INVALID_FIELD);
         }
         let target = Pfn::from_cntrl_id(sqe.cdw(10)).ok_or(AdminStatus::INVALID_FIELD)?;
@@ -178,7 +179,7 @@ impl<P: AdminPal> Admin<P> {
                 Ok(AdminCompletion::ok(0))
             }
             opc::VF_STOP => {
-                let _guard = self.lock_fn(target).await;
+                let _guard = self.lock_for(target, issuer).await?;
                 info!(self, "lm: stop", target.cntrl_id());
                 if !self.drain_fn_sqs(target, LM_DRAIN_MS).await {
                     warn!(self, "lm: stop drain timed out", target.cntrl_id());
@@ -186,7 +187,7 @@ impl<P: AdminPal> Admin<P> {
                 Ok(AdminCompletion::ok(0))
             }
             opc::VF_START => {
-                let _guard = self.lock_fn(target).await;
+                let _guard = self.lock_for(target, issuer).await?;
                 info!(self, "lm: start", target.cntrl_id());
                 self.funcs
                     .borrow()
@@ -200,8 +201,9 @@ impl<P: AdminPal> Admin<P> {
     }
 
     /// VF Save: copies the VF's state to the host, then tears the VF down.
-    async fn lm_save(&self, issuer: Pfn, target: Pfn, prp1: u64) -> CmdResult {
-        let _guard = self.lock_fn(target).await;
+    /// If the copy fails the VF is left as it was, for a retry.
+    async fn lm_save(&self, issuer: Issuer, target: Pfn, prp1: u64) -> CmdResult {
+        let _guard = self.lock_for(target, issuer).await?;
         info!(self, "lm: save", target.cntrl_id());
         let mut buf = self.lm_buf.lock().await;
         buf.0.fill(0);
@@ -232,26 +234,34 @@ impl<P: AdminPal> Admin<P> {
         buf.put16(CQ_CNT_OFF, cq_cnt as u16);
         let crc = buf.crc();
         buf.put32(CRC_OFF, crc);
+        if self
+            .pal
+            .dma_to_host(issuer.pfn, prp1, &buf.0)
+            .await
+            .is_err()
+        {
+            return Err(AdminStatus::DATA_TRANSFER_ERROR);
+        }
+        drop(buf);
 
         // The VF's VM has moved: disable its controller.
+        let state = self.pal.ctrl_state(target);
         self.pal.set_enable(target, false);
-        self.inject_ctrl_change(target);
-
-        if self.pal.dma_to_host(issuer, prp1, &buf.0).await.is_err() {
-            return Err(AdminStatus::DATA_TRANSFER_ERROR);
+        if state.ready {
+            self.ctrl_disable(target, PfnAction::Disable).await;
         }
         Ok(AdminCompletion::ok(0))
     }
 
     /// VF Restore: recreates a saved VF's controller and queues. IO
     /// submission queues stay stopped until VF Start.
-    async fn lm_restore(&self, issuer: Pfn, target: Pfn, prp1: u64) -> CmdResult {
-        let _guard = self.lock_fn(target).await;
+    async fn lm_restore(&self, issuer: Issuer, target: Pfn, prp1: u64) -> CmdResult {
+        let _guard = self.lock_for(target, issuer).await?;
         info!(self, "lm: restore", target.cntrl_id());
         let mut buf = self.lm_buf.lock().await;
         if self
             .pal
-            .dma_from_host(issuer, prp1, &mut buf.0)
+            .dma_from_host(issuer.pfn, prp1, &mut buf.0)
             .await
             .is_err()
         {
@@ -294,6 +304,9 @@ impl<P: AdminPal> Admin<P> {
 
         for i in 0..cq_cnt {
             let info = buf.get_cq(IO_CQ_OFF + i * ENTRY_SIZE);
+            if info.len == 0 || info.len > MAX_QUEUE_SIZE {
+                return Err(AdminStatus::INTERNAL_ERROR);
+            }
             let queue = self.funcs.borrow().lookup(target, info.id)?;
             if self.funcs.borrow().cq_allocated(queue)
                 || self.pal.lm_restore_cq(target, queue, &info).is_err()
@@ -304,9 +317,13 @@ impl<P: AdminPal> Admin<P> {
         }
         for i in 0..sq_cnt {
             let info = buf.get_sq(IO_SQ_OFF + i * ENTRY_SIZE);
-            let cq = self.funcs.borrow().lookup(target, info.cq_id)?;
+            // As for Create I/O Submission Queue: completions go to the
+            // completion queue with the same id.
+            if info.len == 0 || info.len > MAX_QUEUE_SIZE || info.cq_id != info.id {
+                return Err(AdminStatus::INTERNAL_ERROR);
+            }
             let queue = self.funcs.borrow().lookup(target, info.id)?;
-            if !self.funcs.borrow().cq_allocated(cq)
+            if !self.funcs.borrow().cq_allocated(queue)
                 || self.funcs.borrow().sq_allocated(queue)
                 || self.pal.lm_restore_sq(target, queue, &info).is_err()
             {

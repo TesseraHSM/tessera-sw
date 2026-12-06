@@ -30,6 +30,11 @@ impl<T: Copy> Pending<T> {
         }
     }
 
+    /// The value, left as it is.
+    pub fn get(&self) -> T {
+        self.value.get()
+    }
+
     /// Updates the value and wakes the consumer.
     pub fn update(&self, f: impl FnOnce(&mut T)) {
         let mut value = self.value.get();

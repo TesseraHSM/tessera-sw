@@ -4,12 +4,15 @@
 //! Requests from the security processor (SP).
 //!
 //! - Shutdown: prepare for an impactless firmware update. Host IO and
-//!   controller events are stopped, every admin command, DOE exchange and
-//!   TDISP notification finishes, every queue drains, then the HSM is asked
-//!   to shut down. The device then waits, quiesced, for the SP's reset, and
+//!   controller events are stopped, every admin command, controller change,
+//!   VF FLR, DOE exchange and TDISP notification finishes, every queue
+//!   drains, then the HSM is asked to shut down, all within the SP's drain
+//!   budget. The device then waits, quiesced, for the SP's reset, and
 //!   resumes if none comes.
 //! - Stop interface: stop the listed functions' IO (TDISP).
 
+use embassy_futures::select::Either;
+use embassy_futures::select::select;
 use tsra_fw_admin_pal_traits::*;
 
 use crate::Admin;
@@ -30,12 +33,12 @@ const IDFU_POLL_MS: u32 = 2;
 /// Least time the SP has to reset the device after a successful shutdown.
 const IDFU_RESET_WAIT_MS: u32 = 1_000;
 
-/// Longest a stop-interface waits for a function's queues to drain. The SP
-/// allows 1.2 s per function.
-const STOP_IF_DRAIN_MS: u32 = 700;
+/// Time a stop-interface spends at most on one function, the wait for its
+/// lock included. The SP allows 1.2 s per function.
+const STOP_IF_FN_MS: u32 = 1_100;
 
-/// Longest a stop-interface waits for the HSM, per function.
-const STOP_IF_HSM_MS: u32 = 1_000;
+/// Least time of a function's stop-interface left for the HSM.
+const STOP_IF_HSM_MIN_MS: u32 = 400;
 
 impl<P: AdminPal> Admin<P> {
     /// Serves the SP's general requests forever.
@@ -73,7 +76,10 @@ impl<P: AdminPal> Admin<P> {
             let idle = self.cmds_busy.get() == 0
                 && !self.quiesce.rng.get()
                 && !self.doe.busy.get()
-                && !self.tdisp_busy();
+                && !self.tdisp_busy()
+                && self.ctrl_idle.get()
+                && self.vflr_pending.get() == 0
+                && !self.vflr_busy.get();
             if idle && self.all_sqs_drained() {
                 break;
             }
@@ -92,13 +98,19 @@ impl<P: AdminPal> Admin<P> {
                 if remaining < IDFU_HSM_MIN_MS {
                     IpcStatus::TIMEOUT
                 } else {
-                    match self.pal.hsm_shutdown(remaining, remaining).await {
-                        Ok(status) if status.is_success() => IpcStatus::SUCCESS,
-                        Ok(status) => {
+                    // The budget also covers waiting for the HSM channel.
+                    match select(
+                        self.pal.hsm_shutdown(remaining, remaining),
+                        self.pal.sleep_ms(remaining),
+                    )
+                    .await
+                    {
+                        Either::First(Ok(status)) if status.is_success() => IpcStatus::SUCCESS,
+                        Either::First(Ok(status)) => {
                             warn!(self, "idfu: HSM shutdown status", status.0);
                             IpcStatus::FAILED
                         }
-                        Err(_) => {
+                        Either::First(Err(_)) | Either::Second(()) => {
                             warn!(self, "idfu: HSM shutdown no reply");
                             IpcStatus::FAILED
                         }
@@ -122,15 +134,20 @@ impl<P: AdminPal> Admin<P> {
         self.pal.set_ctrl_events_masked(false);
         self.doe.held.set(false);
         if !self.doe.busy.get() {
-            self.pal.doe_set_busy(false);
+            self.pal.doe_set_busy(self.doe.sp_owns.get());
         }
     }
 
     /// Serves the SP's stop-interface requests forever.
+    ///
+    /// Every listed function stops fetching at once; then, one function at
+    /// a time, its IO drains and the HSM disables its partition. The reply
+    /// is a failure if any function did not drain or was not disabled in
+    /// time.
     pub async fn run_stop_interface(&self) -> ! {
         loop {
             let request = self.pal.sp_stop_if_request().await;
-            let Some(mut fns) = request.fns else {
+            let Some(fns) = request.fns else {
                 self.pal
                     .sp_stop_if_reply(&request, IpcStatus::INVALID_FIELD);
                 continue;
@@ -142,24 +159,59 @@ impl<P: AdminPal> Admin<P> {
                 fns.vf_mask() >> 32,
                 fns.has_pf()
             );
-            while let Some(f) = fns.pop_first() {
-                let _guard = self.lock_fn(f).await;
-                if !self.drain_fn_sqs(f, STOP_IF_DRAIN_MS).await {
-                    warn!(self, "stopif: IO drain timed out", f.cntrl_id());
-                }
-                match self
-                    .pal
-                    .hsm_pfn_action(f, PfnAction::Disable, STOP_IF_HSM_MS)
-                    .await
-                {
-                    Ok(status) if !status.is_success() => {
-                        warn!(self, "stopif: HSM status", f.cntrl_id(), status.0)
-                    }
-                    Err(_) => warn!(self, "stopif: HSM no reply", f.cntrl_id()),
-                    Ok(_) => {}
-                }
+            let mut each = fns;
+            while let Some(f) = each.pop_first() {
+                self.funcs
+                    .borrow()
+                    .for_each_sq(f, |q| self.pal.set_sq_enabled(q.queue, false));
             }
-            self.pal.sp_stop_if_reply(&request, IpcStatus::SUCCESS);
+            let mut stopped = true;
+            let mut each = fns;
+            while let Some(f) = each.pop_first() {
+                stopped &= self.stop_fn(f).await;
+            }
+            let status = if stopped {
+                IpcStatus::SUCCESS
+            } else {
+                IpcStatus::FAILED
+            };
+            self.pal.sp_stop_if_reply(&request, status);
         }
+    }
+
+    /// Stops function `f` for a stop-interface within [`STOP_IF_FN_MS`]:
+    /// waits for its IO to drain, then has the HSM disable its partition.
+    /// Returns whether both happened.
+    async fn stop_fn(&self, f: Pfn) -> bool {
+        let deadline = self.pal.now_ms() + u64::from(STOP_IF_FN_MS);
+        let left = || deadline.saturating_sub(self.pal.now_ms()) as u32;
+        let Either::First(_guard) = select(self.lock_fn(f), self.pal.sleep_ms(left())).await else {
+            warn!(self, "stopif: function busy", f.cntrl_id());
+            return false;
+        };
+        let drained = self
+            .drain_fn_sqs(f, left().saturating_sub(STOP_IF_HSM_MIN_MS))
+            .await;
+        if !drained {
+            warn!(self, "stopif: IO drain timed out", f.cntrl_id());
+        }
+        // The deadline also covers waiting for the HSM channel.
+        let disabled = match select(
+            self.pal.hsm_pfn_action(f, PfnAction::Disable, left()),
+            self.pal.sleep_ms(left()),
+        )
+        .await
+        {
+            Either::First(Ok(status)) if status.is_success() => true,
+            Either::First(Ok(status)) => {
+                warn!(self, "stopif: HSM status", f.cntrl_id(), status.0);
+                false
+            }
+            Either::First(Err(_)) | Either::Second(()) => {
+                warn!(self, "stopif: HSM no reply", f.cntrl_id());
+                false
+            }
+        };
+        drained && disabled
     }
 }

@@ -6,7 +6,9 @@
 //! PERST# assertion and a PF FLR reset every function: the HSM is told
 //! first (it releases every partition), then every queue is deleted,
 //! every controller register set is reset and every resource is freed.
-//! A VF FLR disables only that VF.
+//! Nothing is freed before the HSM acknowledges, however long it takes (a
+//! hung HSM gets the device reset by the SP). A VF FLR disables only that
+//! VF.
 
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::mutex::MutexGuard;
@@ -16,7 +18,8 @@ use crate::Admin;
 use crate::ctrl::HSM_PFN_TIMEOUT_MS;
 use crate::doe::DoeNotice;
 
-/// Longest the HSM may take to release its partitions for a PCIe reset.
+/// How long to wait for the HSM to release its partitions for a PCIe reset
+/// before logging that it is late (and waiting on).
 const HSM_RESET_TIMEOUT_MS: u32 = 10_000;
 
 impl<P: AdminPal> Admin<P> {
@@ -48,9 +51,11 @@ impl<P: AdminPal> Admin<P> {
                         Err(_) => error!(self, "pcie: link bring-up failed"),
                     }
                 }
-                // After the link bring-up attempt, which re-enables the
-                // mailbox hardware when it goes through.
-                self.doe.notify(DoeNotice::PerstUp);
+                // Only a link bring-up that went through re-enables the
+                // mailbox hardware.
+                if link_up {
+                    self.doe.notify(DoeNotice::PerstUp);
+                }
                 self.queue_tdisp(TdispSource::PerstUp, FnSet::EMPTY, [0; 5]);
             }
             if events.flr {
@@ -80,13 +85,14 @@ impl<P: AdminPal> Admin<P> {
 
     /// Resets every function for PERST# or a PF FLR.
     async fn reset_all(&self, reason: ResetReason) {
-        if self
+        let mut acked = self
             .pal
             .hsm_reset(reason, HSM_RESET_TIMEOUT_MS)
             .await
-            .is_err()
-        {
-            warn!(self, "pcie: HSM reset acknowledgement timed out");
+            .is_ok();
+        while !acked {
+            warn!(self, "pcie: HSM reset acknowledgement late, waiting");
+            acked = self.pal.hsm_reset_wait(HSM_RESET_TIMEOUT_MS).await.is_ok();
         }
         // Hold every function so that no command or controller change is
         // half done while the functions are reset.
@@ -115,9 +121,11 @@ impl<P: AdminPal> Admin<P> {
         loop {
             let mut pending = self.vflr_pending.replace(0);
             if pending == 0 {
+                self.vflr_busy.set(false);
                 self.vflr_kick.wait().await;
                 continue;
             }
+            self.vflr_busy.set(true);
             while pending != 0 {
                 let n = pending.trailing_zeros() as u8;
                 pending &= !(1u64 << n);

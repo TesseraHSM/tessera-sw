@@ -80,6 +80,10 @@ impl AdminHsm for UnoAdminPal {
         self.chan.hsm_reset(reason, timeout_ms).await
     }
 
+    async fn hsm_reset_wait(&self, timeout_ms: u32) -> AdminResult<()> {
+        self.chan.hsm_reset_wait(timeout_ms).await
+    }
+
     async fn hsm_request(&self) -> HsmRequest {
         let m = self.chan.hsm_next().await;
         let h = m[0];
@@ -185,9 +189,13 @@ impl AdminSp for UnoAdminPal {
     async fn sp_doe(&self, timeout_ms: u32) -> AdminResult<IpcStatus> {
         let reply = self
             .chan
-            .sp_request(|tag| msg::doe(tag, doe::BUFFER), timeout_ms)
+            .sp_doe(|tag| msg::doe(tag, doe::BUFFER), timeout_ms)
             .await?;
         Ok(status_of(&reply))
+    }
+
+    fn sp_doe_pending(&self) -> bool {
+        self.chan.sp_doe_pending()
     }
 
     async fn sp_tdisp(&self, notify: &TdispNotify, timeout_ms: u32) -> AdminResult<IpcStatus> {

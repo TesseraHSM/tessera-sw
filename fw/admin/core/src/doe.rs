@@ -7,12 +7,17 @@
 //! moved into a buffer that the security processor processes in place; its
 //! response is then streamed back to the host. The mailbox is idle while
 //! the link is down, and an abort, an FLR or PERST# drops an exchange in
-//! progress.
+//! progress, also one the security processor is working on: its response is
+//! not sent. If the security processor does not answer in time, it may
+//! still be using the buffer, so the mailbox reports busy (and refuses
+//! requests) and leaves the buffer alone until its answer comes.
 
 use core::cell::Cell;
 
 use embassy_futures::select::Either;
+use embassy_futures::select::Either3;
 use embassy_futures::select::select;
+use embassy_futures::select::select3;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::signal::Signal;
 use tsra_fw_admin_pal_traits::*;
@@ -21,6 +26,10 @@ use crate::Admin;
 
 /// Longest the security processor may take to process a request.
 const SP_DOE_TIMEOUT_MS: u32 = 5_000;
+
+/// How often to check for the security processor's late answer while it
+/// may still be using the buffer.
+const SP_DOE_POLL_MS: u32 = 100;
 
 /// PCIe events the mailbox follows.
 #[derive(Clone, Copy)]
@@ -40,6 +49,9 @@ pub(crate) struct DoeShared {
     /// A firmware update holds the mailbox busy so the host does not start
     /// an exchange.
     pub held: Cell<bool>,
+    /// The security processor may still be using the buffer: it did not
+    /// answer a request in time.
+    pub sp_owns: Cell<bool>,
 }
 
 impl DoeShared {
@@ -49,6 +61,7 @@ impl DoeShared {
             kick: Signal::new(),
             busy: Cell::new(false),
             held: Cell::new(false),
+            sp_owns: Cell::new(false),
         }
     }
 
@@ -93,14 +106,36 @@ impl<P: AdminPal> Admin<P> {
             DoeState::Standby
         };
         loop {
-            let event = match select(self.pal.doe_event(), self.doe.kick.wait()).await {
-                Either::First(event) => Some(event),
-                Either::Second(()) => None,
+            let event = if self.doe.sp_owns.get() {
+                match select3(
+                    self.pal.doe_event(),
+                    self.doe.kick.wait(),
+                    self.pal.sleep_ms(SP_DOE_POLL_MS),
+                )
+                .await
+                {
+                    Either3::First(event) => Some(event),
+                    _ => None,
+                }
+            } else {
+                match select(self.pal.doe_event(), self.doe.kick.wait()).await {
+                    Either::First(event) => Some(event),
+                    Either::Second(()) => None,
+                }
             };
+            if self.doe.sp_owns.get() && !self.pal.sp_doe_pending() {
+                self.doe.sp_owns.set(false);
+                info!(self, "doe: SP released the buffer");
+                // No exchange used the buffer since: clear what the SP left.
+                self.pal.doe_abort();
+                if state == DoeState::Idle {
+                    self.pal.doe_set_busy(self.doe.held.get());
+                }
+            }
             let notices = self.doe.notices.replace(0);
             if notices & DoeNotice::PerstDown as u8 != 0 {
                 if state != DoeState::Standby && state != DoeState::Idle {
-                    self.pal.doe_abort();
+                    self.doe_drop();
                 }
                 state = DoeState::Standby;
                 self.doe.busy.set(false);
@@ -126,14 +161,25 @@ impl<P: AdminPal> Admin<P> {
     }
 
     /// Ends any exchange (resetting the mailbox if `active`) and reports
-    /// the mailbox ready, or busy while a firmware update holds it.
+    /// the mailbox ready, or busy while a firmware update holds it or the
+    /// security processor may still be using the buffer.
     fn doe_idle(&self, active: bool) {
         if active {
-            self.pal.doe_abort();
+            self.doe_drop();
             self.pal.doe_reset();
         }
         self.doe.busy.set(false);
-        self.pal.doe_set_busy(self.doe.held.get());
+        self.pal
+            .doe_set_busy(self.doe.held.get() || self.doe.sp_owns.get());
+    }
+
+    /// Drops the exchange and clears the buffer, unless the security
+    /// processor may still be using it (it is cleared when the security
+    /// processor answers).
+    fn doe_drop(&self) {
+        if !self.doe.sp_owns.get() {
+            self.pal.doe_abort();
+        }
     }
 
     /// Handles one mailbox event and returns the next state.
@@ -145,6 +191,13 @@ impl<P: AdminPal> Admin<P> {
             }
             DoeEvent::Poisoned | DoeEvent::TxOverflow | DoeEvent::RxUnderflow => {
                 warn!(self, "doe: mailbox error");
+                self.pal.doe_set_error();
+                self.doe.busy.set(false);
+                DoeState::Error
+            }
+            DoeEvent::RxReady | DoeEvent::Go if self.doe.sp_owns.get() => {
+                // The host ignored busy: the buffer is not free yet.
+                warn!(self, "doe: request while the SP holds the buffer");
                 self.pal.doe_set_error();
                 self.doe.busy.set(false);
                 DoeState::Error
@@ -163,7 +216,18 @@ impl<P: AdminPal> Admin<P> {
                     self.doe.busy.set(false);
                     return DoeState::Error;
                 }
-                match self.pal.sp_doe(SP_DOE_TIMEOUT_MS).await {
+                let reply = self.pal.sp_doe(SP_DOE_TIMEOUT_MS).await;
+                if reply.is_err() {
+                    // Keep the buffer until the security processor answers.
+                    self.doe.sp_owns.set(true);
+                }
+                // An abort, FLR or PERST# meanwhile ended the exchange: its
+                // response is dropped, and the pending event resets the
+                // mailbox.
+                if self.doe.notices.get() != 0 || self.pal.doe_abort_pending() {
+                    return DoeState::Receiving;
+                }
+                match reply {
                     Ok(status) if status.is_success() => {
                         if self.pal.doe_send().is_err() {
                             self.doe.busy.set(false);

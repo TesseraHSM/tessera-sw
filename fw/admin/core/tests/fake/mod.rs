@@ -154,6 +154,8 @@ pub struct Fake {
     pub cqes: RefCell<Vec<Cqe>>,
     pub released: Cell<u32>,
     pub host: RefCell<BTreeMap<u64, u8>>,
+    /// Host DMA fails.
+    pub dma_fail: Cell<bool>,
     pub hsm_calls: RefCell<Vec<HsmCall>>,
     /// The HSM's reply status to a request (`None`: no reply).
     pub hsm_policy: RefCell<Box<dyn Fn(HsmCall) -> Option<u8>>>,
@@ -166,12 +168,22 @@ pub struct Fake {
     pub stop_if_replies: RefCell<Vec<(u32, u8)>>,
     /// The SP's reply status to DOE requests.
     pub sp_doe_status: Cell<u8>,
+    /// How long the SP takes to answer a DOE request.
+    pub sp_doe_delay: Cell<u32>,
+    /// The SP does not answer DOE requests in time.
+    pub sp_doe_silent: Cell<bool>,
+    /// A DOE request timed out and the SP has not answered it yet.
+    pub sp_doe_late: Cell<bool>,
+    /// The last PCIe reset reported to the HSM (0 PF FLR, 1 PERST#).
+    pub last_reset: Cell<u8>,
     /// TDISP notifications: (source priority, functions, first register).
     pub tdisp: RefCell<Vec<(u8, u128, u32)>>,
     pub pcie_events: RefCell<Option<PcieEvents>>,
     pub link: Cell<Option<LinkStatus>>,
     pub perst_ups: Cell<u32>,
     pub perst_downs: Cell<u32>,
+    /// Link bring-up after PERST# fails.
+    pub perst_up_fail: Cell<bool>,
     /// Functions whose FLR was completed, in order.
     pub flrs: RefCell<Vec<u8>>,
     pub doe_events: RefCell<VecDeque<DoeEvent>>,
@@ -199,6 +211,7 @@ impl Fake {
             cqes: RefCell::new(Vec::new()),
             released: Cell::new(0),
             host: RefCell::new(BTreeMap::new()),
+            dma_fail: Cell::new(false),
             hsm_calls: RefCell::new(Vec::new()),
             hsm_policy: RefCell::new(Box::new(|_| Some(0))),
             hsm_requests: RefCell::new(VecDeque::new()),
@@ -208,11 +221,16 @@ impl Fake {
             stop_if_requests: RefCell::new(VecDeque::new()),
             stop_if_replies: RefCell::new(Vec::new()),
             sp_doe_status: Cell::new(0),
+            sp_doe_delay: Cell::new(0),
+            sp_doe_silent: Cell::new(false),
+            sp_doe_late: Cell::new(false),
+            last_reset: Cell::new(0),
             tdisp: RefCell::new(Vec::new()),
             pcie_events: RefCell::new(None),
             link: Cell::new(None),
             perst_ups: Cell::new(0),
             perst_downs: Cell::new(0),
+            perst_up_fail: Cell::new(false),
             flrs: RefCell::new(Vec::new()),
             doe_events: RefCell::new(VecDeque::new()),
             doe_calls: RefCell::new(Vec::new()),
@@ -605,11 +623,17 @@ impl AdminIo for Fake {
 
 impl AdminDma for Fake {
     async fn dma_to_host(&self, _pfn: Pfn, host_addr: u64, data: &[u8]) -> AdminResult<()> {
+        if self.dma_fail.get() {
+            return Err(AdminError::Dma);
+        }
         self.write_host(host_addr, data);
         Ok(())
     }
 
     async fn dma_from_host(&self, _pfn: Pfn, host_addr: u64, data: &mut [u8]) -> AdminResult<()> {
+        if self.dma_fail.get() {
+            return Err(AdminError::Dma);
+        }
         data.copy_from_slice(&self.read_host(host_addr, data.len()));
         Ok(())
     }
@@ -833,6 +857,9 @@ impl AdminPcie for Fake {
 
     async fn perst_up(&self) -> AdminResult<()> {
         self.perst_ups.set(self.perst_ups.get() + 1);
+        if self.perst_up_fail.get() {
+            return Err(AdminError::Hardware);
+        }
         self.link.set(Some(LinkStatus { speed: 3, width: 4 }));
         Ok(())
     }
@@ -859,6 +886,10 @@ impl AdminDoe for Fake {
             None => Poll::Pending,
         })
         .await
+    }
+
+    fn doe_abort_pending(&self) -> bool {
+        self.doe_events.borrow().contains(&DoeEvent::Abort)
     }
 
     fn doe_recv(&self) -> AdminResult<()> {
@@ -933,9 +964,20 @@ impl AdminHsm for Fake {
             ResetReason::Flr => 0,
             ResetReason::Perst => 1,
         };
+        self.last_reset.set(reason);
         self.hsm(HsmCall::Reset(reason), timeout_ms)
             .await
             .map(|_| ())
+    }
+
+    async fn hsm_reset_wait(&self, timeout_ms: u32) -> AdminResult<()> {
+        // Asks the policy again without recording a new request.
+        let call = HsmCall::Reset(self.last_reset.get());
+        if (self.hsm_policy.borrow())(call).is_some() {
+            return Ok(());
+        }
+        self.sleep_ms(timeout_ms).await;
+        Err(AdminError::Timeout)
     }
 
     async fn hsm_request(&self) -> HsmRequest {
@@ -982,8 +1024,19 @@ impl AdminSp for Fake {
             .push((request.header, status.0));
     }
 
-    async fn sp_doe(&self, _timeout_ms: u32) -> AdminResult<IpcStatus> {
+    async fn sp_doe(&self, timeout_ms: u32) -> AdminResult<IpcStatus> {
+        self.doe_calls.borrow_mut().push("sp");
+        if self.sp_doe_silent.get() {
+            self.sleep_ms(timeout_ms).await;
+            self.sp_doe_late.set(true);
+            return Err(AdminError::Timeout);
+        }
+        self.sleep_ms(self.sp_doe_delay.get()).await;
         Ok(IpcStatus(self.sp_doe_status.get()))
+    }
+
+    fn sp_doe_pending(&self) -> bool {
+        self.sp_doe_late.get()
     }
 
     async fn sp_tdisp(&self, notify: &TdispNotify, _timeout_ms: u32) -> AdminResult<IpcStatus> {
