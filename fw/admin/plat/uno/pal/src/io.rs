@@ -8,7 +8,10 @@
 //! has one credit, returned with the command's buffer once the command's
 //! completion was posted. A command handle carries the generation of its
 //! function's admin queue, so a command fetched from a queue that was
-//! deleted meanwhile does not credit its successor.
+//! deleted meanwhile neither completes into nor credits its successor.
+//!
+//! Host DMA goes through one bounce buffer. A copy the GDMA did not finish
+//! in time may still use it, so the next copy waits for that one first.
 
 use core::cell::Cell;
 use core::future::poll_fn;
@@ -94,6 +97,9 @@ pub struct QueueIo {
     dma_lock: Mutex<NoopRawMutex, ()>,
     dma_tag: Cell<u16>,
     dma_done: Pending<Option<(u16, bool)>>,
+    /// Tag of the submitted copy whose completion was not seen yet: the
+    /// bounce buffer is not free while it is set.
+    dma_in_flight: Cell<Option<u16>>,
 }
 
 impl QueueIo {
@@ -106,6 +112,7 @@ impl QueueIo {
             dma_lock: Mutex::new(()),
             dma_tag: Cell::new(0),
             dma_done: Pending::new(None),
+            dma_in_flight: Cell::new(None),
         }
     }
 
@@ -205,12 +212,24 @@ impl QueueIo {
         }
     }
 
-    /// Takes a free completion slot.
-    async fn tx_alloc(&self) -> usize {
+    /// Whether `cmd`'s admin submission queue was deleted (or created
+    /// again) since `cmd` was fetched.
+    fn stale(&self, cmd: &AdminCmd) -> bool {
+        (cmd.slot >> 8) as u8 != self.sq_gen[cmd.pfn.index()].get()
+    }
+
+    /// Takes a free completion slot, waiting at most [`HW_TIMEOUT`]. A slot
+    /// whose completion report did not come stays taken: the hardware may
+    /// still read it.
+    async fn tx_alloc(&self) -> AdminResult<usize> {
+        let deadline = Instant::now() + HW_TIMEOUT;
         loop {
             if let Some(i) = self.tx.iter().position(|s| s.get() == TX_FREE) {
                 self.tx[i].set(TX_POSTED);
-                return i;
+                return Ok(i);
+            }
+            if Instant::now() >= deadline {
+                return Err(AdminError::NoResource);
             }
             Timer::after(REPOLL).await;
         }
@@ -226,9 +245,18 @@ impl QueueIo {
             id << 16,
             u32::from(cmd.sqe.cid()) | u32::from(completion.status.0) << 17,
         ];
-        let slot = self.tx_alloc().await;
+        let slot = self.tx_alloc().await?;
         let deadline = Instant::now() + HW_TIMEOUT;
-        while !ucd::tx_push(ucd::cqe_buf(slot as u32), &cqe, id, slot as u16) {
+        loop {
+            // The admin queues may have been deleted, and created again,
+            // while this waited: the completion has no queue to go to.
+            if self.stale(cmd) {
+                self.tx[slot].set(TX_FREE);
+                return Err(AdminError::Protocol);
+            }
+            if ucd::tx_push(ucd::cqe_buf(slot as u32), &cqe, id, slot as u16) {
+                break;
+            }
             if Instant::now() >= deadline {
                 self.tx[slot].set(TX_FREE);
                 return Err(AdminError::NoResource);
@@ -267,11 +295,35 @@ impl QueueIo {
 
     // -- Host DMA --------------------------------------------------------
 
+    /// Waits until the bounce buffer is free: no submitted copy is left
+    /// whose completion was not seen.
+    async fn buffer_free(&self) -> AdminResult<()> {
+        let Some(tag) = self.dma_in_flight.get() else {
+            return Ok(());
+        };
+        let done = with_timeout(
+            HW_TIMEOUT,
+            self.dma_done.wait(|v| match v.take() {
+                Some((t, _)) if t == tag => Some(()),
+                _ => None,
+            }),
+        )
+        .await;
+        if done.is_err() {
+            return Err(AdminError::Timeout);
+        }
+        self.dma_in_flight.set(None);
+        Ok(())
+    }
+
+    /// Runs one copy through the bounce buffer, which must be free.
     async fn copy(&self, transfer: gdma::Transfer) -> AdminResult<()> {
         let tag = transfer.tag;
         if !gdma::submit(&transfer) {
             return Err(AdminError::NoResource);
         }
+        // Until its completion is seen, even if this future is dropped.
+        self.dma_in_flight.set(Some(tag));
         let done = with_timeout(
             HW_TIMEOUT,
             self.dma_done.wait(|v| match v.take() {
@@ -281,10 +333,20 @@ impl QueueIo {
         )
         .await;
         match done {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(AdminError::Dma),
+            Ok(ok) => {
+                self.dma_in_flight.set(None);
+                if ok { Ok(()) } else { Err(AdminError::Dma) }
+            }
             Err(_) => Err(AdminError::Timeout),
         }
+    }
+
+    /// Checks that `[host, host + len)` does not wrap around the address
+    /// space.
+    fn check_range(host: u64, len: usize) -> AdminResult<()> {
+        host.checked_add(len as u64)
+            .map(|_| ())
+            .ok_or(AdminError::InvalidArg)
     }
 
     fn next_tag(&self) -> u16 {
@@ -313,8 +375,10 @@ impl QueueIo {
     }
 
     pub async fn write_host(&self, f: Pfn, host: u64, data: &[u8]) -> AdminResult<()> {
+        Self::check_range(host, data.len())?;
         let _guard = self.dma_lock.lock().await;
         for (off, n) in Self::chunks(host, data.len()) {
+            self.buffer_free().await?;
             for (i, b) in data[off..off + n].iter().enumerate() {
                 // SAFETY: the DMA bounce buffer is reserved in shared SRAM
                 // and larger than one chunk.
@@ -335,9 +399,11 @@ impl QueueIo {
     }
 
     pub async fn read_host(&self, f: Pfn, host: u64, data: &mut [u8]) -> AdminResult<()> {
+        Self::check_range(host, data.len())?;
         let _guard = self.dma_lock.lock().await;
         let len = data.len();
         for (off, n) in Self::chunks(host, len) {
+            self.buffer_free().await?;
             self.copy(gdma::Transfer {
                 tag: self.next_tag(),
                 src: host + off as u64,
