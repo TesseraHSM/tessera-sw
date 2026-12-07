@@ -10,14 +10,19 @@
 //! function's admin queue, so a command fetched from a queue that was
 //! deleted meanwhile neither completes into nor credits its successor.
 //!
-//! Host DMA goes through one bounce buffer. A copy the GDMA did not finish
-//! in time may still use it, so the next copy waits for that one first.
+//! Host DMA goes through one bounce buffer, one copy at a time. A copy
+//! returns only once the GDMA finished it: a copy the GDMA does not finish
+//! within [`COPY_TIMEOUT`] means it is stuck, and the core stops (the GDMA
+//! is reset, which ends the copy), so that no copy can land in host memory
+//! after its function was torn down. A copy whose future was dropped still
+//! holds the bounce buffer; the next copy waits for it first.
 
 use core::cell::Cell;
 use core::future::poll_fn;
 use core::task::Poll;
 use core::task::Waker;
 
+use embassy_futures::select::Either;
 use embassy_futures::select::select;
 use embassy_futures::yield_now;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
@@ -50,8 +55,11 @@ const TX_DONE: u16 = 0x100;
 /// Hardware status of a posted completion.
 const TX_STATUS_POSTED: u8 = 0x80;
 
-/// Longest wait for the hardware to post a completion or finish a copy.
+/// Longest wait for the hardware to post a completion.
 const HW_TIMEOUT: Duration = Duration::from_millis(1000);
+
+/// Longest the GDMA may take to finish a copy.
+const COPY_TIMEOUT: Duration = Duration::from_millis(2000);
 
 /// How often a waiting task re-polls hardware rings without an interrupt.
 const REPOLL: Duration = Duration::from_millis(100);
@@ -295,25 +303,39 @@ impl QueueIo {
 
     // -- Host DMA --------------------------------------------------------
 
+    /// Waits until the GDMA finishes copy `tag` and returns whether it
+    /// succeeded. The completion ring is re-polled, so a lost interrupt only
+    /// delays the copy. A copy not finished within [`COPY_TIMEOUT`] stops
+    /// the core.
+    async fn wait_copy(&self, tag: u16) -> bool {
+        let deadline = Instant::now() + COPY_TIMEOUT;
+        loop {
+            let done = select(
+                self.dma_done.wait(|v| match v.take() {
+                    Some((t, ok)) if t == tag => Some(ok),
+                    _ => None,
+                }),
+                Timer::at(deadline.min(Instant::now() + REPOLL)),
+            )
+            .await;
+            if let Either::First(ok) = done {
+                return ok;
+            }
+            self.on_dma();
+            let finished = matches!(self.dma_done.get(), Some((t, _)) if t == tag);
+            if !finished && Instant::now() >= deadline {
+                tsra_fw_uno_admin_fault::gdma_stuck(u32::from(tag))
+            }
+        }
+    }
+
     /// Waits until the bounce buffer is free: no submitted copy is left
     /// whose completion was not seen.
-    async fn buffer_free(&self) -> AdminResult<()> {
-        let Some(tag) = self.dma_in_flight.get() else {
-            return Ok(());
-        };
-        let done = with_timeout(
-            HW_TIMEOUT,
-            self.dma_done.wait(|v| match v.take() {
-                Some((t, _)) if t == tag => Some(()),
-                _ => None,
-            }),
-        )
-        .await;
-        if done.is_err() {
-            return Err(AdminError::Timeout);
+    async fn buffer_free(&self) {
+        if let Some(tag) = self.dma_in_flight.get() {
+            self.wait_copy(tag).await;
+            self.dma_in_flight.set(None);
         }
-        self.dma_in_flight.set(None);
-        Ok(())
     }
 
     /// Runs one copy through the bounce buffer, which must be free.
@@ -324,21 +346,9 @@ impl QueueIo {
         }
         // Until its completion is seen, even if this future is dropped.
         self.dma_in_flight.set(Some(tag));
-        let done = with_timeout(
-            HW_TIMEOUT,
-            self.dma_done.wait(|v| match v.take() {
-                Some((t, ok)) if t == tag => Some(ok),
-                _ => None,
-            }),
-        )
-        .await;
-        match done {
-            Ok(ok) => {
-                self.dma_in_flight.set(None);
-                if ok { Ok(()) } else { Err(AdminError::Dma) }
-            }
-            Err(_) => Err(AdminError::Timeout),
-        }
+        let ok = self.wait_copy(tag).await;
+        self.dma_in_flight.set(None);
+        if ok { Ok(()) } else { Err(AdminError::Dma) }
     }
 
     /// Checks that `[host, host + len)` does not wrap around the address
@@ -378,7 +388,7 @@ impl QueueIo {
         Self::check_range(host, data.len())?;
         let _guard = self.dma_lock.lock().await;
         for (off, n) in Self::chunks(host, data.len()) {
-            self.buffer_free().await?;
+            self.buffer_free().await;
             for (i, b) in data[off..off + n].iter().enumerate() {
                 // SAFETY: the DMA bounce buffer is reserved in shared SRAM
                 // and larger than one chunk.
@@ -403,7 +413,7 @@ impl QueueIo {
         let _guard = self.dma_lock.lock().await;
         let len = data.len();
         for (off, n) in Self::chunks(host, len) {
-            self.buffer_free().await?;
+            self.buffer_free().await;
             self.copy(gdma::Transfer {
                 tag: self.next_tag(),
                 src: host + off as u64,

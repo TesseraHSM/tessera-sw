@@ -115,6 +115,21 @@ pub fn explicit_crash(info: &str) -> ! {
     crash(c, &here(), FailureCode::ExplicitFailure, Some(info))
 }
 
+/// A host copy the GDMA did not finish in time: resets the GDMA, which ends
+/// the copy, so that it cannot reach host memory once the copy's function
+/// is torn down, and crashes (an explicit failure).
+pub fn gdma_stuck(tag: u32) -> ! {
+    let c = crash_begin();
+    sys::reset_gdma();
+    LOG.write_now(Level::Error, "#### GDMA copy not finished (tag)", &[tag]);
+    crash(
+        c,
+        &here(),
+        FailureCode::ExplicitFailure,
+        Some("GDMA copy timeout"),
+    )
+}
+
 /// Crashes on request: 1 = hard fault, 2 = explicit failure, 3 = panic,
 /// 4 = hang (heartbeat stops).
 pub fn trigger_crash(kind: u32) -> ! {
