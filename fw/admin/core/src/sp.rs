@@ -78,7 +78,8 @@ impl<P: AdminPal> Admin<P> {
                 && !self.tdisp_busy()
                 && self.ctrl_idle.get()
                 && self.pcie_resets_idle();
-            if idle && self.all_sqs_drained() {
+            // Credits count once both inbound engines stopped fetching.
+            if idle && self.pal.inbound_paused() == (true, true) && self.all_sqs_drained() {
                 resets = self.pcie_resets.get();
                 break;
             }

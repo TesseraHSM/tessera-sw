@@ -40,6 +40,13 @@ pub(crate) mod opc {
 /// Shorthand for a handler's early error return.
 pub(crate) type CmdResult = Result<AdminCompletion, AdminStatus>;
 
+/// Whether `base` can be a queue's base address: the queue controller
+/// ignores the low two bits of one, so a base that is not dword aligned
+/// would put the queue elsewhere.
+pub(crate) const fn queue_base_ok(base: u64) -> bool {
+    base & 0x3 == 0
+}
+
 /// The function that issued a command, with its epoch when the command was
 /// fetched.
 #[derive(Clone, Copy)]

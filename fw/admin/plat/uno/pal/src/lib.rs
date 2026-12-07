@@ -295,8 +295,8 @@ impl AdminPlatform for UnoAdminPal {
         ucd::set_inbound_paused(1, fast);
     }
 
-    fn inbound_paused(&self) -> bool {
-        ucd::inbound_paused(0)
+    fn inbound_paused(&self) -> (bool, bool) {
+        (ucd::inbound_paused(0), ucd::inbound_paused(1))
     }
 
     fn set_ctrl_events_masked(&self, masked: bool) {

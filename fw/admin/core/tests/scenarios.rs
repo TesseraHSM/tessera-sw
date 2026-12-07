@@ -140,6 +140,14 @@ fn io_queue_commands() {
         let cqe = exec(fake, PF, CREATE_SQ, 0xA000, sq_cdw).await;
         assert_eq!(cqe.status, AdminStatus::INVALID_QSIZE.0);
 
+        // The queue controller ignores the low two bits of a queue base.
+        let cdw = [2 | sz, 1 | 2 << 16, 0, 0, 0, 0];
+        let cqe = exec(fake, PF, CREATE_CQ, 0x9002, cdw).await;
+        assert_eq!(cqe.status, AdminStatus::INVALID_FIELD.0);
+        let cqe = exec(fake, PF, CREATE_SQ, 0xA001, cdw).await;
+        assert_eq!(cqe.status, AdminStatus::INVALID_FIELD.0);
+        assert!(fake.find_cq(PF, 2).is_none());
+
         let delete = |opcode: u8, qid: u32| exec(fake, PF, opcode, 0, [qid, 0, 0, 0, 0, 0]);
         let status = delete(DELETE_CQ, 1).await.status;
         assert_eq!(status, AdminStatus::INVALID_QUEUE_DELETION.0);
@@ -1087,6 +1095,12 @@ fn vf_restore_checks_the_image_first() {
     bad[3992 + 20 + 4..3992 + 20 + 6].copy_from_slice(&1u16.to_le_bytes());
     let crc = crc32(crc32(0, &bad[..LM_SIZE - 4]), &[0; 4]);
     bad[LM_SIZE - 4..].copy_from_slice(&crc.to_le_bytes());
+    // The first IO completion queue entry (at 92) has a base address (at
+    // offset 4) that is not dword aligned.
+    let mut misaligned = image.clone();
+    misaligned[92 + 4] |= 2;
+    let crc = crc32(crc32(0, &misaligned[..LM_SIZE - 4]), &[0; 4]);
+    misaligned[LM_SIZE - 4..].copy_from_slice(&crc.to_le_bytes());
 
     let dst = start(Fake::new());
     let fake = dst.pal();
@@ -1095,6 +1109,7 @@ fn vf_restore_checks_the_image_first() {
         set_res(fake, vf(0), 2).await;
         fake.write_host(0x50_0000, &image);
         fake.write_host(0x60_0000, &bad);
+        fake.write_host(0x70_0000, &misaligned);
         let restore = |prp1: u64| exec(fake, PF, VF_RESTORE, prp1, [1, 0, 0, 0, 0, 0]);
         let vf0_queues = || {
             fake.sqs.borrow().values().filter(|q| q.pfn == 0).count()
@@ -1106,6 +1121,9 @@ fn vf_restore_checks_the_image_first() {
         assert_eq!(cqe.status, AdminStatus::INTERNAL_ERROR.0);
         assert!(!fake.hsm_called(HsmCall::Pfn(0, 1)));
         assert_eq!(vf0_queues(), 0);
+        let cqe = restore(0x70_0000).await;
+        assert_eq!(cqe.status, AdminStatus::INTERNAL_ERROR.0);
+        assert!(!fake.hsm_called(HsmCall::Pfn(0, 1)));
 
         // The queue controller refuses a queue: the restore is undone.
         fake.restore_fail_qid.set(Some(257));
@@ -1772,5 +1790,27 @@ fn perst_after_a_warm_reset_with_the_link_training() {
         idle(fake, 10).await;
         assert_eq!(fake.perst_downs.get(), 0);
         assert!(fake.hsm_calls.borrow().is_empty());
+    });
+}
+
+#[test]
+fn firmware_update_waits_for_both_inbound_engines() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        // The fast-path engine does not report that it stopped fetching:
+        // the queue credits do not count yet.
+        fake.inbound_status.set(Some((true, false)));
+        fake.sp_requests.borrow_mut().push_back(shutdown(600, 1));
+        until(|| !fake.sp_replies.borrow().is_empty()).await;
+        assert_eq!(fake.sp_replies.borrow()[0], (1, IpcStatus::TIMEOUT.0));
+        assert!(!matches!(fake.last_hsm_call(), Some(HsmCall::Shutdown(_))));
+
+        // Once it does, the update goes ahead.
+        fake.inbound_status.set(None);
+        fake.sp_requests.borrow_mut().push_back(shutdown(600, 2));
+        until(|| fake.sp_replies.borrow().len() == 2).await;
+        assert_eq!(fake.sp_replies.borrow()[1], (2, 0));
     });
 }

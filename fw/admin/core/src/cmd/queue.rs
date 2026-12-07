@@ -11,6 +11,7 @@ use tsra_fw_admin_pal_traits::*;
 
 use super::CmdResult;
 use super::Issuer;
+use super::queue_base_ok;
 use crate::Admin;
 use crate::func::QidType;
 use crate::func::qid_type;
@@ -62,6 +63,9 @@ impl<P: AdminPal> Admin<P> {
         if !cq.pc {
             return Err(AdminStatus::INTERNAL_ERROR);
         }
+        if !queue_base_ok(sqe.prp1()) {
+            return Err(AdminStatus::INVALID_FIELD);
+        }
         if cq.qsize == 0 || cq.qsize > MAX_QUEUE_SIZE {
             return Err(AdminStatus::INVALID_QSIZE);
         }
@@ -101,6 +105,9 @@ impl<P: AdminPal> Admin<P> {
         let cqid = sq.cdw11_hi;
         if !sq.pc {
             return Err(AdminStatus::INTERNAL_ERROR);
+        }
+        if !queue_base_ok(sqe.prp1()) {
+            return Err(AdminStatus::INVALID_FIELD);
         }
         if sq.qsize == 0 || sq.qsize > MAX_QUEUE_SIZE {
             return Err(AdminStatus::INVALID_QSIZE);

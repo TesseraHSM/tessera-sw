@@ -38,8 +38,9 @@ pub trait AdminPlatform {
     /// separately.
     fn set_inbound_paused(&self, control: bool, fast: bool);
 
-    /// Whether control-path submission queue fetching has stopped.
-    fn inbound_paused(&self) -> bool;
+    /// Whether fetching has stopped (after [`Self::set_inbound_paused`]):
+    /// `(control path, fast path)`.
+    fn inbound_paused(&self) -> (bool, bool);
 
     /// Masks (or unmasks) controller-enable and subsystem-reset events.
     fn set_ctrl_events_masked(&self, masked: bool);

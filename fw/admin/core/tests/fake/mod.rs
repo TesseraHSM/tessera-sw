@@ -139,6 +139,9 @@ pub struct Fake {
     pub table: RefCell<Option<[ResEntry; NUM_RESOURCES]>>,
     /// Inbound fetching paused: (control path, fast path).
     pub paused: Cell<(bool, bool)>,
+    /// Inbound engines' pause status, if not that of `paused` (an engine
+    /// still finishing a fetch).
+    pub inbound_status: Cell<Option<(bool, bool)>>,
     pub events_masked: Cell<bool>,
     pub ctrl: RefCell<[Ctrl; NUM_FUNCTIONS]>,
     pub ctrl_events: RefCell<CtrlEvents>,
@@ -211,6 +214,7 @@ impl Fake {
             heartbeats: Cell::new(0),
             table: RefCell::new(None),
             paused: Cell::new((false, false)),
+            inbound_status: Cell::new(None),
             events_masked: Cell::new(false),
             ctrl: RefCell::new([Ctrl::default(); NUM_FUNCTIONS]),
             ctrl_events: RefCell::new(CtrlEvents::default()),
@@ -591,8 +595,8 @@ impl AdminPlatform for Fake {
         self.paused.set((control, fast));
     }
 
-    fn inbound_paused(&self) -> bool {
-        self.paused.get().0
+    fn inbound_paused(&self) -> (bool, bool) {
+        self.inbound_status.get().unwrap_or(self.paused.get())
     }
 
     fn set_ctrl_events_masked(&self, masked: bool) {

@@ -94,7 +94,7 @@ impl<P: AdminPal> Admin<P> {
         self.set_pause(PauseOwner::Rng, true);
         let start = self.pal.now_ms();
         loop {
-            if self.pal.inbound_paused() && self.hsm_sqs_drained() {
+            if self.pal.inbound_paused().0 && self.hsm_sqs_drained() {
                 let now = self.pal.now_ms();
                 self.rng.deadline.set(Some(now + u64::from(RNG_GUARD_MS)));
                 info!(self, "rng: IO quiesced for self-test (ms)", now - start);

@@ -19,6 +19,7 @@ use crate::Admin;
 use crate::cmd::CmdResult;
 use crate::cmd::Issuer;
 use crate::cmd::opc;
+use crate::cmd::queue_base_ok;
 
 /// Size of the live-migration image.
 pub(crate) const LM_SIZE: usize = 8720;
@@ -326,16 +327,16 @@ impl<P: AdminPal> Admin<P> {
     }
 
     /// Checks the image's IO queues against `target`'s resources before the
-    /// restore changes anything: valid sizes and ids, no queue that exists
-    /// already or appears twice, and each submission queue's completion
-    /// queue (the one with its id, as for Create I/O Submission Queue) in
-    /// the image.
+    /// restore changes anything: valid sizes, ids and base addresses, no
+    /// queue that exists already or appears twice, and each submission
+    /// queue's completion queue (the one with its id, as for Create I/O
+    /// Submission Queue) in the image.
     fn lm_check_queues(&self, target: Pfn, buf: &LmBuf, cq_cnt: usize, sq_cnt: usize) -> CmdCheck {
         let funcs = self.funcs.borrow();
         let mut cqs = QidSet::new();
         for i in 0..cq_cnt {
             let info = buf.get_cq(IO_CQ_OFF + i * ENTRY_SIZE);
-            if info.len == 0 || info.len > MAX_QUEUE_SIZE {
+            if info.len == 0 || info.len > MAX_QUEUE_SIZE || !queue_base_ok(info.addr) {
                 return Err(AdminStatus::INTERNAL_ERROR);
             }
             let queue = funcs.lookup(target, info.id)?;
@@ -346,7 +347,11 @@ impl<P: AdminPal> Admin<P> {
         let mut sqs = QidSet::new();
         for i in 0..sq_cnt {
             let info = buf.get_sq(IO_SQ_OFF + i * ENTRY_SIZE);
-            if info.len == 0 || info.len > MAX_QUEUE_SIZE || info.cq_id != info.id {
+            if info.len == 0
+                || info.len > MAX_QUEUE_SIZE
+                || !queue_base_ok(info.addr)
+                || info.cq_id != info.id
+            {
                 return Err(AdminStatus::INTERNAL_ERROR);
             }
             let queue = funcs.lookup(target, info.id)?;
