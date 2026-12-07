@@ -31,10 +31,10 @@ use super::common::success_hdr;
 use super::get_priv_key;
 #[cfg(feature = "fips_validation_hooks")]
 use super::get_rng;
-#[cfg(feature = "tsra_test_hooks")]
-use super::negative_self_test;
 #[cfg(all(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 use super::neg_pct;
+#[cfg(feature = "tsra_test_hooks")]
+use super::negative_self_test;
 #[cfg(feature = "fips_validation_hooks")]
 use super::raw_key_import;
 #[cfg(feature = "tsra_test_hooks")]

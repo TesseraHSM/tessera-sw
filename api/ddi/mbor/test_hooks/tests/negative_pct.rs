@@ -12,12 +12,12 @@
 //!
 //! | Test | Kind | Operation after arming | PCT failure code |
 //! |---|---|---|---|
-//! | `ecc_keygen_p*_sign_pct_failure` | `EccKeyGen` | `EccGenerateKeyPair`, sign/verify | `PctValidationEccGenKeyFailed` |
-//! | `ecc_keygen_p*_ecdh_pct_failure` | `EccKeyGen` | `EccGenerateKeyPair`, derive | `PctValidationEccGenKeyFailed` |
-//! | `unwrapping_key_pct_failure_on_get_unwrapping_key` | `UnwrappingKey` | `GetUnwrappingKey` | `PctValidationUnwrappingKeyFailed` |
-//! | `partition_id_key_pct_failure_on_nssr` | `PartitionIdKey` | `erase()` (NSSR) | `PartitionIdKeyGenerationPctFailed` |
-//! | `establish_cred_key_pct_failure_on_nssr` | `EstablishCredKey` | `erase()` (NSSR) | `PctValidationEstablishCredEncKeyFailed` |
-//! | `session_enc_key_pct_failure_on_nssr` | `SessionEncKey` | `erase()` (NSSR) | `PctValidationSessionEncKeyFailed` |
+//! | `test_ecc_keygen_p*_sign_pct_failure` | `EccKeyGen` | `EccGenerateKeyPair`, sign/verify | `PctValidationEccGenKeyFailed` |
+//! | `test_ecc_keygen_p*_ecdh_pct_failure` | `EccKeyGen` | `EccGenerateKeyPair`, derive | `PctValidationEccGenKeyFailed` |
+//! | `test_unwrapping_key_pct_failure_on_get_unwrapping_key` | `UnwrappingKey` | `GetUnwrappingKey` | `PctValidationUnwrappingKeyFailed` |
+//! | `test_partition_id_key_pct_failure_on_nssr` | `PartitionIdKey` | `erase()` (NSSR) | `PartitionIdKeyGenerationPctFailed` |
+//! | `test_establish_cred_key_pct_failure_on_nssr` | `EstablishCredKey` | `erase()` (NSSR) | `PctValidationEstablishCredEncKeyFailed` |
+//! | `test_session_enc_key_pct_failure_on_nssr` | `SessionEncKey` | `erase()` (NSSR) | `PctValidationSessionEncKeyFailed` |
 //!
 //! The host sees every failure the same way: the operation is aborted or
 //! fails, and the device then resets once (a soft reset in `debuglogread`).
@@ -37,9 +37,11 @@
 //!
 //! Behaviour on this firmware:
 //! - Requires hardware; skipped on the socket simulator.
-//! - Requires firmware built with both `tsra_test_hooks` and
-//!   `fips_validation_hooks`; otherwise arming returns
-//!   [`DdiStatus::UnsupportedCmd`] and the test is skipped.
+//! - Reads the firmware's test capabilities first. With both Tessera test
+//!   hooks and FIPS validation hooks the negative PCT runs; without them
+//!   `TriggerNegativePctFailure` must return exactly
+//!   [`DdiStatus::UnsupportedCmd`], and the case ends there. Firmware that
+//!   predates the capability query is skipped.
 //! - Each test resets the device. Run one test per invocation, with
 //!   `--test-threads 1`, and let the device recover in between.
 
@@ -55,9 +57,12 @@ use common::*;
 use test_with_tracing::test;
 use tsra_ddi::*;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
+use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_test_hooks::DdiTestActionNegativePctFailureReqInfo;
 use tsra_ddi_mbor_test_hooks::DdiTestActionNegativePctKind;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_FIPS_VALIDATION_HOOKS;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
@@ -74,7 +79,7 @@ const UNWRAPPING_KEY_RETRY: Duration = Duration::from_secs(2);
 
 /// ECC key generation with a sign/verify key, P-256.
 #[test]
-fn ecc_keygen_p256_sign_pct_failure() {
+fn test_ecc_keygen_p256_sign_pct_failure() {
     neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
         ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P256, DdiKeyUsage::SignVerify);
     });
@@ -82,7 +87,7 @@ fn ecc_keygen_p256_sign_pct_failure() {
 
 /// ECC key generation with a sign/verify key, P-384.
 #[test]
-fn ecc_keygen_p384_sign_pct_failure() {
+fn test_ecc_keygen_p384_sign_pct_failure() {
     neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
         ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P384, DdiKeyUsage::SignVerify);
     });
@@ -90,7 +95,7 @@ fn ecc_keygen_p384_sign_pct_failure() {
 
 /// ECC key generation with a sign/verify key, P-521.
 #[test]
-fn ecc_keygen_p521_sign_pct_failure() {
+fn test_ecc_keygen_p521_sign_pct_failure() {
     neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
         ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P521, DdiKeyUsage::SignVerify);
     });
@@ -98,7 +103,7 @@ fn ecc_keygen_p521_sign_pct_failure() {
 
 /// ECC key generation with a key-agreement (ECDH) key, P-256.
 #[test]
-fn ecc_keygen_p256_ecdh_pct_failure() {
+fn test_ecc_keygen_p256_ecdh_pct_failure() {
     neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
         ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P256, DdiKeyUsage::Derive);
     });
@@ -106,7 +111,7 @@ fn ecc_keygen_p256_ecdh_pct_failure() {
 
 /// ECC key generation with a key-agreement (ECDH) key, P-384.
 #[test]
-fn ecc_keygen_p384_ecdh_pct_failure() {
+fn test_ecc_keygen_p384_ecdh_pct_failure() {
     neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
         ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P384, DdiKeyUsage::Derive);
     });
@@ -114,7 +119,7 @@ fn ecc_keygen_p384_ecdh_pct_failure() {
 
 /// ECC key generation with a key-agreement (ECDH) key, P-521.
 #[test]
-fn ecc_keygen_p521_ecdh_pct_failure() {
+fn test_ecc_keygen_p521_ecdh_pct_failure() {
     neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
         ecc_keygen_pct_failure(dev, session_id, DdiEccCurve::P521, DdiKeyUsage::Derive);
     });
@@ -123,11 +128,20 @@ fn ecc_keygen_p521_ecdh_pct_failure() {
 /// The partition's RSA unwrapping key, tested again when the host next asks
 /// for it.
 #[test]
-fn unwrapping_key_pct_failure_on_get_unwrapping_key() {
+fn test_unwrapping_key_pct_failure_on_get_unwrapping_key() {
     neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
-        if !arm(dev, session_id, DdiTestActionNegativePctKind::UnwrappingKey) {
+        if !has_neg_pct_hooks(dev, session_id) {
             return;
         }
+        helper_test_action_cmd(
+            dev,
+            session_id,
+            TestActionRequest::TriggerNegativePctFailure(DdiTestActionNegativePctFailureReqInfo {
+                neg_pct_skip_cnt: 0,
+                pct_kind: DdiTestActionNegativePctKind::UnwrappingKey,
+            }),
+        )
+        .unwrap_or_else(|err| panic!("arming the negative PCT failed: {err:?}"));
 
         // Until the SP has published the key, the firmware reports it pending.
         // The first request after that runs the key's PCT and fails.
@@ -152,7 +166,7 @@ fn unwrapping_key_pct_failure_on_get_unwrapping_key() {
 /// The partition identity key, regenerated by an NSSR.
 #[test]
 #[ignore = "needs manual intervention: the NSSR halt leaves the driver detached; reload the driver after the test"]
-fn partition_id_key_pct_failure_on_nssr() {
+fn test_partition_id_key_pct_failure_on_nssr() {
     neg_pct_test(nssr_cleanup, |dev, ddi, path, session_id| {
         nssr_pct_failure(
             dev,
@@ -167,7 +181,7 @@ fn partition_id_key_pct_failure_on_nssr() {
 /// The establish-credential encryption key, regenerated by an NSSR.
 #[test]
 #[ignore = "needs manual intervention: the NSSR halt leaves the driver detached; reload the driver after the test"]
-fn establish_cred_key_pct_failure_on_nssr() {
+fn test_establish_cred_key_pct_failure_on_nssr() {
     neg_pct_test(nssr_cleanup, |dev, ddi, path, session_id| {
         nssr_pct_failure(
             dev,
@@ -182,7 +196,7 @@ fn establish_cred_key_pct_failure_on_nssr() {
 /// The session encryption key, regenerated by an NSSR.
 #[test]
 #[ignore = "needs manual intervention: the NSSR halt leaves the driver detached; reload the driver after the test"]
-fn session_enc_key_pct_failure_on_nssr() {
+fn test_session_enc_key_pct_failure_on_nssr() {
     neg_pct_test(nssr_cleanup, |dev, ddi, path, session_id| {
         nssr_pct_failure(
             dev,
@@ -202,9 +216,18 @@ fn ecc_keygen_pct_failure(
     curve: DdiEccCurve,
     usage: DdiKeyUsage,
 ) {
-    if !arm(dev, session_id, DdiTestActionNegativePctKind::EccKeyGen) {
+    if !has_neg_pct_hooks(dev, session_id) {
         return;
     }
+    helper_test_action_cmd(
+        dev,
+        session_id,
+        TestActionRequest::TriggerNegativePctFailure(DdiTestActionNegativePctFailureReqInfo {
+            neg_pct_skip_cnt: 0,
+            pct_kind: DdiTestActionNegativePctKind::EccKeyGen,
+        }),
+    )
+    .unwrap_or_else(|err| panic!("arming the negative PCT failed: {err:?}"));
 
     let resp = helper_ecc_generate_key_pair(
         dev,
@@ -236,11 +259,20 @@ fn nssr_pct_failure(
     session_id: u16,
     kind: DdiTestActionNegativePctKind,
 ) {
-    if !arm(dev, session_id, kind) {
-        // Skipped before any NSSR: undo `common_setup` as a normal test would.
+    if !has_neg_pct_hooks(dev, session_id) {
+        // Ended before any NSSR: undo `common_setup` as a normal test would.
         common_cleanup(dev, ddi, path, Some(session_id));
         return;
     }
+    helper_test_action_cmd(
+        dev,
+        session_id,
+        TestActionRequest::TriggerNegativePctFailure(DdiTestActionNegativePctFailureReqInfo {
+            neg_pct_skip_cnt: 0,
+            pct_kind: kind,
+        }),
+    )
+    .unwrap_or_else(|err| panic!("arming the negative PCT failed: {err:?}"));
 
     // The arm is per partition, so it survives closing the session.
     let resp = helper_close_session(dev, Some(session_id), Some(REV));
@@ -280,28 +312,42 @@ fn neg_pct_test(
     ddi_dev_test(common_setup, cleanup, test);
 }
 
-/// Arms the partition so that the next PCT of `kind` fails.
-///
-/// Returns `false`, so the caller skips the test, when the firmware doesn't
-/// support the action.
-fn arm(
-    dev: &mut <DdiTest as Ddi>::Dev,
-    session_id: u16,
-    kind: DdiTestActionNegativePctKind,
-) -> bool {
+/// Whether the firmware has the negative PCT hooks (both Tessera test hooks
+/// and FIPS validation hooks), read from its test capabilities. Without them
+/// `TriggerNegativePctFailure` must return exactly `UnsupportedCmd` (a
+/// production image); firmware that predates the capability query is
+/// skipped. In both cases the test ends there.
+fn has_neg_pct_hooks(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> bool {
+    // Read the test capabilities on the session (an in-session command).
+    let caps = helper_test_capabilities(dev, session_id);
+    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
+        println!("Firmware has no test-capability query; skipping.");
+        return false;
+    }
+    assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
+    let caps = caps.unwrap();
+    let has_test_hooks = caps & TEST_CAP_TSRA_TEST_HOOKS != 0;
+    let has_fips_validation_hooks = caps & TEST_CAP_FIPS_VALIDATION_HOOKS != 0;
+    if has_test_hooks && has_fips_validation_hooks {
+        return true;
+    }
+
+    // A production image must refuse the test action, and nothing else. Only
+    // probe here: with the hooks, sending the action arms the partition.
     let resp = helper_test_action_cmd(
         dev,
         session_id,
         TestActionRequest::TriggerNegativePctFailure(DdiTestActionNegativePctFailureReqInfo {
             neg_pct_skip_cnt: 0,
-            pct_kind: kind,
+            pct_kind: DdiTestActionNegativePctKind::EccKeyGen,
         }),
     );
-    match resp {
-        Ok(_) => true,
-        Err(err) if is_unsupported_cmd(&err) => false,
-        Err(err) => panic!("Arming the negative PCT failed: {err:?}"),
-    }
+    println!("Firmware lacks the negative PCT hooks; TriggerNegativePctFailure returned {resp:?}");
+    assert!(
+        matches!(resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))),
+        "without both hook features TriggerNegativePctFailure must return UnsupportedCmd: {resp:?}"
+    );
+    false
 }
 
 /// Checks that `resp`, the result of `op`, shows that the module halted while

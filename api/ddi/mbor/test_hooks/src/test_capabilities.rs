@@ -17,11 +17,11 @@ use tsra_ddi_mbor_types::*;
 pub const DDI_OP_TEST_CAPABILITIES: DdiOp = DdiOp(2009);
 
 /// Firmware built with Tessera test hooks (`tsra_test_hooks`): `TestAction`
-/// crash, ECC, GDMA and credential actions.
+/// crash, ECC, GDMA, credential and negative PCT actions.
 pub const TEST_CAP_TSRA_TEST_HOOKS: u32 = 1 << 0;
 
 /// Firmware built with FIPS validation hooks (`fips_validation_hooks`):
-/// `GetPrivKey`, `RawKeyImport` and `GetRng`.
+/// `GetPrivKey`, `RawKeyImport`, `GetRng` and `TriggerNegativePctFailure`.
 pub const TEST_CAP_FIPS_VALIDATION_HOOKS: u32 = 1 << 1;
 
 /// `TestCapabilities` request data (empty).
