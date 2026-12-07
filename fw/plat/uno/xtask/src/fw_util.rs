@@ -29,6 +29,17 @@ pub const VALIDATION_FEATURES: &str =
 /// hooks.
 pub const ADMIN_VALIDATION_FEATURES: &str = "tsra_fw_uno_admin_app/fips_validation_hooks";
 
+/// The admin core's `bulk_crypto` feature. The build adds it whenever the
+/// firmware is built with [`BULK_CRYPTO_FEATURE`], which changes the
+/// self-tests the HSM runs.
+pub const ADMIN_BULK_CRYPTO_FEATURE: &str = "tsra_fw_uno_admin_app/bulk_crypto";
+
+/// Whether the comma-separated firmware `features` include
+/// [`BULK_CRYPTO_FEATURE`].
+pub fn has_bulk_crypto(features: Option<&str>) -> bool {
+    features.is_some_and(|list| list.split(',').any(|f| f.trim() == BULK_CRYPTO_FEATURE))
+}
+
 /// Resolved firmware workspace paths.
 #[derive(Debug)]
 pub struct FwPaths {
