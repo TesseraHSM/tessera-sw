@@ -410,7 +410,7 @@ fuzz_target!(|input: FuzzInput| {
             Err(err) if req.session_id != backup.session_id => {
                 assertions::assert_session_rejects(
                     &err,
-                    TborStatus::FileHandleSessionIdDoesNotMatch,
+                    ctx.device_status(&req, TborStatus::FileHandleSessionIdDoesNotMatch),
                 );
             }
             Err(DdiError::TborStatus(_)) if !must_succeed => {}

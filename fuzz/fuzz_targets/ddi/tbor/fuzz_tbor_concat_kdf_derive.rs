@@ -13,7 +13,7 @@
 //! An all-zero prefix derives AES-128 with X9.63/SHA-256 in a cold CO session.
 //! Changing only byte 0 to 31 instead exercises authentication-tag rejection.
 
-#![no_main]
+#![cfg_attr(not(test), no_main)]
 
 #[path = "../../common.rs"]
 mod common;
@@ -350,7 +350,9 @@ fn expected_outcome(
 /// socket ownership gate's session rejection. Other errors always panic.
 fn assert_rejection(err: &DdiError, expected: TborStatus) {
     match err {
-        DdiError::DdiError(code) => assert_eq!(*code, expected.0, "wrong backend status"),
+        DdiError::DdiError(code) if expected != TborStatus::SessionTransportError => {
+            assert_eq!(*code, expected.0, "wrong backend status");
+        }
         _ => assertions::assert_session_rejects(err, expected),
     }
 }
@@ -543,7 +545,7 @@ fn run(input: &FuzzInput<'_>, ctx: &TestCtx) {
             );
             assert!(resp.masked_key.len() <= CONCAT_MASKED_KEY_MAX_LEN);
         }
-        (Err(err), Err(status)) => assert_rejection(&err, status),
+        (Err(err), Err(status)) => assert_rejection(&err, ctx.device_status(&req, status)),
         (Ok(_), Err(_status)) => {
             panic!("invalid request succeeded unexpectedly")
         }
@@ -570,3 +572,19 @@ fn secret_boundary(value: u16) -> usize {
 fuzz_target!(|input: FuzzInput<'_>| {
     common::common_fuzz_test(&|ctx, _path| run(&input, ctx));
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_and_unknown_session_requests() {
+        for scenario in [0, 16, 36] {
+            let mut input = FuzzInput::arbitrary(&mut arbitrary::Unstructured::new(&[0; 18]))
+                .expect("bounded input");
+            input.scenario = scenario;
+            input.session_id = u16::MAX;
+            common::common_fuzz_test(&|ctx, _| run(&input, ctx));
+        }
+    }
+}

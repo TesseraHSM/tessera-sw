@@ -7,7 +7,7 @@
 //! Generated XTS keys permit both directions, so authenticated restricted-
 //! permission keys are not constructed by this target.
 
-#![no_main]
+#![cfg_attr(not(test), no_main)]
 
 #[path = "../../common.rs"]
 mod common;
@@ -425,6 +425,7 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
         }
         Expected::Status(status) => {
             let err = result.expect_err("invalid AES-XTS request unexpectedly succeeded");
+            let status = ctx.device_status(&req, status);
             if req.session_id != sid {
                 assertions::assert_session_rejects(&err, status);
             } else {
@@ -450,3 +451,19 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
 fuzz_target!(|input: FuzzInput| {
     common::common_fuzz_test(&|ctx, _path| exercise(ctx, &input));
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_and_unknown_session_requests() {
+        for scenario in [0, 9, 10] {
+            let mut input =
+                FuzzInput::arbitrary(&mut Unstructured::new(&[0; 128])).expect("bounded input");
+            input.scenario = scenario;
+            input.session_id = u16::MAX;
+            common::common_fuzz_test(&|ctx, _| exercise(ctx, &input));
+        }
+    }
+}

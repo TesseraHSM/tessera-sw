@@ -139,7 +139,7 @@ fn check_request(
         }
         (Expected::Success, Err(DdiError::TborStatus(TborStatus::PendingKeyGeneration))) => None,
         (Expected::Reject(status), Err(err)) => {
-            assert_session_rejects(&err, status);
+            assert_session_rejects(&err, ctx.device_status(&request, status));
             None
         }
         (Expected::Success, Err(err)) => {
@@ -243,6 +243,27 @@ fuzz_target!(|input: FuzzInput| {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_mismatched_and_closed_session_requests() {
+        common::common_fuzz_test(&|ctx, _| {
+            let session = ctx
+                .open_session(CO_PSK_ID, SessionSuite::EcdhP384)
+                .expect("open default-PSK session");
+            let sid = session.session_id();
+            check_request(ctx, sid, Some(sid), true);
+            check_request(ctx, sid ^ 0x8000, Some(sid), true);
+            session.close().expect("close default-PSK session");
+            check_request(ctx, sid, None, true);
+
+            let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
+            let sid = session.session_id;
+            check_request(ctx, sid, Some(sid), false);
+            check_request(ctx, sid ^ 0x8000, Some(sid), false);
+            ctx.session_close(sid).expect("close rotated-PSK session");
+            check_request(ctx, sid, None, false);
+        });
+    }
 
     #[test]
     fn device_order_unwrapping_key_and_rsa_import() {
