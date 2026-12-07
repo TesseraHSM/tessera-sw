@@ -307,3 +307,46 @@ pub fn is_unsupported_cmd(err: &DdiError) -> bool {
         false
     }
 }
+
+/// Get the partition's unwrapping key, waiting while the firmware reports it
+/// pending. Fails on any other error, or if the key isn't ready in time.
+///
+/// Returns the key id, the DER public key and the masked key.
+pub fn get_unwrapping_key(
+    dev: &mut <DdiTest as Ddi>::Dev,
+    sess_id: u16,
+) -> (u16, Vec<u8>, MborByteArray<1024>) {
+    // If key is not found, re-check for key once every 5 seconds for up to 30 minutes.
+    let mut timeout_s = 30 * 60;
+    let interval_s = 5;
+    loop {
+        assert!(timeout_s > 0, "Unwrapping key generation took too long");
+
+        let resp =
+            helper_get_unwrapping_key(dev, Some(sess_id), Some(DdiApiRev { major: 1, minor: 0 }));
+
+        if let Err(err) = resp {
+            assert!(
+                matches!(err, DdiError::DdiStatus(DdiStatus::PendingKeyGeneration)),
+                "{:?}",
+                err
+            );
+
+            std::thread::sleep(std::time::Duration::from_secs(interval_s));
+            timeout_s -= interval_s;
+            println!(
+                "Awaiting unwrapping key generation, will retry after {} seconds",
+                interval_s
+            );
+            continue;
+        }
+        let resp = resp.unwrap();
+        assert!(!resp.data.masked_key.is_empty());
+
+        return (
+            resp.data.key_id,
+            resp.data.pub_key.der.as_slice().to_vec(),
+            resp.data.masked_key,
+        );
+    }
+}

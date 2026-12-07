@@ -15,6 +15,7 @@
 //! | `test_ecc_keygen_p*_sign_pct_failure` | `EccKeyGen` | `EccGenerateKeyPair`, sign/verify | `PctValidationEccGenKeyFailed` |
 //! | `test_ecc_keygen_p*_ecdh_pct_failure` | `EccKeyGen` | `EccGenerateKeyPair`, derive | `PctValidationEccGenKeyFailed` |
 //! | `test_unwrapping_key_pct_failure_on_get_unwrapping_key` | `UnwrappingKey` | `GetUnwrappingKey` | `PctValidationUnwrappingKeyFailed` |
+//! | `test_unwrapping_key_pct_failure_after_skipped_retests` | `UnwrappingKey`, skip 2 | `GetUnwrappingKey` ×3 | `PctValidationUnwrappingKeyFailed` |
 //! | `test_partition_id_key_pct_failure_on_nssr` | `PartitionIdKey` | `erase()` (NSSR) | `PartitionIdKeyGenerationPctFailed` |
 //! | `test_establish_cred_key_pct_failure_on_nssr` | `EstablishCredKey` | `erase()` (NSSR) | `PctValidationEstablishCredEncKeyFailed` |
 //! | `test_session_enc_key_pct_failure_on_nssr` | `SessionEncKey` | `erase()` (NSSR) | `PctValidationSessionEncKeyFailed` |
@@ -158,6 +159,48 @@ fn test_unwrapping_key_pct_failure_on_get_unwrapping_key() {
             thread::sleep(UNWRAPPING_KEY_RETRY);
         };
         expect_pct_halt(resp, "GetUnwrappingKey");
+
+        verify_recovery(dev, session_id);
+    });
+}
+
+/// The partition's imported RSA unwrapping key, armed with a skip count of 2:
+/// the next two retests pass and keep the key pending, and the third fails.
+#[test]
+fn test_unwrapping_key_pct_failure_after_skipped_retests() {
+    neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
+        if !has_neg_pct_hooks(dev, session_id) {
+            return;
+        }
+
+        // Arm only once the key is imported, so each retest tests the vault
+        // copy.
+        let _ = get_unwrapping_key(dev, session_id);
+
+        helper_test_action_cmd(
+            dev,
+            session_id,
+            TestActionRequest::TriggerNegativePctFailure(DdiTestActionNegativePctFailureReqInfo {
+                neg_pct_skip_cnt: 2,
+                pct_kind: DdiTestActionNegativePctKind::UnwrappingKey,
+            }),
+        )
+        .unwrap_or_else(|err| panic!("arming the negative PCT failed: {err:?}"));
+
+        // Each skipped retest passes and stays requested, so the key reads
+        // as pending until the retest that fails.
+        for retest in 1..=2 {
+            let resp = helper_get_unwrapping_key(dev, Some(session_id), Some(REV));
+            assert!(
+                matches!(
+                    resp,
+                    Err(DdiError::DdiStatus(DdiStatus::PendingKeyGeneration))
+                ),
+                "retest {retest} must pass and leave the key pending: {resp:?}"
+            );
+        }
+        let resp = helper_get_unwrapping_key(dev, Some(session_id), Some(REV));
+        expect_pct_halt(resp, "GetUnwrappingKey (third retest)");
 
         verify_recovery(dev, session_id);
     });
