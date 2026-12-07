@@ -13,9 +13,10 @@
 //!
 //! Behaviour on this firmware:
 //! - Requires a **physical** device — virtual/mock devices are skipped.
-//! - Requires firmware built with `tsra_test_hooks`; otherwise
-//!   `TriggerEccError` returns [`DdiStatus::UnsupportedCmd`] and the case is
-//!   skipped.
+//! - Reads the firmware's test capabilities first. With Tessera test hooks
+//!   the error is injected; without them `TriggerEccError` must return exactly
+//!   [`DdiStatus::UnsupportedCmd`] (a production image), and the case ends
+//!   there. Firmware that predates the capability query is skipped.
 //! - A successful injection never completes: the target core faults and the
 //!   SP resets the CP, so the command aborts or times out.
 
@@ -27,10 +28,12 @@ use common::*;
 use test_with_tracing::test;
 use tsra_ddi::*;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
+use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_test_hooks::DdiTestActionEccErrorInfo;
 use tsra_ddi_mbor_test_hooks::DdiTestActionEccErrorType;
 use tsra_ddi_mbor_test_hooks::DdiTestActionSocCpuId;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
@@ -96,8 +99,8 @@ fn test_trigger_itcm_ecc_error() {
 /// Inject an ECC error of `ecc_error_type` into `cpu_id`, then confirm the
 /// device recovers.
 ///
-/// Physical-device only; virtual devices and firmware without
-/// `tsra_test_hooks` are skipped.
+/// Physical-device only. Without test hooks, only checks the action is
+/// refused.
 fn trigger_ecc_error(
     device_path: String,
     ecc_error_type: DdiTestActionEccErrorType,
@@ -118,9 +121,13 @@ fn trigger_ecc_error(
     assert!(resp.is_ok(), "resp {:?}", resp);
     let session_id = resp.unwrap().hdr.sess_id.unwrap();
 
+    let Some(has_test_hooks) = test_hooks_enabled(&dev, session_id) else {
+        return;
+    };
+
     // Inject the error. Parameters ride in the opaque `TestAction` payload.
     let resp = helper_test_action_cmd(
-        &mut dev,
+        &dev,
         session_id,
         TestActionRequest::TriggerEccError(DdiTestActionEccErrorInfo {
             ecc_error_type,
@@ -128,11 +135,13 @@ fn trigger_ecc_error(
         }),
     );
 
-    // A clean `UnsupportedCmd` means no error was injected: the firmware
-    // lacks `tsra_test_hooks`. Skip rather than assert a recovery that never
-    // had a fault to recover from.
-    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &resp {
-        println!("TriggerEccError {ecc_error_type:?} not supported by this firmware; skipping.");
+    if !has_test_hooks {
+        // A production image must refuse the test action, and nothing else.
+        println!("Firmware has no test hooks; TriggerEccError returned {resp:?}");
+        assert!(
+            matches!(resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))),
+            "without test hooks TriggerEccError must return UnsupportedCmd: {resp:?}"
+        );
         return;
     }
 
@@ -162,4 +171,16 @@ fn trigger_ecc_error(
     let resp = helper_get_api_rev(&dev, None, None).unwrap();
     assert_eq!(resp.hdr.op, DdiOp::GetApiRev);
     assert_eq!(resp.hdr.status, DdiStatus::Success);
+}
+
+/// Whether the firmware has Tessera test hooks, read with `TestCapabilities`
+/// on the open session. `None` (skip) for firmware without the query.
+fn test_hooks_enabled(dev: &<DdiTest as Ddi>::Dev, session_id: u16) -> Option<bool> {
+    let caps = helper_test_capabilities(dev, session_id);
+    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
+        println!("Firmware has no test-capability query; skipping.");
+        return None;
+    }
+    assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
+    Some(caps.unwrap() & TEST_CAP_TSRA_TEST_HOOKS != 0)
 }

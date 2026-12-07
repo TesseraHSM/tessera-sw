@@ -18,9 +18,10 @@
 //! Behaviour on this firmware:
 //! - Requires a **physical** device; the socket simulator and virtual
 //!   devices are skipped.
-//! - Requires firmware built with `tsra_test_hooks`; otherwise
-//!   `TriggerGdmaError` returns [`DdiStatus::UnsupportedCmd`] and the case is
-//!   skipped.
+//! - Reads the firmware's test capabilities first. With Tessera test hooks
+//!   the error is injected; without them `TriggerGdmaError` must return exactly
+//!   [`DdiStatus::UnsupportedCmd`] (a production image), and the case ends
+//!   there. Firmware that predates the capability query is skipped.
 
 #![allow(clippy::unwrap_used)]
 
@@ -30,8 +31,10 @@ use common::*;
 use test_with_tracing::test;
 use tsra_ddi::*;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
+use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_test_hooks::DdiTestActionGDMAErrorType;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
@@ -100,16 +103,24 @@ fn trigger_gdma_error(device_path: String, gdma_error_type: DdiTestActionGDMAErr
     assert!(resp.is_ok(), "resp {:?}", resp);
     let session_id = resp.unwrap().hdr.sess_id.unwrap();
 
+    let Some(has_test_hooks) = test_hooks_enabled(&dev, session_id) else {
+        let _ = helper_close_session(&dev, Some(session_id), Some(REV));
+        return;
+    };
+
     let resp = helper_test_action_cmd(
-        &mut dev,
+        &dev,
         session_id,
         TestActionRequest::TriggerGdmaError(gdma_error_type),
     );
 
-    // A clean `UnsupportedCmd` means no error was injected: the firmware
-    // lacks `tsra_test_hooks`.
-    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &resp {
-        println!("TriggerGdmaError {gdma_error_type:?} not supported by this firmware; skipping.");
+    if !has_test_hooks {
+        // A production image must refuse the test action, and nothing else.
+        println!("Firmware has no test hooks; TriggerGdmaError returned {resp:?}");
+        assert!(
+            matches!(resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))),
+            "without test hooks TriggerGdmaError must return UnsupportedCmd: {resp:?}"
+        );
         let _ = helper_close_session(&dev, Some(session_id), Some(REV));
         return;
     }
@@ -150,4 +161,16 @@ fn trigger_gdma_error(device_path: String, gdma_error_type: DdiTestActionGDMAErr
     let resp = helper_get_api_rev(&dev, None, None).unwrap();
     assert_eq!(resp.hdr.op, DdiOp::GetApiRev);
     assert_eq!(resp.hdr.status, DdiStatus::Success);
+}
+
+/// Whether the firmware has Tessera test hooks, read with `TestCapabilities`
+/// on the open session. `None` (skip) for firmware without the query.
+fn test_hooks_enabled(dev: &<DdiTest as Ddi>::Dev, session_id: u16) -> Option<bool> {
+    let caps = helper_test_capabilities(dev, session_id);
+    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
+        println!("Firmware has no test-capability query; skipping.");
+        return None;
+    }
+    assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
+    Some(caps.unwrap() & TEST_CAP_TSRA_TEST_HOOKS != 0)
 }
