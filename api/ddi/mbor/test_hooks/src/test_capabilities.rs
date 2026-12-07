@@ -21,7 +21,7 @@ pub const DDI_OP_TEST_CAPABILITIES: DdiOp = DdiOp(2009);
 pub const TEST_CAP_TSRA_TEST_HOOKS: u32 = 1 << 0;
 
 /// Firmware built with FIPS validation hooks (`fips_validation_hooks`):
-/// `GetPrivKey`, `RawKeyImport` and `GetRng`.
+/// `GetPrivKey`, `RawKeyImport`, `GetRng` and `ForcePkaInstance`.
 pub const TEST_CAP_FIPS_VALIDATION_HOOKS: u32 = 1 << 1;
 
 /// `TestCapabilities` request data (empty).

@@ -8,9 +8,11 @@
 //! released. ECC key generation (an engine held across steps) and ECC sign (a
 //! staged command) cover both any-engine paths the pin restricts.
 //!
-//! These require a device whose firmware is built with
-//! `fips_validation_hooks`; otherwise the action is `UnsupportedCmd` and each
-//! test skips. The pin is device-global and outlives the session, so every
+//! Each test reads the firmware's test capabilities first. With FIPS
+//! validation hooks the hook is exercised; without them `ForcePkaInstance`
+//! must return exactly [`DdiStatus::UnsupportedCmd`] (a production image),
+//! and the case ends there. Firmware that predates the capability query is
+//! skipped. The pin is device-global and outlives the session, so every
 //! test that sets it releases it on exit, including on panic.
 
 #![allow(clippy::unwrap_used)]
@@ -26,11 +28,13 @@ use tsra_ddi::DdiDev;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_codec::MborByteArray;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
+use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_test_hooks::DdiTestAction;
 use tsra_ddi_mbor_test_hooks::DdiTestActionCmdReq;
 use tsra_ddi_mbor_test_hooks::DdiTestActionReq;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
 use tsra_ddi_mbor_test_hooks::DDI_OP_TEST_ACTION;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_FIPS_VALIDATION_HOOKS;
 use tsra_ddi_mbor_types::DdiApiRev;
 use tsra_ddi_mbor_types::DdiEccCurve;
 use tsra_ddi_mbor_types::DdiHashAlgorithm;
@@ -50,14 +54,34 @@ fn force_pka_instance(dev: &mut Dev, session_id: u16, engine: Option<u8>) -> Res
     helper_test_action_cmd(dev, session_id, TestActionRequest::ForcePkaInstance(engine)).map(|_| ())
 }
 
-/// Whether the firmware implements the hook. Releasing the pin is harmless,
-/// so it doubles as the probe.
-fn hook_supported(dev: &mut Dev, session_id: u16) -> bool {
-    match force_pka_instance(dev, session_id, None) {
-        Ok(()) => true,
-        Err(err) if is_unsupported_cmd(&err) => false,
-        Err(err) => panic!("Unexpected ForcePkaInstance error: {err:?}"),
+/// Whether the firmware has FIPS validation hooks, read from its test
+/// capabilities. Without them `ForcePkaInstance` must return exactly
+/// `UnsupportedCmd` (a production image); firmware that predates the
+/// capability query is skipped. In both cases the test ends there.
+fn has_fips_validation_hooks(dev: &mut Dev, session_id: u16) -> bool {
+    // Read the test capabilities on the session (an in-session command).
+    let caps = helper_test_capabilities(dev, session_id);
+    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
+        println!("Firmware has no test-capability query; skipping.");
+        return false;
     }
+    assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
+    let has_fips_validation_hooks = caps.unwrap() & TEST_CAP_FIPS_VALIDATION_HOOKS != 0;
+
+    // Release the pin: harmless with the hooks, and it clears any pin left by
+    // an earlier run so the test starts unpinned.
+    let resp = force_pka_instance(dev, session_id, None);
+    if !has_fips_validation_hooks {
+        // A production image must refuse the test action, and nothing else.
+        println!("Firmware has no FIPS validation hooks; ForcePkaInstance returned {resp:?}");
+        assert!(
+            matches!(resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))),
+            "without FIPS validation hooks ForcePkaInstance must return UnsupportedCmd: {resp:?}"
+        );
+        return false;
+    }
+    assert!(resp.is_ok(), "ForcePkaInstance release failed: {resp:?}");
+    true
 }
 
 /// Run `body` with any-engine PKA work pinned to `engine`, then release the
@@ -102,7 +126,7 @@ fn test_ecc_generate_with_fixed_engine_instance() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !hook_supported(dev, session_id) {
+            if !has_fips_validation_hooks(dev, session_id) {
                 return;
             }
             with_pin(dev, session_id, 0, |dev| {
@@ -129,7 +153,7 @@ fn test_force_pka_instance_each_engine() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !hook_supported(dev, session_id) {
+            if !has_fips_validation_hooks(dev, session_id) {
                 return;
             }
             for engine in 0..PKA_ENGINES {
@@ -147,7 +171,7 @@ fn test_force_pka_instance_ecc_curves() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !hook_supported(dev, session_id) {
+            if !has_fips_validation_hooks(dev, session_id) {
                 return;
             }
             with_pin(dev, session_id, 0, |dev| {
@@ -165,7 +189,7 @@ fn test_force_pka_instance_sequential_ops() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !hook_supported(dev, session_id) {
+            if !has_fips_validation_hooks(dev, session_id) {
                 return;
             }
             with_pin(dev, session_id, 3, |dev| {
@@ -183,7 +207,7 @@ fn test_force_pka_instance_repin_and_release() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !hook_supported(dev, session_id) {
+            if !has_fips_validation_hooks(dev, session_id) {
                 return;
             }
             // Moving the pin directly to another engine, without a release in
@@ -207,7 +231,7 @@ fn test_force_pka_instance_out_of_range() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !hook_supported(dev, session_id) {
+            if !has_fips_validation_hooks(dev, session_id) {
                 return;
             }
             with_pin(dev, session_id, 1, |dev| {
@@ -231,7 +255,7 @@ fn test_force_pka_instance_malformed_payload() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !hook_supported(dev, session_id) {
+            if !has_fips_validation_hooks(dev, session_id) {
                 return;
             }
             // Not an MBOR map: the payload must be `{1: u8}` or empty.
@@ -262,7 +286,7 @@ fn test_force_pka_instance_invalid_session() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !hook_supported(dev, session_id) {
+            if !has_fips_validation_hooks(dev, session_id) {
                 return;
             }
             let resp = force_pka_instance(dev, session_id ^ 1, Some(0));
