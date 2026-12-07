@@ -23,8 +23,9 @@
 //! The CDMA cases inject a correctable key-vault ECC error instead, run bulk
 //! AES-GCM or AES-XTS IO through the bulk-crypto fast path, and check that the
 //! HSM reloaded the key vault exactly once per injected key. They need
-//! firmware built with `--bulk_crypto --enable_cp_cdma_access`; otherwise the
-//! CDMA test types return [`DdiStatus::UnsupportedCmd`] and the cases skip.
+//! firmware built with `--bulk_crypto --enable_cp_cdma_access`;
+//! [`common::has_test_capabilities`] checks for the CDMA test hooks first and
+//! skips the case otherwise.
 
 #![allow(clippy::unwrap_used)]
 
@@ -34,18 +35,21 @@ use common::*;
 use test_with_tracing::test;
 use tsra_ddi::*;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
+use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_test_hooks::DdiTestActionEccErrorInfo;
 use tsra_ddi_mbor_test_hooks::DdiTestActionEccErrorType;
 use tsra_ddi_mbor_test_hooks::DdiTestActionSocCpuId;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_CDMA_ECC_TEST_HOOKS;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 /// An ECC error type the firmware does not define.
 const UNKNOWN_ECC_ERROR_TYPE: u32 = 0x0102_0304;
 
-/// Types that are defined but not implemented return `UnsupportedCmd`, and
-/// an unknown type returns `InvalidArg`. Nothing is injected, so the device
+/// Types that are defined but not implemented in this image return
+/// `UnsupportedCmd` (the CDMA types only without the CDMA hooks), and an
+/// unknown type returns `InvalidArg`. Nothing is injected, so the device
 /// is not reset and the credential stays in place.
 #[test]
 fn test_trigger_ecc_error_rejected_types() {
@@ -57,24 +61,31 @@ fn test_trigger_ecc_error_rejected_types() {
                 return;
             }
 
-            for (ecc_error_type, expected) in [
+            let mut rejected = vec![
                 (
                     DdiTestActionEccErrorType::GsramDoubleBit,
-                    DdiStatus::UnsupportedCmd,
-                ),
-                (
-                    DdiTestActionEccErrorType::CdmaSingleBit,
-                    DdiStatus::UnsupportedCmd,
-                ),
-                (
-                    DdiTestActionEccErrorType::CdmaEccErrIntrCount,
                     DdiStatus::UnsupportedCmd,
                 ),
                 (
                     DdiTestActionEccErrorType(UNKNOWN_ECC_ERROR_TYPE),
                     DdiStatus::InvalidArg,
                 ),
-            ] {
+            ];
+            // Images with the CDMA hooks implement the CDMA types.
+            let caps = helper_test_capabilities(dev, session_id);
+            assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
+            if caps.unwrap() & TEST_CAP_CDMA_ECC_TEST_HOOKS == 0 {
+                rejected.push((
+                    DdiTestActionEccErrorType::CdmaSingleBit,
+                    DdiStatus::UnsupportedCmd,
+                ));
+                rejected.push((
+                    DdiTestActionEccErrorType::CdmaEccErrIntrCount,
+                    DdiStatus::UnsupportedCmd,
+                ));
+            }
+
+            for (ecc_error_type, expected) in rejected {
                 let resp = helper_test_action_cmd(
                     dev,
                     session_id,
@@ -96,6 +107,14 @@ fn test_trigger_ecc_error_rejected_types() {
         },
     );
 }
+
+const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
+
+/// GCM round trips per injected key.
+const CDMA_IO_CYCLES: u32 = 5;
+
+/// Capabilities the CDMA cases need.
+const CDMA_TEST_CAPS: u32 = TEST_CAP_TSRA_TEST_HOOKS | TEST_CAP_CDMA_ECC_TEST_HOOKS;
 
 /// Inject a double-bit ECC error into the Admin (CP0) DTCM; CP1 handles it.
 #[test]
@@ -210,21 +229,17 @@ fn test_trigger_cdma_ecc_corr_error_aes_gcm_single_key() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            close_setup_session(dev, session_id);
-            let (app_sess_id, short_app_id) = open_test_session(dev);
-
-            let Some(before) = cdma_reload_count(dev, app_sess_id) else {
-                close_setup_session(dev, app_sess_id);
-                return;
-            };
-            if !inject_cdma_corr_ecc_error(dev, app_sess_id) {
-                close_setup_session(dev, app_sess_id);
+            if !has_test_capabilities(dev, session_id, CDMA_TEST_CAPS) {
                 return;
             }
+
+            let (app_sess_id, short_app_id) = reopen_setup_session(dev, session_id);
+            let before = cdma_reload_count(dev, app_sess_id);
+            inject_cdma_corr_ecc_error(dev, app_sess_id);
             aes_gcm_round_trips(dev, app_sess_id, short_app_id, CDMA_IO_CYCLES);
             assert_cdma_reloads(dev, app_sess_id, before, 1);
 
-            close_setup_session(dev, app_sess_id);
+            close_session(dev, app_sess_id);
         },
     );
 }
@@ -239,23 +254,19 @@ fn test_trigger_cdma_ecc_corr_error_aes_gcm_multiple_keys() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            close_setup_session(dev, session_id);
-            let (app_sess_id, short_app_id) = open_test_session(dev);
-
-            let Some(before) = cdma_reload_count(dev, app_sess_id) else {
-                close_setup_session(dev, app_sess_id);
+            if !has_test_capabilities(dev, session_id, CDMA_TEST_CAPS) {
                 return;
-            };
+            }
+
+            let (app_sess_id, short_app_id) = reopen_setup_session(dev, session_id);
+            let before = cdma_reload_count(dev, app_sess_id);
             for key in 1..=KEYS {
-                if !inject_cdma_corr_ecc_error(dev, app_sess_id) {
-                    close_setup_session(dev, app_sess_id);
-                    return;
-                }
+                inject_cdma_corr_ecc_error(dev, app_sess_id);
                 aes_gcm_round_trips(dev, app_sess_id, short_app_id, CDMA_IO_CYCLES);
                 assert_cdma_reloads(dev, app_sess_id, before, key);
             }
 
-            close_setup_session(dev, app_sess_id);
+            close_session(dev, app_sess_id);
         },
     );
 }
@@ -268,30 +279,26 @@ fn test_trigger_cdma_ecc_corr_error_aes_xts() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            close_setup_session(dev, session_id);
-            let (app_sess_id, short_app_id) = open_test_session(dev);
-
-            let Some(before) = cdma_reload_count(dev, app_sess_id) else {
-                close_setup_session(dev, app_sess_id);
+            if !has_test_capabilities(dev, session_id, CDMA_TEST_CAPS) {
                 return;
-            };
+            }
+
+            let (app_sess_id, short_app_id) = reopen_setup_session(dev, session_id);
+            let before = cdma_reload_count(dev, app_sess_id);
             let mut key_ids = [0u32; 2];
             for key_id in &mut key_ids {
-                if !inject_cdma_corr_ecc_error(dev, app_sess_id) {
-                    close_setup_session(dev, app_sess_id);
-                    return;
-                }
+                inject_cdma_corr_ecc_error(dev, app_sess_id);
                 *key_id = generate_bulk_key(dev, app_sess_id, DdiAesKeySize::AesXtsBulk256);
             }
 
-            let data = vec![4u8; 1024];
+            let data: Vec<u8> = (0..1024).map(|i| i as u8).collect();
             let params = DdiAesXtsParams {
                 key_id1: key_ids[0],
                 key_id2: key_ids[1],
                 data_unit_len: data.len(),
                 session_id: app_sess_id,
                 short_app_id,
-                tweak: [0x4; 16],
+                tweak: core::array::from_fn(|i| 0x40 + i as u8),
             };
             let enc = dev.exec_op_fp_xts(DdiAesOp::Encrypt, params.clone(), data.clone());
             assert!(enc.is_ok(), "XTS encrypt failed: {enc:?}");
@@ -304,17 +311,18 @@ fn test_trigger_cdma_ecc_corr_error_aes_xts() {
 
             assert_cdma_reloads(dev, app_sess_id, before, 1);
 
-            close_setup_session(dev, app_sess_id);
+            close_session(dev, app_sess_id);
         },
     );
 }
 
-/// GCM round trips per injected key.
-const CDMA_IO_CYCLES: u32 = 5;
-
-/// Open a session with the credential from `common_setup`; returns its ID
-/// and short app ID.
-fn open_test_session(dev: &<DdiTest as Ddi>::Dev) -> (u16, u8) {
+/// Close the setup session and open a new one on the same handle; returns
+/// its ID and short app ID.
+///
+/// Bulk IO needs the session's short app ID, which only `OpenSession`
+/// returns, and the handle holds one session at a time.
+fn reopen_setup_session(dev: &<DdiTest as Ddi>::Dev, setup_session_id: u16) -> (u16, u8) {
+    close_session(dev, setup_session_id);
     let (encrypted_credential, pub_key) =
         encrypt_userid_pin_for_open_session(dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
     let resp = helper_open_session(dev, None, Some(REV), encrypted_credential, pub_key);
@@ -323,9 +331,13 @@ fn open_test_session(dev: &<DdiTest as Ddi>::Dev) -> (u16, u8) {
     (resp.data.sess_id, resp.data.short_app_id)
 }
 
-/// Arm a correctable CDMA key-vault ECC error. `false` means the firmware
-/// lacks the CDMA test hooks (`UnsupportedCmd`), so the test is skipped.
-fn inject_cdma_corr_ecc_error(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> bool {
+fn close_session(dev: &<DdiTest as Ddi>::Dev, session_id: u16) {
+    let resp = helper_close_session(dev, Some(session_id), Some(REV));
+    assert!(resp.is_ok(), "close session failed: {resp:?}");
+}
+
+/// Arm a correctable CDMA key-vault ECC error.
+fn inject_cdma_corr_ecc_error(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) {
     let resp = helper_test_action_cmd(
         dev,
         session_id,
@@ -334,17 +346,11 @@ fn inject_cdma_corr_ecc_error(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) 
             cpu_id: DdiTestActionSocCpuId::Hsm,
         }),
     );
-    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &resp {
-        println!("CDMA ECC injection not supported by this firmware; skipping.");
-        return false;
-    }
     assert!(resp.is_ok(), "CDMA ECC injection failed: {resp:?}");
-    true
 }
 
-/// Key-vault reloads since boot, or `None` (skip) if the firmware lacks the
-/// CDMA test hooks.
-fn cdma_reload_count(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> Option<u32> {
+/// Key-vault reloads since boot.
+fn cdma_reload_count(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> u32 {
     let resp = helper_test_action_cmd(
         dev,
         session_id,
@@ -353,14 +359,10 @@ fn cdma_reload_count(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> Option
             cpu_id: DdiTestActionSocCpuId::Hsm,
         }),
     );
-    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &resp {
-        println!("CDMA ECC count not supported by this firmware; skipping.");
-        return None;
-    }
     assert!(resp.is_ok(), "CDMA ECC count query failed: {resp:?}");
     let count = resp.unwrap().data.result;
     assert!(count.is_some(), "CDMA ECC count query returned no result");
-    count
+    count.unwrap()
 }
 
 /// Assert the key-vault reloads rose by exactly `increase` since `before`.
@@ -373,7 +375,7 @@ fn assert_cdma_reloads(
     let now = cdma_reload_count(dev, session_id);
     assert_eq!(
         now,
-        Some(before + increase),
+        before + increase,
         "expected {increase} key-vault reload(s) since the first count"
     );
 }
@@ -397,14 +399,14 @@ fn aes_gcm_round_trips(
     cycles: u32,
 ) {
     let key_id = generate_bulk_key(dev, session_id, DdiAesKeySize::AesGcmBulk256Unapproved);
-    let aad = [0x4u8; 32];
+    let aad: [u8; 32] = core::array::from_fn(|i| 0x20 + i as u8);
     // A bulk IO carries at most 16 KiB, including the 32-byte-aligned AAD.
-    let data = vec![1u8; 16384 - aad.len()];
+    let data: Vec<u8> = (0..16384 - aad.len()).map(|i| (i % 251) as u8).collect();
 
     for _ in 0..cycles {
         let mut params = DdiAesGcmParams {
             key_id,
-            iv: [0x3; 12],
+            iv: core::array::from_fn(|i| 0x10 + i as u8),
             aad: Some(aad.to_vec()),
             tag: None,
             session_id,
