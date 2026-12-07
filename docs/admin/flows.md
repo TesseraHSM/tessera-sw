@@ -104,9 +104,15 @@ in `fw/admin/plat/uno/pal/src/io.rs`.
    the credit returns.
 2. The dispatcher takes each delivered entry:
    - an entry in an unknown buffer is logged and ignored;
-   - an entry with a fetch error, from an unknown function, or from a queue
-     other than the function's admin queue is logged and dropped: its
-     buffer is freed and its queue's credit returned;
+   - an entry fetched from an admin submission queue that was deleted
+     since is dropped: its buffer is freed, and no credit returns (the
+     queue it came from is gone, and the queue created in its place
+     starts with a full credit). Before an admin submission queue is
+     deleted or created, the entries delivered so far are taken off the
+     ring and marked with the queue's generation then;
+   - any other entry with a fetch error, from an unknown function, or
+     from a queue other than the function's admin queue is logged and
+     dropped: its buffer is freed and its queue's credit returned;
    - a command of a function whose controller is not ready is released
      without a completion;
    - any other command is queued (8 deep) for the workers, with the
@@ -225,9 +231,10 @@ with a drain budget. The admin core:
 3. Waits, checking every 2 ms, until no admin command is in progress, no
    RNG self-test quiesce is active, no DOE exchange or TDISP notification
    is in progress, no controller change, PCIe reset (PERST#, PF FLR) or VF
-   FLR is pending or in progress, and every submission queue has its
-   credits back (the admin queues of ready controllers and every IO queue).
-   If the budget runs out first, the status is *timeout*.
+   FLR is pending or in progress, both inbound engines (control and fast
+   path) report that they stopped fetching, and every submission queue has
+   its credits back (the admin queues of ready controllers and every IO
+   queue). If the budget runs out first, the status is *timeout*.
 4. If less than 500 ms of the budget is left, the status is *timeout*.
    Otherwise it sends Shutdown to the HSM with the remaining budget as the
    HSM's drain time, and waits that long for the reply, the wait for the

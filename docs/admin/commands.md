@@ -94,6 +94,7 @@ completion queue with the same id. See
 | Check | Status |
 |---|---|
 | PC is 0 | Internal error |
+| PRP1 is not dword aligned (bits 1:0 not 0): the queue controller ignores those bits | Invalid Field in Command |
 | QSIZE is 0, or above 1023 (`CAP.MQES`) | Invalid Queue Size |
 | QID is 0 | Invalid Queue Identifier |
 | IEN is 1 and IV is outside 1..=15 (QID 1..=255) or 16..=31 (QID 256 and up) | Invalid Interrupt Vector |
@@ -114,6 +115,7 @@ completion queue with the same id. See
 | Check | Status |
 |---|---|
 | PC is 0 | Internal error |
+| PRP1 is not dword aligned (bits 1:0 not 0): the queue controller ignores those bits | Invalid Field in Command |
 | QSIZE is 0, or above 1023 (`CAP.MQES`) | Invalid Queue Size |
 | CQID is 0 | Completion Queue Invalid |
 | QID is 0 | Invalid Queue Identifier |
@@ -305,7 +307,7 @@ failed VF Save leaves the VF as it was. VF Restore also checks:
 | The image CRC is wrong | Internal error |
 | The image's resource count differs from the VF's | Internal error |
 | The image holds more than 195 IO submission or completion queues | Internal error |
-| An IO queue of the image has size 0 or above 1023, or a submission queue's completion queue id is not its own id | Internal error |
+| An IO queue of the image has size 0 or above 1023 or a base address that is not dword aligned, or a submission queue's completion queue id is not its own id | Internal error |
 | A queue id of the image names no queue of the VF | Invalid Queue Identifier or internal error |
 | An IO queue of the image exists already or appears twice, or a submission queue's completion queue is not in the image | Internal error |
 | The HSM refuses to enable the VF, or does not reply within 10 s | Internal error |

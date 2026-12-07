@@ -397,7 +397,9 @@ nightly toolchain named by `NIGHTLY_TOOLCHAIN` in
 admin build. The only one, `fips_validation_hooks`, is for validation builds
 and goes with the HSM's feature of the same name:
 `--features tsra_fw_uno_pal/fips_validation_hooks --admin-features
-tsra_fw_uno_admin_app/fips_validation_hooks`.
+tsra_fw_uno_admin_app/fips_validation_hooks`. `cargo xtask precheck
+--build` also builds the validation flavor (with the HSM's test hooks too),
+before the default flavor that stays in `target/`.
 
 The boot stage loads the image as two blobs, which packaging extracts from
 the ELF:
@@ -432,24 +434,24 @@ services and the scenario together and advances the clock 1 ms per round,
 with a 300 s budget. A failing scenario prints the core's log.
 
 The scenarios cover PF bring-up and the admin commands, IO queue commands
-(also a Delete I/O Submission Queue whose queue does not drain), an HSM
-refusing a function, VF resources and commands, resource counts sent to the
-HSM (unconfirmed requests, a new VM's GUID, a shrink the HSM refuses),
-concurrent commands of different functions, stale completions and commands
-of a disabled controller, host copies that outlast a disable, controller
-disable (within the host's time limit) and NVM subsystem reset, a failed
-admin queue creation (also undone within the enable's time limit),
-partitions the HSM may have left enabled, PERST# (also with a late HSM
-acknowledgement, and after a warm reset with the link still training), PF
-and VF FLRs (also with a flow in progress, and on a link that came up
-without PERST#), TDISP notifications
-(priority, time limits, ahead of a reset), stop interface (also with
-functions that fail in time), firmware update (success, a missing reset, a
-DOE exchange, controller change or PCIe reset in progress, a PCIe reset
+(also misaligned queue bases, and a Delete I/O Submission Queue whose queue
+does not drain), an HSM refusing a function, VF resources and commands,
+resource counts sent to the HSM (unconfirmed requests, a new VM's GUID, a
+shrink the HSM refuses), concurrent commands of different functions, stale
+completions and commands of a disabled controller, host copies that outlast
+a disable, controller disable (within the host's time limit) and NVM
+subsystem reset, a failed admin queue creation (also undone within the
+enable's time limit), partitions the HSM may have left enabled, PERST# (also
+with a late HSM acknowledgement, and after a warm reset with the link still
+training), PF and VF FLRs (also with a flow in progress, and on a link that
+came up without PERST#), TDISP notifications (priority, time limits, ahead
+of a reset), stop interface (also with functions that fail in time),
+firmware update (success, a missing reset, a DOE exchange, controller change
+or PCIe reset in progress, an inbound engine still fetching, a PCIe reset
 during the HSM's shutdown, a new DOE exchange refused, failure and drain
-timeout), the RNG self-test quiesce (also without Done), DOE exchanges
-(also outlived by an abort or an SP timeout), a live-migration round trip,
-a failed VF Save and a VF Restore that fails its checks or its programming,
+timeout), the RNG self-test quiesce (also without Done), DOE exchanges (also
+outlived by an abort or an SP timeout), a live-migration round trip, a
+failed VF Save and a VF Restore that fails its checks or its programming,
 and warm and firmware-update resets. A new scenario looks like this:
 
 ```rust
