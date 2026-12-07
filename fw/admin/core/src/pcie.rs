@@ -83,7 +83,9 @@ impl<P: AdminPal> Admin<P> {
             }
             if events.flr {
                 self.doe.notify(DoeNotice::Flr);
-                self.queue_tdisp(TdispSource::Flr, FnSet::EMPTY, [0; 5]);
+                // Flagged as the PF's: the SP drops a native firmware update
+                // the host left unfinished.
+                self.queue_tdisp(TdispSource::Flr, FnSet::EMPTY, [1, 0, 0, 0, 0]);
                 // The link may have come up without a PERST# deassertion
                 // this task saw (it was training when the task started).
                 if !link_up && self.pal.link_status().is_some() {

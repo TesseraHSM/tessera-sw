@@ -8,6 +8,7 @@
 //! of different functions run concurrently on the worker tasks.
 
 mod features;
+mod fw_update;
 mod identify;
 mod queue;
 mod resource;
@@ -23,11 +24,17 @@ use crate::CmdJob;
 pub(crate) mod opc {
     pub const DELETE_SQ: u8 = 0x00;
     pub const CREATE_SQ: u8 = 0x01;
+    pub const GET_LOG_PAGE: u8 = 0x02;
     pub const DELETE_CQ: u8 = 0x04;
     pub const CREATE_CQ: u8 = 0x05;
     pub const IDENTIFY: u8 = 0x06;
     pub const SET_FEATURES: u8 = 0x09;
     pub const GET_FEATURES: u8 = 0x0A;
+    pub const FW_COMMIT: u8 = 0x10;
+    pub const FW_DOWNLOAD: u8 = 0x11;
+    pub const FW_PREPARE: u8 = 0xC0;
+    pub const FW_CAPS: u8 = 0xC1;
+    pub const FW_STATUS: u8 = 0xC2;
     pub const SET_RES_CNT: u8 = 0xC3;
     pub const GET_RES_CNT: u8 = 0xC4;
     pub const VF_PREPARE: u8 = 0xC5;
@@ -145,6 +152,10 @@ impl<P: AdminPal> Admin<P> {
             opc::SET_RES_CNT => self.cmd_set_res_cnt(issuer, sqe).await,
             opc::GET_RES_CNT => self.cmd_get_res_cnt(sqe),
             opc::VF_PREPARE..=opc::VF_RESTORE => self.cmd_lm(issuer, sqe).await,
+            opc::GET_LOG_PAGE
+            | opc::FW_COMMIT
+            | opc::FW_DOWNLOAD
+            | opc::FW_PREPARE..=opc::FW_STATUS => self.cmd_fw_update(issuer, sqe).await,
             _ => Err(AdminStatus::INVALID_OPCODE),
         };
         result.unwrap_or_else(AdminCompletion::err)

@@ -334,6 +334,20 @@ impl AdminDma for UnoAdminPal {
     async fn dma_from_host(&self, pfn: Pfn, host_addr: u64, data: &mut [u8]) -> AdminResult<()> {
         self.io.read_host(pfn, host_addr, data).await
     }
+
+    async fn dma_from_host_to_fw(&self, pfn: Pfn, host_addr: u64, len: usize) -> AdminResult<()> {
+        if len > FW_UPDATE_BUF_SIZE {
+            return Err(AdminError::InvalidArg);
+        }
+        self.io.host_to_sram(pfn, host_addr, io::FW_BUF, len).await
+    }
+
+    async fn dma_fw_to_host(&self, pfn: Pfn, host_addr: u64, len: usize) -> AdminResult<()> {
+        if len > FW_UPDATE_BUF_SIZE {
+            return Err(AdminError::InvalidArg);
+        }
+        self.io.sram_to_host(pfn, host_addr, io::FW_BUF, len).await
+    }
 }
 
 impl AdminPal for UnoAdminPal {

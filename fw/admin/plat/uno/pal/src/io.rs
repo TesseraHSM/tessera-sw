@@ -19,7 +19,9 @@
 //! within [`COPY_TIMEOUT`] means it is stuck, and the core stops (the GDMA
 //! is reset, which ends the copy), so that no copy can land in host memory
 //! after its function was torn down. A copy whose future was dropped still
-//! holds the bounce buffer; the next copy waits for it first.
+//! holds the bounce buffer; the next copy waits for it first. Firmware-update
+//! data moves between host memory and the firmware-update buffer ([`FW_BUF`])
+//! directly, by the same rules.
 
 use core::cell::Cell;
 use core::future::poll_fn;
@@ -42,6 +44,7 @@ use tsra_fw_uno_admin_drivers_log::Level;
 use tsra_fw_uno_admin_drivers_ucd as ucd;
 use tsra_fw_uno_admin_drivers_ucd::DevQueue;
 use tsra_fw_uno_reg_soc::io_gsram::ADMIN_DMA_BUF_OFFSET;
+use tsra_fw_uno_reg_soc::io_gsram::ADMIN_DMA_BUF_SIZE;
 use tsra_fw_uno_reg_soc::io_gsram::IO_GSRAM_BASE;
 
 use crate::event::Pending;
@@ -75,6 +78,12 @@ const DMA_CHUNK: usize = 4096;
 
 /// Delivered entries the capture ring holds: one per command buffer.
 const CAPTURE: usize = ucd::RING as usize;
+
+/// Firmware-update buffer the SP reads and fills: the page after the bounce
+/// buffer. Host DMA reaches it, and it is in the window where the SP takes
+/// the buffer of a Firmware Update (`0x6101_AC58..0x6101_FC58`).
+pub const FW_BUF: u32 = DMA_BUF + DMA_CHUNK as u32;
+const _: () = assert!(DMA_CHUNK + FW_UPDATE_BUF_SIZE <= ADMIN_DMA_BUF_SIZE as usize);
 
 /// Interface (memory location) of a function's host memory.
 pub fn host_ifc(f: Pfn) -> u32 {
@@ -487,6 +496,49 @@ impl QueueIo {
                 *b = unsafe { ((DMA_BUF + i as u32) as *const u8).read_volatile() };
             }
         }
+        Ok(())
+    }
+
+    /// Copies `len` bytes at `sram` in shared SRAM, which host DMA reaches,
+    /// to host memory: no bounce buffer.
+    pub async fn sram_to_host(&self, f: Pfn, host: u64, sram: u32, len: usize) -> AdminResult<()> {
+        Self::check_range(host, len)?;
+        let _guard = self.dma_lock.lock().await;
+        // What the SP wrote is in SRAM before the GDMA reads it.
+        cortex_m::asm::dmb();
+        for (off, n) in Self::chunks(host, len) {
+            self.buffer_free().await;
+            self.copy(gdma::Transfer {
+                tag: self.next_tag(),
+                src: u64::from(sram + off as u32),
+                src_ifc: gdma::IFC_SOC,
+                dst: host + off as u64,
+                dst_ifc: host_ifc(f),
+                len: n as u32,
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Copies `len` bytes of host memory to `sram` in shared SRAM, which
+    /// host DMA reaches: no bounce buffer.
+    pub async fn host_to_sram(&self, f: Pfn, host: u64, sram: u32, len: usize) -> AdminResult<()> {
+        Self::check_range(host, len)?;
+        let _guard = self.dma_lock.lock().await;
+        for (off, n) in Self::chunks(host, len) {
+            self.buffer_free().await;
+            self.copy(gdma::Transfer {
+                tag: self.next_tag(),
+                src: host + off as u64,
+                src_ifc: host_ifc(f),
+                dst: u64::from(sram + off as u32),
+                dst_ifc: gdma::IFC_SOC,
+                len: n as u32,
+            })
+            .await?;
+        }
+        cortex_m::asm::dmb();
         Ok(())
     }
 }

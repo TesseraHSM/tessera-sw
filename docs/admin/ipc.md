@@ -62,9 +62,10 @@ carries the event value itself.
   the request's opcode and the request's tag; other messages are
   discarded. Its status is the result. No reply within the timeout is a
   timeout ([Timeouts](#timeouts)).
-- A [DOE](#doe) request that got no reply in time is remembered until its
-  late reply turns up among the discarded messages: the SP works in the DOE
-  buffer until it replies.
+- A [DOE](#doe) or [Firmware Update](#firmware-update) request that got
+  no reply in time is remembered until its late reply turns up among the
+  discarded messages: the SP works in the request's buffer until it
+  replies.
 
 ### Requests the admin core serves
 
@@ -172,10 +173,37 @@ Opcode `0x49`, on the admin → SP channel
 | 2 | TDISP error: VFs 0 to 31 whose TDISP state moved to ERROR |
 | 3 | TDISP error: VFs 32 to 63 |
 | 4 | TDISP error: 1 if the PF's did |
-| 5–9 | TDISP error: interrupt status and the four captured configuration-request registers. IDE: the IDE interrupt status in word 5 |
+| 5–9 | TDISP error: interrupt status and the four captured configuration-request registers. IDE: the IDE interrupt status in word 5. FLR: word 5 is 1 if a PF FLR is among the FLRs reported (the SP then drops a native firmware update the host left unfinished), 0 for VF FLRs only |
 
 Payload length 36. Words that do not apply to the source are zero. The
 reply's status is only logged when it is not 0.
+
+### Firmware Update
+
+Opcode `0x4E`, on the admin → SP channel: a firmware-update command of the
+PF, which the SP carries out ([commands](commands.md#native-firmware-update-0x02-0x10-0x11-0xc00xc2),
+[flow](flows.md#native-firmware-update)). The command's data is in the
+firmware-update buffer, `0x6101_BC60` (4 KiB, the page after the host DMA
+bounce buffer in the admin DMA buffer), which the SP reads or fills.
+
+| Word | Field |
+|---|---|
+| 1 | Function: 64 (the PF) |
+| 2 | The admin opcode (`0x02`, `0x10`, `0x11`, `0xC0`–`0xC2`), or `0xFE` to poll a Commit in progress |
+| 3 | CDW10 |
+| 4 | CDW11 |
+| 5 | Address of the buffer, 0 when there is no data |
+| 6 | Data length in bytes, 0..=4096 |
+| 7 | Status: 0 in the request; in the reply, the command's NVMe status, or `0xFFFF` while a Commit is still programming |
+| 8 | Result: 0 in the request; in the reply, the completion's DW0 (the SP's detail code) |
+
+Payload length 32. The reply echoes the request with the response flag and
+words 7 and 8 filled in; a reply whose status is not 0, or whose payload
+length, function or opcode differ, is an error (the command gets *Internal
+error*). The SP takes the buffer only within `0x6101_AC58..0x6101_FC58`.
+The time limit includes the wait for the channel. After a request that got
+no reply, the admin core refuses firmware-update commands until the late
+reply comes, since the SP may still be using the buffer.
 
 ## Messages to the HSM
 
@@ -314,6 +342,8 @@ A crashing core notifies the others with TCON wakeup timer 1 (see
 | HSM's RNG self-test Done, after the Prepare reply | 5 s | The admin core enters the FIPS error state, host IO still paused |
 | SP reply to DOE | 5 s, the wait for the channel included | Mailbox error to the host; if the request was sent, the mailbox stays busy until the late reply |
 | SP reply to TDISP Interrupt | 30 s, plus 1.2 s per function of a TDISP error | Logged |
+| SP reply to Firmware Update | 30 s, the wait for the channel included (a Prepare erases the SP's staging area first) | The command gets *Internal error*; if the request was sent, firmware-update commands are refused until the late reply |
+| SP ending a Commit (polled every 250 ms) | 120 s | The Commit gets *Internal error* |
 
 Each limit starts once the request has its channel, unless the table says
 the wait for the channel is included; retries while the peer's request ring

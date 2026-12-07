@@ -1814,3 +1814,306 @@ fn firmware_update_waits_for_both_inbound_engines() {
         assert_eq!(fake.sp_replies.borrow()[1], (2, 0));
     });
 }
+
+// -- Native firmware update ------------------------------------------------
+
+const CAPS_MAGIC: u32 = 0x3157_464D;
+const SLOT_LOG: u32 = 0x007F_0003;
+
+/// A firmware command's CDW10 and CDW11.
+const fn cdw(cdw10: u32, cdw11: u32) -> [u32; 6] {
+    [cdw10, cdw11, 0, 0, 0, 0]
+}
+
+#[test]
+fn native_firmware_update_round_trip() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    let image: Vec<u8> = (0..10_000u32).map(|i| (i * 7) as u8).collect();
+    // What the SP got: the Prepare data and the image.
+    let prepared = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let staged = std::rc::Rc::new(std::cell::RefCell::new(vec![0u8; image.len()]));
+    let polls = std::rc::Rc::new(std::cell::Cell::new(0));
+    {
+        let (prepared, staged, polls) = (prepared.clone(), staged.clone(), polls.clone());
+        fake.on_fw(move |r, buf| {
+            let len = r.len as usize;
+            match r.opcode {
+                FW_CAPS => {
+                    buf[..4].copy_from_slice(&CAPS_MAGIC.to_le_bytes());
+                    buf[63] = 0xAA;
+                }
+                FW_PREPARE => *prepared.borrow_mut() = buf[..len].to_vec(),
+                FW_DOWNLOAD => {
+                    let off = r.cdw11 as usize * 4;
+                    let mut staged = staged.borrow_mut();
+                    let end = (off + len).min(staged.len());
+                    staged[off..end].copy_from_slice(&buf[..end - off]);
+                }
+                FW_COMMIT => return Ok((FW_UPDATE_PENDING, 0)),
+                FW_UPDATE_POLL => {
+                    polls.set(polls.get() + 1);
+                    return Ok(if polls.get() < 3 {
+                        (FW_UPDATE_PENDING, 0)
+                    } else {
+                        (0x010B, 0x55)
+                    });
+                }
+                GET_LOG_PAGE => {
+                    buf[..512].fill(0);
+                    buf[0] = 0x11;
+                    buf[8..16].copy_from_slice(b"1.2.3.4 ");
+                }
+                FW_STATUS => {
+                    buf[..64].fill(0);
+                    buf[0] = 3;
+                }
+                _ => return Ok((0x4001, 0)),
+            }
+            Ok((0, 0))
+        });
+    }
+    run(&admin, async {
+        enable(fake, PF).await;
+        let cqe = exec(fake, PF, FW_CAPS, 0x5000, [0; 6]).await;
+        assert_eq!((cqe.status, cqe.dw0), (0, 0));
+        let caps = fake.read_host(0x5000, 64);
+        assert_eq!(caps[..4], CAPS_MAGIC.to_le_bytes());
+        assert_eq!(caps[63], 0xAA);
+
+        // Prepare: the flags (allow impactful), then a token.
+        let mut prep = vec![1, 0, 0, 0];
+        prep.extend_from_slice(b"TOKEN");
+        fake.write_host(0x6000, &prep);
+        let cqe = exec(fake, PF, FW_PREPARE, 0x6000, cdw(10_000, 9)).await;
+        assert_eq!(cqe.status, 0);
+        assert_eq!(*prepared.borrow(), prep);
+
+        // Download: two whole pages, then the tail padded to a dword.
+        for (i, chunk) in image.chunks(4096).enumerate() {
+            let mut data = chunk.to_vec();
+            data.resize(chunk.len().div_ceil(4) * 4, 0);
+            let addr = 0x10_0000 + 0x1000 * i as u64;
+            fake.write_host(addr, &data);
+            let count = (data.len() / 4 - 1) as u32;
+            let cqe = exec(fake, PF, FW_DOWNLOAD, addr, cdw(count, i as u32 * 1024)).await;
+            assert_eq!(cqe.status, 0);
+        }
+        assert_eq!(*staged.borrow(), image);
+
+        // Commit: polled every 250 ms while the SP programs.
+        let start = fake.now.get();
+        let cqe = exec(fake, PF, FW_COMMIT, 0, cdw(9, 0)).await;
+        assert_eq!((cqe.status, cqe.dw0), (0x010B, 0x55));
+        assert!(fake.now.get() - start >= 750);
+
+        let cqe = exec(fake, PF, GET_LOG_PAGE, 0x7000, cdw(SLOT_LOG, 0)).await;
+        assert_eq!(cqe.status, 0);
+        assert_eq!(fake.read_host(0x7000, 16)[8..], *b"1.2.3.4 ");
+        assert_eq!(exec(fake, PF, FW_STATUS, 0x8000, [0; 6]).await.status, 0);
+        assert_eq!(fake.read_host(0x8000, 1), [3]);
+
+        let poll = (FW_UPDATE_POLL, 0, 0, 0);
+        let expected = [
+            (FW_CAPS, 0, 0, 64),
+            (FW_PREPARE, 10_000, 9, 9),
+            (FW_DOWNLOAD, 1023, 0, 4096),
+            (FW_DOWNLOAD, 1023, 1024, 4096),
+            (FW_DOWNLOAD, 451, 2048, 1808),
+            (FW_COMMIT, 9, 0, 0),
+            poll,
+            poll,
+            poll,
+            (GET_LOG_PAGE, SLOT_LOG, 0, 512),
+            (FW_STATUS, 0, 0, 64),
+        ];
+        assert_eq!(fake.fw_requests.borrow()[..], expected);
+    });
+}
+
+#[test]
+fn firmware_commands_are_checked_before_the_sp_gets_them() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        set_res(fake, vf(0), 1).await;
+        enable(fake, vf(0)).await;
+        let bad = AdminStatus::INVALID_FIELD.0;
+        assert_eq!(exec(fake, vf(0), FW_CAPS, 0x5000, [0; 6]).await.status, bad);
+        let cases = [
+            (FW_CAPS, 0x5000, cdw(1, 0)),
+            (FW_CAPS, 0x5000, [0, 0, 1, 0, 0, 0]),
+            (FW_DOWNLOAD, 0x5000, cdw(1024, 0)),
+            (FW_DOWNLOAD, 0x5002, cdw(0, 0)),
+            (FW_DOWNLOAD, 0x5FFC, cdw(1, 0)),
+            (FW_DOWNLOAD, 0, cdw(0, 0)),
+            (FW_PREPARE, 0x5000, cdw(100, 3)),
+            (FW_PREPARE, 0x5000, cdw(0, 4)),
+            (FW_COMMIT, 0x5000, cdw(9, 0)),
+            (FW_COMMIT, 0, cdw(25, 0)),
+            (GET_LOG_PAGE, 0x5000, cdw(0x007F_0002, 0)),
+        ];
+        for (opcode, prp1, cdw) in cases {
+            let cqe = exec(fake, PF, opcode, prp1, cdw).await;
+            assert_eq!(cqe.status, bad, "{opcode:#x} {prp1:#x} {cdw:?}");
+        }
+        // NSID, PRP2 and PSDT.
+        for (word, value) in [(1, 1), (8, 0x9000), (0, 0x4000)] {
+            let mut sqe = [0u32; 16];
+            sqe[0] = u32::from(FW_STATUS);
+            sqe[6] = 0x5000;
+            sqe[word] |= value;
+            let cid = fake.submit_sqe(PF, sqe);
+            until(|| fake.cqe(PF, cid).is_some()).await;
+            assert_eq!(fake.cqe(PF, cid).unwrap().status, bad, "dword {word}");
+        }
+        assert!(fake.fw_requests.borrow().is_empty());
+    });
+}
+
+#[test]
+fn sp_status_and_detail_complete_firmware_commands() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    fake.on_fw(|r, _| match r.opcode {
+        FW_DOWNLOAD => Ok((0x4107, 0xDEAD)),
+        FW_STATUS => Ok((FW_UPDATE_PENDING, 0)),
+        FW_CAPS => Ok((0x8000, 0)),
+        GET_LOG_PAGE => Err(AdminError::Protocol),
+        _ => Ok((0, 0)),
+    });
+    run(&admin, async {
+        enable(fake, PF).await;
+        let cqe = exec(fake, PF, FW_DOWNLOAD, 0x5000, cdw(0, 0)).await;
+        assert_eq!((cqe.status, cqe.dw0), (0x4107, 0xDEAD));
+
+        // Pending is a Commit's only, a status has 15 bits, and a refused
+        // message is an internal error.
+        let internal = AdminStatus::INTERNAL_ERROR.0;
+        for (opcode, cdw10) in [(FW_STATUS, 0), (FW_CAPS, 0), (GET_LOG_PAGE, SLOT_LOG)] {
+            let cqe = exec(fake, PF, opcode, 0x6000, cdw(cdw10, 0)).await;
+            assert_eq!((cqe.status, cqe.dw0), (internal, 0), "{opcode:#x}");
+        }
+
+        // A failed command leaves host memory alone.
+        fake.write_host(0x7000, &[0x5A; 64]);
+        fake.on_fw(|_, buf| {
+            buf[..64].fill(0xEE);
+            Ok((0x4002, 7))
+        });
+        let cqe = exec(fake, PF, FW_STATUS, 0x7000, [0; 6]).await;
+        assert_eq!((cqe.status, cqe.dw0), (0x4002, 7));
+        assert_eq!(fake.read_host(0x7000, 64), [0x5A; 64]);
+
+        // Data the host could not give is not forwarded.
+        let sent = fake.fw_requests.borrow().len();
+        fake.dma_fail.set(true);
+        let cqe = exec(fake, PF, FW_DOWNLOAD, 0x5000, cdw(0, 0)).await;
+        assert_eq!(cqe.status, AdminStatus::DATA_TRANSFER_ERROR.0);
+        assert_eq!(fake.fw_requests.borrow().len(), sent);
+    });
+}
+
+#[test]
+fn an_unanswered_firmware_request_leaves_the_buffer_to_the_sp() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    fake.on_fw(|_, _| Err(AdminError::Timeout));
+    run(&admin, async {
+        enable(fake, PF).await;
+        let start = fake.now.get();
+        let cqe = exec(fake, PF, FW_CAPS, 0x5000, [0; 6]).await;
+        assert_eq!(cqe.status, AdminStatus::INTERNAL_ERROR.0);
+        assert!(fake.now.get() - start >= 30_000);
+
+        // Until the late reply comes, firmware commands are refused.
+        fake.on_fw(|_, _| Ok((0, 0)));
+        let cqe = exec(fake, PF, FW_CAPS, 0x5000, [0; 6]).await;
+        assert_eq!(cqe.status, AdminStatus::INTERNAL_ERROR.0);
+        assert_eq!(fake.fw_requests.borrow().len(), 1);
+        assert!(fake.has_log("SP still holds the buffer"));
+        fake.fw_late.set(false);
+        assert_eq!(exec(fake, PF, FW_CAPS, 0x5000, [0; 6]).await.status, 0);
+    });
+}
+
+#[test]
+fn commit_polling_ends_with_its_limit_or_the_controller() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    fake.on_fw(|_, _| Ok((FW_UPDATE_PENDING, 0)));
+    run(&admin, async {
+        enable(fake, PF).await;
+        // The SP never ends the Commit.
+        let start = fake.now.get();
+        let cqe = exec(fake, PF, FW_COMMIT, 0, cdw(9, 0)).await;
+        assert_eq!(cqe.status, AdminStatus::INTERNAL_ERROR.0);
+        assert!(fake.now.get() - start >= 120_000);
+        assert!(fake.has_log("commit did not end"));
+
+        // The host disables the controller: polling stops, and the Commit
+        // gets no completion.
+        let sent = fake.fw_requests.borrow().len();
+        let cid = fake.submit(PF, FW_COMMIT, 0, cdw(9, 0));
+        until(|| fake.fw_requests.borrow().len() >= sent + 3).await;
+        fake.host_disable(PF);
+        until(|| !fake.ctrl(PF).rdy).await;
+        idle(fake, 300).await;
+        let polled = fake.fw_requests.borrow().len();
+        idle(fake, 1_000).await;
+        assert_eq!(fake.fw_requests.borrow().len(), polled);
+        assert!(fake.cqe(PF, cid).is_none());
+    });
+}
+
+#[test]
+fn shutdown_waits_for_a_commit_in_progress() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    let polls = std::rc::Rc::new(std::cell::Cell::new(0));
+    {
+        let polls = polls.clone();
+        fake.on_fw(move |r, _| {
+            if r.opcode == FW_UPDATE_POLL {
+                polls.set(polls.get() + 1);
+                if polls.get() >= 4 {
+                    return Ok((0x010B, 0));
+                }
+            }
+            Ok((FW_UPDATE_PENDING, 0))
+        });
+    }
+    run(&admin, async {
+        enable(fake, PF).await;
+        let cid = fake.submit(PF, FW_COMMIT, 0, cdw(9, 0));
+        until(|| polls.get() == 1).await;
+        fake.sp_requests.borrow_mut().push_back(shutdown(5_000, 9));
+        until(|| !fake.sp_replies.borrow().is_empty()).await;
+        // The drain waited for the Commit, which completed first.
+        assert_eq!(fake.cqe(PF, cid).map(|c| c.status), Some(0x010B));
+        assert_eq!(fake.sp_replies.borrow()[0], (9, 0));
+    });
+}
+
+#[test]
+fn a_pf_flr_is_flagged_to_the_sp() {
+    let admin = start(Fake::link_up());
+    let fake = admin.pal();
+    let flrs = || -> Vec<(u8, u128, u32)> {
+        fake.tdisp
+            .borrow()
+            .iter()
+            .filter(|t| t.0 == 2)
+            .copied()
+            .collect()
+    };
+    run(&admin, async {
+        enable(fake, PF).await;
+        fake.pcie(|e| e.flr = true);
+        until(|| flrs().len() == 1).await;
+        fake.pcie(|e| e.vflr = 1);
+        until(|| flrs().len() == 2).await;
+        assert_eq!(flrs(), [(2, 0, 1), (2, 0, 0)]);
+    });
+}

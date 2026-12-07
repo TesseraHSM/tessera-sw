@@ -49,7 +49,17 @@ pub mod opc {
     pub const VF_START: u8 = 0xC7;
     pub const VF_SAVE: u8 = 0xC8;
     pub const VF_RESTORE: u8 = 0xC9;
+    pub const GET_LOG_PAGE: u8 = 0x02;
+    pub const FW_COMMIT: u8 = 0x10;
+    pub const FW_DOWNLOAD: u8 = 0x11;
+    pub const FW_PREPARE: u8 = 0xC0;
+    pub const FW_CAPS: u8 = 0xC1;
+    pub const FW_STATUS: u8 = 0xC2;
 }
+
+/// The SP's answer to a firmware-update request: `Ok((status, dw0))`, or an
+/// error (`Timeout`: the SP does not answer in time).
+pub type FwPolicy = Box<dyn Fn(&FwUpdateRequest, &mut [u8]) -> AdminResult<(u32, u32)>>;
 
 /// A function's controller registers.
 #[derive(Clone, Copy, Default)]
@@ -203,6 +213,16 @@ pub struct Fake {
     pub flrs: RefCell<Vec<u8>>,
     pub doe_events: RefCell<VecDeque<DoeEvent>>,
     pub doe_calls: RefCell<Vec<&'static str>>,
+    /// The firmware-update buffer shared with the SP.
+    pub fw_buf: RefCell<Vec<u8>>,
+    /// Firmware-update requests the SP got: (opcode, CDW10, CDW11, length).
+    pub fw_requests: RefCell<Vec<(u8, u32, u32, u32)>>,
+    /// The SP's answer to each firmware-update request.
+    pub fw_policy: RefCell<FwPolicy>,
+    /// How long the SP takes to answer a firmware-update request (ms).
+    pub fw_delay: Cell<u64>,
+    /// A firmware-update request timed out and the SP has not answered it.
+    pub fw_late: Cell<bool>,
 }
 
 impl Fake {
@@ -256,6 +276,11 @@ impl Fake {
             flrs: RefCell::new(Vec::new()),
             doe_events: RefCell::new(VecDeque::new()),
             doe_calls: RefCell::new(Vec::new()),
+            fw_buf: RefCell::new(vec![0; FW_UPDATE_BUF_SIZE]),
+            fw_requests: RefCell::new(Vec::new()),
+            fw_policy: RefCell::new(Box::new(|_, _| Ok((0, 0)))),
+            fw_delay: Cell::new(0),
+            fw_late: Cell::new(false),
         }
     }
 
@@ -319,19 +344,39 @@ impl Fake {
 
     /// Submits an admin command; returns its command id.
     pub fn submit(&self, f: Pfn, opcode: u8, prp1: u64, cdw: [u32; 6]) -> u16 {
-        let cid = self.next_cid.get();
-        self.next_cid.set(cid.wrapping_add(1));
         let mut sqe = [0u32; 16];
-        sqe[0] = u32::from(opcode) | u32::from(cid) << 16;
+        sqe[0] = u32::from(opcode);
         sqe[6] = prp1 as u32;
         sqe[7] = (prp1 >> 32) as u32;
         sqe[10..16].copy_from_slice(&cdw);
+        self.submit_sqe(f, sqe)
+    }
+
+    /// Submits a whole submission queue entry (its command id is set);
+    /// returns its command id.
+    pub fn submit_sqe(&self, f: Pfn, mut sqe: [u32; 16]) -> u16 {
+        let cid = self.next_cid.get();
+        self.next_cid.set(cid.wrapping_add(1));
+        sqe[0] = (sqe[0] & 0xFFFF) | u32::from(cid) << 16;
         self.cmds.borrow_mut().push_back(AdminCmd {
             pfn: f,
             sqe: AdminSqe(sqe),
             slot: 0,
         });
         cid
+    }
+
+    /// Sets the SP's answer to each firmware-update request.
+    pub fn on_fw(
+        &self,
+        policy: impl Fn(&FwUpdateRequest, &mut [u8]) -> AdminResult<(u32, u32)> + 'static,
+    ) {
+        *self.fw_policy.borrow_mut() = Box::new(policy);
+    }
+
+    /// The opcodes of the firmware-update requests the SP got.
+    pub fn fw_opcodes(&self) -> Vec<u8> {
+        self.fw_requests.borrow().iter().map(|r| r.0).collect()
     }
 
     pub fn cqe(&self, f: Pfn, cid: u16) -> Option<Cqe> {
@@ -665,6 +710,26 @@ impl AdminDma for Fake {
             return Err(AdminError::Dma);
         }
         data.copy_from_slice(&self.read_host(host_addr, data.len()));
+        Ok(())
+    }
+
+    async fn dma_from_host_to_fw(&self, _pfn: Pfn, host_addr: u64, len: usize) -> AdminResult<()> {
+        until(|| !self.dma_hold.get()).await;
+        if self.dma_fail.get() {
+            return Err(AdminError::Dma);
+        }
+        let data = self.read_host(host_addr, len);
+        self.fw_buf.borrow_mut()[..len].copy_from_slice(&data);
+        Ok(())
+    }
+
+    async fn dma_fw_to_host(&self, _pfn: Pfn, host_addr: u64, len: usize) -> AdminResult<()> {
+        until(|| !self.dma_hold.get()).await;
+        if self.dma_fail.get() {
+            return Err(AdminError::Dma);
+        }
+        let data = self.fw_buf.borrow()[..len].to_vec();
+        self.write_host(host_addr, &data);
         Ok(())
     }
 }
@@ -1103,6 +1168,39 @@ impl AdminSp for Fake {
             .borrow_mut()
             .push((source, notify.fns.bits(), notify.regs[0]));
         Ok(IpcStatus::SUCCESS)
+    }
+
+    async fn sp_fw_update(
+        &self,
+        request: &FwUpdateRequest,
+        timeout_ms: u32,
+    ) -> AdminResult<FwUpdateReply> {
+        self.fw_requests.borrow_mut().push((
+            request.opcode,
+            request.cdw10,
+            request.cdw11,
+            request.len,
+        ));
+        let answer = (self.fw_policy.borrow())(request, &mut self.fw_buf.borrow_mut()[..]);
+        match answer {
+            Ok((status, dw0)) => {
+                let delay = self.fw_delay.get();
+                if delay != 0 {
+                    idle(self, delay).await;
+                }
+                Ok(FwUpdateReply { status, dw0 })
+            }
+            Err(AdminError::Timeout) => {
+                self.sleep_ms(timeout_ms).await;
+                self.fw_late.set(true);
+                Err(AdminError::Timeout)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn sp_fw_update_pending(&self) -> bool {
+        self.fw_late.get()
     }
 }
 

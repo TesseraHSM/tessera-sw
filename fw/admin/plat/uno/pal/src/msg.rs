@@ -37,6 +37,8 @@ pub mod op {
     pub const RNG_PREPARE: u8 = 0x4C;
     /// The RNG self-test finished (HSM to admin).
     pub const RNG_DONE: u8 = 0x4D;
+    /// Native firmware-update command of the PF (admin to SP).
+    pub const FW_UPDATE: u8 = 0x4E;
     /// Assign resources to a function's partition (admin to HSM).
     pub const SET_RESOURCE: u8 = 0x7F;
 }
@@ -70,6 +72,13 @@ const SHUTDOWN_LEN: u8 = 4;
 
 /// Longest drain time the SP may ask for, in milliseconds.
 const MAX_DRAIN_MS: u32 = 60_000;
+
+/// Firmware Update payload length: the function, the opcode, CDW10, CDW11,
+/// the buffer address and length, the status and the result.
+const FW_UPDATE_LEN: u8 = 32;
+
+/// Function of a Firmware Update: the PF's wire index.
+const FW_UPDATE_PF: u32 = 64;
 
 /// A header word.
 pub const fn header(opcode: u8, response: bool, tag: u8, status: u8, len: u8) -> u32 {
@@ -183,6 +192,33 @@ pub fn tdisp(tag: u8, source: u32, vf_mask: u64, pf_mask: u32, regs: &[u32; 5]) 
     msg[4] = pf_mask;
     msg[5..10].copy_from_slice(regs);
     msg
+}
+
+/// Firmware Update to the SP: the PF in word 1, the opcode, CDW10 and CDW11
+/// in words 2 to 4, the buffer's address and length in words 5 and 6 (an
+/// empty buffer has address 0), and a zero status and result in words 7 and
+/// 8, which the reply fills in.
+pub fn fw_update(tag: u8, opcode: u8, cdw10: u32, cdw11: u32, address: u32, len: u32) -> Msg {
+    let mut msg = [0u32; MSG_WORDS];
+    msg[0] = header(op::FW_UPDATE, false, tag, 0, FW_UPDATE_LEN);
+    msg[1] = FW_UPDATE_PF;
+    msg[2] = u32::from(opcode);
+    msg[3] = cdw10;
+    msg[4] = cdw11;
+    msg[5] = if len == 0 { 0 } else { address };
+    msg[6] = len;
+    msg
+}
+
+/// The status and result of a reply to a Firmware Update for `opcode`, if
+/// it is a success carrying the request's function and opcode.
+pub fn fw_update_result(reply: &Msg, opcode: u8) -> Option<(u32, u32)> {
+    let h = reply[0];
+    (status(h) == 0
+        && len(h) == FW_UPDATE_LEN
+        && reply[1] == FW_UPDATE_PF
+        && reply[2] == u32::from(opcode))
+    .then_some((reply[7], reply[8]))
 }
 
 /// The drain time of an SP shutdown request, if well formed.

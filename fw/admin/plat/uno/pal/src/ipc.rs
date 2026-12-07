@@ -19,6 +19,9 @@
 //! A reply is the request's header with the response flag and the status.
 //! Shutdown and Stop Interface replies carry their message's payload length
 //! (4 and 12) with a zero payload.
+//!
+//! The SP's reply to a Firmware Update echoes the request with the command's
+//! status and result in words 7 and 8; any other reply is a protocol error.
 
 use tsra_fw_admin_pal_traits::*;
 use tsra_fw_uno_admin_drivers_doe as doe;
@@ -210,5 +213,46 @@ impl AdminSp for UnoAdminPal {
             )
             .await?;
         Ok(status_of(&reply))
+    }
+
+    async fn sp_fw_update(
+        &self,
+        request: &FwUpdateRequest,
+        timeout_ms: u32,
+    ) -> AdminResult<FwUpdateReply> {
+        if request.len as usize > FW_UPDATE_BUF_SIZE {
+            return Err(AdminError::InvalidArg);
+        }
+        let reply = self
+            .chan
+            .sp_fw(
+                |tag| {
+                    msg::fw_update(
+                        tag,
+                        request.opcode,
+                        request.cdw10,
+                        request.cdw11,
+                        crate::io::FW_BUF,
+                        request.len,
+                    )
+                },
+                timeout_ms,
+            )
+            .await?;
+        match msg::fw_update_result(&reply, request.opcode) {
+            Some((status, dw0)) => Ok(FwUpdateReply { status, dw0 }),
+            None => {
+                self.log(
+                    LogLevel::Warn,
+                    "ipc: bad firmware update reply",
+                    &[reply[0], reply[1], reply[2]],
+                );
+                Err(AdminError::Protocol)
+            }
+        }
+    }
+
+    fn sp_fw_update_pending(&self) -> bool {
+        self.chan.sp_fw_pending()
     }
 }
