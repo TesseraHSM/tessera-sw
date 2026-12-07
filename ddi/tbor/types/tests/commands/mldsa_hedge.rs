@@ -9,6 +9,10 @@
 //! at zero, so it gives the same signature every time. Every signature must
 //! verify under an independent host implementation (`tsra_crypto`).
 //!
+//! The local Windows CNG simulator does not support deterministic signing.
+//! It must return `UnsupportedCmd` rather than silently signing hedged.
+//! Linux simulators and supported hardware retain deterministic coverage.
+//!
 //! The device has no key import, so its deterministic signatures cannot be
 //! replayed against NIST's known answers here; `tsra_crypto`'s known-answer
 //! tests cover the variant itself.
@@ -90,6 +94,25 @@ fn host_verify(pub_key: &[u8], signature: &[u8]) -> bool {
         .expect("host verify")
 }
 
+/// The in-process Windows CNG simulator does not support deterministic signing.
+/// Do not disable deterministic tests for Windows clients using real hardware.
+fn deterministic_supported() -> bool {
+    !(cfg!(target_os = "windows") && ddi_sock_server::autostarted())
+}
+
+/// Returns the signing modes expected to be supported by the test backend.
+fn supported_hedge_modes() -> Vec<u8> {
+    if deterministic_supported() {
+        vec![
+            MLDSA_HEDGE_DETERMINISTIC,
+            MLDSA_HEDGE_PREFERRED,
+            MLDSA_HEDGE_REQUIRED,
+        ]
+    } else {
+        vec![MLDSA_HEDGE_PREFERRED, MLDSA_HEDGE_REQUIRED]
+    }
+}
+
 /// Hedged signing, preferred or required, draws fresh randomness: two
 /// signatures over the same `μ` differ, and both verify. A device that
 /// signed deterministically would still verify, so only the inequality
@@ -127,6 +150,10 @@ fn mldsa_sign_hedged_signatures_differ() {
 /// verifies.
 #[test]
 fn mldsa_sign_deterministic_signatures_repeat() {
+    if !deterministic_supported() {
+        return;
+    }
+
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
     let sid = session.session_id;
@@ -166,7 +193,7 @@ fn mldsa_sign_rejects_unknown_hedge() {
     }
 }
 
-/// Switching hedge modes preserves deterministic signing and fresh hedged signatures.
+/// Switching supported hedge modes preserves correct signing behavior.
 #[test]
 fn mldsa_sign_hedge_mode_switching() {
     let ctx = TestCtx::new();
@@ -177,19 +204,34 @@ fn mldsa_sign_hedge_mode_switching() {
         let (masked_key, pub_key) = generate(&ctx, sid, p);
         let mu = host_mu(&pub_key);
 
-        let deterministic_first =
-            device_sign(&ctx, sid, &masked_key, MLDSA_HEDGE_DETERMINISTIC, &mu);
+        let deterministic_first = if deterministic_supported() {
+            Some(device_sign(
+                &ctx,
+                sid,
+                &masked_key,
+                MLDSA_HEDGE_DETERMINISTIC,
+                &mu,
+            ))
+        } else {
+            None
+        };
+
         let hedged_first = device_sign(&ctx, sid, &masked_key, MLDSA_HEDGE_REQUIRED, &mu);
         let preferred = device_sign(&ctx, sid, &masked_key, MLDSA_HEDGE_PREFERRED, &mu);
-        let deterministic_second =
-            device_sign(&ctx, sid, &masked_key, MLDSA_HEDGE_DETERMINISTIC, &mu);
+
+        if let Some(first) = deterministic_first {
+            let second = device_sign(&ctx, sid, &masked_key, MLDSA_HEDGE_DETERMINISTIC, &mu);
+            assert_eq!(
+                first, second,
+                "{}: deterministic result changed after hedge switching",
+                p.name
+            );
+            assert!(host_verify(&pub_key, &first));
+            assert!(host_verify(&pub_key, &second));
+        }
+
         let hedged_second = device_sign(&ctx, sid, &masked_key, MLDSA_HEDGE_REQUIRED, &mu);
 
-        assert_eq!(
-            deterministic_first, deterministic_second,
-            "{}: deterministic result changed after hedge switching",
-            p.name
-        );
         assert_ne!(
             hedged_first, hedged_second,
             "{}: required hedge reused a signature",
@@ -201,13 +243,7 @@ fn mldsa_sign_hedge_mode_switching() {
             p.name
         );
 
-        for sig in [
-            &deterministic_first,
-            &hedged_first,
-            &preferred,
-            &deterministic_second,
-            &hedged_second,
-        ] {
+        for sig in [&hedged_first, &preferred, &hedged_second] {
             assert!(
                 host_verify(&pub_key, sig),
                 "{}: signature failed after hedge switching",
@@ -266,11 +302,7 @@ fn mldsa_sign_hedge_cross_key_verification() {
 
         let mu_a = host_mu(&pub_a);
 
-        for hedge in [
-            MLDSA_HEDGE_DETERMINISTIC,
-            MLDSA_HEDGE_PREFERRED,
-            MLDSA_HEDGE_REQUIRED,
-        ] {
+        for hedge in supported_hedge_modes() {
             let sig = device_sign(&ctx, sid, &key_a, hedge, &mu_a);
 
             assert!(
@@ -298,26 +330,37 @@ fn mldsa_sign_hedge_recovery_after_invalid_value() {
         let (masked_key, pub_key) = generate(&ctx, sid, p);
         let mu = host_mu(&pub_key);
 
-        let baseline = device_sign(&ctx, sid, &masked_key, MLDSA_HEDGE_DETERMINISTIC, &mu);
+        for hedge in supported_hedge_modes() {
+            let baseline = device_sign(&ctx, sid, &masked_key, hedge, &mu);
+            assert!(host_verify(&pub_key, &baseline));
 
-        for invalid in [3u8, 4, 0x7F, 0x80, 0xFE, 0xFF] {
-            ctx.expect_fw_reject(
-                &sign_req(sid, &masked_key, invalid, &mu),
-                TborStatus::InvalidArg,
-            );
+            for invalid in [3u8, 4, 0x7F, 0x80, 0xFE, 0xFF] {
+                ctx.expect_fw_reject(
+                    &sign_req(sid, &masked_key, invalid, &mu),
+                    TborStatus::InvalidArg,
+                );
 
-            let recovered = device_sign(&ctx, sid, &masked_key, MLDSA_HEDGE_DETERMINISTIC, &mu);
+                let recovered = device_sign(&ctx, sid, &masked_key, hedge, &mu);
 
-            assert_eq!(
-                recovered, baseline,
-                "{}: deterministic result changed after invalid hedge {invalid}",
-                p.name
-            );
-            assert!(
-                host_verify(&pub_key, &recovered),
-                "{}: recovery failed after invalid hedge {invalid}",
-                p.name
-            );
+                if hedge == MLDSA_HEDGE_DETERMINISTIC {
+                    assert_eq!(
+                        recovered, baseline,
+                        "{}: deterministic result changed after invalid hedge {invalid}",
+                        p.name
+                    );
+                } else {
+                    assert_ne!(
+                        recovered, baseline,
+                        "{} hedge {hedge}: signature repeated after invalid hedge {invalid}",
+                        p.name
+                    );
+                }
+                assert!(
+                    host_verify(&pub_key, &recovered),
+                    "{} hedge {hedge}: recovery failed after invalid hedge {invalid}",
+                    p.name
+                );
+            }
         }
     }
 }
@@ -376,7 +419,7 @@ fn host_verify_for(pub_key: &[u8], msg: &[u8], signature: &[u8]) -> bool {
         .expect("host verify")
 }
 
-/// Each hedge mode signs the supplied mu rather than a previously used message.
+/// Each supported hedge mode signs the supplied mu rather than a previously used message.
 #[test]
 fn mldsa_sign_hedge_binds_message() {
     let ctx = TestCtx::new();
@@ -393,11 +436,7 @@ fn mldsa_sign_hedge_binds_message() {
 
         assert_ne!(mu_a, mu_b, "{}: different messages have equal mu", p.name);
 
-        for hedge in [
-            MLDSA_HEDGE_DETERMINISTIC,
-            MLDSA_HEDGE_PREFERRED,
-            MLDSA_HEDGE_REQUIRED,
-        ] {
+        for hedge in supported_hedge_modes() {
             let sig_a = device_sign(&ctx, sid, &masked_key, hedge, &mu_a);
             let sig_b = device_sign(&ctx, sid, &masked_key, hedge, &mu_b);
 
@@ -455,6 +494,14 @@ fn mldsa_sign_hedge_rejects_invalid_mu_lengths() {
                 );
             }
 
+            if hedge == MLDSA_HEDGE_DETERMINISTIC && !deterministic_supported() {
+                ctx.expect_fw_reject(
+                    &sign_req(sid, &masked_key, hedge, &valid_mu),
+                    TborStatus::UnsupportedCmd,
+                );
+                continue;
+            }
+
             let sig = device_sign(&ctx, sid, &masked_key, hedge, &valid_mu);
             assert!(
                 host_verify(&pub_key, &sig),
@@ -465,7 +512,7 @@ fn mldsa_sign_hedge_rejects_invalid_mu_lengths() {
     }
 }
 
-/// Signatures in every hedge mode are bound to the original context.
+/// Signatures in every supported hedge mode are bound to the original context.
 #[test]
 fn mldsa_sign_hedge_context_binding() {
     let ctx = TestCtx::new();
@@ -477,11 +524,7 @@ fn mldsa_sign_hedge_context_binding() {
         let mu = host_mu(&pub_key);
         let pk = MlDsaPublicKey::from_bytes(&pub_key).expect("public key");
 
-        for hedge in [
-            MLDSA_HEDGE_DETERMINISTIC,
-            MLDSA_HEDGE_PREFERRED,
-            MLDSA_HEDGE_REQUIRED,
-        ] {
+        for hedge in supported_hedge_modes() {
             let sig = device_sign(&ctx, sid, &masked_key, hedge, &mu);
 
             assert!(
@@ -507,6 +550,10 @@ fn mldsa_sign_hedge_context_binding() {
 /// Interleaved hedged operations leave deterministic signatures unchanged.
 #[test]
 fn mldsa_sign_deterministic_stable_after_many_hedged_calls() {
+    if !deterministic_supported() {
+        return;
+    }
+
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
     let sid = session.session_id;
@@ -542,7 +589,7 @@ fn mldsa_sign_deterministic_stable_after_many_hedged_calls() {
     }
 }
 
-/// Invalid hedge values do not prevent subsequent use of any valid mode.
+/// Invalid hedge values do not prevent subsequent use of any supported mode.
 #[test]
 fn mldsa_sign_hedge_invalid_then_all_valid_modes() {
     let ctx = TestCtx::new();
@@ -559,11 +606,7 @@ fn mldsa_sign_hedge_invalid_then_all_valid_modes() {
                 TborStatus::InvalidArg,
             );
 
-            for hedge in [
-                MLDSA_HEDGE_DETERMINISTIC,
-                MLDSA_HEDGE_PREFERRED,
-                MLDSA_HEDGE_REQUIRED,
-            ] {
+            for hedge in supported_hedge_modes() {
                 let sig = device_sign(&ctx, sid, &masked_key, hedge, &mu);
 
                 assert!(
@@ -579,6 +622,10 @@ fn mldsa_sign_hedge_invalid_then_all_valid_modes() {
 /// Signing a second message does not alter the first deterministic signature.
 #[test]
 fn mldsa_sign_deterministic_message_interleaving() {
+    if !deterministic_supported() {
+        return;
+    }
+
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
     let sid = session.session_id;
@@ -609,5 +656,34 @@ fn mldsa_sign_deterministic_message_interleaving() {
 
         assert!(host_verify_for(&pub_key, msg_a, &first_a));
         assert!(host_verify_for(&pub_key, msg_b, &sig_b));
+    }
+}
+
+/// An unsupported deterministic request must not silently fall back to hedged signing.
+#[test]
+fn mldsa_sign_rejects_unsupported_deterministic_mode() {
+    if deterministic_supported() {
+        return;
+    }
+
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let sid = session.session_id;
+
+    for p in PARAMS {
+        let (masked_key, pub_key) = generate(&ctx, sid, p);
+        let mu = host_mu(&pub_key);
+
+        ctx.expect_fw_reject(
+            &sign_req(sid, &masked_key, MLDSA_HEDGE_DETERMINISTIC, &mu),
+            TborStatus::UnsupportedCmd,
+        );
+
+        let sig = device_sign(&ctx, sid, &masked_key, MLDSA_HEDGE_REQUIRED, &mu);
+        assert!(
+            host_verify(&pub_key, &sig),
+            "{}: required hedge failed after unsupported deterministic request",
+            p.name
+        );
     }
 }
