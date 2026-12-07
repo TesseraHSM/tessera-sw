@@ -206,8 +206,13 @@ impl Channels {
     /// until `deadline` for its reply. Errors as for [`Self::request`].
     async fn exchange(&self, client: &Client, request: Msg, deadline: Instant) -> AdminResult<Msg> {
         let header = request[0];
-        // The peer may still hold an earlier request that timed out.
-        while !client.chan.send(&self.ipc, &request) {
+        // The peer may still hold an earlier request that timed out. Replies
+        // left in the ring are discarded, but a late DOE or firmware-update
+        // reply among them still frees its request's buffer.
+        while !client
+            .chan
+            .send(&self.ipc, &request, |m| self.note_reply(m))
+        {
             if Instant::now() >= deadline {
                 return Err(AdminError::NoResource);
             }
