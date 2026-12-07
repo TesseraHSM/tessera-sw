@@ -120,7 +120,7 @@ status:
 |---|---|
 | 0 | Ready for the update |
 | 4 | Host IO did not drain in time |
-| 5 | The HSM refused to shut down or did not reply |
+| 5 | The HSM refused to shut down or did not reply, or a PCIe reset came before the reply |
 
 A malformed Shutdown gets status 2. After start-up, any other request on
 this channel gets status 1.
@@ -198,7 +198,7 @@ Opcode `0x05`, payload length 2.
 | Action | Sent for |
 |---|---|
 | Enable | A controller enable; a VF Restore |
-| Disable | A controller disable; a Set Resource Count or VF Save of a ready VF; a VF FLR of a ready VF; each function of a Stop Interface |
+| Disable | A controller disable; a Set Resource Count or VF Save of a ready VF; a VF FLR of a ready VF; each function of a Stop Interface; undoing an enable whose admin queues could not be created, or a VF Restore that failed; again, at the function's next change, for a partition [left enabled](flows.md#partitions-left-enabled) |
 | Migrate | An NVM subsystem reset |
 
 Status 0 accepts. For an enable, any other status keeps the controller not
@@ -210,11 +210,11 @@ the PF's enable before its Set Resource.
 Opcode `0x7F`, payload length 33, sent by Set Resource Count: for a changed
 resource count, for an unchanged nonzero one with a VM launch GUID the HSM
 has not confirmed for the function (a new VM, which the HSM binds), and
-again after a change the HSM did not confirm.
+again after a request the HSM did not confirm.
 
 | Bytes | Field |
 |---|---|
-| 0–15 | Resources the function owns: bit *i* = resource *i*, a 128-bit little-endian bitmap |
+| 0–15 | Resources of the function: bit *i* = resource *i*, a 128-bit little-endian bitmap. For a smaller count, the resources it keeps; it gives up the others once the HSM accepts |
 | 16 | Function (wire index) |
 | 17–32 | VM launch GUID, from CDW12–CDW15 of the command |
 
@@ -303,7 +303,9 @@ A crashing core notifies the others with TCON wakeup timer 1 (see
 |---|---|---|
 | HSM boot status 2, then 3 (handshake) | 2 s each | The handshake step fails |
 | HSM acknowledgement of a State Change | 1 s | The handshake step fails |
-| HSM reply to PFN Enable/Disable: controller enable, controller disable, NSSR, VF FLR | 10 s | Enable: the controller stays not ready. Otherwise logged; the flow goes on |
+| HSM reply to PFN Enable/Disable: controller enable, controller disable, NSSR | What is left of 10 s from the start of the change, the waits for the drain (disable) and the channel included; an enable's undo, or a disable sent before it, shares the time | Enable: the controller stays not ready. Otherwise logged; the flow goes on. An enable without a reply or an unconfirmed disable leaves the partition [left enabled](flows.md#partitions-left-enabled) |
+| HSM reply to PFN Enable/Disable: a partition left enabled, when `CC.EN` is cleared on a controller that is not ready or at a VF's Set Resource Count; undoing a VF Restore | 10 s, the wait for the channel included | Logged; the partition stays left enabled |
+| HSM reply to PFN Enable/Disable: VF FLR | 10 s | Logged; the flow goes on, and the partition is left enabled |
 | HSM reply to PFN Enable/Disable: stop interface | What is left of 1.1 s per function, the waits for the function's lock, its drain and the channel included | Logged; the reply to the SP is status 5 |
 | HSM reply to PFN Enable/Disable: VF Restore | 10 s | VF Restore fails |
 | HSM reply to Set Resource | 25 s | Set Resource Count fails |

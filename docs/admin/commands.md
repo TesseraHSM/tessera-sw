@@ -26,6 +26,10 @@ completion, one command in flight per function) is described in
   before it takes its target's lock is dropped: it does not act and gets
   no completion. The completion of a command that runs while its controller
   is disabled or reset is dropped as well.
+- A copy to or from host memory (Identify, VF Save, VF Restore) runs under
+  the lock of the function whose memory it is (VF Save and VF Restore
+  copy to and from the PF's), so it is over before that function is
+  disabled or reset and the host can reuse the buffer.
 - Checks are listed in the order the firmware makes them; the first that
   fails gives the status.
 
@@ -133,10 +137,14 @@ QID. Fetching starts at once.
 | QID is 0 | Invalid Queue Identifier |
 | QID names no queue of the function | Invalid Queue Identifier or internal error |
 | The submission queue does not exist | Internal error |
+| The commands fetched from the queue do not complete within 2.5 s | Internal error |
 
 The admin core stops fetching from the queue and waits up to 2.5 s for the
-commands already fetched to complete, then deletes the queue (also if they
-did not complete in time).
+commands already fetched to complete, then deletes the queue. If they do not
+complete in time, the queue stays, stopped, and the command fails: the HSM
+could still complete them into a queue created in its place. The host
+retries the deletion later, or disables the controller, which has the HSM
+disable the partition before the queues are deleted.
 
 ## Delete I/O Completion Queue (0x04)
 
@@ -226,29 +234,37 @@ Under the target's lock:
 1. If the target is a VF, the admin core clears its `CC.EN`, even if the
    count does not change: the VF's VM is gone. If the VF's controller is
    ready, the admin core then disables it before any resource changes: its
-   IO submission queues drain (up to 5 s), the HSM disables its partition
-   (up to 10 s), and its queues are deleted.
+   IO submission queues drain (up to 5 s), the HSM disables its partition,
+   and its queues are deleted (all within 10 s). If the controller is not
+   ready but the HSM may still have its partition enabled (see
+   [Flows](flows.md#partitions-left-enabled)), the HSM is asked to disable
+   it again.
 2. If the count does not change, no resource moves, and DW0 is the count.
    The HSM gets Set Resource with the function's unchanged resource bitmap
-   and the GUID only if the HSM did not confirm the function's last change,
-   or if the count is not 0 and the GUID differs from the one the HSM last
-   confirmed for the function (a new VM): the HSM keeps the partition and
-   binds the new VM launch GUID. A replay of the same count and GUID, which
-   the host sends whenever it re-initializes the controller, is not sent:
-   the HSM keeps the GUID across disables and resets of the controller. The
-   admin core forgets the confirmed GUIDs when it restarts and on PERST# or
-   a PF FLR, so the next request is sent.
+   and the GUID only if the HSM did not confirm the function's last
+   request, or if the count is not 0 and the GUID differs from the one the
+   HSM last confirmed for the function (a new VM): the HSM keeps the
+   partition and binds the new VM launch GUID. A replay of the same count
+   and GUID, which the host sends whenever it re-initializes the
+   controller, is not sent: the HSM keeps the GUID across disables and
+   resets of the controller. The admin core forgets the confirmed GUIDs
+   when it restarts and on PERST# or a PF FLR, so the next request is sent.
 3. Otherwise a larger count takes the lowest-numbered free resources above
    the function's highest-numbered resource that has queues (any free
-   resources if none has); a smaller one releases the function's
-   highest-numbered resources and deletes the queues on them. Either way,
-   the queue ids that stay valid keep naming the same queues. The resource
-   table is persisted, and the HSM gets Set Resource with the function's
-   resource bitmap and the GUID. DW0 is 0.
+   resources if none has). A smaller one gives up the function's
+   highest-numbered resources: the queues on them are deleted at once, but
+   the resources stay the function's until the HSM confirms that the
+   partition dropped them (when the HSM fails to free resources, the
+   partition keeps them, and the keys in them). Either way, the queue ids
+   that stay valid keep naming the same queues. The resource table is
+   persisted, and the HSM gets Set Resource with the bitmap of the
+   resources the function keeps and the GUID. DW0 is 0.
 
-A failure of the HSM leaves the new assignment in place, and the next Set
-Resource Count for the function sends it to the HSM again, even with the
-same count.
+If the HSM refuses or does not reply, a larger count stays assigned, and a
+smaller one does not take effect: the function keeps its count and all its
+resources, though the queues on the resources it was to give up are gone.
+Either way the function's next Set Resource Count is sent to the HSM, even
+with the same count and GUID.
 
 ## Get Resource Count (0xC4)
 
@@ -298,9 +314,12 @@ failed VF Save leaves the VF as it was. VF Restore also checks:
 The image is checked in full before anything changes. If the queue
 controller then refuses a queue, the restore is undone: the queues created
 are deleted, and the HSM is told to disable the VF (the restored controller
-registers stay). The destination VF must first get the same resource count
-with Set Resource Count. Restore leaves the VF's controller enabled and ready, with its admin
-queues running and its IO submission queues stopped until VF Start. See
+registers stay). If the HSM does not confirm that disable, or does not
+answer the enable, the partition counts as
+[left enabled](flows.md#partitions-left-enabled). The destination VF must
+first get the same resource count with Set Resource Count. Restore leaves
+the VF's controller enabled and ready, with its admin queues running and
+its IO submission queues stopped until VF Start. See
 [Flows](flows.md#vf-live-migration).
 
 ## Live-migration image

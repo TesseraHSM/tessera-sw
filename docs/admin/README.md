@@ -156,14 +156,19 @@ its own Embassy task.
   borrow is held across an `.await`.
 - Every function has an async lock. Everything that changes a function's
   state takes it: admin commands that act on the function, controller
-  events, FLRs, stop-interface and live migration. PERST# and the PF FLR
-  take every function's lock, before they tell the HSM.
+  events, FLRs, stop-interface and live migration. A copy to or from a
+  function's host memory holds its lock too (VF Save and VF Restore take
+  the PF's for their copy), so no copy outlives the function's disable or
+  reset. PERST# and the PF FLR take every function's lock, before they tell
+  the HSM.
 - A function has at most one admin command in flight: its admin submission
   queue has one credit, which returns when the command is released after
   its completion is posted. Commands of different functions run
   concurrently on the four workers. Messages to the HSM go one at a time,
   though: while Set Resource Count waits for the HSM (up to 25 s), every
-  other flow that sends the HSM a message waits too.
+  other flow that sends the HSM a message waits too, until its own time
+  limit if that includes the wait for the channel (a controller change
+  ends within 10 s, see [Flows](flows.md#controller-enable-disable-and-subsystem-reset)).
 - A function's epoch changes whenever its admin queues are created or
   deleted. A command fetched before the change gets no completion, and
   does not act unless it already holds its target's lock.
@@ -315,11 +320,13 @@ layout is defined in `fw/plat/uno/rdl/soc/gsram_map.rdl`.
 | `0x1AC60` | Bounce buffer for host copies (`0x4FE0` bytes) |
 
 The GDMA cannot reach the admin core's DTCM, so host copies go through the
-bounce buffer, in pieces that never cross a 4 KB host page. A host range
-that wraps around the address space is refused. A piece the GDMA does not
-finish within 1 s fails its copy; since the GDMA may still use the bounce
-buffer, the next copy first waits up to 1 s for that piece to finish, and
-fails if it does not.
+bounce buffer, one at a time, in pieces that never cross a 4 KB host page.
+A host range that wraps around the address space is refused. A copy returns
+only once the GDMA finished it; the GDMA's completion ring is re-polled
+every 100 ms, so a lost interrupt only delays it. A piece the GDMA does not
+finish within 2 s means the GDMA is stuck: the admin core resets the GDMA,
+which ends the piece, and crashes (see [Faults](#faults)), so that the copy
+cannot land in host memory after its function was disabled or reset.
 
 ## Faults
 
@@ -345,6 +352,9 @@ The handlers are in `fw/admin/plat/uno/crates/fault`.
 - **GDMA error**: an error in a descriptor only fails that copy (it completes
   with an error and the command reports a data transfer error). Any other
   GDMA error resets the GDMA and crashes the core.
+- **GDMA timeout**: a host copy the GDMA does not finish within 2 s resets
+  the GDMA and crashes the core (an explicit failure; the log line reads
+  `#### GDMA copy not finished`).
 - **Queue controller error** (an inbound or outbound queue engine error, or
   a parity error of the common block): the admin core masks the queue
   controller's error interrupts, logs their causes (inbound 0 and 1,
@@ -421,19 +431,26 @@ configurable reply to each HSM request. Time is virtual: `run` polls the
 services and the scenario together and advances the clock 1 ms per round,
 with a 300 s budget. A failing scenario prints the core's log.
 
-The scenarios cover PF bring-up and the admin commands, IO queue commands,
-an HSM refusing a function, VF resources and commands, resource counts sent
-to the HSM (unconfirmed changes, a new VM's GUID), concurrent commands of
-different functions, stale completions and commands of a disabled
-controller, controller disable and NVM subsystem reset, PERST# (also with a
-late HSM acknowledgement), PF and VF FLRs (also with a flow in progress),
-TDISP notifications (priority, time limits), stop interface (also with
+The scenarios cover PF bring-up and the admin commands, IO queue commands
+(also a Delete I/O Submission Queue whose queue does not drain), an HSM
+refusing a function, VF resources and commands, resource counts sent to the
+HSM (unconfirmed requests, a new VM's GUID, a shrink the HSM refuses),
+concurrent commands of different functions, stale completions and commands
+of a disabled controller, host copies that outlast a disable, controller
+disable (within the host's time limit) and NVM subsystem reset, a failed
+admin queue creation (also undone within the enable's time limit),
+partitions the HSM may have left enabled, PERST# (also with a late HSM
+acknowledgement, and after a warm reset with the link still training), PF
+and VF FLRs (also with a flow in progress, and on a link that came up
+without PERST#), TDISP notifications
+(priority, time limits, ahead of a reset), stop interface (also with
 functions that fail in time), firmware update (success, a missing reset, a
-DOE exchange or controller change in progress, a new DOE exchange refused,
-failure and drain timeout), the RNG self-test quiesce (also without Done),
-DOE exchanges (also outlived by an abort or an SP timeout), a live-migration
-round trip, a failed VF Save and a VF Restore that fails its checks or its
-programming, and warm and firmware-update resets. A new scenario looks like this:
+DOE exchange, controller change or PCIe reset in progress, a PCIe reset
+during the HSM's shutdown, a new DOE exchange refused, failure and drain
+timeout), the RNG self-test quiesce (also without Done), DOE exchanges
+(also outlived by an abort or an SP timeout), a live-migration round trip,
+a failed VF Save and a VF Restore that fails its checks or its programming,
+and warm and firmware-update resets. A new scenario looks like this:
 
 ```rust
 #[test]

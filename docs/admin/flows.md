@@ -37,20 +37,32 @@ Each change runs under the function's lock and compares `CC.EN` with
 |---|---|---|
 | 1 | 0 | Enable |
 | 0 | 1 | Disable |
-| other | | None |
+| 0 | 0 | Disable the partition, if it was [left enabled](#partitions-left-enabled) |
+| 1 | 1 | None |
 
 An NSSR runs the disable steps whatever the controller state.
 
+The host waits 10.5 s for `CSTS.RDY` to change, so an enable or a disable
+ends within 10 s of its start: the waits for the HSM channel and, for a
+disable, for the queues to drain count against it.
+
 ### Enable
 
-1. Send PFN Enable/Disable (*enable*) to the HSM and wait up to 10 s.
-2. If the HSM refuses (any non-zero status; for example a VF that has no
-   resources yet) or does not reply: log a warning and stop. The controller
-   stays not ready, and the host times out; to retry, it clears and sets
-   `CC.EN` again.
-3. Create the admin completion queue (interrupt vector 0) and submission
-   queue from `ACQ`, `ASQ` and `AQA`. On failure: log an error and stop.
-4. Set `CSTS.RDY` (which clears `CSTS.CFS`), mark the function's admin
+1. If the partition was [left enabled](#partitions-left-enabled), send
+   PFN Enable/Disable (*disable*) to the HSM first.
+2. Send PFN Enable/Disable (*enable*) to the HSM and wait for its reply,
+   within the 10 s.
+3. If the HSM refuses (any non-zero status; for example a VF that has no
+   resources yet) or does not reply: log a warning and stop. A partition
+   the HSM did not answer for counts as left enabled. The controller stays
+   not ready, and the host times out; to retry, it clears and sets `CC.EN`
+   again.
+4. Create the admin completion queue (interrupt vector 0) and submission
+   queue from `ACQ`, `ASQ` and `AQA`. On failure: log an error, and send
+   PFN Enable/Disable (*disable*) to the HSM to undo the enable, for the
+   rest of the 10 s; unless the HSM confirms in time, the partition counts
+   as left enabled. The controller stays not ready.
+5. Set `CSTS.RDY` (which clears `CSTS.CFS`), mark the function's admin
    queues valid (a new epoch) and enable the function's MSI-X messages.
 
 ### Disable and subsystem reset
@@ -58,12 +70,23 @@ An NSSR runs the disable steps whatever the controller state.
 1. Stop fetching from the function's IO submission queues and wait up to
    5 s for the commands already fetched to complete. A timeout is logged.
 2. Send PFN Enable/Disable to the HSM — *disable*, or *migrate* for an
-   NSSR — and wait up to 10 s. A refusal or no reply is logged; the steps go
-   on.
+   NSSR — and wait for its reply for the rest of the 10 s. A refusal or no
+   reply is logged, and after a *disable* the partition counts as left
+   enabled; the steps go on.
 3. Tear the function down: delete its IO submission and completion queues
    and its admin queues, clear `CSTS.RDY`, forget the queues (the function
    keeps its resources), invalidate its commands in flight (a new epoch),
    and persist the resource table.
+
+### Partitions left enabled
+
+The HSM may keep a function's partition enabled although its controller
+is not ready: it did not confirm a *disable*, or did not answer an
+*enable*. The admin core then sends PFN Enable/Disable (*disable*) again at
+the function's next controller change (before an enable, or when `CC.EN`
+is cleared), VF FLR or, for a VF, Set Resource Count, until the HSM
+confirms. Once the controller is ready again, and after PERST# or a PF FLR
+(the HSM releases every partition), nothing is due.
 
 While a firmware update holds them masked, controller events wait: masking
 clears only the queue controller's event interrupt enable, and the event
@@ -111,15 +134,19 @@ in `fw/admin/plat/uno/pal/src/io.rs`.
 
 `pcie.rs` (`run_pcie`, `run_vflr`).
 
-PCIe events reported together are handled in this order: PERST#
-asserted, PERST# deasserted, PF FLR, VF FLRs, TDISP error, insecure IDE
-stream. Each also queues a [TDISP notification](#tdisp-notifications).
+PCIe events reported together are handled in this order: the TDISP error
+and insecure IDE stream notifications are queued first (the resets may
+wait long for the HSM, and the SP gets the notifications highest priority
+first), then PERST# asserted, PERST# deasserted, PF FLR, VF FLRs. Each
+also queues a [TDISP notification](#tdisp-notifications).
 
 ### PERST# asserted
 
 1. The DOE mailbox goes to standby, dropping any exchange in progress. A
    *PERST# asserted* notification is queued.
-2. If the link was up:
+2. If the link was up (also at the first assertion after a warm or
+   firmware-update reset that found the link not up: the link may then
+   still have been training from the previous image's bring-up):
    1. Take every function's lock, which waits for the commands and flows
       in progress (a Set Resource Count, for example, holds its target's
       lock while it waits for the HSM), so that none reaches the HSM after
@@ -138,10 +165,11 @@ stream. Each also queues a [TDISP notification](#tdisp-notifications).
 ### PERST# deasserted
 
 1. If the link was down: check that PERST# stays deasserted, reset the
-   PCIe controller, wait for the PHY clock, configure the MAC, enable the
-   DOE mailbox and start link training. If PERST# does not stay deasserted,
-   nothing is done; if the PHY clock does not run, the MAC is not
-   configured. Either is logged.
+   PCIe controller, wait for the PHY clock, configure the MAC (which also
+   ends any configuration request retry left by an FLR that PERST#
+   superseded), enable the DOE mailbox and start link training. If PERST#
+   does not stay deasserted, nothing is done; if the PHY clock does not
+   run, the MAC is not configured. Either is logged.
 2. If the link is up (configured now or before), the DOE mailbox leaves
    standby. In any case, a *PERST# deasserted* notification is queued.
 
@@ -149,19 +177,24 @@ stream. Each also queues a [TDISP notification](#tdisp-notifications).
 
 1. The DOE mailbox drops any exchange in progress, resetting the mailbox.
    An *FLR* notification is queued.
-2. If the link is up: reset every function as for PERST# (steps 2.1 to 2.3
-   above), with the PCIe reset event *FLR*. Then complete the
-   FLR: signal its end to the PCIe controller, wait up to 100 ms for the
-   controller to finish it, and clear its state. The controller retries
-   configuration requests to the function until then. A timeout is logged.
+2. If the link is up (the link state is read again if the link was down:
+   it may have come up without a PERST# deassertion the admin core saw):
+   reset every function as for PERST# (steps 2.1 to 2.3 above), with the
+   PCIe reset event *FLR*. Then complete the FLR: signal its end to the
+   PCIe controller, wait up to 100 ms for the controller to finish it, and
+   clear its state. The controller retries configuration requests to the
+   function until then. A timeout is logged. If the link is down, PERST#
+   superseded the FLR, and the next link bring-up ends the retries.
 
 ### VF FLRs
 
 1. The VFs join the set of pending VF FLRs. An *FLR* notification is
    queued.
 2. `run_vflr` handles the pending VFs lowest first, each under its lock. If
-   the VF's controller is ready: send PFN Enable/Disable (*disable*) to the
-   HSM (up to 10 s; a refusal or no reply is logged) and tear the VF down as
+   the VF's controller is ready, or its partition was
+   [left enabled](#partitions-left-enabled): send PFN Enable/Disable
+   (*disable*) to the HSM (up to 10 s; a refusal or no reply is logged, and
+   leaves the partition counted as left enabled) and tear the VF down as
    for a disable (it keeps its resources). Then complete the FLR as for the
    PF.
 
@@ -169,7 +202,7 @@ stream. Each also queues a [TDISP notification](#tdisp-notifications).
 
 A TDISP error interrupt (functions whose TDISP state moved to ERROR, and
 the captured registers) and an insecure IDE stream only queue a
-notification.
+notification, before the resets reported with them are handled.
 
 The IDE interrupt also reports the host swapping receive key sets (a
 K-bit toggle). The admin core acknowledges the interrupt causes, then the
@@ -191,14 +224,16 @@ with a drain budget. The admin core:
    back the TDISP notifications not yet sent.
 3. Waits, checking every 2 ms, until no admin command is in progress, no
    RNG self-test quiesce is active, no DOE exchange or TDISP notification
-   is in progress, no controller change or VF FLR is pending or in
-   progress, and every submission queue has its credits back (the admin
-   queues of ready controllers and every IO queue). If the budget runs out
-   first, the status is *timeout*.
+   is in progress, no controller change, PCIe reset (PERST#, PF FLR) or VF
+   FLR is pending or in progress, and every submission queue has its
+   credits back (the admin queues of ready controllers and every IO queue).
+   If the budget runs out first, the status is *timeout*.
 4. If less than 500 ms of the budget is left, the status is *timeout*.
    Otherwise it sends Shutdown to the HSM with the remaining budget as the
    HSM's drain time, and waits that long for the reply, the wait for the
    HSM channel included: *success* if the HSM agrees, *failed* otherwise.
+   A *success* becomes *failed* if a PCIe reset or VF FLR was reported
+   since the wait ended: the update's reset would cut its handling short.
 5. Replies to the SP with the status.
 6. On success, waits for the SP's reset: for the rest of the budget, at
    least 1 s. If none comes (the SP's reset failed, or the SP stopped
@@ -374,5 +409,7 @@ On the destination device:
    admin submission queue, set `CC.EN` and `CSTS.RDY`, and enable MSI-X. If
    the queue controller refuses a queue, the restore is undone: the queues
    created are deleted, and the HSM gets PFN Enable/Disable (*disable*).
+   If the HSM does not answer the enable, or does not confirm the undo,
+   the partition counts as [left enabled](#partitions-left-enabled).
 3. **VF Start**: start fetching from the VF's IO submission queues, and
    enable MSI-X.
