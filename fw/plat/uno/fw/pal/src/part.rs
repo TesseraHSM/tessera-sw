@@ -680,7 +680,9 @@ impl UnoHsmPal {
     /// session-key cleanup fails, mappings are kept so the operation can be
     /// retried.
     ///
-    /// Returns [`HsmError::InvalidArg`] for an illegal transition.
+    /// Idempotent, as in the reference firmware: a partition that is not
+    /// enabled (in any other state) is left as it is, so that the Admin's
+    /// retry of a disable whose reply it did not get succeeds.
     pub(crate) async fn part_disable(&self, pid: HsmPartId) -> HsmResult<()> {
         let part = PartStore::partition(pid)?;
         match part.state()? {
@@ -703,7 +705,10 @@ impl UnoHsmPal {
                 part.set_state(HsmPartState::Disabled);
                 Ok(())
             }
-            _ => Err(HsmError::InvalidArg),
+            HsmPartState::Unallocated
+            | HsmPartState::Allocated
+            | HsmPartState::Disabled
+            | HsmPartState::Faulted => Ok(()),
         }
     }
 

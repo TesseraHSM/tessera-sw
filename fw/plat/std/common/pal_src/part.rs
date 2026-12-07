@@ -1007,7 +1007,8 @@ impl StdHsmPal {
 
     /// Disable a partition: clear internal keys, nonce, vault, sessions.
     ///
-    /// Transitions `Enabled → Disabled`.
+    /// Transitions `Enabled → Disabled`. Idempotent, as in the reference
+    /// firmware: a partition that is not enabled is left as it is.
     pub fn part_disable_internal(&self, pid: u8) -> HsmResult<()> {
         let table = self.table_mut();
         let idx = pid as usize;
@@ -1018,7 +1019,7 @@ impl StdHsmPal {
             table.entries[idx].state,
             HsmPartState::Enabled | HsmPartState::Initializing | HsmPartState::Initialized
         ) {
-            return Err(HsmError::InvalidArg);
+            return Ok(());
         }
 
         // Preserve any live sessions across the disable as
@@ -2297,6 +2298,28 @@ mod tests {
             e.prop_get_bytes(HsmPartPropId::PSK_CU).unwrap(),
             DEFAULT_PSK_CU.as_slice()
         );
+    }
+
+    #[tokio::test]
+    async fn disable_is_idempotent() {
+        let (_tx, rx) = async_channel::bounded(1);
+        let mut pal = StdHsmPal::new(rx, tokio::runtime::Handle::current());
+        // A partition never enabled, or not allocated, stays as it is.
+        pal.part_disable_internal(1).unwrap();
+        assert_eq!(pal.table().entries[1].state, HsmPartState::Unallocated);
+        let entry = &mut pal.part_table.get_mut().entries[0];
+        entry.state = HsmPartState::Allocated;
+        entry.res_mask = 1;
+        entry.vault = KeyVault::new(1);
+        pal.part_disable_internal(0).unwrap();
+        assert_eq!(pal.table().entries[0].state, HsmPartState::Allocated);
+
+        // A disable whose reply was lost is retried: the retry succeeds.
+        pal.part_enable_internal(0).await.unwrap();
+        pal.part_disable_internal(0).unwrap();
+        pal.part_disable_internal(0).unwrap();
+        assert_eq!(pal.table().entries[0].state, HsmPartState::Disabled);
+        assert!(pal.part_disable_internal(NUM_PARTITIONS as u8).is_err());
     }
 
     #[tokio::test]
