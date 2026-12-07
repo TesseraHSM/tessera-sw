@@ -15,8 +15,9 @@
 //! Each requester has one request in flight at a time: an async mutex
 //! serializes its users, and a reply is matched on opcode and tag. Rings
 //! are re-polled periodically, so a lost doorbell only delays a message.
-//! A late reply is discarded, but a DOE request to the SP is remembered
-//! until its reply comes: the SP works in the DOE buffer until then.
+//! A late reply is discarded, but a DOE or firmware-update request to the
+//! SP is remembered until its reply comes: the SP works in the request's
+//! buffer until then.
 
 use core::cell::Cell;
 
@@ -99,6 +100,9 @@ pub struct Channels {
     reset_lock: Mutex<NoopRawMutex, ()>,
     /// Header of a DOE request to the SP that got no reply in time.
     sp_doe_late: Cell<Option<u32>>,
+    /// Header of a firmware-update request to the SP that got no reply in
+    /// time.
+    sp_fw_late: Cell<Option<u32>>,
 }
 
 // SAFETY: single core; only thread-mode code (tasks and the run loop)
@@ -161,6 +165,7 @@ impl Channels {
             },
             reset_lock: Mutex::new(()),
             sp_doe_late: Cell::new(None),
+            sp_fw_late: Cell::new(None),
         }
     }
 
@@ -201,8 +206,13 @@ impl Channels {
     /// until `deadline` for its reply. Errors as for [`Self::request`].
     async fn exchange(&self, client: &Client, request: Msg, deadline: Instant) -> AdminResult<Msg> {
         let header = request[0];
-        // The peer may still hold an earlier request that timed out.
-        while !client.chan.send(&self.ipc, &request) {
+        // The peer may still hold an earlier request that timed out. Replies
+        // left in the ring are discarded, but a late DOE or firmware-update
+        // reply among them still frees its request's buffer.
+        while !client
+            .chan
+            .send(&self.ipc, &request, |m| self.note_reply(m))
+        {
             if Instant::now() >= deadline {
                 return Err(AdminError::NoResource);
             }
@@ -247,11 +257,31 @@ impl Channels {
     }
 
     /// Sends a DOE request to the SP (built with a fresh tag) and returns
+    /// the reply. See [`Self::sp_buffer_request`].
+    pub async fn sp_doe(&self, build: impl FnOnce(u8) -> Msg, timeout_ms: u32) -> AdminResult<Msg> {
+        self.sp_buffer_request(build, timeout_ms, &self.sp_doe_late)
+            .await
+    }
+
+    /// Sends a firmware-update request to the SP (built with a fresh tag)
+    /// and returns the reply. See [`Self::sp_buffer_request`].
+    pub async fn sp_fw(&self, build: impl FnOnce(u8) -> Msg, timeout_ms: u32) -> AdminResult<Msg> {
+        self.sp_buffer_request(build, timeout_ms, &self.sp_fw_late)
+            .await
+    }
+
+    /// Sends a request to the SP that works in a shared buffer, and returns
     /// the reply. The time limit also covers the wait for the channel, which
     /// a TDISP notification may hold for long: if the channel stays busy,
     /// the request is not sent ([`AdminError::NoResource`]). A request the
-    /// SP did not answer is remembered (see [`Self::sp_doe_pending`]).
-    pub async fn sp_doe(&self, build: impl FnOnce(u8) -> Msg, timeout_ms: u32) -> AdminResult<Msg> {
+    /// SP did not answer is remembered in `late` until its reply comes: the
+    /// SP may still be using the buffer.
+    async fn sp_buffer_request(
+        &self,
+        build: impl FnOnce(u8) -> Msg,
+        timeout_ms: u32,
+        late: &Cell<Option<u32>>,
+    ) -> AdminResult<Msg> {
         let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms));
         let Either::First(_guard) = select(self.sp.lock.lock(), Timer::at(deadline)).await else {
             return Err(AdminError::NoResource);
@@ -262,14 +292,25 @@ impl Channels {
         let request = build(self.sp.next_tag());
         let result = self.exchange(&self.sp, request, deadline).await;
         if let Err(AdminError::Timeout) = result {
-            self.sp_doe_late.set(Some(request[0]));
+            late.set(Some(request[0]));
         }
         result
     }
 
     /// Whether the SP has not yet answered a DOE request that timed out.
     pub fn sp_doe_pending(&self) -> bool {
-        if self.sp_doe_late.get().is_none() {
+        self.sp_late_pending(&self.sp_doe_late)
+    }
+
+    /// Whether the SP has not yet answered a firmware-update request that
+    /// timed out.
+    pub fn sp_fw_pending(&self) -> bool {
+        self.sp_late_pending(&self.sp_fw_late)
+    }
+
+    /// Whether the late request recorded in `late` is still unanswered.
+    fn sp_late_pending(&self, late: &Cell<Option<u32>>) -> bool {
+        if late.get().is_none() {
             return false;
         }
         // With no request in flight, any reply in the ring is a late one.
@@ -279,18 +320,16 @@ impl Channels {
                 false
             });
         }
-        self.sp_doe_late.get().is_some()
+        late.get().is_some()
     }
 
-    /// Notes a reply taken from a ring: the late reply to a DOE request
-    /// frees the DOE buffer.
+    /// Notes a reply taken from a ring: the late reply to a DOE or
+    /// firmware-update request frees that request's buffer.
     fn note_reply(&self, reply: &Msg) {
-        if self
-            .sp_doe_late
-            .get()
-            .is_some_and(|late| msg::is_reply_to(reply, late))
-        {
-            self.sp_doe_late.set(None);
+        for late in [&self.sp_doe_late, &self.sp_fw_late] {
+            if late.get().is_some_and(|h| msg::is_reply_to(reply, h)) {
+                late.set(None);
+            }
         }
     }
 

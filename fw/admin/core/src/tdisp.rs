@@ -33,6 +33,8 @@ pub(crate) struct TdispQueue {
     regs: [u32; 5],
     /// Status of the latest insecure-IDE interrupt.
     ide_status: u32,
+    /// A PF FLR is among the pending FLRs.
+    flr_pf: bool,
     /// A notification is being sent.
     pub busy: Cell<bool>,
 }
@@ -62,6 +64,7 @@ impl TdispQueue {
             fns: FnSet::EMPTY,
             regs: [0; 5],
             ide_status: 0,
+            flr_pf: false,
             busy: Cell::new(false),
         }
     }
@@ -83,6 +86,7 @@ impl TdispQueue {
                 notify.regs = self.regs;
             }
             TdispSource::Ide => notify.regs[0] = self.ide_status,
+            TdispSource::Flr => notify.regs[0] = u32::from(core::mem::take(&mut self.flr_pf)),
             _ => {}
         }
         Some(notify)
@@ -90,7 +94,9 @@ impl TdispQueue {
 }
 
 impl<P: AdminPal> Admin<P> {
-    /// Queues a notification for the security processor.
+    /// Queues a notification for the security processor. For an FLR,
+    /// `regs[0]` is 1 for a PF FLR (the security processor then drops a
+    /// native firmware update the host left unfinished) and 0 for VF FLRs.
     pub(crate) fn queue_tdisp(&self, source: TdispSource, fns: FnSet, regs: [u32; 5]) {
         let mut queue = self.tdisp.borrow_mut();
         queue.sources |= 1 << priority(source);
@@ -100,6 +106,7 @@ impl<P: AdminPal> Admin<P> {
                 queue.regs = regs;
             }
             TdispSource::Ide => queue.ide_status = regs[0],
+            TdispSource::Flr => queue.flr_pf |= regs[0] != 0,
             _ => {}
         }
         self.tdisp_kick.signal(());

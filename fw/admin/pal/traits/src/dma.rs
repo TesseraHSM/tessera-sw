@@ -17,4 +17,12 @@ pub trait AdminDma {
 
     /// Copies host memory into `data`.
     async fn dma_from_host(&self, pfn: Pfn, host_addr: u64, data: &mut [u8]) -> AdminResult<()>;
+
+    /// Copies `len` bytes of host memory into the firmware-update buffer
+    /// shared with the SP (see [`crate::AdminSp::sp_fw_update`]).
+    async fn dma_from_host_to_fw(&self, pfn: Pfn, host_addr: u64, len: usize) -> AdminResult<()>;
+
+    /// Copies the first `len` bytes of the firmware-update buffer to host
+    /// memory.
+    async fn dma_fw_to_host(&self, pfn: Pfn, host_addr: u64, len: usize) -> AdminResult<()>;
 }

@@ -26,10 +26,11 @@ completion, one command in flight per function) is described in
   before it takes its target's lock is dropped: it does not act and gets
   no completion. The completion of a command that runs while its controller
   is disabled or reset is dropped as well.
-- A copy to or from host memory (Identify, VF Save, VF Restore) runs under
-  the lock of the function whose memory it is (VF Save and VF Restore
-  copy to and from the PF's), so it is over before that function is
-  disabled or reset and the host can reuse the buffer.
+- A copy to or from host memory (Identify, VF Save, VF Restore, the
+  firmware-update commands) runs under the lock of the function whose
+  memory it is (VF Save and VF Restore copy to and from the PF's), so it is
+  over before that function is disabled or reset and the host can reuse
+  the buffer.
 - Checks are listed in the order the firmware makes them; the first that
   fails gives the status.
 
@@ -39,11 +40,15 @@ completion, one command in flight per function) is described in
 |---|---|---|---|
 | `0x00` | [Delete I/O Submission Queue](#delete-io-submission-queue-0x00) | Any function | Deletes an IO submission queue |
 | `0x01` | [Create I/O Submission Queue](#create-io-submission-queue-0x01) | Any function | Creates an IO submission queue |
+| `0x02` | [Get Log Page](#native-firmware-update-0x02-0x10-0x11-0xc00xc2) | PF | Firmware slot information (from the SP) |
 | `0x04` | [Delete I/O Completion Queue](#delete-io-completion-queue-0x04) | Any function | Deletes an IO completion queue |
 | `0x05` | [Create I/O Completion Queue](#create-io-completion-queue-0x05) | Any function | Creates an IO completion queue |
 | `0x06` | [Identify](#identify-0x06) | Any function | Returns the controller data structure |
 | `0x09` | [Set Features](#get-features-0x0a-and-set-features-0x09) | Any function | Returns the queue counts; changes nothing |
 | `0x0A` | [Get Features](#get-features-0x0a-and-set-features-0x09) | Any function | Queue counts, runtime capabilities |
+| `0x10` | [Firmware Commit](#native-firmware-update-0x02-0x10-0x11-0xc00xc2) | PF | Activates the downloaded image at the next reset (SP) |
+| `0x11` | [Firmware Image Download](#native-firmware-update-0x02-0x10-0x11-0xc00xc2) | PF | Passes a piece of the image to the SP |
+| `0xC0`–`0xC2` | [Firmware Prepare, Capabilities, Status](#native-firmware-update-0x02-0x10-0x11-0xc00xc2) | PF | Starts an update; the SP's update capabilities and progress |
 | `0xC3` | [Set Resource Count](#set-resource-count-0xc3) | PF | Assigns queue resources to a function |
 | `0xC4` | [Get Resource Count](#get-resource-count-0xc4) | Any function | Returns a function's resource count |
 | `0xC5`–`0xC9` | [VF Prepare, Stop, Start, Save, Restore](#vf-live-migration-0xc50xc9) | PF | VF live migration |
@@ -68,6 +73,12 @@ dword 3 (bit 16 is the phase tag). Every error status has Do Not Retry
 | `0x4102` | 1 | `0x02` | Invalid Queue Size |
 | `0x4108` | 1 | `0x08` | Invalid Interrupt Vector |
 | `0x410C` | 1 | `0x0C` | Invalid Queue Deletion |
+
+The firmware-update commands also complete with the statuses the SP gives
+them, unchanged: for example `0x010B` (Firmware Activation Requires
+Conventional Reset, a Commit's success), `0x400C` (Command Sequence Error),
+`0x4107` (Invalid Firmware Image), `0x4113` (Firmware Activation
+Prohibited), `0x4114` (Overlapping Range) and `0x4006` (Internal Error).
 
 ## Queue identifiers
 
@@ -213,6 +224,48 @@ resources:
 Any other FID, and Set Features of `0xC2`, gets *Invalid Command Opcode*.
 Set Features changes nothing: the queue counts follow the resources, and
 DW0 is the same as for Get Features.
+
+## Native firmware update (0x02, 0x10, 0x11, 0xC0–0xC2)
+
+The security processor (SP) updates the firmware; the admin core passes the
+PF's firmware-update commands to it (IPC
+[Firmware Update](ipc.md#firmware-update)) through a 4 KiB buffer they
+share, and polls a Commit while the SP programs the image
+([flow](flows.md#native-firmware-update)). The commands are those of the
+host's native firmware-update tool.
+
+| Opcode | Command | CDW10 | CDW11 | Data (PRP1) |
+|---|---|---|---|---|
+| `0x02` | Get Log Page: firmware slot information | `0x007F_0003` (LID 3, NUMDL `0x7F`) | 0 | 512 bytes to the host |
+| `0x10` | Firmware Commit | 8 or 9: commit action 1 (activate at the next reset), slot 0 or 1 | 0 | None |
+| `0x11` | Firmware Image Download | Number of dwords, 0-based, below 1024 | Offset in dwords, up to `0x3FFF_FFFF` | (CDW10 + 1) × 4 bytes from the host |
+| `0xC0` | Firmware Prepare | Image size, not 0 | Data length, 4..=4096 | From the host: a flags dword (bit 0: an impactful update is allowed), then an optional authorization token |
+| `0xC1` | Firmware Capabilities | 0 | 0 | 64 bytes to the host |
+| `0xC2` | Firmware Status | 0 | 0 | 64 bytes to the host |
+
+| Check | Status |
+|---|---|
+| The command is from a VF | Invalid Field in Command |
+| CDW0 bits 15:8 (fused operation, PSDT), CDW1–CDW5, PRP2 or CDW12–CDW15 are not 0 | Invalid Field in Command |
+| CDW10 or CDW11 is not as in the table above | Invalid Field in Command |
+| A command without data has PRP1 set; a command with data has PRP1 0, not dword-aligned, or its data crosses a host page | Invalid Field in Command |
+| The SP did not answer a firmware-update request in time and may still be using the buffer | Internal error |
+
+Data from the host is copied into the buffer under the PF's lock; the
+command then goes to the SP, which replies with its status and a detail
+code. The command completes with that status, and DW0 is the detail code,
+also when the status is an error. On success, data for the host is copied
+from the buffer to PRP1 under the PF's lock. A copy that fails gives *Data
+Transfer Error*. An SP that does not reply within 30 s (the wait for the
+channel included), refuses the message, or replies with a status that is
+not a 15-bit status gives *Internal error*.
+
+The SP answers a Commit with `0xFFFF` while it programs the image; the
+admin core then asks again every 250 ms until another status comes, which
+completes the Commit (`0x010B` on success). If that takes more than 120 s,
+the Commit gets *Internal error*. A disable or reset of the PF's
+controller stops the polling: the Commit gets no completion. `0xFFFF` for
+any other command is an internal error.
 
 ## Set Resource Count (0xC3)
 

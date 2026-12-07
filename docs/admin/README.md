@@ -17,7 +17,8 @@ firmware in [`fw/admin`](../../fw/admin) and:
   FLRs;
 - serves the security processor (SP): the start-up handshake, the shutdown
   that precedes an impactless firmware update, and stop-interface requests;
-  and forwards DOE requests and TDISP events to it;
+  and forwards DOE requests and TDISP events to it, and the PF's native
+  firmware-update commands;
 - quiesces host IO for the HSM core's periodic random-number-generator
   self-test.
 
@@ -317,10 +318,13 @@ layout is defined in `fw/plat/uno/rdl/soc/gsram_map.rdl`.
 | `0x7004`–`0x80C3` | IPC rings ([channels](ipc.md#channels)) |
 | `0x9000` | Admin channel: ring index shadows, delivered-command ring and free list, 128 command buffers (64 bytes), completion source list and ring, 128 completion buffers (16 bytes) |
 | `0xF000` | GDMA channel 0: index shadows, completion ring (32 entries), delivery ring (32 entries) |
-| `0x1AC60` | Bounce buffer for host copies (`0x4FE0` bytes) |
+| `0x1AC60` | Bounce buffer for host copies (`0x4FE0` bytes; the first 4 KB used) |
+| `0x1BC60` | Firmware-update buffer (4 KB, the page after the bounce buffer): data of the PF's firmware-update commands, which the SP reads and fills ([Firmware Update](ipc.md#firmware-update)) |
 
 The GDMA cannot reach the admin core's DTCM, so host copies go through the
 bounce buffer, one at a time, in pieces that never cross a 4 KB host page.
+Firmware-update data is copied directly between host memory and the
+firmware-update buffer, by the same rules.
 A host range that wraps around the address space is refused. A copy returns
 only once the GDMA finished it; the GDMA's completion ring is re-polled
 every 100 ms, so a lost interrupt only delays it. A piece the GDMA does not
@@ -420,8 +424,8 @@ table at `0x2002_0000`.
 
 `cargo test -p tsra_fw_admin_core`, from the repository root, runs:
 
-- unit tests of the resource mapping, the Identify data layout and the
-  live-migration image layout;
+- unit tests of the resource mapping, the Identify data layout, the
+  live-migration image layout and the firmware-update command checks;
 - the scenario tests in `fw/admin/core/tests/scenarios.rs`, which run every
   service of the core against a fake platform (`tests/fake/mod.rs`).
 
@@ -449,9 +453,13 @@ of a reset), stop interface (also with functions that fail in time),
 firmware update (success, a missing reset, a DOE exchange, controller change
 or PCIe reset in progress, an inbound engine still fetching, a PCIe reset
 during the HSM's shutdown, a new DOE exchange refused, failure and drain
-timeout), the RNG self-test quiesce (also without Done), DOE exchanges (also
-outlived by an abort or an SP timeout), a live-migration round trip, a
-failed VF Save and a VF Restore that fails its checks or its programming,
+timeout), native firmware-update commands (a whole update with a polled
+Commit, the field checks, the SP's statuses and detail codes, an
+unanswered request, a Commit that does not end or whose controller is
+disabled, a Shutdown during a Commit, and the PF FLR flag), the RNG
+self-test quiesce (also without Done), DOE exchanges (also outlived by an
+abort or an SP timeout), a live-migration round trip, a failed VF Save and
+a VF Restore that fails its checks or its programming,
 and warm and firmware-update resets. A new scenario looks like this:
 
 ```rust

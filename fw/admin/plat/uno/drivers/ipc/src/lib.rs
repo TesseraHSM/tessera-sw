@@ -230,10 +230,13 @@ impl Requester {
         ipc.enable(self.rx_desc);
     }
 
-    /// Discards replies to earlier requests and sends `msg`. Returns
-    /// `false` if the peer has not taken the previous request.
-    pub fn send(&self, ipc: &Ipc, msg: &Msg) -> bool {
-        while self.rx.pop().is_some() {}
+    /// Discards replies to earlier requests, handing each to `discarded`
+    /// first, and sends `msg`. Returns `false` if the peer has not taken the
+    /// previous request.
+    pub fn send(&self, ipc: &Ipc, msg: &Msg, mut discarded: impl FnMut(&Msg)) -> bool {
+        while let Some(reply) = self.rx.pop() {
+            discarded(&reply);
+        }
         ipc.clear(self.rx_desc);
         match self.tx.push(msg) {
             Some(pi) => {

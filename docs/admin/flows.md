@@ -182,7 +182,9 @@ also queues a [TDISP notification](#tdisp-notifications).
 ### PF FLR
 
 1. The DOE mailbox drops any exchange in progress, resetting the mailbox.
-   An *FLR* notification is queued.
+   An *FLR* notification is queued, flagged as a PF FLR (the SP then drops
+   a [native firmware update](#native-firmware-update) the host left
+   unfinished).
 2. If the link is up (the link state is read again if the link was down:
    it may have come up without a PERST# deassertion the admin core saw):
    reset every function as for PERST# (steps 2.1 to 2.3 above), with the
@@ -260,6 +262,44 @@ controller registers, host queues, the admin channel and the resource table
 are kept, and after the start-up handshake the admin core restarts fetching
 and unmasks controller events ([Start-up](README.md#start-up)), so the
 host's queues survive the update.
+
+## Native firmware update
+
+`cmd/fw_update.rs` (`run_cmd_worker`).
+
+The host can also update the firmware through the PF's admin queue: the
+security processor (SP) carries out the update, and the admin core passes
+the commands to it ([commands](commands.md#native-firmware-update-0x02-0x10-0x11-0xc00xc2),
+[message](ipc.md#firmware-update)). A host tool typically sends
+Capabilities, Prepare (image size, flags, optional authorization token),
+Download for each 4 KiB piece of the image, then Commit, and reads Status
+and the firmware slot information log along the way. For each command the
+admin core:
+
+1. Checks it (the PF only, the fields of each command, PRP1); a failed check
+   completes it with *Invalid Field in Command*, and nothing goes to the SP.
+2. Refuses it (*Internal error*) while an earlier firmware-update request
+   is unanswered: the SP may still be using the buffer.
+3. Copies the command's data from the host into the firmware-update buffer
+   (Download, Prepare), under the PF's lock.
+4. Sends Firmware Update to the SP and waits up to 30 s for its reply, the
+   wait for the channel included. A Prepare first erases the SP's staging
+   area. No function lock is held meanwhile, so the PF's controller changes
+   and resets are not held up.
+5. For a Commit the SP is still programming (`0xFFFF`): asks again every
+   250 ms (opcode `0xFE`), releasing the channel between polls, until
+   another status comes, for up to 120 s. A disable or reset of the PF's
+   controller ends the polling without a completion.
+6. On success, copies the data for the host from the buffer (Get Log Page,
+   Capabilities, Status), under the PF's lock.
+7. Completes the command with the SP's status, DW0 the SP's detail code.
+
+A command in progress counts as an admin command in progress for a
+Shutdown, so an [impactless update](#impactless-firmware-update) the SP
+starts waits for it. The SP reports the Commit's end first and resets the
+device later. A Firmware Update holds the admin → SP channel until its
+reply, so a DOE exchange may time out waiting for the channel while the SP
+erases its staging area.
 
 ## Stop interface
 
