@@ -178,8 +178,8 @@ impl Xtask for Precheck {
         }
 
         if stage.build {
-            // The bulk-crypto fastpath flavor first, so the default flavor is what
-            // remains in `target/` afterwards.
+            // The bulk-crypto fastpath and validation flavors first, so the
+            // default flavor is what remains in `target/` afterwards.
             log::info!("=== build (firmware, bulk_crypto) ===");
             if let Err(e) = (crate::build::Build {
                 features: Some(crate::fw_util::BULK_CRYPTO_FEATURE.to_string()),
@@ -189,6 +189,17 @@ impl Xtask for Precheck {
             .run(ctx.clone())
             {
                 errors.push(("build (bulk_crypto)", e));
+            }
+
+            log::info!("=== build (firmware, validation hooks) ===");
+            if let Err(e) = (crate::build::Build {
+                features: Some(crate::fw_util::VALIDATION_FEATURES.to_string()),
+                no_default_features: false,
+                admin_features: Some(crate::fw_util::ADMIN_VALIDATION_FEATURES.to_string()),
+            })
+            .run(ctx.clone())
+            {
+                errors.push(("build (validation hooks)", e));
             }
 
             log::info!("=== build (firmware) ===");

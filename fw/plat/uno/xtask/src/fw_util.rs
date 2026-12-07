@@ -20,6 +20,15 @@ use crate::XtaskCtx;
 /// `package/feature` form because the firmware workspace is virtual.
 pub const BULK_CRYPTO_FEATURE: &str = "tsra_fw_uno_app/bulk_crypto";
 
+/// Features of the validation firmware: the HSM's test hooks and FIPS
+/// validation hooks.
+pub const VALIDATION_FEATURES: &str =
+    "tsra_fw_uno_pal/tsra_test_hooks,tsra_fw_uno_pal/fips_validation_hooks";
+
+/// Features of the validation admin core firmware: its FIPS validation
+/// hooks.
+pub const ADMIN_VALIDATION_FEATURES: &str = "tsra_fw_uno_admin_app/fips_validation_hooks";
+
 /// Resolved firmware workspace paths.
 #[derive(Debug)]
 pub struct FwPaths {
