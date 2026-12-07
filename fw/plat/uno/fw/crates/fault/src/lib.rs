@@ -117,7 +117,9 @@ pub fn init_tcm_error_handling() {
     // SAFETY: this is the fixed DualCpM7 MMIO block. Accesses use volatile
     // register types, and CP1 calls this only during initialization.
     let regs = unsafe { &*(DUAL_CP_M7_BASE as *const DualCpM7Regs) };
-    regs.cp0_ctl_ecc.modify(CP0_CTL_ECC::D1TCM_ERR_EN.val(0x2));
+    // CP0 DTCM is interleaved across D0TCM and D1TCM; enable both banks.
+    regs.cp0_ctl_ecc
+        .modify(CP0_CTL_ECC::D0TCM_ERR_EN.val(0x2) + CP0_CTL_ECC::D1TCM_ERR_EN.val(0x2));
     regs.cp1_sts_tcm_err
         .write(CP1_STS_TCM_ERR::ITCM_ERR.val(0x2));
     regs.cp1_ctl_itcm_uncorrectable
