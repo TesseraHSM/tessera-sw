@@ -33,6 +33,8 @@ use super::common::success_hdr;
 use super::get_priv_key;
 #[cfg(feature = "fips_validation_hooks")]
 use super::get_rng;
+#[cfg(feature = "tsra_test_hooks")]
+use super::negative_self_test;
 #[cfg(feature = "fips_validation_hooks")]
 use super::raw_key_import;
 #[cfg(feature = "tsra_test_hooks")]
@@ -66,6 +68,9 @@ enum SupportedTestAction {
     /// Fail the next command that reaches a post-mutation checkpoint.
     #[cfg(feature = "tsra_test_hooks")]
     TriggerIoFailure = 5,
+    /// Run a periodic CAST now; it fails only with `fips_validation_hooks`.
+    #[cfg(feature = "tsra_test_hooks")]
+    ExecuteNegativeSelfTest = 9,
     /// Inject a crash into the HSM/Admin/FP cores.
     #[cfg(feature = "tsra_test_hooks")]
     TriggerCrash = 8,
@@ -102,6 +107,10 @@ impl TryFrom<u32> for SupportedTestAction {
         #[cfg(feature = "tsra_test_hooks")]
         if value == Self::TriggerIoFailure as u32 {
             return Ok(Self::TriggerIoFailure);
+        }
+        #[cfg(feature = "tsra_test_hooks")]
+        if value == Self::ExecuteNegativeSelfTest as u32 {
+            return Ok(Self::ExecuteNegativeSelfTest);
         }
         #[cfg(feature = "tsra_test_hooks")]
         if value == Self::TriggerCrash as u32 {
@@ -152,6 +161,18 @@ pub(super) async fn dispatch<'p>(
             let resp = encode_success(pal, io, hdr)?;
             pending.set(true);
             Ok(resp)
+        }
+        #[cfg(feature = "tsra_test_hooks")]
+        SupportedTestAction::ExecuteNegativeSelfTest => {
+            negative_self_test::dispatch(
+                pal,
+                io,
+                hdr,
+                decoder,
+                selector.request_field_count,
+                request_len,
+            )
+            .await
         }
         #[cfg(feature = "tsra_test_hooks")]
         SupportedTestAction::ClearUserCredentials => {
