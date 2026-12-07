@@ -2,8 +2,8 @@
 // Licensed under the MIT License.
 
 //! Shared capacity checks for the native rollback tests.
-//! Firmware without `tsra_test_hooks` rejects TriggerIoFailure with
-//! UnsupportedCmd; the scenario is then skipped after cleanup.
+//! Before arming TriggerIoFailure, TestCapabilities is queried; firmware
+//! without `tsra_test_hooks` skips the scenario after cleanup.
 //!
 //! Test flow:
 //! 1. Prepare and track command-specific input keys, then create outputs until
@@ -23,7 +23,9 @@ use tsra_ddi::Ddi;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_codec::MborByteArray;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
+use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 use crate::common::*;
@@ -130,14 +132,21 @@ pub fn check_key_rollback_with_verify<T, K: Copy + std::fmt::Debug>(
     ran
 }
 
-/// Arms TriggerIoFailure. Returns false, after printing the standard skip
-/// message, when the firmware lacks `tsra_test_hooks`.
+/// Arms TriggerIoFailure. Returns false, after printing a skip message, when
+/// TestCapabilities reports no `tsra_test_hooks`. The query runs before
+/// arming, so it cannot consume the armed failure.
 pub fn arm_io_failure(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> bool {
-    let resp = helper_test_action_cmd(dev, session_id, TestActionRequest::TriggerIoFailure);
-    if matches!(&resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))) {
-        println!("Firmware is not built with tsra_test_hooks.");
+    let caps = helper_test_capabilities(dev, session_id);
+    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
+        println!("Firmware has no test-capability query; skipping.");
         return false;
     }
+    let caps = caps.expect("TestCapabilities");
+    if caps & TEST_CAP_TSRA_TEST_HOOKS == 0 {
+        println!("Firmware is not built with tsra_test_hooks; skipping.");
+        return false;
+    }
+    let resp = helper_test_action_cmd(dev, session_id, TestActionRequest::TriggerIoFailure);
     assert_eq!(
         resp.expect("arm rollback injection").hdr.status,
         DdiStatus::Success
