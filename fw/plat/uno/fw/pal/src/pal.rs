@@ -1568,8 +1568,8 @@ impl HsmPal for UnoHsmPal {
             unsafe { tsra_fw_uno_drivers_pqc::map_mailbox_normal() };
         }
         self.rng.init();
-        // Arm the RNG health-test alarm right after calibration, mirroring
-        // the reference `Rng::new` → clear → enable sequence. A deliberate
+        // Arm the RNG health-test alarm right after calibration: clear any
+        // stale pending state, then enable the line. A deliberate
         // boot-time negative health test (validation builds) faults here,
         // before any RNG consumer or the Admin handshake.
         Nvic::unpend(Interrupt::RNG_ERROR);

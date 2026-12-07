@@ -277,9 +277,9 @@ const BOOT_KIND_APT: u8 = 2;
 ///
 /// Admin clears the DTCM `NEGATIVE_KIND` word at boot and writes the kind
 /// from the SP pre-operational request at global `0x6063_F87C`, which is the
-/// HSM's local `0x2003_F87C`. Only byte 0 is meaningful. As in the reference,
-/// the byte is cleared only when it selects an RNG health test, so the next
-/// boot calibrates normally.
+/// HSM's local `0x2003_F87C`. Only byte 0 is meaningful. The byte is cleared
+/// only when it selects an RNG health test, leaving other kinds for their
+/// owners, and the next boot calibrates normally.
 #[cfg(feature = "fips_validation_hooks")]
 fn take_boot_negative_health_test() -> Option<RngHealthTest> {
     use core::sync::atomic::fence;
@@ -330,12 +330,12 @@ impl RngDriver {
 
     /// Force a continuous health-test failure at runtime.
     ///
-    /// Ported from the reference `inject_rng_hw_failure`: with the RNG
-    /// disabled, lower the selected cutoff below what healthy entropy
+    /// With the RNG disabled, lower the selected cutoff below what healthy entropy
     /// produces, shorten the reseed interval so fresh entropy is pulled (and
     /// health-tested) promptly, then re-enable the block. The hardware then
     /// raises the RNG error interrupt, whose handler enters the error state.
-    /// Like the reference, the reseed wait is best effort.
+    /// The reseed wait is best effort: the alarm, not this call, reports the
+    /// failure.
     #[cfg(feature = "fips_validation_hooks")]
     pub fn inject_hw_failure(&self, test: RngHealthTest) {
         Self::set_enable(false);

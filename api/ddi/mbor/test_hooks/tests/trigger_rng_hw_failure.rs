@@ -11,16 +11,17 @@
 //!
 //! Behaviour on this firmware:
 //! - Requires a **physical** device; virtual/mock devices are skipped.
-//! - Requires firmware built with `fips_validation_hooks`; otherwise the
-//!   request returns [`DdiStatus::UnsupportedCmd`] and the case is skipped.
+//! - Reads the firmware's test capabilities first. Without FIPS validation
+//!   hooks (`fips_validation_hooks`) the request must return
+//!   [`DdiStatus::UnsupportedCmd`] and the case ends there. Firmware that
+//!   predates the capability query is skipped.
 //! - The firmware tightens the selected hardware health-test cutoff. The RNG
 //!   error interrupt fires and the HSM halts in the FIPS error state before it
-//!   responds. As in the reference test, the request is asserted to succeed,
-//!   so the test **fails** with the driver error (e.g. `IoAborted`). This
+//!   responds. The request is asserted to succeed, so the test **fails** with the driver error (e.g. `IoAborted`). This
 //!   explicitly reports that the device failed. A passing test means the alarm
 //!   did not fire.
-//! - As with the reference firmware, the device is intentionally left unusable
-//!   after the hardware failure (the injected RNG configuration persists across
+//! - The device is intentionally left unusable after the hardware failure, as
+//!   FIPS 140-3 requires for a hardware fault (the injected RNG configuration persists across
 //!   warm resets). A power-on reset is required before running further tests,
 //!   so post-test cleanup is best-effort and does not mask the failure.
 
@@ -35,7 +36,9 @@ use common::*;
 use test_with_tracing::test;
 use tsra_ddi::*;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
+use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_FIPS_VALIDATION_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
@@ -123,13 +126,30 @@ fn send_rng_hw_failure_request(device_path: String, test: u32) {
     assert!(resp.is_ok(), "{:?}", resp);
     let session_id = resp.unwrap().hdr.sess_id.unwrap();
 
+    let caps = helper_test_capabilities(&dev, session_id);
+    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
+        println!("Firmware has no test-capability query; skipping.");
+        let close = helper_close_session(&dev, Some(session_id), Some(REV));
+        assert!(close.is_ok(), "skip: session close failed: {close:?}");
+        return;
+    }
+    assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
+    let has_fips_hooks = caps.unwrap() & TEST_CAP_FIPS_VALIDATION_HOOKS != 0;
+
     let resp = helper_test_action_cmd(
-        &mut dev,
+        &dev,
         session_id,
         TestActionRequest::TriggerRngHwFailure(test),
     );
-    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &resp {
-        println!("Firmware is not built with fips_validation_hooks.");
+    if !has_fips_hooks {
+        // Firmware without FIPS validation hooks must refuse the action.
+        println!("Firmware has no FIPS validation hooks; TriggerRngHwFailure returned {resp:?}");
+        assert!(
+            matches!(resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))),
+            "without FIPS validation hooks TriggerRngHwFailure must return UnsupportedCmd: {resp:?}"
+        );
+        let close = helper_close_session(&dev, Some(session_id), Some(REV));
+        assert!(close.is_ok(), "session close failed: {close:?}");
         return;
     }
     assert!(resp.is_ok(), "resp {:?}", resp);

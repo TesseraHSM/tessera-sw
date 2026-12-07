@@ -3,12 +3,12 @@
 
 //! TestAction 13: force an RNG continuous health-test failure.
 //!
-//! Selector `0` lowers the APT cutoff and `1` lowers the RCT cutoff, as in
-//! the reference firmware. The hardware then raises the RNG error interrupt,
+//! Selector `0` lowers the APT cutoff and `1` lowers the RCT cutoff. The
+//! hardware then raises the RNG error interrupt,
 //! whose fatal handler enters the error state. Any other selector is
 //! rejected before the RNG is touched.
 //!
-//! As in the reference, the injection is applied inline. The alarm halts
+//! The injection is applied inline. The alarm halts
 //! the core before the success response is posted, so the host sees the
 //! command fail. A response that does arrive means the alarm did not fire.
 
