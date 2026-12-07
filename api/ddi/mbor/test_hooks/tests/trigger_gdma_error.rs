@@ -48,7 +48,7 @@ fn close_setup_session(dev: &<DdiTest as Ddi>::Dev, session_id: u16) {
 macro_rules! gdma_error_test {
     ($error_type:ident) => {{
         if tsra_ddi::sock_selected() {
-            println!("Skipped GDMA error test on the socket simulator.");
+            println!("skipping: GDMA error injection needs hardware");
             return;
         }
         ddi_dev_test(
@@ -90,11 +90,6 @@ fn test_trigger_gdma_completion_queue_error() {
 fn trigger_gdma_error(device_path: String, gdma_error_type: DdiTestActionGDMAErrorType) {
     let ddi = TsraDdi::default();
     let mut dev = ddi.open_dev(device_path.as_str()).unwrap();
-
-    if get_device_kind(&mut dev) == DdiDeviceKind::Virtual {
-        println!("Skipped GDMA error test for virtual device.");
-        return;
-    }
 
     // Open a session using the credential established by `common_setup`.
     let (encrypted_credential, pub_key) =
@@ -168,7 +163,7 @@ fn trigger_gdma_error(device_path: String, gdma_error_type: DdiTestActionGDMAErr
 fn test_hooks_enabled(dev: &<DdiTest as Ddi>::Dev, session_id: u16) -> Option<bool> {
     let caps = helper_test_capabilities(dev, session_id);
     if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
-        println!("Firmware has no test-capability query; skipping.");
+        println!("skipping: firmware has no TestCapabilities opcode");
         return None;
     }
     assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");

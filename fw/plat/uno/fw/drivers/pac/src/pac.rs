@@ -210,6 +210,8 @@ pub static __INTERRUPTS: [Option<unsafe extern "C" fn()>; 224] = {
         table[32 + engine] = Some(UPKA_IRQ);
         engine += 1;
     }
+    // 91 = CP0 DTCM, 94 = CP1 ITCM double-bit ECC errors (handlers in
+    // `tsra_fw_uno_fault`).
     table[91] = Some(CP0_DTCM_ERROR);
     table[94] = Some(CP1_ITCM_ERROR);
     // 129 = INTC_IPC — polled, no ISR
