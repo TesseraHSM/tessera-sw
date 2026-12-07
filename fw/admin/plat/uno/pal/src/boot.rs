@@ -99,21 +99,19 @@ fn enable_crash_notification() {
 ///
 /// The HSM reads the selection, `u32::MAX` for none, before its
 /// pre-operational self-tests, which it runs once told to start. A request
-/// for the admin core (core 1) selects its test ID, as in the reference
-/// firmware; health-test requests and IDs past the HSM's last self-test
-/// select none. The request is consumed, so the test fails once.
+/// for the admin core (core 1) selects its test ID if the matching HSM build
+/// runs that test; health-test requests and other IDs select none. The
+/// request is consumed, so the test fails once.
 #[cfg(feature = "fips_validation_hooks")]
 fn select_negative_self_test() {
     use tsra_fw_uno_reg_soc::io_gsram::NEGATIVE_SELF_TEST as REQ;
     /// Core ID of requests for the admin core.
     const ADMIN_CORE: u32 = 1;
-    /// The HSM's last self-test ID.
-    const LAST_TEST_ID: u32 = 76;
 
     let request = sys::take_negative_self_test_request();
     let id = REQ::TEST_ID.read(request);
     let for_admin = REQ::CORE_ID.read(request) == ADMIN_CORE;
-    let selected = if for_admin && REQ::NEG_KIND.read(request) == 0 && id <= LAST_TEST_ID {
+    let selected = if for_admin && REQ::NEG_KIND.read(request) == 0 && hsm_runs(id) {
         id
     } else {
         u32::MAX
@@ -124,6 +122,19 @@ fn select_negative_self_test() {
             "admin: negative self-test request, selected",
             &[request, selected],
         );
+    }
+}
+
+/// Whether the matching HSM build runs self-test `id` (see the HSM's
+/// `classify`). The bulk AES tests, IDs 0..=4, run there only without
+/// `bulk_crypto`; IDs 6 and 7 name tests the reference firmware's admin
+/// core ran, which this one does not.
+#[cfg(feature = "fips_validation_hooks")]
+const fn hsm_runs(id: u32) -> bool {
+    match id {
+        0..=4 => !cfg!(feature = "bulk_crypto"),
+        5 | 8..=76 => true,
+        _ => false,
     }
 }
 

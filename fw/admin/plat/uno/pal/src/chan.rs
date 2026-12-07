@@ -44,9 +44,19 @@ const fn gsram(offset: u32) -> u32 {
 /// Ring depth of every channel.
 const DEPTH: u32 = 2;
 
-/// An SP ring: `{CI, PI, slot[2]}` at `base`.
-const fn sp_ring(base: u32) -> Ring {
-    Ring::new(base + 8, base + 4, base, DEPTH)
+/// An SP ring: `{CI, PI, slot[2]}` at GSRAM offset `offset`.
+const fn sp_ring(offset: u32) -> Ring {
+    let base = gsram(offset);
+    // SAFETY: the GSRAM map reserves each SP ring's index words and slots
+    // at its offset, word aligned, for that ring alone.
+    unsafe { Ring::new(base + 8, base + 4, base, DEPTH) }
+}
+
+/// An HSM ring: slots, PI and CI at their own GSRAM offsets.
+const fn hsm_ring(slots: u32, pi: u32, ci: u32) -> Ring {
+    // SAFETY: the GSRAM map reserves each HSM ring's slots and index words
+    // at these offsets, word aligned, for that ring alone.
+    unsafe { Ring::new(gsram(slots), gsram(pi), gsram(ci), DEPTH) }
 }
 
 /// How often a waiting task re-polls its rings without a doorbell.
@@ -101,61 +111,53 @@ pub struct Channels {
     sp_doe_late: Cell<Option<u32>>,
 }
 
-// SAFETY: single core; only thread-mode code (tasks and the run loop)
-// uses the channels.
-unsafe impl Sync for Channels {}
-
 impl Channels {
     pub const fn new() -> Self {
         Self {
             ipc: Ipc::new(),
             hsm: Client::new(Requester {
-                tx: Ring::new(
-                    gsram(IPC_ADMIN_HSM_RX_RING_OFFSET),
-                    gsram(IPC_ADMIN_HSM_RX_PI_OFFSET),
-                    gsram(IPC_ADMIN_HSM_RX_CI_OFFSET),
-                    DEPTH,
+                tx: hsm_ring(
+                    IPC_ADMIN_HSM_RX_RING_OFFSET,
+                    IPC_ADMIN_HSM_RX_PI_OFFSET,
+                    IPC_ADMIN_HSM_RX_CI_OFFSET,
                 ),
-                rx: Ring::new(
-                    gsram(IPC_ADMIN_HSM_TX_RING_OFFSET),
-                    gsram(IPC_ADMIN_HSM_TX_PI_OFFSET),
-                    gsram(IPC_ADMIN_HSM_TX_CI_OFFSET),
-                    DEPTH,
+                rx: hsm_ring(
+                    IPC_ADMIN_HSM_TX_RING_OFFSET,
+                    IPC_ADMIN_HSM_TX_PI_OFFSET,
+                    IPC_ADMIN_HSM_TX_CI_OFFSET,
                 ),
                 tx_desc: 30,
                 rx_desc: 31,
             }),
             hsm_srv: Responder {
-                rx: Ring::new(
-                    gsram(IPC_HSM_ADMIN_TX_RING_OFFSET),
-                    gsram(IPC_HSM_ADMIN_TX_PI_OFFSET),
-                    gsram(IPC_HSM_ADMIN_TX_CI_OFFSET),
-                    DEPTH,
+                rx: hsm_ring(
+                    IPC_HSM_ADMIN_TX_RING_OFFSET,
+                    IPC_HSM_ADMIN_TX_PI_OFFSET,
+                    IPC_HSM_ADMIN_TX_CI_OFFSET,
                 ),
-                tx: Ring::new(
-                    gsram(IPC_HSM_ADMIN_RX_RING_OFFSET),
-                    gsram(IPC_HSM_ADMIN_RX_PI_OFFSET),
-                    gsram(IPC_HSM_ADMIN_RX_CI_OFFSET),
-                    DEPTH,
+                tx: hsm_ring(
+                    IPC_HSM_ADMIN_RX_RING_OFFSET,
+                    IPC_HSM_ADMIN_RX_PI_OFFSET,
+                    IPC_HSM_ADMIN_RX_CI_OFFSET,
                 ),
                 rx_desc: 12,
                 tx_desc: 13,
             },
             sp: Client::new(Requester {
-                tx: sp_ring(gsram(IPC_ADMIN_HSP_REQ_OFFSET)),
-                rx: sp_ring(gsram(IPC_HSP_ADMIN_RSP_OFFSET)),
+                tx: sp_ring(IPC_ADMIN_HSP_REQ_OFFSET),
+                rx: sp_ring(IPC_HSP_ADMIN_RSP_OFFSET),
                 tx_desc: 20,
                 rx_desc: 21,
             }),
             sp_srv: Responder {
-                rx: sp_ring(gsram(IPC_HSP_ADMIN_REQ_OFFSET)),
-                tx: sp_ring(gsram(IPC_ADMIN_HSP_RSP_OFFSET)),
+                rx: sp_ring(IPC_HSP_ADMIN_REQ_OFFSET),
+                tx: sp_ring(IPC_ADMIN_HSP_RSP_OFFSET),
                 rx_desc: 22,
                 tx_desc: 23,
             },
             stop_if: Responder {
-                rx: sp_ring(gsram(IPC_HSP_ADMIN_STOPIF_REQ_OFFSET)),
-                tx: sp_ring(gsram(IPC_ADMIN_HSP_STOPIF_RSP_OFFSET)),
+                rx: sp_ring(IPC_HSP_ADMIN_STOPIF_REQ_OFFSET),
+                tx: sp_ring(IPC_ADMIN_HSP_STOPIF_RSP_OFFSET),
                 rx_desc: 8,
                 tx_desc: 9,
             },

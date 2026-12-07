@@ -51,7 +51,19 @@ pub struct Ring {
 impl Ring {
     /// A ring of `depth` slots at `slots`, with its producer and consumer
     /// index words at `pi` and `ci` (all absolute addresses).
-    pub const fn new(slots: u32, pi: u32, ci: u32, depth: u32) -> Self {
+    ///
+    /// # Safety
+    ///
+    /// `slots` must address `depth` slots of [`MSG_WORDS`] words, and `pi`
+    /// and `ci` one word each, all word aligned, in shared SRAM that is
+    /// reserved for this ring: only the ring's producer and consumer access
+    /// it. `depth` must be at least 2 (checked).
+    pub const unsafe fn new(slots: u32, pi: u32, ci: u32, depth: u32) -> Self {
+        assert!(depth >= 2, "a ring has at least two slots");
+        assert!(
+            slots % 4 == 0 && pi % 4 == 0 && ci % 4 == 0,
+            "ring words are word aligned"
+        );
         Self {
             slots,
             pi,
@@ -61,7 +73,8 @@ impl Ring {
     }
 
     fn read(addr: u32) -> u32 {
-        // SAFETY: ring words live in shared SRAM reserved for this ring.
+        // SAFETY: `Self::new`'s caller guarantees that the ring's words are
+        // aligned, in shared SRAM reserved for the ring.
         unsafe { (addr as *const u32).read_volatile() }
     }
 
@@ -126,10 +139,6 @@ pub struct Ipc {
     values: [Cell<u32>; 32],
     wakers: [Cell<Option<Waker>>; 32],
 }
-
-// SAFETY: single-core; the run loop and the tasks that use this driver all
-// run in thread mode, never in an interrupt handler.
-unsafe impl Sync for Ipc {}
 
 impl Ipc {
     /// No doorbell enabled or pending.

@@ -75,11 +75,6 @@ pub struct UnoAdminPal {
     doe: Cell<hw::DoeXfer>,
 }
 
-// SAFETY: the platform is used only from thread mode on a single core: by
-// the tasks of one executor and by the run loop between executor passes.
-// Interrupt handlers do not touch it.
-unsafe impl Sync for UnoAdminPal {}
-
 impl UnoAdminPal {
     /// The platform, before [`AdminPal::init`] brings up the hardware.
     pub const fn new() -> Self {
@@ -305,6 +300,10 @@ impl AdminPlatform for UnoAdminPal {
 
     fn fips_error(&self) -> ! {
         tsra_fw_uno_admin_fault::enter_error_state("admin: self-test guard expired")
+    }
+
+    fn fatal(&self, reason: &'static str) -> ! {
+        tsra_fw_uno_admin_fault::explicit_crash(reason)
     }
 
     fn trigger_crash(&self, kind: u32) -> ! {

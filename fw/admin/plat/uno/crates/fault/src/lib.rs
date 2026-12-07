@@ -130,6 +130,25 @@ pub fn gdma_stuck(tag: u32) -> ! {
     )
 }
 
+/// An admin completion the queue controller did not report posted in time:
+/// it may still be written, so its queue must not be deleted (or created
+/// again) meanwhile. Crashes (an explicit failure); the queues stay as they
+/// are until the SP resets the device.
+pub fn completion_stuck(slot: u32) -> ! {
+    let c = crash_begin();
+    LOG.write_now(
+        Level::Error,
+        "#### admin completion not posted (slot)",
+        &[slot],
+    );
+    crash(
+        c,
+        &here(),
+        FailureCode::ExplicitFailure,
+        Some("admin completion timeout"),
+    )
+}
+
 /// Crashes on request: 1 = hard fault, 2 = explicit failure, 3 = panic,
 /// 4 = hang (heartbeat stops).
 pub fn trigger_crash(kind: u32) -> ! {

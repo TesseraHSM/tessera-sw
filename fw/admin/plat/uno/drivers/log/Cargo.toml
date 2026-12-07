@@ -16,5 +16,9 @@ tock-registers = { workspace = true }
 tsra_fw_static_ref = { workspace = true }
 tsra_fw_uno_reg_soc = { workspace = true }
 
+[features]
+# Log info messages too (by default only warnings and errors).
+info = []
+
 [lints]
 workspace = true

@@ -9,6 +9,11 @@
 //! so logging never waits for the UART. The fault handlers flush the ring
 //! and then write synchronously.
 //!
+//! Warnings and errors are always logged; info messages only with the
+//! `info` feature. When the ring is full, a warning or an error takes the
+//! place of the oldest queued info message, and any other message is
+//! dropped; dropped messages are counted and reported.
+//!
 //! Lines look like `[0:INFO] [1234] message 0x1f 0x0`: the core number,
 //! the level, milliseconds since boot, the message and its arguments in
 //! hexadecimal.
@@ -157,6 +162,21 @@ fn render(entry: &Entry, buf: &mut [u8; LINE]) -> usize {
 }
 
 impl Ring {
+    /// Removes the oldest queued info message. Returns whether there was
+    /// one.
+    fn drop_oldest_info(&mut self) -> bool {
+        let Some(k) =
+            (0..self.len).find(|k| self.entries[(self.head + k) % DEPTH].level == Level::Info)
+        else {
+            return false;
+        };
+        for j in k..self.len - 1 {
+            self.entries[(self.head + j) % DEPTH] = self.entries[(self.head + j + 1) % DEPTH];
+        }
+        self.len -= 1;
+        true
+    }
+
     /// Renders the next queued message into the line buffer, if the
     /// current line is done.
     fn next_line(&mut self) -> bool {
@@ -217,9 +237,13 @@ impl Logger {
         }
     }
 
-    /// Queues a message. Arguments past [`MAX_ARGS`] are dropped; when the
-    /// ring is full the message is dropped and counted.
+    /// Queues a message. Arguments past [`MAX_ARGS`] are dropped. Info
+    /// messages are dropped without the `info` feature; when the ring is
+    /// full, see the module documentation.
     pub fn log(&self, level: Level, time_ms: u32, msg: &'static str, args: &[u32]) {
+        if level == Level::Info && !cfg!(feature = "info") {
+            return;
+        }
         let mut entry = Entry {
             level,
             nargs: args.len().min(MAX_ARGS) as u8,
@@ -234,7 +258,9 @@ impl Logger {
             let mut ring = self.ring.borrow_ref_mut(cs);
             if ring.len == DEPTH {
                 ring.dropped = ring.dropped.saturating_add(1);
-                return;
+                if level == Level::Info || !ring.drop_oldest_info() {
+                    return;
+                }
             }
             let tail = (ring.head + ring.len) % DEPTH;
             ring.entries[tail] = entry;

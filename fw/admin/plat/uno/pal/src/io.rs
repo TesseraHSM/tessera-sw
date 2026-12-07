@@ -12,7 +12,9 @@
 //! receive ring with the generation they were fetched under, so a command
 //! fetched from a queue deleted since is dropped: it neither runs, nor
 //! completes into or credits the queue created in its place (which starts
-//! with a full credit).
+//! with a full credit). A completion is posted only once the hardware
+//! reports it written: one not reported within [`HW_TIMEOUT`] could still
+//! be written after its queue is deleted, so the core stops.
 //!
 //! Host DMA goes through one bounce buffer, one copy at a time. A copy
 //! returns only once the GDMA finished it: a copy the GDMA does not finish
@@ -34,7 +36,6 @@ use embassy_sync::mutex::Mutex;
 use embassy_time::Duration;
 use embassy_time::Instant;
 use embassy_time::Timer;
-use embassy_time::with_timeout;
 use tsra_fw_admin_pal_traits::*;
 use tsra_fw_uno_admin_drivers_gdma as gdma;
 use tsra_fw_uno_admin_drivers_log::LOG;
@@ -52,7 +53,6 @@ const TX_SLOTS: usize = 16;
 /// Completion slot states.
 const TX_FREE: u16 = 0;
 const TX_POSTED: u16 = 1;
-const TX_ABANDONED: u16 = 2;
 /// Done; the low byte is the hardware status.
 const TX_DONE: u16 = 0x100;
 
@@ -192,7 +192,6 @@ impl QueueIo {
         while let Some(done) = ucd::tx_pop() {
             let slot = ucd::cqe_index(done.buf).map(|i| i as usize);
             match slot.and_then(|i| Some((self.tx.get(i)?, self.tx_wakers.get(i)?))) {
-                Some((state, _)) if state.get() == TX_ABANDONED => state.set(TX_FREE),
                 Some((state, waker)) if state.get() == TX_POSTED => {
                     state.set(TX_DONE | u16::from(done.status));
                     if let Some(w) = waker.take() {
@@ -284,9 +283,7 @@ impl QueueIo {
         (cmd.slot >> 8) as u8 != self.sq_gen[cmd.pfn.index()].get()
     }
 
-    /// Takes a free completion slot, waiting at most [`HW_TIMEOUT`]. A slot
-    /// whose completion report did not come stays taken: the hardware may
-    /// still read it.
+    /// Takes a free completion slot, waiting at most [`HW_TIMEOUT`].
     async fn tx_alloc(&self) -> AdminResult<usize> {
         let deadline = Instant::now() + HW_TIMEOUT;
         loop {
@@ -330,32 +327,37 @@ impl QueueIo {
             yield_now().await;
         }
         let (state, waker) = (&self.tx[slot], &self.tx_wakers[slot]);
-        let done = with_timeout(
-            HW_TIMEOUT,
-            poll_fn(|cx| {
-                if state.get() & TX_DONE != 0 {
-                    Poll::Ready(state.get() as u8)
-                } else {
-                    waker.set(Some(cx.waker().clone()));
-                    Poll::Pending
-                }
-            }),
-        )
-        .await;
-        match done {
-            Ok(status) => {
-                state.set(TX_FREE);
-                if status == TX_STATUS_POSTED {
-                    Ok(())
-                } else {
-                    Err(AdminError::Hardware)
-                }
+        let deadline = Instant::now() + HW_TIMEOUT;
+        loop {
+            let reported = select(
+                poll_fn(|cx| {
+                    if state.get() & TX_DONE != 0 {
+                        Poll::Ready(())
+                    } else {
+                        waker.set(Some(cx.waker().clone()));
+                        Poll::Pending
+                    }
+                }),
+                Timer::at(deadline.min(Instant::now() + REPOLL)),
+            )
+            .await;
+            if let Either::Second(()) = reported {
+                // A lost interrupt only delays the report.
+                self.on_tx();
             }
-            Err(_) => {
-                // Freed when its report comes.
-                state.set(TX_ABANDONED);
-                Err(AdminError::Timeout)
+            if state.get() & TX_DONE != 0 {
+                break;
             }
+            if Instant::now() >= deadline {
+                tsra_fw_uno_admin_fault::completion_stuck(slot as u32)
+            }
+        }
+        let status = state.get() as u8;
+        state.set(TX_FREE);
+        if status == TX_STATUS_POSTED {
+            Ok(())
+        } else {
+            Err(AdminError::Hardware)
         }
     }
 

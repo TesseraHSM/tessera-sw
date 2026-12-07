@@ -48,6 +48,10 @@ pub trait AdminPlatform {
     /// Enters the FIPS error state and stops this core.
     fn fips_error(&self) -> !;
 
+    /// Stops this core with a crash dump: `reason` is a condition the core
+    /// cannot recover from (the SP resets the device).
+    fn fatal(&self, reason: &'static str) -> !;
+
     /// Crashes this core on request (test support): `kind` selects a hang,
     /// a panic, an explicit failure or a fault.
     fn trigger_crash(&self, kind: u32) -> !;

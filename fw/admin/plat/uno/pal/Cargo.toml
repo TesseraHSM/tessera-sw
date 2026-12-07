@@ -40,6 +40,11 @@ tsra_fw_uno_reg_soc = { workspace = true }
 # at start-up, from the SP's request. Enable it with the HSM's
 # fips_validation_hooks, never in a production build.
 fips_validation_hooks = []
+# Built with the HSM's bulk_crypto (xtask adds it): the HSM then does not run
+# the bulk AES self-tests, which the validation selector leaves out.
+bulk_crypto = []
+# Log info messages on the UART too (by default only warnings and errors).
+info_log = ["tsra_fw_uno_admin_drivers_log/info"]
 
 [lints]
 workspace = true
