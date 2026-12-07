@@ -23,9 +23,9 @@ use crate::quiesce::PauseOwner;
 /// Longest the HSM queues may take to drain for the self-test.
 const RNG_DRAIN_BUDGET_MS: u32 = 1_500;
 
-/// Longest the self-test may hold host IO quiesced. The HSM reports Done
-/// right after its test passes.
-const RNG_GUARD_MS: u32 = 5_000;
+/// Longest the self-test may hold host IO quiesced, as in the reference
+/// firmware. The HSM reports Done right after its test passes.
+const RNG_GUARD_MS: u32 = 1_000;
 
 /// Interval between drain checks.
 const RNG_POLL_MS: u32 = 2;

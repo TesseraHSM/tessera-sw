@@ -161,6 +161,8 @@ pub struct Fake {
     pub dma_fail: Cell<bool>,
     /// Host DMA waits while this is set (the GDMA is busy).
     pub dma_hold: Cell<bool>,
+    /// Completions are being posted while this is set.
+    pub post_hold: Cell<bool>,
     /// The queue controller refuses admin submission queues.
     pub admin_queue_fail: Cell<bool>,
     pub hsm_calls: RefCell<Vec<HsmCall>>,
@@ -229,6 +231,7 @@ impl Fake {
             host: RefCell::new(BTreeMap::new()),
             dma_fail: Cell::new(false),
             dma_hold: Cell::new(false),
+            post_hold: Cell::new(false),
             admin_queue_fail: Cell::new(false),
             hsm_calls: RefCell::new(Vec::new()),
             hsm_policy: RefCell::new(Box::new(|_| Some(0))),
@@ -607,6 +610,10 @@ impl AdminPlatform for Fake {
         panic!("FIPS error state, paused {:?}", self.paused.get());
     }
 
+    fn fatal(&self, reason: &'static str) -> ! {
+        panic!("fatal: {reason}");
+    }
+
     fn trigger_crash(&self, kind: u32) -> ! {
         panic!("crash requested: {kind}");
     }
@@ -634,6 +641,7 @@ impl AdminIo for Fake {
     }
 
     async fn post_cqe(&self, cmd: &AdminCmd, completion: AdminCompletion) -> AdminResult<()> {
+        until(|| !self.post_hold.get()).await;
         self.cqes.borrow_mut().push(Cqe {
             pfn: cmd.pfn.raw(),
             cid: cmd.sqe.cid(),

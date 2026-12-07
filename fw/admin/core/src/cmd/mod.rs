@@ -81,7 +81,9 @@ impl<P: AdminPal> Admin<P> {
     /// A command whose controller was disabled or reset after it was
     /// fetched is dropped: it neither acts nor completes. Handlers that wait
     /// for a function's lock check again once they hold it (see
-    /// [`Self::lock_for`]).
+    /// [`Self::lock_for`]). The completion is posted under the issuer's
+    /// lock, which every teardown of the issuer takes: its admin queues are
+    /// not deleted while the hardware may still write the completion.
     pub async fn run_cmd_worker(&self) -> ! {
         loop {
             let CmdJob { cmd, epoch } = self.cmds.receive().await;
@@ -91,9 +93,8 @@ impl<P: AdminPal> Admin<P> {
             };
             if self.issuer_current(issuer) {
                 let completion = self.execute(&cmd, issuer).await;
-                if self.issuer_current(issuer)
-                    && self.pal.post_cqe(&cmd, completion).await.is_err()
-                    && self.issuer_current(issuer)
+                let _guard = self.lock_fn(issuer.pfn).await;
+                if self.issuer_current(issuer) && self.pal.post_cqe(&cmd, completion).await.is_err()
                 {
                     warn!(
                         self,
@@ -102,8 +103,10 @@ impl<P: AdminPal> Admin<P> {
                         cmd.sqe.opcode()
                     );
                 }
+                self.pal.release_cmd(cmd);
+            } else {
+                self.pal.release_cmd(cmd);
             }
-            self.pal.release_cmd(cmd);
             self.cmds_busy.set(self.cmds_busy.get().saturating_sub(1));
         }
     }

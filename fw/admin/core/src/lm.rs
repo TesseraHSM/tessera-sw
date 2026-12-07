@@ -42,11 +42,21 @@ const ENTRY_SIZE: usize = 20;
 /// Image version 1.1 (minor in the low half).
 const VERSION: u32 = 0x0001_0001;
 
-/// Longest VF Stop waits for the VF's queues to drain.
-const LM_DRAIN_MS: u32 = 2_500;
+/// Longest VF Stop waits for the VF's queues to drain (five 250 ms ticks,
+/// as in the reference firmware).
+const LM_DRAIN_MS: u32 = 1_250;
 
 /// Longest the HSM may take to enable the VF's partition.
 const LM_HSM_TIMEOUT_MS: u32 = 10_000;
+
+/// Largest admin queue size (`AQA.ASQS` and `AQA.ACQS`, zero-based).
+const MAX_ADMIN_QUEUE_SIZE: u16 = 0xFFF;
+
+/// Whether an image's queue can be programmed: a zero-based size in
+/// 1..=`max`, a dword-aligned base, and head and tail within the queue.
+const fn lm_queue_ok(len: u16, max: u16, addr: u64, head: u16, tail: u16) -> bool {
+    len != 0 && len <= max && queue_base_ok(addr) && head <= len && tail <= len
+}
 
 /// The live-migration image buffer.
 pub(crate) struct LmBuf(pub [u8; LM_SIZE]);
@@ -183,7 +193,9 @@ impl<P: AdminPal> Admin<P> {
                 let _guard = self.lock_for(target, issuer).await?;
                 info!(self, "lm: stop", target.cntrl_id());
                 if !self.drain_fn_sqs(target, LM_DRAIN_MS).await {
+                    // The queues stay stopped; the host may retry.
                     warn!(self, "lm: stop drain timed out", target.cntrl_id());
+                    return Err(AdminStatus::INTERNAL_ERROR);
                 }
                 Ok(AdminCompletion::ok(0))
             }
@@ -326,17 +338,27 @@ impl<P: AdminPal> Admin<P> {
         Ok(AdminCompletion::ok(0))
     }
 
-    /// Checks the image's IO queues against `target`'s resources before the
-    /// restore changes anything: valid sizes, ids and base addresses, no
-    /// queue that exists already or appears twice, and each submission
-    /// queue's completion queue (the one with its id, as for Create I/O
-    /// Submission Queue) in the image.
+    /// Checks the image's queues against `target`'s resources before the
+    /// restore changes anything: admin queues with id 0 (their doorbells are
+    /// queue 0's), valid sizes, ids, base addresses and indices, no IO queue
+    /// that exists already or appears twice, and each IO submission queue's
+    /// completion queue (the one with its id, as for Create I/O Submission
+    /// Queue) in the image.
     fn lm_check_queues(&self, target: Pfn, buf: &LmBuf, cq_cnt: usize, sq_cnt: usize) -> CmdCheck {
+        let (acq, asq) = (buf.get_cq(ADMIN_CQ_OFF), buf.get_sq(ADMIN_SQ_OFF));
+        if acq.id != 0
+            || asq.id != 0
+            || asq.cq_id != 0
+            || !lm_queue_ok(acq.len, MAX_ADMIN_QUEUE_SIZE, acq.addr, acq.head, acq.tail)
+            || !lm_queue_ok(asq.len, MAX_ADMIN_QUEUE_SIZE, asq.addr, asq.head, asq.tail)
+        {
+            return Err(AdminStatus::INTERNAL_ERROR);
+        }
         let funcs = self.funcs.borrow();
         let mut cqs = QidSet::new();
         for i in 0..cq_cnt {
             let info = buf.get_cq(IO_CQ_OFF + i * ENTRY_SIZE);
-            if info.len == 0 || info.len > MAX_QUEUE_SIZE || !queue_base_ok(info.addr) {
+            if !lm_queue_ok(info.len, MAX_QUEUE_SIZE, info.addr, info.head, info.tail) {
                 return Err(AdminStatus::INTERNAL_ERROR);
             }
             let queue = funcs.lookup(target, info.id)?;
@@ -347,9 +369,7 @@ impl<P: AdminPal> Admin<P> {
         let mut sqs = QidSet::new();
         for i in 0..sq_cnt {
             let info = buf.get_sq(IO_SQ_OFF + i * ENTRY_SIZE);
-            if info.len == 0
-                || info.len > MAX_QUEUE_SIZE
-                || !queue_base_ok(info.addr)
+            if !lm_queue_ok(info.len, MAX_QUEUE_SIZE, info.addr, info.head, info.tail)
                 || info.cq_id != info.id
             {
                 return Err(AdminStatus::INTERNAL_ERROR);

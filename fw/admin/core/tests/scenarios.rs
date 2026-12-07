@@ -48,7 +48,10 @@ fn pf_bring_up_and_admin_commands() {
         assert_eq!(get(0x07).await.status, AdminStatus::INVALID_FIELD.0);
         let cqe = set_res(fake, PF, 4).await;
         assert_eq!((cqe.status, cqe.dw0), (0, 0));
-        assert_eq!(fake.last_hsm_call(), Some(HsmCall::SetResource(64, 0xF)));
+        // The ready PF's partition is enabled again after it is provisioned.
+        let n = fake.hsm_calls.borrow().len();
+        let expected = [HsmCall::SetResource(64, 0xF), HsmCall::Pfn(64, 1)];
+        assert_eq!(fake.hsm_calls.borrow()[n - 2..], expected);
         assert_eq!(owned_by(fake, PF), 4);
         assert_eq!(get(0x07).await.dw0, 0x0003_0003);
         assert_eq!(get(0xC1).await.dw0, 0x0007_0007);
@@ -174,12 +177,22 @@ fn io_queue_commands() {
         until(|| fake.cqe(PF, cid).is_some()).await;
         assert!(fake.find_sq(PF, 257).is_none());
 
-        // Shrinking deletes the queues left on the released resource.
+        // A ready PF's count does not change while it has an IO submission
+        // queue: the HSM provisions its partition again.
         create_pair(fake, PF, 2, 2).await;
         assert!(fake.sqs.borrow().contains_key(&(1, 1)));
+        let status = set_res(fake, PF, 1).await.status;
+        assert_eq!(status, AdminStatus::INTERNAL_ERROR.0);
+        assert!(fake.sqs.borrow().contains_key(&(1, 1)));
+        assert_eq!(owned_by(fake, PF), 2);
+
+        // Without one, shrinking deletes the completion queues left on the
+        // released resource, and the PF's partition is enabled again.
+        assert_eq!(delete(DELETE_SQ, 2).await.status, 0);
+        let calls = fake.hsm_calls.borrow().len();
         assert_eq!(set_res(fake, PF, 1).await.status, 0);
-        assert_eq!(fake.last_hsm_call(), Some(HsmCall::SetResource(64, 1)));
-        assert!(!fake.sqs.borrow().contains_key(&(1, 1)));
+        let expected = [HsmCall::SetResource(64, 1), HsmCall::Pfn(64, 1)];
+        assert_eq!(fake.hsm_calls.borrow()[calls..], expected);
         assert!(!fake.cqs.borrow().contains_key(&(1, 1)));
         assert!(fake.find_cq(PF, 257).is_some());
     });
@@ -450,14 +463,27 @@ fn disable_drains_then_tears_down() {
         let cqe = exec(fake, PF, GET_RES_CNT, 0, [0; 6]).await;
         assert_eq!(cqe.dw0, 2);
         create_pair(fake, PF, 1, 1).await;
+    });
+}
 
-        // A queue that does not drain is given up on after 5 s.
+/// IO that does not drain in 1.25 s stops the core, as in the reference
+/// firmware: the HSM must not disable a partition with host IO in flight.
+#[test]
+#[should_panic(expected = "fatal: IO drain timeout")]
+fn disable_stops_the_core_on_io_that_does_not_drain() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        set_res(fake, PF, 1).await;
+        create_pair(fake, PF, 1, 1).await;
         fake.update_sq(PF, 1, |q| q.in_flight = 1);
-        let start = fake.now.get();
         fake.host_disable(PF);
-        until(|| !fake.ctrl(PF).rdy).await;
-        assert!(fake.now.get() - start >= 5_000);
-        assert!(fake.has_log("IO drain timed out"));
+        idle(fake, 1_200).await;
+        assert!(fake.ctrl(PF).rdy);
+        assert!(!fake.hsm_called(HsmCall::Pfn(64, 0)));
+        idle(fake, 100).await;
+        unreachable!("still running after the drain timeout");
     });
 }
 
@@ -558,8 +584,15 @@ fn vf_flr_resets_only_that_vf() {
             create_pair(fake, vf(n), 1, 1).await;
         }
         let calls = fake.hsm_calls.borrow().len();
-        // VF2's controller is not ready: its FLR only completes.
+        // VF0 has a command in flight: the HSM disables its partition once
+        // the command completed. VF2's controller is not ready: its FLR
+        // only completes.
+        fake.update_sq(vf(0), 1, |q| q.in_flight = 1);
         fake.pcie(|e| e.vflr = 0b101);
+        idle(fake, 500).await;
+        assert!(!fake.find_sq(vf(0), 1).unwrap().1.enabled);
+        assert_eq!(fake.hsm_calls.borrow().len(), calls);
+        fake.update_sq(vf(0), 1, |q| q.in_flight = 0);
         until(|| fake.flrs.borrow().len() == 2).await;
         assert_eq!(fake.flrs.borrow()[..], [0, 2]);
         assert_eq!(fake.hsm_calls.borrow()[calls..], [HsmCall::Pfn(0, 0)]);
@@ -569,6 +602,27 @@ fn vf_flr_resets_only_that_vf() {
         assert!(fake.find_sq(vf(1), 1).is_some());
         assert_eq!(owned_by(fake, vf(0)), 1);
         until(|| fake.tdisp.borrow().iter().any(|t| t.0 == 2)).await;
+    });
+}
+
+/// IO of a VF in FLR that does not drain in 1.25 s stops the core, as for a
+/// controller disable.
+#[test]
+#[should_panic(expected = "fatal: IO drain timeout")]
+fn vf_flr_stops_the_core_on_io_that_does_not_drain() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        set_res(fake, vf(0), 1).await;
+        enable(fake, vf(0)).await;
+        create_pair(fake, vf(0), 1, 1).await;
+        fake.update_sq(vf(0), 1, |q| q.in_flight = 1);
+        fake.pcie(|e| e.vflr = 1);
+        idle(fake, 1_200).await;
+        assert!(!fake.hsm_called(HsmCall::Pfn(0, 0)));
+        idle(fake, 100).await;
+        unreachable!("still running after the drain timeout");
     });
 }
 
@@ -690,6 +744,33 @@ fn stop_interface_reports_failures_in_time() {
         assert!(fake.has_log("stopif: function busy"));
         assert!(fake.hsm_called(HsmCall::Pfn(64, 0)));
         assert!(!fake.find_sq(vf(0), 1).unwrap().1.enabled);
+    });
+}
+
+/// The HSM does not disable a partition whose IO does not drain: the SP
+/// gets a failure, and the function's queues stay stopped.
+#[test]
+fn stop_interface_keeps_partitions_with_io_in_flight() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        set_res(fake, vf(0), 1).await;
+        enable(fake, vf(0)).await;
+        create_pair(fake, vf(0), 1, 1).await;
+        fake.update_sq(vf(0), 1, |q| q.in_flight = 1);
+        let mut fns = FnSet::EMPTY;
+        fns.insert(vf(0));
+        let request = StopIfRequest {
+            fns: Some(fns),
+            header: 5,
+        };
+        fake.stop_if_requests.borrow_mut().push_back(request);
+        until(|| !fake.stop_if_replies.borrow().is_empty()).await;
+        assert_eq!(fake.stop_if_replies.borrow()[0], (5, IpcStatus::FAILED.0));
+        assert!(!fake.hsm_called(HsmCall::Pfn(0, 0)));
+        assert!(!fake.find_sq(vf(0), 1).unwrap().1.enabled);
+        assert!(fake.has_log("stopif: IO drain timed out"));
     });
 }
 
@@ -933,9 +1014,9 @@ fn rng_self_test_without_done_is_fatal() {
         until(|| !fake.hsm_replies.borrow().is_empty()).await;
         assert_eq!(fake.hsm_replies.borrow()[0], (1, 0));
         let start = fake.now.get();
-        idle(fake, 4_900).await;
+        idle(fake, 900).await;
         assert_eq!(fake.paused.get(), (true, false));
-        // The guard expires 5 s after the reply.
+        // The guard expires 1 s after the reply.
         idle(fake, 200).await;
         unreachable!(
             "still running {} ms after the reply",
@@ -1089,18 +1170,31 @@ fn saved_vf0_image() -> Vec<u8> {
 #[test]
 fn vf_restore_checks_the_image_first() {
     let image = saved_vf0_image();
-    // The second IO submission queue entry (at 3992 + 20) names another
-    // completion queue (at offset 4).
-    let mut bad = image.clone();
-    bad[3992 + 20 + 4..3992 + 20 + 6].copy_from_slice(&1u16.to_le_bytes());
-    let crc = crc32(crc32(0, &bad[..LM_SIZE - 4]), &[0; 4]);
-    bad[LM_SIZE - 4..].copy_from_slice(&crc.to_le_bytes());
-    // The first IO completion queue entry (at 92) has a base address (at
-    // offset 4) that is not dword aligned.
-    let mut misaligned = image.clone();
-    misaligned[92 + 4] |= 2;
-    let crc = crc32(crc32(0, &misaligned[..LM_SIZE - 4]), &[0; 4]);
-    misaligned[LM_SIZE - 4..].copy_from_slice(&crc.to_le_bytes());
+    // The image with `bytes` at `offset`, and its CRC fixed.
+    let patched = |offset: usize, bytes: &[u8]| {
+        let mut bad = image.clone();
+        bad[offset..offset + bytes.len()].copy_from_slice(bytes);
+        let crc = crc32(crc32(0, &bad[..LM_SIZE - 4]), &[0; 4]);
+        bad[LM_SIZE - 4..].copy_from_slice(&crc.to_le_bytes());
+        bad
+    };
+    let bad_images = [
+        // The second IO submission queue entry (at 3992 + 20) names another
+        // completion queue (at offset 4).
+        patched(3992 + 20 + 4, &1u16.to_le_bytes()),
+        // The first IO completion queue entry (at 92) has a base address (at
+        // offset 4) that is not dword aligned.
+        patched(92 + 4, &[image[92 + 4] | 2]),
+        // The admin completion queue entry (at 52) has id 1; the admin
+        // submission queue entry (at 72) names completion queue 1, or has a
+        // base address that is not dword aligned.
+        patched(52, &1u16.to_le_bytes()),
+        patched(72 + 4, &1u16.to_le_bytes()),
+        patched(72 + 8, &[image[72 + 8] | 1]),
+        // A head (at offset 16) or a tail (at offset 18) beyond its queue.
+        patched(52 + 16, &0xFFFFu16.to_le_bytes()),
+        patched(3992 + 18, &0xFFFFu16.to_le_bytes()),
+    ];
 
     let dst = start(Fake::new());
     let fake = dst.pal();
@@ -1108,22 +1202,21 @@ fn vf_restore_checks_the_image_first() {
         enable(fake, PF).await;
         set_res(fake, vf(0), 2).await;
         fake.write_host(0x50_0000, &image);
-        fake.write_host(0x60_0000, &bad);
-        fake.write_host(0x70_0000, &misaligned);
         let restore = |prp1: u64| exec(fake, PF, VF_RESTORE, prp1, [1, 0, 0, 0, 0, 0]);
         let vf0_queues = || {
             fake.sqs.borrow().values().filter(|q| q.pfn == 0).count()
                 + fake.cqs.borrow().values().filter(|q| q.pfn == 0).count()
         };
 
-        // A bad late entry: nothing changes, not even the HSM's partition.
-        let cqe = restore(0x60_0000).await;
-        assert_eq!(cqe.status, AdminStatus::INTERNAL_ERROR.0);
-        assert!(!fake.hsm_called(HsmCall::Pfn(0, 1)));
-        assert_eq!(vf0_queues(), 0);
-        let cqe = restore(0x70_0000).await;
-        assert_eq!(cqe.status, AdminStatus::INTERNAL_ERROR.0);
-        assert!(!fake.hsm_called(HsmCall::Pfn(0, 1)));
+        // A bad entry: nothing changes, not even the HSM's partition.
+        for (i, bad) in bad_images.iter().enumerate() {
+            let prp1 = 0x100_0000 + i as u64 * 0x1_0000;
+            fake.write_host(prp1, bad);
+            let cqe = restore(prp1).await;
+            assert_eq!(cqe.status, AdminStatus::INTERNAL_ERROR.0, "image {i}");
+            assert!(!fake.hsm_called(HsmCall::Pfn(0, 1)), "image {i}");
+            assert_eq!(vf0_queues(), 0);
+        }
 
         // The queue controller refuses a queue: the restore is undone.
         fake.restore_fail_qid.set(Some(257));
@@ -1426,6 +1519,27 @@ fn copies_finish_before_teardown() {
     });
 }
 
+/// A controller disable waits for a completion the hardware is still
+/// posting: the admin queues stay until it is written.
+#[test]
+fn disable_waits_for_a_completion_being_posted() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        fake.post_hold.set(true);
+        let cid = fake.submit(PF, GET_RES_CNT, 0, [0; 6]);
+        idle(fake, 10).await;
+        fake.host_disable(PF);
+        idle(fake, 100).await;
+        assert!(fake.ctrl(PF).rdy);
+        assert!(!fake.hsm_called(HsmCall::Pfn(64, 0)));
+        fake.post_hold.set(false);
+        until(|| !fake.ctrl(PF).rdy).await;
+        assert!(fake.cqe(PF, cid).is_some());
+    });
+}
+
 #[test]
 fn delete_sq_keeps_a_queue_that_does_not_drain() {
     let admin = start(Fake::new());
@@ -1435,13 +1549,14 @@ fn delete_sq_keeps_a_queue_that_does_not_drain() {
         enable(fake, PF).await;
         set_res(fake, PF, 1).await;
         create_pair(fake, PF, 1, 1).await;
-        // The HSM still has a command of the queue after 2.5 s: the queue
+        // The HSM still has a command of the queue after 1.25 s: the queue
         // stays, stopped, for its completion.
         fake.update_sq(PF, 1, |q| q.in_flight = 1);
         let start = fake.now.get();
         let status = delete(DELETE_SQ).await.status;
         assert_eq!(status, AdminStatus::INTERNAL_ERROR.0);
-        assert!(fake.now.get() - start >= 2_500);
+        let took = fake.now.get() - start;
+        assert!((1_250..2_000).contains(&took), "{took} ms");
         assert!(!fake.find_sq(PF, 1).unwrap().1.enabled);
         let status = delete(DELETE_CQ).await.status;
         assert_eq!(status, AdminStatus::INVALID_QUEUE_DELETION.0);
@@ -1451,6 +1566,30 @@ fn delete_sq_keeps_a_queue_that_does_not_drain() {
         assert_eq!(delete(DELETE_SQ).await.status, 0);
         assert!(fake.find_sq(PF, 1).is_none());
         assert_eq!(delete(DELETE_CQ).await.status, 0);
+    });
+}
+
+/// VF Stop fails when the VF's IO does not drain in 1.25 s; its queues stay
+/// stopped, and a retry once they drained succeeds.
+#[test]
+fn vf_stop_fails_on_io_that_does_not_drain() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    let stop = || exec(fake, PF, VF_STOP, 0, [1, 0, 0, 0, 0, 0]);
+    run(&admin, async {
+        enable(fake, PF).await;
+        set_res(fake, vf(0), 1).await;
+        enable(fake, vf(0)).await;
+        create_pair(fake, vf(0), 1, 1).await;
+        fake.update_sq(vf(0), 1, |q| q.in_flight = 1);
+        let start = fake.now.get();
+        assert_eq!(stop().await.status, AdminStatus::INTERNAL_ERROR.0);
+        let took = fake.now.get() - start;
+        assert!((1_250..2_000).contains(&took), "{took} ms");
+        assert!(!fake.find_sq(vf(0), 1).unwrap().1.enabled);
+
+        fake.update_sq(vf(0), 1, |q| q.in_flight = 0);
+        assert_eq!(stop().await.status, 0);
     });
 }
 
@@ -1511,6 +1650,66 @@ fn unconfirmed_guid_binding_is_sent_again() {
         assert_eq!(fake.guids.borrow().last().unwrap()[..], guid[..]);
         assert_eq!(set(0xA).await.status, 0);
         assert_eq!(fake.hsm_calls.borrow().len(), calls + 1);
+    });
+}
+
+/// A VF changes hands only once the HSM confirmed that its old partition is
+/// disabled. The host retries: the HSM's disable is idempotent.
+#[test]
+fn vf_changes_hands_only_once_its_partition_is_disabled() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    // VF0's count, for a VM whose launch GUID repeats `g` in each dword.
+    let set = |count: u32, g: u32| exec(fake, PF, SET_RES_CNT, 0, [1, count, g, g, g, g]);
+    run(&admin, async {
+        enable(fake, PF).await;
+        assert_eq!(set(2, 0xA).await.status, 0);
+        enable(fake, vf(0)).await;
+        // The HSM does not confirm the disable: VF0 keeps its resources.
+        fake.on_hsm(|call| match call {
+            HsmCall::Pfn(0, 0) => None,
+            _ => Some(0),
+        });
+        let calls = fake.hsm_calls.borrow().len();
+        assert_eq!(set(1, 0xB).await.status, AdminStatus::INTERNAL_ERROR.0);
+        assert_eq!(fake.hsm_calls.borrow()[calls..], [HsmCall::Pfn(0, 0)]);
+        assert_eq!(owned_by(fake, vf(0)), 2);
+        assert!(!fake.ctrl(vf(0)).rdy);
+
+        // The retry has the HSM disable it again, then moves the resources.
+        fake.on_hsm(|_| Some(0));
+        let calls = fake.hsm_calls.borrow().len();
+        assert_eq!(set(1, 0xB).await.status, 0);
+        let expected = [HsmCall::Pfn(0, 0), HsmCall::SetResource(0, 0b1)];
+        assert_eq!(fake.hsm_calls.borrow()[calls..], expected);
+        assert_eq!(owned_by(fake, vf(0)), 1);
+    });
+}
+
+/// A ready PF's partition, which the HSM provisions again for a changed
+/// count, is enabled again. Until the HSM confirms, the change counts as
+/// unconfirmed: the host's retry sends it again.
+#[test]
+fn pf_partition_is_enabled_again_after_a_change() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        assert_eq!(set_res(fake, PF, 2).await.status, 0);
+        fake.on_hsm(|call| match call {
+            HsmCall::Pfn(64, 1) => Some(IpcStatus::FAILED.0),
+            _ => Some(0),
+        });
+        let status = set_res(fake, PF, 3).await.status;
+        assert_eq!(status, AdminStatus::INTERNAL_ERROR.0);
+        assert_eq!(owned_by(fake, PF), 3);
+
+        fake.on_hsm(|_| Some(0));
+        let calls = fake.hsm_calls.borrow().len();
+        let cqe = set_res(fake, PF, 3).await;
+        assert_eq!((cqe.status, cqe.dw0), (0, 3));
+        let expected = [HsmCall::SetResource(64, 0b111), HsmCall::Pfn(64, 1)];
+        assert_eq!(fake.hsm_calls.borrow()[calls..], expected);
     });
 }
 
@@ -1639,11 +1838,13 @@ fn disable_ends_within_the_host_deadline() {
         enable(fake, PF).await;
         set_res(fake, PF, 1).await;
         create_pair(fake, PF, 1, 1).await;
-        // The queue does not drain in 5 s, and the HSM takes 8 s to answer.
+        // The queue drains in 1 s, and the HSM takes 12 s to answer.
         fake.update_sq(PF, 1, |q| q.in_flight = 1);
-        fake.hsm_delay.set(8_000);
+        fake.hsm_delay.set(12_000);
         let start = fake.now.get();
         fake.host_disable(PF);
+        idle(fake, 1_000).await;
+        fake.update_sq(PF, 1, |q| q.in_flight = 0);
         until(|| !fake.ctrl(PF).rdy).await;
         // The host waits 10.5 s.
         let took = fake.now.get() - start;
@@ -1809,6 +2010,33 @@ fn firmware_update_waits_for_both_inbound_engines() {
 
         // Once it does, the update goes ahead.
         fake.inbound_status.set(None);
+        fake.sp_requests.borrow_mut().push_back(shutdown(600, 2));
+        until(|| fake.sp_replies.borrow().len() == 2).await;
+        assert_eq!(fake.sp_replies.borrow()[1], (2, 0));
+    });
+}
+
+/// A firmware update waits for the SP to answer a DOE request it was too
+/// slow for: the SP may still write the buffer, which the next image would
+/// not know.
+#[test]
+fn firmware_update_waits_for_a_late_doe_reply() {
+    let admin = start(Fake::link_up());
+    let fake = admin.pal();
+    run(&admin, async {
+        idle(fake, 1).await;
+        fake.sp_doe_silent.set(true);
+        fake.doe_events.borrow_mut().push_back(DoeEvent::Go);
+        idle(fake, 5_100).await;
+        fake.sp_requests.borrow_mut().push_back(shutdown(600, 1));
+        until(|| !fake.sp_replies.borrow().is_empty()).await;
+        assert_eq!(fake.sp_replies.borrow()[0], (1, IpcStatus::TIMEOUT.0));
+        assert!(!matches!(fake.last_hsm_call(), Some(HsmCall::Shutdown(_))));
+
+        // Once the SP answered, the update goes ahead.
+        fake.sp_doe_silent.set(false);
+        fake.sp_doe_late.set(false);
+        idle(fake, 150).await;
         fake.sp_requests.borrow_mut().push_back(shutdown(600, 2));
         until(|| fake.sp_replies.borrow().len() == 2).await;
         assert_eq!(fake.sp_replies.borrow()[1], (2, 0));

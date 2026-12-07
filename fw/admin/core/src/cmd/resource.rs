@@ -15,13 +15,22 @@
 //! Resources a function gives up stay its own until the HSM confirms that
 //! the partition dropped them: the HSM keeps a partition's resources (and
 //! the keys in them) when it fails to free them, so another function must
-//! not get them before.
+//! not get them before. Likewise a VF changes hands only once the HSM
+//! confirmed that its old partition is disabled.
+//!
+//! For a changed bitmap the HSM provisions the partition again and leaves
+//! it allocated (only a PF's first resources keep it enabled). A ready PF
+//! keeps working through that, as in the reference firmware: a change of
+//! its nonzero count is refused while it has an IO submission queue (the
+//! HSM must not change a partition with its host IO in flight), and its
+//! partition is enabled again afterwards.
 
 use tsra_fw_admin_pal_traits::*;
 
 use super::CmdResult;
 use super::Issuer;
 use crate::Admin;
+use crate::ctrl::HSM_PFN_TIMEOUT_MS;
 
 /// Longest the HSM may take to provision a partition (key generation).
 const HSM_SET_RESOURCE_TIMEOUT_MS: u32 = 25_000;
@@ -64,6 +73,12 @@ impl<P: AdminPal> Admin<P> {
             } else if self.funcs.borrow().func(target).disable_due {
                 self.hsm_disable(target, self.ctrl_deadline()).await;
             }
+            // The VF does not change hands while the HSM may still have its
+            // old partition enabled. The HSM's disable is idempotent: the
+            // host retries.
+            if self.funcs.borrow().func(target).disable_due {
+                return Err(AdminStatus::INTERNAL_ERROR);
+            }
         }
         let func = self.funcs.borrow().func(target);
         let unchanged = count == func.res_cnt;
@@ -71,6 +86,17 @@ impl<P: AdminPal> Admin<P> {
         // no partition to bind a GUID to).
         if unchanged && !func.res_unacked && (count == 0 || func.guid == Some(guid)) {
             return Ok(AdminCompletion::ok(u32::from(count)));
+        }
+        // The HSM provisions a partition again for a changed allocation, its
+        // keys included, without a lock: a ready PF's host IO must not be in
+        // flight, so it may have no IO submission queue then.
+        let pf_ready = target.is_pf() && self.pal.ctrl_state(target).ready;
+        if pf_ready && !unchanged && func.res_cnt != 0 {
+            let mut has_sq = false;
+            self.funcs.borrow().for_each_sq(target, |_| has_sq = true);
+            if has_sq {
+                return Err(AdminStatus::INTERNAL_ERROR);
+            }
         }
         if count > func.res_cnt {
             let fits = self
@@ -118,9 +144,17 @@ impl<P: AdminPal> Admin<P> {
                     let mut funcs = self.funcs.borrow_mut();
                     // A shrink releases the resources given up now.
                     funcs.set_res_cnt(target, count, |_, _| {});
-                    funcs.set_res_unacked(target, false);
                     funcs.set_guid(target, (count != 0).then_some(guid));
                 }
+                // The HSM leaves a partition it provisioned again allocated:
+                // a ready PF's is enabled again (an enable of an enabled
+                // partition does nothing). Until then the request counts as
+                // not confirmed, and the host's retry sends it again.
+                if pf_ready && count != 0 && !self.pf_enable_again().await {
+                    self.store_table();
+                    return Err(AdminStatus::INTERNAL_ERROR);
+                }
+                self.funcs.borrow_mut().set_res_unacked(target, false);
                 self.store_table();
                 Ok(AdminCompletion::ok(if unchanged {
                     u32::from(count)
@@ -140,6 +174,26 @@ impl<P: AdminPal> Admin<P> {
             Err(_) => {
                 warn!(self, "cmd: HSM set resource no reply", target.cntrl_id());
                 Err(AdminStatus::INTERNAL_ERROR)
+            }
+        }
+    }
+
+    /// Has the HSM enable the ready PF's partition again. Returns whether
+    /// the HSM confirmed.
+    async fn pf_enable_again(&self) -> bool {
+        match self
+            .pal
+            .hsm_pfn_action(Pfn::PF, PfnAction::Enable, HSM_PFN_TIMEOUT_MS)
+            .await
+        {
+            Ok(status) if status.is_success() => true,
+            Ok(status) => {
+                warn!(self, "cmd: HSM PF enable status", status.0);
+                false
+            }
+            Err(_) => {
+                warn!(self, "cmd: HSM PF enable no reply");
+                false
             }
         }
     }

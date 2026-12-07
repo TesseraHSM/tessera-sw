@@ -173,6 +173,9 @@ impl<P: AdminPal> Admin<P> {
                 let due = self.funcs.borrow().func(f).disable_due;
                 if self.pal.ctrl_state(f).ready || due {
                     info!(self, "pcie: VF FLR", n);
+                    // The commands the HSM fetched complete before it
+                    // disables the partition.
+                    self.drain_or_stop(f).await;
                     let confirmed = match self
                         .pal
                         .hsm_pfn_action(f, PfnAction::Disable, HSM_PFN_TIMEOUT_MS)

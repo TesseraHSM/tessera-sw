@@ -15,6 +15,12 @@
 //! included. A partition the HSM may have left enabled for a controller
 //! that is not ready is disabled at the function's next change (see
 //! [`crate::func::Func::disable_due`]).
+//!
+//! The HSM changes a partition without a lock, on the promise that none of
+//! its host IO is in flight. So a disable first stops the function's IO
+//! submission queues and waits for the commands fetched from them to
+//! complete; if they do not within [`DISABLE_DRAIN_TIMEOUT_MS`], the core
+//! stops, as the reference firmware does, and the SP resets the device.
 
 use embassy_futures::select::Either;
 use embassy_futures::select::select;
@@ -29,9 +35,9 @@ pub(crate) const HSM_PFN_TIMEOUT_MS: u32 = 10_000;
 /// clears `CSTS.RDY`.
 const CTRL_CHANGE_TIMEOUT_MS: u32 = 10_000;
 
-/// Longest a disable waits for the function's submission queues to drain,
-/// out of [`CTRL_CHANGE_TIMEOUT_MS`].
-const DISABLE_DRAIN_TIMEOUT_MS: u32 = 5_000;
+/// Longest a disable (also of a VF FLR) waits for the function's submission
+/// queues to drain: five 250 ms ticks, as in the reference firmware.
+pub(crate) const DISABLE_DRAIN_TIMEOUT_MS: u32 = 1_250;
 
 impl<P: AdminPal> Admin<P> {
     /// Processes controller enable/disable changes and NVM subsystem resets
@@ -169,7 +175,8 @@ impl<P: AdminPal> Admin<P> {
 
     /// Disables `f`'s controller: drains its IO queues, tells the HSM,
     /// deletes every queue and clears `CSTS.RDY`, within
-    /// [`CTRL_CHANGE_TIMEOUT_MS`]. The caller holds `f`'s lock.
+    /// [`CTRL_CHANGE_TIMEOUT_MS`]. The caller holds `f`'s lock. IO that
+    /// does not drain stops the core (see the module documentation).
     pub(crate) async fn ctrl_disable(&self, f: Pfn, action: PfnAction) {
         info!(
             self,
@@ -178,9 +185,7 @@ impl<P: AdminPal> Admin<P> {
             action == PfnAction::Migrate
         );
         let deadline = self.ctrl_deadline();
-        if !self.drain_fn_sqs(f, DISABLE_DRAIN_TIMEOUT_MS).await {
-            warn!(self, "ctrl: IO drain timed out", f.cntrl_id());
-        }
+        self.drain_or_stop(f).await;
         if action == PfnAction::Disable {
             self.hsm_disable(f, deadline).await;
         } else {
@@ -193,6 +198,17 @@ impl<P: AdminPal> Admin<P> {
             }
         }
         self.teardown_fn(f);
+    }
+
+    /// Stops `f`'s IO submission queues and waits until the commands
+    /// fetched from them complete, before the HSM disables `f`'s partition.
+    /// Stops the core if they do not within [`DISABLE_DRAIN_TIMEOUT_MS`].
+    /// The caller holds `f`'s lock.
+    pub(crate) async fn drain_or_stop(&self, f: Pfn) {
+        if !self.drain_fn_sqs(f, DISABLE_DRAIN_TIMEOUT_MS).await {
+            error!(self, "ctrl: IO drain timed out", f.cntrl_id());
+            self.pal.fatal("IO drain timeout");
+        }
     }
 
     /// Deletes every queue of `f`, clears `CSTS.RDY` and invalidates

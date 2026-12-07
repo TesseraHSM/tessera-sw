@@ -17,8 +17,9 @@ use crate::func::QidType;
 use crate::func::qid_type;
 
 /// Longest Delete I/O Submission Queue waits for the commands fetched from
-/// the queue to complete. The host aborts a queue after an IO times out.
-const DELETE_SQ_DRAIN_MS: u32 = 2_500;
+/// the queue to complete (five 250 ms ticks, as in the reference firmware).
+/// The host aborts a queue after an IO times out.
+const DELETE_SQ_DRAIN_MS: u32 = 1_250;
 
 /// Interval between drain checks.
 const DRAIN_POLL_MS: u32 = 2;

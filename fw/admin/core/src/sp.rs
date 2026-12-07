@@ -72,9 +72,12 @@ impl<P: AdminPal> Admin<P> {
         let mut resets = 0;
         loop {
             let elapsed = self.pal.now_ms().saturating_sub(start) as u32;
+            // The SP may still write the DOE buffer after a request it did
+            // not answer in time: the next image would not know.
             let idle = self.cmds_busy.get() == 0
                 && !self.quiesce.rng.get()
                 && !self.doe.busy.get()
+                && !self.doe.sp_owns.get()
                 && !self.tdisp_busy()
                 && self.ctrl_idle.get()
                 && self.pcie_resets_idle();
@@ -200,10 +203,13 @@ impl<P: AdminPal> Admin<P> {
             .drain_fn_sqs(f, left().saturating_sub(STOP_IF_HSM_MIN_MS))
             .await;
         if !drained {
+            // The HSM must not disable the partition with host IO in
+            // flight: the queues stay stopped, and the SP gets a failure.
             warn!(self, "stopif: IO drain timed out", f.cntrl_id());
+            return false;
         }
         // The deadline also covers waiting for the HSM channel.
-        let disabled = match select(
+        match select(
             self.pal.hsm_pfn_action(f, PfnAction::Disable, left()),
             self.pal.sleep_ms(left()),
         )
@@ -218,7 +224,6 @@ impl<P: AdminPal> Admin<P> {
                 warn!(self, "stopif: HSM no reply", f.cntrl_id());
                 false
             }
-        };
-        drained && disabled
+        }
     }
 }
