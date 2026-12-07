@@ -1,12 +1,14 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! ClearBk3 validation against a physical device with fips_validation_hooks.
+//! ClearBk3 validation against a physical device.
 //!
 //! Run after secure BK3 provisioning/sealing on a dedicated test device.
 //! ClearBk3 zeroizes BK_BOOT, sealed BK3 and the derived session key, and
 //! resets provisioning. The next init regenerates BK_BOOT without reallocating.
-//! Firmware without the FIPS-validation action returns UnsupportedCmd.
+//! `TestCapabilities` selects the expectation: an image with FIPS validation
+//! hooks must clear BK3; any other image must refuse with `UnsupportedCmd`
+//! and leave BK3 untouched.
 
 #![allow(clippy::unwrap_used)]
 
@@ -29,8 +31,10 @@ use tsra_cred_encrypt::DeviceCredKey;
 use tsra_crypto::Rng;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
+use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
 use tsra_ddi_mbor_test_hooks::DDI_OP_TEST_ACTION;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_FIPS_VALIDATION_HOOKS;
 use tsra_ddi_mbor_types::DdiApiRev;
 use tsra_ddi_mbor_types::DdiStatus;
 
@@ -48,9 +52,27 @@ fn test_clear_bk3() {
             let before = helper_get_sealed_bk3(dev).expect("BK3 must be provisioned and sealed");
             assert!(!before.data.sealed_bk3.is_empty());
 
+            let caps = helper_test_capabilities(dev, session_id);
+            if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
+                println!("Firmware has no test-capability query; skipping.");
+                return;
+            }
+            assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
+            let has_fips_hooks = caps.unwrap() & TEST_CAP_FIPS_VALIDATION_HOOKS != 0;
+
             let resp = helper_test_action_cmd(dev, session_id, TestActionRequest::ClearBk3);
-            if matches!(&resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))) {
-                println!("Firmware is not built with fips_validation_hooks.");
+            if !has_fips_hooks {
+                // Any other image must refuse the action and keep BK3.
+                println!("Firmware has no FIPS validation hooks; ClearBk3 returned {resp:?}");
+                assert!(
+                    matches!(resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))),
+                    "without FIPS validation hooks ClearBk3 must return UnsupportedCmd: {resp:?}"
+                );
+                let after = helper_get_sealed_bk3(dev).expect("BK3 must remain sealed");
+                assert_eq!(
+                    after.data.sealed_bk3.as_slice(),
+                    before.data.sealed_bk3.as_slice()
+                );
                 return;
             }
             let resp = resp.expect("ClearBk3");
