@@ -101,7 +101,7 @@ fn send_negative_self_test(device_path: String, test_id: u32) {
     let session_id = resp.unwrap().hdr.sess_id.unwrap();
 
     let resp = helper_test_action_cmd(
-        &mut dev,
+        &dev,
         session_id,
         TestActionRequest::ExecuteNegativeSelfTest(test_id),
     );
