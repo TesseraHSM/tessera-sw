@@ -159,8 +159,8 @@ its own Embassy task.
   events, FLRs, stop-interface and live migration. A copy to or from a
   function's host memory holds its lock too (VF Save and VF Restore take
   the PF's for their copy), so no copy outlives the function's disable or
-  reset. PERST# and the PF FLR take every function's lock, before they tell
-  the HSM.
+  reset, and so does the posting of a command's completion. PERST# and the
+  PF FLR take every function's lock, before they tell the HSM.
 - A function has at most one admin command in flight: its admin submission
   queue has one credit, which returns when the command is released after
   its completion is posted. Commands of different functions run
@@ -355,6 +355,15 @@ The handlers are in `fw/admin/plat/uno/crates/fault`.
 - **GDMA timeout**: a host copy the GDMA does not finish within 2 s resets
   the GDMA and crashes the core (an explicit failure; the log line reads
   `#### GDMA copy not finished`).
+- **Completion timeout**: an admin completion the queue controller does not
+  report written within 1 s crashes the core (an explicit failure; the log
+  line reads `#### admin completion not posted`): it could still be written
+  after its queue is deleted.
+- **IO drain timeout**: IO of a function that does not drain within 1.25 s
+  when its controller is disabled or reset (NSSR, VF FLR) crashes the core
+  (an explicit failure with the reason `IO drain timeout`), as in the
+  reference firmware: the HSM must not change a partition with host IO in
+  flight.
 - **Queue controller error** (an inbound or outbound queue engine error, or
   a parity error of the common block): the admin core masks the queue
   controller's error interrupts, logs their causes (inbound 0 and 1,
@@ -375,13 +384,19 @@ HSM's RNG self-test does not report Done in time
 ## Logging
 
 The admin core writes a text log to the UART it shares with the HSM core.
-Lines look like `[0:INFO] [1234] message 0x1f 0x0`: the core number (0),
+Lines look like `[0:WARN] [1234] message 0x1f 0x0`: the core number (0),
 the level (`ERROR`, `WARN` or `INFO`), milliseconds since boot, the message
-and its arguments in hexadecimal. Messages queue in a RAM ring with their
-timestamps; the run loop sends them a byte at a time whenever the UART can
-take one, so logging never waits. The fault handlers flush the ring and
-write synchronously. The two cores' output is not serialized with each
-other.
+and its arguments in hexadecimal. Warnings and errors are always logged;
+info messages (start-up, controller and PCIe events, commands) only in a
+build with the `info_log` feature (see [Building](#building)): with every
+function busy, the controller events alone would fill the UART. Messages
+queue in a RAM ring (32 entries) with their timestamps; the run loop sends
+them a byte at a time whenever the UART can take one, so logging never
+waits. When the ring is full, a warning or an error takes the place of the
+oldest queued info message, and any other message is dropped; a
+`log: messages dropped` warning counts them. The fault handlers flush the
+ring and write synchronously. The two cores' output is not serialized with
+each other.
 
 ## Building
 
@@ -394,12 +409,16 @@ nightly toolchain named by `NIGHTLY_TOOLCHAIN` in
 `fw/admin/plat/uno/target/thumbv7em-none-eabi/release/tsra_fw_uno_admin_app`.
 
 `cargo xtask build --admin-features <features>` passes features to the
-admin build. The only one, `fips_validation_hooks`, is for validation builds
-and goes with the HSM's feature of the same name:
-`--features tsra_fw_uno_pal/fips_validation_hooks --admin-features
-tsra_fw_uno_admin_app/fips_validation_hooks`. `cargo xtask precheck
---build` also builds the validation flavor (with the HSM's test hooks too),
-before the default flavor that stays in `target/`.
+admin build:
+
+| Feature | Effect |
+|---|---|
+| `tsra_fw_uno_admin_app/info_log` | Logs info messages too |
+| `tsra_fw_uno_admin_app/fips_validation_hooks` | Validation builds only, with the HSM's feature of the same name (`--features tsra_fw_uno_pal/fips_validation_hooks`) |
+| `tsra_fw_uno_admin_app/bulk_crypto` | Added by the build whenever the HSM firmware is built with `tsra_fw_uno_app/bulk_crypto`: the validation self-test selection follows the self-tests that HSM build runs |
+
+`cargo xtask precheck --build` also builds the validation flavor (with the
+HSM's test hooks too), before the default flavor that stays in `target/`.
 
 The boot stage loads the image as two blobs, which packaging extracts from
 the ELF:
@@ -437,22 +456,26 @@ The scenarios cover PF bring-up and the admin commands, IO queue commands
 (also misaligned queue bases, and a Delete I/O Submission Queue whose queue
 does not drain), an HSM refusing a function, VF resources and commands,
 resource counts sent to the HSM (unconfirmed requests, a new VM's GUID, a
-shrink the HSM refuses), concurrent commands of different functions, stale
-completions and commands of a disabled controller, host copies that outlast
-a disable, controller disable (within the host's time limit) and NVM
-subsystem reset, a failed admin queue creation (also undone within the
-enable's time limit), partitions the HSM may have left enabled, PERST# (also
-with a late HSM acknowledgement, and after a warm reset with the link still
-training), PF and VF FLRs (also with a flow in progress, and on a link that
-came up without PERST#), TDISP notifications (priority, time limits, ahead
-of a reset), stop interface (also with functions that fail in time),
-firmware update (success, a missing reset, a DOE exchange, controller change
-or PCIe reset in progress, an inbound engine still fetching, a PCIe reset
-during the HSM's shutdown, a new DOE exchange refused, failure and drain
-timeout), the RNG self-test quiesce (also without Done), DOE exchanges (also
-outlived by an abort or an SP timeout), a live-migration round trip, a
-failed VF Save and a VF Restore that fails its checks or its programming,
-and warm and firmware-update resets. A new scenario looks like this:
+shrink the HSM refuses, a VF whose disable the HSM does not confirm, a
+ready PF's partition enabled again), concurrent commands of different
+functions, stale completions and commands of a disabled controller, host
+copies and completions that outlast a disable, controller disable (within
+the host's time limit, and IO that does not drain) and NVM subsystem reset,
+a failed admin queue creation (also undone within the enable's time limit),
+partitions the HSM may have left enabled, PERST# (also with a late HSM
+acknowledgement, and after a warm reset with the link still training), PF
+and VF FLRs (also with IO to drain or that does not drain, a flow in
+progress, and on a link that came up without PERST#), TDISP notifications
+(priority, time limits, ahead of a reset), stop interface (also with
+functions that fail in time, and IO that does not drain), firmware update
+(success, a missing reset, a DOE exchange, controller change or PCIe reset
+in progress, an inbound engine still fetching, a late SP reply to a DOE
+request, a PCIe reset during the HSM's shutdown, a new DOE exchange
+refused, failure and drain timeout), the RNG self-test quiesce (also
+without Done), DOE exchanges (also outlived by an abort or an SP timeout),
+a live-migration round trip, a VF Stop whose IO does not drain, a failed VF
+Save and a VF Restore that fails its checks or its programming, and warm
+and firmware-update resets. A new scenario looks like this:
 
 ```rust
 #[test]

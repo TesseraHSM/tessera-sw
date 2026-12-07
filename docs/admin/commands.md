@@ -139,10 +139,11 @@ QID. Fetching starts at once.
 | QID is 0 | Invalid Queue Identifier |
 | QID names no queue of the function | Invalid Queue Identifier or internal error |
 | The submission queue does not exist | Internal error |
-| The commands fetched from the queue do not complete within 2.5 s | Internal error |
+| The commands fetched from the queue do not complete within 1.25 s | Internal error |
 
-The admin core stops fetching from the queue and waits up to 2.5 s for the
-commands already fetched to complete, then deletes the queue. If they do not
+The admin core stops fetching from the queue and waits up to 1.25 s (as
+the reference firmware) for the commands already fetched to complete, then
+deletes the queue. If they do not
 complete in time, the queue stays, stopped, and the command fails: the HSM
 could still complete them into a queue created in its place. The host
 retries the deletion later, or disables the controller, which has the HSM
@@ -228,19 +229,26 @@ PF only; from a VF it gets *Invalid Command Opcode*.
 |---|---|
 | Count above 65 | Invalid Field in Command |
 | Target controller id above 64 | Invalid Field in Command |
+| The HSM does not confirm the disable of the VF's partition (step 1) | Internal error |
+| A ready PF with a nonzero count has an IO submission queue, and the count changes (step 3) | Internal error |
 | Not enough free resources (see step 3) | Internal error |
 | The HSM refuses the new resources, or does not reply within 25 s | Internal error |
+| The HSM refuses to enable a ready PF's partition again, or does not reply within 10 s (step 4) | Internal error |
 
 Under the target's lock:
 
 1. If the target is a VF, the admin core clears its `CC.EN`, even if the
    count does not change: the VF's VM is gone. If the VF's controller is
    ready, the admin core then disables it before any resource changes: its
-   IO submission queues drain (up to 5 s), the HSM disables its partition,
-   and its queues are deleted (all within 10 s). If the controller is not
-   ready but the HSM may still have its partition enabled (see
-   [Flows](flows.md#partitions-left-enabled)), the HSM is asked to disable
-   it again.
+   IO submission queues drain (up to 1.25 s, or the admin core stops), the
+   HSM disables its partition, and its queues are deleted (all within
+   10 s). If the controller is not ready but the HSM may still have its
+   partition enabled (see [Flows](flows.md#partitions-left-enabled)), the
+   HSM is asked to disable it again. Unless the HSM confirms the disable,
+   the command fails and nothing changes: the VF does not change hands
+   while its old partition may be enabled. The HSM's disable of a
+   partition that is not enabled succeeds, so the host's retry goes
+   through.
 2. If the count does not change, no resource moves, and DW0 is the count.
    The HSM gets Set Resource with the function's unchanged resource bitmap
    and the GUID only if the HSM did not confirm the function's last
@@ -260,13 +268,21 @@ Under the target's lock:
    partition keeps them, and the keys in them). Either way, the queue ids
    that stay valid keep naming the same queues. The resource table is
    persisted, and the HSM gets Set Resource with the bitmap of the
-   resources the function keeps and the GUID. DW0 is 0.
+   resources the function keeps and the GUID. DW0 is 0. For a changed
+   bitmap the HSM provisions the partition again (its keys included,
+   without a lock), so a ready PF with a nonzero count must have no IO
+   submission queue: its host IO must not be in flight.
+4. The HSM leaves a partition it provisions again allocated, not enabled.
+   A ready PF keeps working through the change, as in the reference
+   firmware: the admin core has the HSM enable its partition again (an
+   enable of an enabled partition does nothing).
 
 If the HSM refuses or does not reply, a larger count stays assigned, and a
 smaller one does not take effect: the function keeps its count and all its
 resources, though the queues on the resources it was to give up are gone.
-Either way the function's next Set Resource Count is sent to the HSM, even
-with the same count and GUID.
+Either way, and if the HSM does not enable a ready PF's partition again,
+the function's next Set Resource Count is sent to the HSM, even with the
+same count and GUID.
 
 ## Get Resource Count (0xC4)
 
@@ -294,7 +310,7 @@ PF only; from a VF they get *Invalid Field in Command*. The target is a VF.
 | Opcode | Command | Action |
 |---|---|---|
 | `0xC5` | VF Prepare | None |
-| `0xC6` | VF Stop | Stops fetching from the VF's IO submission queues and waits up to 2.5 s for the commands already fetched to complete |
+| `0xC6` | VF Stop | Stops fetching from the VF's IO submission queues and waits up to 1.25 s for the commands already fetched to complete; if they do not, the command fails with *Internal error*, and the queues stay stopped |
 | `0xC7` | VF Start | Starts fetching from the VF's IO submission queues and enables the VF's MSI-X messages |
 | `0xC8` | VF Save | Builds the image and copies it to PRP1, then clears the VF's `CC.EN` and, if its controller is ready, disables it (as Set Resource Count does) |
 | `0xC9` | VF Restore | Copies the image from PRP1, checks it, and recreates the VF's controller and queue state |
@@ -307,7 +323,8 @@ failed VF Save leaves the VF as it was. VF Restore also checks:
 | The image CRC is wrong | Internal error |
 | The image's resource count differs from the VF's | Internal error |
 | The image holds more than 195 IO submission or completion queues | Internal error |
-| An IO queue of the image has size 0 or above 1023 or a base address that is not dword aligned, or a submission queue's completion queue id is not its own id | Internal error |
+| An admin queue entry has a queue id other than 0 (the admin submission queue: or a completion queue id other than 0), size 0 or above 4095, a base address that is not dword aligned, or a head or tail beyond its size | Internal error |
+| An IO queue of the image has size 0 or above 1023, a base address that is not dword aligned or a head or tail beyond its size, or a submission queue's completion queue id is not its own id | Internal error |
 | A queue id of the image names no queue of the VF | Invalid Queue Identifier or internal error |
 | An IO queue of the image exists already or appears twice, or a submission queue's completion queue is not in the image | Internal error |
 | The HSM refuses to enable the VF, or does not reply within 10 s | Internal error |

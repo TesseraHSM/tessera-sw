@@ -68,7 +68,11 @@ disable, for the queues to drain count against it.
 ### Disable and subsystem reset
 
 1. Stop fetching from the function's IO submission queues and wait up to
-   5 s for the commands already fetched to complete. A timeout is logged.
+   1.25 s (as the reference firmware) for the commands already fetched to
+   complete. The HSM changes a partition without a lock, on the promise
+   that none of its host IO is in flight: if the commands do not complete
+   in time, the admin core stops (an explicit failure, with a crash dump),
+   and the SP resets the device.
 2. Send PFN Enable/Disable to the HSM — *disable*, or *migrate* for an
    NSSR — and wait for its reply for the rest of the 10 s. A refusal or no
    reply is logged, and after a *disable* the partition counts as left
@@ -85,8 +89,11 @@ is not ready: it did not confirm a *disable*, or did not answer an
 *enable*. The admin core then sends PFN Enable/Disable (*disable*) again at
 the function's next controller change (before an enable, or when `CC.EN`
 is cleared), VF FLR or, for a VF, Set Resource Count, until the HSM
-confirms. Once the controller is ready again, and after PERST# or a PF FLR
-(the HSM releases every partition), nothing is due.
+confirms; a VF's resources do not change hands before. The HSM's *disable*
+of a partition that is not enabled succeeds, so the retry of a disable
+whose reply was lost succeeds. Once the controller is ready again, and
+after PERST# or a PF FLR (the HSM releases every partition), nothing is
+due.
 
 While a firmware update holds them masked, controller events wait: masking
 clears only the queue controller's event interrupt enable, and the event
@@ -123,18 +130,21 @@ in `fw/admin/plat/uno/pal/src/io.rs`.
    checks the epoch again once it holds it, and is dropped the same way if
    it changed.
 4. If the function's epoch has not changed, the worker posts the
-   completion: it takes a completion buffer (waiting up to 1 s for one),
-   writes the completion entry into it and hands it to the queue controller,
-   which writes it to the function's admin completion queue (filling in the
-   submission queue head and identifier and the phase tag) and reports
-   back. The completion is dropped if the function's admin queues are
-   deleted or recreated while it waits for the queue controller. The worker
-   waits up to 1 s for the report; a failure is logged, unless the epoch
-   changed meanwhile.
-5. The worker releases the command: the command buffer goes back to the
-   free list, and the credit returns to the function's admin submission
-   queue, unless that queue was deleted or recreated since the command was
-   fetched.
+   completion under the function's lock, which every teardown of the
+   function takes, so that its admin queues stay while the hardware may
+   still write the completion. It takes a completion buffer (waiting up to
+   1 s for one), writes the completion entry into it and hands it to the
+   queue controller, which writes it to the function's admin completion
+   queue (filling in the submission queue head and identifier and the phase
+   tag) and reports back. The worker waits up to 1 s for the report,
+   re-polling the report ring in case an interrupt was lost; a completion
+   the queue controller does not report in that time stops the admin core
+   (an explicit failure, with a crash dump), as a copy the GDMA does not
+   finish does. A failure the queue controller reports is logged.
+5. The worker releases the command, still under the lock: the command
+   buffer goes back to the free list, and the credit returns to the
+   function's admin submission queue, unless that queue was deleted or
+   recreated since the command was fetched.
 
 ## PCIe resets
 
@@ -198,11 +208,13 @@ also queues a [TDISP notification](#tdisp-notifications).
    queued.
 2. `run_vflr` handles the pending VFs lowest first, each under its lock. If
    the VF's controller is ready, or its partition was
-   [left enabled](#partitions-left-enabled): send PFN Enable/Disable
-   (*disable*) to the HSM (up to 10 s; a refusal or no reply is logged, and
-   leaves the partition counted as left enabled) and tear the VF down as
-   for a disable (it keeps its resources). Then complete the FLR as for the
-   PF.
+   [left enabled](#partitions-left-enabled): stop fetching from the VF's
+   IO submission queues and wait for the commands already fetched, as for
+   a disable (up to 1.25 s, or the admin core stops), then send PFN
+   Enable/Disable (*disable*) to the HSM (up to 10 s; a refusal or no reply
+   is logged, and leaves the partition counted as left enabled) and tear
+   the VF down as for a disable (it keeps its resources). Then complete the
+   FLR as for the PF.
 
 ### TDISP error and IDE
 
@@ -230,11 +242,13 @@ with a drain budget. The admin core:
    back the TDISP notifications not yet sent.
 3. Waits, checking every 2 ms, until no admin command is in progress, no
    RNG self-test quiesce is active, no DOE exchange or TDISP notification
-   is in progress, no controller change, PCIe reset (PERST#, PF FLR) or VF
-   FLR is pending or in progress, both inbound engines (control and fast
-   path) report that they stopped fetching, and every submission queue has
-   its credits back (the admin queues of ready controllers and every IO
-   queue). If the budget runs out first, the status is *timeout*.
+   is in progress, the SP is not using the DOE buffer for a request it did
+   not answer in time (the next image would not know), no controller
+   change, PCIe reset (PERST#, PF FLR) or VF FLR is pending or in progress,
+   both inbound engines (control and fast path) report that they stopped
+   fetching, and every submission queue has its credits back (the admin
+   queues of ready controllers and every IO queue). If the budget runs out
+   first, the status is *timeout*.
 4. If less than 500 ms of the budget is left, the status is *timeout*.
    Otherwise it sends Shutdown to the HSM with the remaining budget as the
    HSM's drain time, and waits that long for the reply, the wait for the
@@ -276,8 +290,9 @@ function). For each function, the admin core:
    function has failed, and the admin core goes on with the next one;
 2. stops fetching from the function's IO submission queues again (a queue
    created meanwhile included) and waits for the commands already fetched,
-   for the time left minus 400 ms; a timeout is logged, and the function
-   has failed;
+   for the time left minus 400 ms; on a timeout the function has failed,
+   and the HSM is not asked to disable its partition (it must not, with
+   host IO in flight);
 3. sends PFN Enable/Disable (*disable*) to the HSM and waits for the rest
    of the 1.1 s, the wait for the HSM channel included; a refusal or no
    reply is logged, and the function has failed.
@@ -306,10 +321,11 @@ progress. The HSM asks the admin core to quiesce host IO first:
 2. **Done.** The admin core restarts fetching and replies *success*.
 
 The HSM stops without sending Done when its test fails. If no Done comes
-within 5 s of the *success*, the admin core leaves fetching stopped and
-enters the FIPS error state: it raises the Mailbox0 error interrupt to the
-SP and halts (see [Faults](README.md#faults)). A Done with no quiesce active
-gets *invalid field*.
+within 1 s of the *success* (as in the reference firmware), the admin core
+leaves fetching stopped and enters the FIPS error state: it raises the
+Mailbox0 error interrupt to the SP and halts (see
+[Faults](README.md#faults)). A Done with no quiesce active gets *invalid
+field*.
 
 The HSM retries a deferred test every 6 s, up to 9 times, then treats the
 test as failed. It allows 30 s for each reply. With one test a minute, the
@@ -397,7 +413,8 @@ On the source device:
 
 1. **VF Prepare**: no action.
 2. **VF Stop**: stop fetching from the VF's IO submission queues, and wait
-   up to 2.5 s for them to drain.
+   up to 1.25 s for them to drain; if they do not, the command fails, and
+   the queues stay stopped.
 3. **VF Save**: build the [live-migration image](commands.md#live-migration-image)
    (resource count, controller registers, admin and IO queue state) and
    copy it to the PF's buffer. If the copy fails, the VF is left as it was,
@@ -409,11 +426,12 @@ On the destination device:
 
 1. **Set Resource Count**: give the VF the same number of resources.
 2. **VF Restore**: read and check the image (CRC, resource count, queue
-   counts, and every IO queue entry), send PFN Enable/Disable (*enable*) to
-   the HSM (up to 10 s), restore the controller registers and the admin
-   queues, recreate the IO completion and submission queues (the submission
-   queues stopped), persist the resource table, start fetching from the
-   admin submission queue, set `CC.EN` and `CSTS.RDY`, and enable MSI-X. If
+   counts, the admin queue entries and every IO queue entry), send PFN
+   Enable/Disable (*enable*) to the HSM (up to 10 s), restore the
+   controller registers and the admin queues, recreate the IO completion
+   and submission queues (the submission queues stopped), persist the
+   resource table, start fetching from the admin submission queue, set
+   `CC.EN` and `CSTS.RDY`, and enable MSI-X. If
    the queue controller refuses a queue, the restore is undone: the queues
    created are deleted, and the HSM gets PFN Enable/Disable (*disable*).
    If the HSM does not answer the enable, or does not confirm the undo,

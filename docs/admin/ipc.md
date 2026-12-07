@@ -197,13 +197,17 @@ Opcode `0x05`, payload length 2.
 
 | Action | Sent for |
 |---|---|
-| Enable | A controller enable; a VF Restore |
+| Enable | A controller enable; a VF Restore; a Set Resource Count of a ready PF (its partition provisioned again) |
 | Disable | A controller disable; a Set Resource Count or VF Save of a ready VF; a VF FLR of a ready VF; each function of a Stop Interface; undoing an enable whose admin queues could not be created, or a VF Restore that failed; again, at the function's next change, for a partition [left enabled](flows.md#partitions-left-enabled) |
 | Migrate | An NVM subsystem reset |
 
 Status 0 accepts. For an enable, any other status keeps the controller not
 ready. The HSM refuses to enable a VF that has no resources yet; it accepts
-the PF's enable before its Set Resource.
+the PF's enable before its Set Resource, and an enable of an enabled
+partition. A disable of a partition that is not enabled succeeds and
+changes nothing, so a retry of a disable whose reply was lost succeeds. The
+admin core sends a disable or a migrate only with none of the function's
+host IO in flight: the HSM changes the partition without a lock.
 
 ### Set Resource
 
@@ -309,9 +313,10 @@ A crashing core notifies the others with TCON wakeup timer 1 (see
 | HSM reply to PFN Enable/Disable: stop interface | What is left of 1.1 s per function, the waits for the function's lock, its drain and the channel included | Logged; the reply to the SP is status 5 |
 | HSM reply to PFN Enable/Disable: VF Restore | 10 s | VF Restore fails |
 | HSM reply to Set Resource | 25 s | Set Resource Count fails |
+| HSM reply to PFN Enable/Disable: a ready PF's partition enabled again after Set Resource | 10 s | Set Resource Count fails, and the next one is sent to the HSM again |
 | HSM reply to Shutdown | The drain budget left, the wait for the channel included | The update fails (status 5 to the SP) |
 | HSM acknowledgement of a PCIe reset event | None | A warning every 10 s; the reset waits for it |
-| HSM's RNG self-test Done, after the Prepare reply | 5 s | The admin core enters the FIPS error state, host IO still paused |
+| HSM's RNG self-test Done, after the Prepare reply | 1 s | The admin core enters the FIPS error state, host IO still paused |
 | SP reply to DOE | 5 s, the wait for the channel included | Mailbox error to the host; if the request was sent, the mailbox stays busy until the late reply |
 | SP reply to TDISP Interrupt | 30 s, plus 1.2 s per function of a TDISP error | Logged |
 
