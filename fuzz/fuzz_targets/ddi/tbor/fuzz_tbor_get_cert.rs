@@ -5,10 +5,10 @@
 //!
 //! The oracle uses the constructed request, the advertised slot-0 count, and
 //! successful lifecycle setup, never the result of the fuzzed command. Slot 0
-//! is stable and agrees with MBOR; slot 2 mints fresh PID certificates after
+//! is stable and agrees with MBOR on Uno; slot 2 mints fresh PID certificates after
 //! finalization, so its DER and thumbprints must not be compared across reads.
 
-#![no_main]
+#![cfg_attr(not(test), no_main)]
 
 #[path = "../../common.rs"]
 mod common;
@@ -123,14 +123,16 @@ fn exercise_request(ctx: &TestCtx, request: &TborGetCertReq, count: u8, state: L
     if expect_success {
         let response = read_certificate(ctx, request, state);
         if request.slot_id == 0 {
-            let mbor = ctx
-                .get_certificate(request.cert_id)
-                .unwrap_or_else(|err| panic!("TborGetCertReq in {state:?} failed: {err:?}"));
-            assert_eq!(
-                response.certificate.as_slice(),
-                mbor.data.certificate.as_slice(),
-                "TborGetCertReq in {state:?}: TBOR and MBOR disagree",
-            );
+            if !ctx.is_duo() {
+                let mbor = ctx.get_certificate(request.cert_id).unwrap_or_else(|err| {
+                    panic!("MBOR GetCertificate in {state:?} failed: {err:?}")
+                });
+                assert_eq!(
+                    response.certificate.as_slice(),
+                    mbor.data.certificate.as_slice(),
+                    "TborGetCertReq in {state:?}: TBOR and MBOR disagree",
+                );
+            }
             let repeated = read_certificate(ctx, request, state);
             assert_eq!(
                 response, repeated,
@@ -171,3 +173,27 @@ fuzz_target!(|input: FuzzInput| {
         exercise_request(ctx, &request, count, state);
     });
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn certificate_lookup_across_lifecycle_states() {
+        for lifecycle in 0..3 {
+            common::common_fuzz_test(&|ctx, _| {
+                let state = prepare_partition(ctx, lifecycle);
+                let count = ctx
+                    .tbor(&TborGetCertChainInfoReq::new(0))
+                    .expect("slot-0 chain metadata")
+                    .num_certs;
+                assert!(count > 0);
+                for cert_id in 0..count {
+                    exercise_request(ctx, &TborGetCertReq::new(0, cert_id), count, state);
+                }
+                exercise_request(ctx, &TborGetCertReq::new(0, count), count, state);
+                exercise_request(ctx, &TborGetCertReq::new(2, 0), count, state);
+            });
+        }
+    }
+}
