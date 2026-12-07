@@ -1550,7 +1550,13 @@ impl PartitionEntry {
             }
             HsmPartPropId::VM_LAUNCH_GUID => Ok(&self.vm_launch_guid),
             HsmPartPropId::SESSION_ENC_ECC_PUB_KEY => Ok(&self.session_enc_pub_key),
-            HsmPartPropId::ESTABLISH_CRED_ECC_PUB_KEY => Ok(&self.establish_cred_pub_key),
+            // All-zero coordinates (not a P-384 point) mark a cleared key.
+            HsmPartPropId::ESTABLISH_CRED_ECC_PUB_KEY => {
+                if self.establish_cred_pub_key.iter().all(|&b| b == 0) {
+                    return Err(HsmError::PartPropNotFound);
+                }
+                Ok(&self.establish_cred_pub_key)
+            }
             HsmPartPropId::BK3_SESSION => {
                 if !self.bk3_session_set {
                     return Err(HsmError::PartPropNotFound);
@@ -1675,6 +1681,10 @@ impl PartitionEntry {
             HsmPartPropId::BK3_PROV_CREDENTIAL => {
                 self.bk3_prov_credential.fill(0);
                 self.bk3_prov_credential_set = false;
+                Ok(())
+            }
+            HsmPartPropId::ESTABLISH_CRED_ECC_PUB_KEY => {
+                self.establish_cred_pub_key.fill(0);
                 Ok(())
             }
             // Scalar Rw + Abs.
@@ -2731,6 +2741,28 @@ mod tests {
             .unwrap();
         assert_eq!(got.len(), 96);
         assert_eq!(got[95], 0x77);
+    }
+
+    #[test]
+    fn establish_cred_pub_key_set_and_clear_follow_absent_until_set() {
+        let id = HsmPartPropId::ESTABLISH_CRED_ECC_PUB_KEY;
+        let mut e = fresh_entry();
+        assert!(matches!(
+            e.prop_get_bytes(id),
+            Err(HsmError::PartPropNotFound)
+        ));
+        let key: Vec<u8> = (1..=96u8).collect();
+        e.prop_set_bytes(id, &key).unwrap();
+        assert_eq!(e.prop_get_bytes(id).unwrap(), key.as_slice());
+        for _ in 0..2 {
+            validate_clear(id).unwrap();
+            e.prop_clear(id).unwrap();
+            assert_eq!(e.establish_cred_pub_key, [0; 96]);
+            assert!(matches!(
+                e.prop_get_bytes(id),
+                Err(HsmError::PartPropNotFound)
+            ));
+        }
     }
 
     #[test]

@@ -1719,6 +1719,13 @@ impl Partition {
         Ok(())
     }
 
+    /// Clears the establish-credential public key (zeroizes it; all-zero
+    /// coordinates are read as absent).
+    #[inline(never)]
+    pub fn clear_ec_pub_key(mut self) {
+        self.slot_mut().ec_pub_key = [0u8; PUB_KEY_LEN];
+    }
+
     /// Borrows the session-encryption public key (X ‖ Y, 96 B).
     #[inline(never)]
     pub fn se_pub_key(self) -> &'static HsmDmaBuf {

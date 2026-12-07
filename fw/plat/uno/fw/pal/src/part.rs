@@ -1077,7 +1077,10 @@ impl HsmPartitionManager for UnoHsmPal {
             // been provisioned (identity at SetResource, the others at
             // enable).
             HsmPartPropId::PART_ID if p.id_key_id().is_some() => Ok(p.id()),
-            HsmPartPropId::ESTABLISH_CRED_ECC_PUB_KEY if p.ec_key_id().is_some() => {
+            // All-zero coordinates (not a P-384 point) mark a cleared key.
+            HsmPartPropId::ESTABLISH_CRED_ECC_PUB_KEY
+                if p.ec_key_id().is_some() && p.ec_pub_key().iter().any(|&b| b != 0) =>
+            {
                 Ok(p.ec_pub_key())
             }
             HsmPartPropId::SESSION_ENC_ECC_PUB_KEY if p.se_key_id().is_some() => Ok(p.se_pub_key()),
@@ -1191,6 +1194,7 @@ impl HsmPartitionManager for UnoHsmPal {
             HsmPartPropId::SEALED_BK3 => p.clear_sealed_bk3(),
             HsmPartPropId::MASKED_BK_BOOT => p.clear_masked_bk_boot(),
             HsmPartPropId::POLICY_HASH => p.clear_policy_hash(),
+            HsmPartPropId::ESTABLISH_CRED_ECC_PUB_KEY => p.clear_ec_pub_key(),
             _ => return Err(HsmError::UnsupportedCmd),
         }
         Ok(())
