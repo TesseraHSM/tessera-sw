@@ -234,6 +234,9 @@ impl<P: AdminPal> Admin<P> {
         buf.put16(CQ_CNT_OFF, cq_cnt as u16);
         let crc = buf.crc();
         buf.put32(CRC_OFF, crc);
+        // The PF's buffer: the copy is over before the PF is disabled or
+        // reset.
+        let pf = self.lock_for(Pfn::PF, issuer).await?;
         if self
             .pal
             .dma_to_host(issuer.pfn, prp1, &buf.0)
@@ -242,6 +245,7 @@ impl<P: AdminPal> Admin<P> {
         {
             return Err(AdminStatus::DATA_TRANSFER_ERROR);
         }
+        drop(pf);
         drop(buf);
 
         // The VF's VM has moved: disable its controller.
@@ -261,6 +265,8 @@ impl<P: AdminPal> Admin<P> {
         let _guard = self.lock_for(target, issuer).await?;
         info!(self, "lm: restore", target.cntrl_id());
         let mut buf = self.lm_buf.lock().await;
+        // The PF's buffer, as for VF Save.
+        let pf = self.lock_for(Pfn::PF, issuer).await?;
         if self
             .pal
             .dma_from_host(issuer.pfn, prp1, &mut buf.0)
@@ -269,6 +275,7 @@ impl<P: AdminPal> Admin<P> {
         {
             return Err(AdminStatus::DATA_TRANSFER_ERROR);
         }
+        drop(pf);
         if buf.crc() != buf.get32(CRC_OFF) {
             return Err(AdminStatus::INTERNAL_ERROR);
         }
@@ -287,25 +294,20 @@ impl<P: AdminPal> Admin<P> {
             .await
         {
             Ok(status) if status.is_success() => {}
-            _ => return Err(AdminStatus::INTERNAL_ERROR),
+            Ok(_) => return Err(AdminStatus::INTERNAL_ERROR),
+            Err(_) => {
+                // The HSM may have enabled the partition all the same.
+                self.funcs.borrow_mut().set_disable_due(target, true);
+                return Err(AdminStatus::INTERNAL_ERROR);
+            }
         }
 
         if self.lm_program(target, &buf, cq_cnt, sq_cnt).is_err() {
             // Undo: delete what was created, and disable the partition.
             warn!(self, "lm: queue restore refused", target.cntrl_id());
             self.teardown_fn(target);
-            match self
-                .pal
-                .hsm_pfn_action(target, PfnAction::Disable, LM_HSM_TIMEOUT_MS)
-                .await
-            {
-                Ok(status) if status.is_success() => {}
-                _ => warn!(
-                    self,
-                    "lm: HSM disable after a failed restore failed",
-                    target.cntrl_id()
-                ),
-            }
+            let deadline = self.pal.now_ms() + u64::from(LM_HSM_TIMEOUT_MS);
+            self.hsm_disable(target, deadline).await;
             return Err(AdminStatus::INTERNAL_ERROR);
         }
         self.store_table();
@@ -314,7 +316,11 @@ impl<P: AdminPal> Admin<P> {
         self.pal.set_sq_enabled(QueueRef::Admin(target), true);
         self.pal.set_enable(target, true);
         self.pal.set_ready(target, true);
-        self.funcs.borrow_mut().set_admin_valid(target, true);
+        {
+            let mut funcs = self.funcs.borrow_mut();
+            funcs.set_admin_valid(target, true);
+            funcs.set_disable_due(target, false);
+        }
         self.pal.msix_enable(target);
         Ok(AdminCompletion::ok(0))
     }

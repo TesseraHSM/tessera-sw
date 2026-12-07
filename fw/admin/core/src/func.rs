@@ -107,6 +107,11 @@ pub(crate) struct Func {
     /// The VM launch GUID the HSM last confirmed with the function's
     /// resources, if known.
     pub guid: Option<[u8; 16]>,
+    /// The HSM may have the function's partition enabled although its
+    /// controller is not ready: it did not answer an enable, or did not
+    /// confirm a disable (or the undoing of an enable). The function's next
+    /// controller change, VF FLR or VF Set Resource Count asks it again first.
+    pub disable_due: bool,
 }
 
 /// The function manager: the resource table and per-function state.
@@ -129,6 +134,7 @@ impl FuncMgr {
                 epoch: 0,
                 res_unacked: false,
                 guid: None,
+                disable_due: false,
             }; NUM_FUNCTIONS],
         }
     }
@@ -141,6 +147,7 @@ impl FuncMgr {
             func.res_cnt = 0;
             func.res_unacked = false;
             func.guid = None;
+            func.disable_due = false;
         }
         for entry in self.res.iter() {
             if let Some(owner) = entry.owner {
@@ -177,6 +184,12 @@ impl FuncMgr {
         self.funcs[f.index()].guid = guid;
     }
 
+    /// Records whether the HSM may still have `f`'s partition enabled
+    /// although its controller is not ready.
+    pub fn set_disable_due(&mut self, f: Pfn, due: bool) {
+        self.funcs[f.index()].disable_due = due;
+    }
+
     /// Whether a command fetched from `f` at `epoch` may still complete.
     pub fn cmd_current(&self, f: Pfn, epoch: u32) -> bool {
         let func = &self.funcs[f.index()];
@@ -197,9 +210,31 @@ impl FuncMgr {
             .map(|(i, _)| i as u8)
     }
 
-    /// The resources `f` owns as a bitmap (bit i = resource i).
-    pub fn res_mask(&self, f: Pfn) -> u128 {
-        self.owned(f).fold(0u128, |m, r| m | 1u128 << r)
+    /// The bitmap (bit i = resource i) of the resources `f` keeps with
+    /// `count` of them: its lowest-numbered `count` (all if it owns fewer).
+    pub fn kept_mask(&self, f: Pfn, count: u8) -> u128 {
+        self.owned(f)
+            .take(usize::from(count))
+            .fold(0u128, |m, r| m | 1u128 << r)
+    }
+
+    /// Forgets the queues on the resources `f` gives up when it shrinks to
+    /// `count` (all but its lowest-numbered `count`), which it keeps owning
+    /// until [`Self::set_res_cnt`] releases them. `each` is called for each
+    /// such resource with its allocation bits, before they are cleared.
+    pub fn forget_queues_above(&mut self, f: Pfn, count: u8, mut each: impl FnMut(u8, u8)) {
+        let mut kept = 0;
+        for (res, entry) in self.res.iter_mut().enumerate() {
+            if entry.owner != Some(f) {
+                continue;
+            }
+            if kept < count {
+                kept += 1;
+                continue;
+            }
+            each(res as u8, entry.alloc);
+            entry.alloc = 0;
+        }
     }
 
     /// Resolves host IO queue id `qid` of `f` to its device queue.
@@ -368,6 +403,7 @@ impl FuncMgr {
             func.epoch = func.epoch.wrapping_add(1);
             func.res_unacked = false;
             func.guid = None;
+            func.disable_due = false;
         }
     }
 
@@ -427,7 +463,7 @@ mod tests {
         assert!(mgr.lookup(vf(1), 3) == Err(AdminStatus::INTERNAL_ERROR));
         assert!(mgr.lookup(vf(1), 66) == Err(AdminStatus::INVALID_QID));
         assert!(mgr.lookup(vf(1), 386) == Err(AdminStatus::INVALID_QID));
-        assert_eq!(mgr.res_mask(vf(1)), 0b11);
+        assert_eq!(mgr.kept_mask(vf(1), 65), 0b11);
         assert_eq!(mgr.free_count(), 62);
     }
 
@@ -456,6 +492,33 @@ mod tests {
     }
 
     #[test]
+    fn shrinking_keeps_resources_until_released() {
+        let mut mgr = FuncMgr::new();
+        assert!(mgr.set_res_cnt(Pfn::PF, 3, |_, _| {}));
+        let queue = |res| QueueRef::Io {
+            res,
+            kind: IoQueueKind::Hsm,
+        };
+        mgr.set_sq_allocated(queue(0), true);
+        mgr.set_sq_allocated(queue(2), true);
+        assert_eq!(mgr.kept_mask(Pfn::PF, 1), 0b1);
+        let mut dropped = [(0u8, 0u8); 4];
+        let mut n = 0;
+        mgr.forget_queues_above(Pfn::PF, 1, |res, alloc| {
+            dropped[n] = (res, alloc);
+            n += 1;
+        });
+        assert_eq!(&dropped[..n], &[(1, 0), (2, 1)]);
+        // The queues are gone, the resources still owned.
+        assert!(!mgr.sq_allocated(queue(2)) && mgr.sq_allocated(queue(0)));
+        assert_eq!(mgr.kept_mask(Pfn::PF, 65), 0b111);
+        assert_eq!(mgr.free_count(), 62);
+        assert!(mgr.set_res_cnt(Pfn::PF, 1, |_, _| {}));
+        assert_eq!(mgr.kept_mask(Pfn::PF, 65), 0b1);
+        assert_eq!(mgr.free_count(), 64);
+    }
+
+    #[test]
     fn growth_keeps_live_queue_ids() {
         let mut mgr = FuncMgr::new();
         assert!(mgr.set_res_cnt(vf(0), 2, |_, _| {}));
@@ -472,10 +535,10 @@ mod tests {
         // Resources 0 and 1 are free again, below the PF's live queue.
         assert!(mgr.set_res_cnt(Pfn::PF, 2, |_, _| {}));
         assert!(mgr.lookup(Pfn::PF, 1).ok() == q1);
-        assert_eq!(mgr.res_mask(Pfn::PF), 0b1100);
+        assert_eq!(mgr.kept_mask(Pfn::PF, 65), 0b1100);
         // Without queues, growth takes the lowest free resources.
         assert!(mgr.set_res_cnt(vf(1), 2, |_, _| {}));
-        assert_eq!(mgr.res_mask(vf(1)), 0b11);
+        assert_eq!(mgr.kept_mask(vf(1), 65), 0b11);
         // Too few free resources above the live queue: nothing changes,
         // even with free resources below it.
         assert!(mgr.set_res_cnt(vf(2), 61, |_, _| {}));

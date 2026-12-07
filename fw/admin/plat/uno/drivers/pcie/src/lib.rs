@@ -355,6 +355,12 @@ pub fn mac_init(enable_doe: impl FnOnce()) -> bool {
         region.lwr_target.set(target);
     }
 
+    // No configuration request retry is left from an FLR that PERST#
+    // superseded: only an FLR sets it.
+    ASSIST.global0.modify(GLOBAL0::APP_PF_REQ_RETRY_EN::CLEAR);
+    ASSIST.vf_retry_en1.set(0);
+    ASSIST.vf_retry_en2.set(0);
+
     // FLR interrupts.
     ASSIST.core_int_status.set(0xFFFF_FFFF);
     ASSIST.flr_pf_active_int_status.set(1);

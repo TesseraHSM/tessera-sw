@@ -132,7 +132,7 @@ impl<P: AdminPal> Admin<P> {
             opc::CREATE_SQ => self.cmd_create_sq(issuer, sqe).await,
             opc::DELETE_CQ => self.cmd_delete_cq(issuer, sqe).await,
             opc::CREATE_CQ => self.cmd_create_cq(issuer, sqe).await,
-            opc::IDENTIFY => self.cmd_identify(f, sqe).await,
+            opc::IDENTIFY => self.cmd_identify(issuer, sqe).await,
             opc::SET_FEATURES => self.cmd_features(f, sqe, false),
             opc::GET_FEATURES => self.cmd_features(f, sqe, true),
             opc::SET_RES_CNT => self.cmd_set_res_cnt(issuer, sqe).await,

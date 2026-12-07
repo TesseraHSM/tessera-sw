@@ -5,9 +5,10 @@
 //!
 //! - Shutdown: prepare for an impactless firmware update. Host IO and
 //!   controller events are stopped, every admin command, controller change,
-//!   VF FLR, DOE exchange and TDISP notification finishes, every queue
-//!   drains, then the HSM is asked to shut down, all within the SP's drain
-//!   budget. The device then waits, quiesced, for the SP's reset, and
+//!   PCIe reset, VF FLR, DOE exchange and TDISP notification finishes,
+//!   every queue drains, then the HSM is asked to shut down, all within the
+//!   SP's drain budget. A PCIe reset that starts before the reply fails the
+//!   update. The device then waits, quiesced, for the SP's reset, and
 //!   resumes if none comes.
 //! - Stop interface: stop the listed functions' IO (TDISP).
 
@@ -68,6 +69,7 @@ impl<P: AdminPal> Admin<P> {
         self.doe.hold(true);
 
         let mut status = None;
+        let mut resets = 0;
         loop {
             let elapsed = self.pal.now_ms().saturating_sub(start) as u32;
             let idle = self.cmds_busy.get() == 0
@@ -75,9 +77,9 @@ impl<P: AdminPal> Admin<P> {
                 && !self.doe.busy.get()
                 && !self.tdisp_busy()
                 && self.ctrl_idle.get()
-                && self.vflr_pending.get() == 0
-                && !self.vflr_busy.get();
+                && self.pcie_resets_idle();
             if idle && self.all_sqs_drained() {
+                resets = self.pcie_resets.get();
                 break;
             }
             if elapsed >= budget {
@@ -114,6 +116,16 @@ impl<P: AdminPal> Admin<P> {
                     }
                 }
             }
+        };
+        // A PCIe reset that started meanwhile would not finish before the
+        // update's reset.
+        let status = if status.is_success()
+            && (self.pcie_resets.get() != resets || !self.pcie_resets_idle())
+        {
+            warn!(self, "idfu: PCIe reset during the drain");
+            IpcStatus::FAILED
+        } else {
+            status
         };
         self.pal.sp_reply(request, status);
         if status.is_success() {

@@ -23,6 +23,10 @@ pub trait AdminPcie {
     /// Completes a function-level reset of `pfn`.
     async fn complete_flr(&self, pfn: Pfn) -> AdminResult<()>;
 
+    /// Whether a PCIe reset (PERST# edge, PF or VF FLR) was raised that
+    /// [`Self::pcie_events`] has not returned yet.
+    fn pcie_reset_pending(&self) -> bool;
+
     /// The link status, if the link is up.
     fn link_status(&self) -> Option<LinkStatus>;
 }

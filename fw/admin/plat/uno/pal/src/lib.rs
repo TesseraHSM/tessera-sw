@@ -185,6 +185,19 @@ impl UnoAdminPal {
             }
         });
     }
+
+    /// Whether a PCIe reset was raised that the PCIe task has not taken
+    /// yet: latched by [`Self::poll_once`], or still pending in the NVIC.
+    fn pcie_reset_raised(&self) -> bool {
+        let latched = self
+            .pcie_events
+            .get()
+            .is_some_and(|e| e.perst_down || e.perst_up || e.flr || e.vflr != 0);
+        latched
+            || Nvic::is_pending(Interrupt::PCIE_PERST_DOWN)
+            || Nvic::is_pending(Interrupt::PCIE_PERST_UP)
+            || Nvic::is_pending(Interrupt::PCIE)
+    }
 }
 
 impl Default for UnoAdminPal {

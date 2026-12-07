@@ -9,16 +9,28 @@
 //! reset) and waits for `CSTS.RDY` to clear. Changes are processed one
 //! function at a time, lowest first; subsystem resets after pending
 //! enable/disable changes.
+//!
+//! The host waits 10.5 s for `CSTS.RDY` to change (`CAP.TO`), so a change
+//! takes at most [`CTRL_CHANGE_TIMEOUT_MS`], the waits for the HSM channel
+//! included. A partition the HSM may have left enabled for a controller
+//! that is not ready is disabled at the function's next change (see
+//! [`crate::func::Func::disable_due`]).
 
+use embassy_futures::select::Either;
+use embassy_futures::select::select;
 use tsra_fw_admin_pal_traits::*;
 
 use crate::Admin;
 
-/// Longest the HSM may take to answer a controller state change.
+/// Longest the HSM may take to answer the disable of a VF FLR.
 pub(crate) const HSM_PFN_TIMEOUT_MS: u32 = 10_000;
 
-/// Longest a disable waits for the function's submission queues to drain.
-/// The host waits 10.5 s for `CSTS.RDY` to clear.
+/// Longest a controller change takes, from its start until it sets or
+/// clears `CSTS.RDY`.
+const CTRL_CHANGE_TIMEOUT_MS: u32 = 10_000;
+
+/// Longest a disable waits for the function's submission queues to drain,
+/// out of [`CTRL_CHANGE_TIMEOUT_MS`].
 const DISABLE_DRAIN_TIMEOUT_MS: u32 = 5_000;
 
 impl<P: AdminPal> Admin<P> {
@@ -42,6 +54,9 @@ impl<P: AdminPal> Admin<P> {
                 match (state.ready, state.enabled) {
                     (false, true) => self.ctrl_enable(f).await,
                     (true, false) => self.ctrl_disable(f, PfnAction::Disable).await,
+                    (false, false) if self.funcs.borrow().func(f).disable_due => {
+                        self.hsm_disable(f, self.ctrl_deadline()).await;
+                    }
                     _ => {}
                 }
             } else if let Some(f) = nssr.pop_first() {
@@ -51,35 +66,90 @@ impl<P: AdminPal> Admin<P> {
         }
     }
 
+    /// The deadline of a controller change starting now.
+    pub(crate) fn ctrl_deadline(&self) -> u64 {
+        self.pal.now_ms() + u64::from(CTRL_CHANGE_TIMEOUT_MS)
+    }
+
+    /// Sends `action` for `f` to the HSM and waits for its reply until
+    /// `deadline` (in [`AdminPlatform::now_ms`] time), the wait for the HSM
+    /// channel included. `None` if no reply came in time; nothing is sent
+    /// once the deadline has passed.
+    async fn hsm_pfn_until(&self, f: Pfn, action: PfnAction, deadline: u64) -> Option<IpcStatus> {
+        let left = deadline.saturating_sub(self.pal.now_ms()) as u32;
+        if left == 0 {
+            return None;
+        }
+        match select(
+            self.pal.hsm_pfn_action(f, action, left),
+            self.pal.sleep_ms(left),
+        )
+        .await
+        {
+            Either::First(Ok(status)) => Some(status),
+            Either::First(Err(_)) | Either::Second(()) => None,
+        }
+    }
+
+    /// Has the HSM disable `f`'s partition by `deadline`, with `f`'s
+    /// controller not ready or being torn down. Until the HSM confirms, the
+    /// function has a disable due. Returns whether the HSM confirmed.
+    pub(crate) async fn hsm_disable(&self, f: Pfn, deadline: u64) -> bool {
+        let confirmed = match self.hsm_pfn_until(f, PfnAction::Disable, deadline).await {
+            Some(status) if status.is_success() => true,
+            Some(status) => {
+                warn!(self, "ctrl: HSM disable status", f.cntrl_id(), status.0);
+                false
+            }
+            None => {
+                warn!(self, "ctrl: HSM disable no reply", f.cntrl_id());
+                false
+            }
+        };
+        self.funcs.borrow_mut().set_disable_due(f, !confirmed);
+        confirmed
+    }
+
     /// Enables `f`'s controller: tells the HSM, creates the admin queues
     /// and sets `CSTS.RDY`. The caller holds `f`'s lock.
     ///
     /// If the HSM does not accept the function (a VF has no resources yet,
     /// for example), nothing is programmed: the controller does not become
-    /// ready, and the host times out. It retries by toggling `CC.EN`.
+    /// ready, and the host times out. It retries by toggling `CC.EN`. If the
+    /// admin queues cannot be created, the HSM's enable is undone.
     async fn ctrl_enable(&self, f: Pfn) {
         info!(self, "ctrl: enable", f.cntrl_id());
-        match self
-            .pal
-            .hsm_pfn_action(f, PfnAction::Enable, HSM_PFN_TIMEOUT_MS)
-            .await
-        {
-            Ok(status) if status.is_success() => {}
-            Ok(status) => {
+        let deadline = self.ctrl_deadline();
+        if self.funcs.borrow().func(f).disable_due {
+            // The disable the HSM missed comes first.
+            self.hsm_disable(f, deadline).await;
+        }
+        match self.hsm_pfn_until(f, PfnAction::Enable, deadline).await {
+            Some(status) if status.is_success() => {}
+            Some(status) => {
                 warn!(self, "ctrl: HSM refused enable", f.cntrl_id(), status.0);
                 return;
             }
-            Err(_) => {
+            None => {
                 warn!(self, "ctrl: HSM enable no reply", f.cntrl_id());
+                // The HSM may have enabled the partition all the same.
+                self.funcs.borrow_mut().set_disable_due(f, true);
                 return;
             }
         }
         if self.create_admin_queues(f).is_err() {
             error!(self, "ctrl: admin queue creation failed", f.cntrl_id());
+            // Undone within the change's deadline; past it, the disable
+            // stays due.
+            self.hsm_disable(f, deadline).await;
             return;
         }
         self.pal.set_ready(f, true);
-        self.funcs.borrow_mut().set_admin_valid(f, true);
+        {
+            let mut funcs = self.funcs.borrow_mut();
+            funcs.set_admin_valid(f, true);
+            funcs.set_disable_due(f, false);
+        }
         self.pal.msix_enable(f);
     }
 
@@ -98,8 +168,8 @@ impl<P: AdminPal> Admin<P> {
     }
 
     /// Disables `f`'s controller: drains its IO queues, tells the HSM,
-    /// deletes every queue and clears `CSTS.RDY`. The caller holds `f`'s
-    /// lock.
+    /// deletes every queue and clears `CSTS.RDY`, within
+    /// [`CTRL_CHANGE_TIMEOUT_MS`]. The caller holds `f`'s lock.
     pub(crate) async fn ctrl_disable(&self, f: Pfn, action: PfnAction) {
         info!(
             self,
@@ -107,15 +177,20 @@ impl<P: AdminPal> Admin<P> {
             f.cntrl_id(),
             action == PfnAction::Migrate
         );
+        let deadline = self.ctrl_deadline();
         if !self.drain_fn_sqs(f, DISABLE_DRAIN_TIMEOUT_MS).await {
             warn!(self, "ctrl: IO drain timed out", f.cntrl_id());
         }
-        match self.pal.hsm_pfn_action(f, action, HSM_PFN_TIMEOUT_MS).await {
-            Ok(status) if !status.is_success() => {
-                warn!(self, "ctrl: HSM disable status", f.cntrl_id(), status.0)
+        if action == PfnAction::Disable {
+            self.hsm_disable(f, deadline).await;
+        } else {
+            match self.hsm_pfn_until(f, action, deadline).await {
+                Some(status) if !status.is_success() => {
+                    warn!(self, "ctrl: HSM disable status", f.cntrl_id(), status.0)
+                }
+                None => warn!(self, "ctrl: HSM disable no reply", f.cntrl_id()),
+                Some(_) => {}
             }
-            Err(_) => warn!(self, "ctrl: HSM disable no reply", f.cntrl_id()),
-            Ok(_) => {}
         }
         self.teardown_fn(f);
     }

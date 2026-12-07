@@ -8,9 +8,14 @@
 //! function's partition accordingly; for an unchanged bitmap it keeps the
 //! partition and binds the new GUID. An unchanged count is sent only with a
 //! GUID the HSM has not confirmed for the function (a new VM), or after a
-//! change the HSM did not confirm: the host replays Set Resource Count
+//! request the HSM did not confirm: the host replays Set Resource Count
 //! verbatim whenever it re-initializes a controller, and the HSM keeps the
 //! GUID across controller disables and resets.
+//!
+//! Resources a function gives up stay its own until the HSM confirms that
+//! the partition dropped them: the HSM keeps a partition's resources (and
+//! the keys in them) when it fails to free them, so another function must
+//! not get them before.
 
 use tsra_fw_admin_pal_traits::*;
 
@@ -56,6 +61,8 @@ impl<P: AdminPal> Admin<P> {
             }
             if state.ready {
                 self.ctrl_disable(target, PfnAction::Disable).await;
+            } else if self.funcs.borrow().func(target).disable_due {
+                self.hsm_disable(target, self.ctrl_deadline()).await;
             }
         }
         let func = self.funcs.borrow().func(target);
@@ -65,12 +72,20 @@ impl<P: AdminPal> Admin<P> {
         if unchanged && !func.res_unacked && (count == 0 || func.guid == Some(guid)) {
             return Ok(AdminCompletion::ok(u32::from(count)));
         }
-        if !unchanged {
+        if count > func.res_cnt {
             let fits = self
                 .funcs
                 .borrow_mut()
-                .set_res_cnt(target, count, |res, alloc| {
-                    // Queues left on a released resource are unreachable now.
+                .set_res_cnt(target, count, |_, _| {});
+            if !fits {
+                return Err(AdminStatus::INTERNAL_ERROR);
+            }
+        } else if count < func.res_cnt {
+            // The queues on the resources given up go now; the resources
+            // stay the function's until the HSM confirms.
+            self.funcs
+                .borrow_mut()
+                .forget_queues_above(target, count, |res, alloc| {
                     for (i, kind) in crate::func::KINDS.iter().enumerate() {
                         let queue = QueueRef::Io { res, kind: *kind };
                         if alloc & (1 << i) != 0 {
@@ -81,13 +96,12 @@ impl<P: AdminPal> Admin<P> {
                         }
                     }
                 });
-            if !fits {
-                return Err(AdminStatus::INTERNAL_ERROR);
-            }
-            self.funcs.borrow_mut().set_res_unacked(target, true);
-            self.store_table();
         }
-        let mask = self.funcs.borrow().res_mask(target);
+        // Whatever the HSM does with the request, only its success confirms
+        // it.
+        self.funcs.borrow_mut().set_res_unacked(target, true);
+        self.store_table();
+        let mask = self.funcs.borrow().kept_mask(target, count);
         info!(
             self,
             "cmd: set resources (cntlid, count)",
@@ -100,9 +114,14 @@ impl<P: AdminPal> Admin<P> {
             .await
         {
             Ok(status) if status.is_success() => {
-                let mut funcs = self.funcs.borrow_mut();
-                funcs.set_res_unacked(target, false);
-                funcs.set_guid(target, (count != 0).then_some(guid));
+                {
+                    let mut funcs = self.funcs.borrow_mut();
+                    // A shrink releases the resources given up now.
+                    funcs.set_res_cnt(target, count, |_, _| {});
+                    funcs.set_res_unacked(target, false);
+                    funcs.set_guid(target, (count != 0).then_some(guid));
+                }
+                self.store_table();
                 Ok(AdminCompletion::ok(if unchanged {
                     u32::from(count)
                 } else {

@@ -156,6 +156,10 @@ pub struct Fake {
     pub host: RefCell<BTreeMap<u64, u8>>,
     /// Host DMA fails.
     pub dma_fail: Cell<bool>,
+    /// Host DMA waits while this is set (the GDMA is busy).
+    pub dma_hold: Cell<bool>,
+    /// The queue controller refuses admin submission queues.
+    pub admin_queue_fail: Cell<bool>,
     pub hsm_calls: RefCell<Vec<HsmCall>>,
     /// The HSM's reply status to a request (`None`: no reply).
     pub hsm_policy: RefCell<Box<dyn Fn(HsmCall) -> Option<u8>>>,
@@ -220,6 +224,8 @@ impl Fake {
             released: Cell::new(0),
             host: RefCell::new(BTreeMap::new()),
             dma_fail: Cell::new(false),
+            dma_hold: Cell::new(false),
+            admin_queue_fail: Cell::new(false),
             hsm_calls: RefCell::new(Vec::new()),
             hsm_policy: RefCell::new(Box::new(|_| Some(0))),
             hsm_delay: Cell::new(0),
@@ -641,6 +647,7 @@ impl AdminIo for Fake {
 
 impl AdminDma for Fake {
     async fn dma_to_host(&self, _pfn: Pfn, host_addr: u64, data: &[u8]) -> AdminResult<()> {
+        until(|| !self.dma_hold.get()).await;
         if self.dma_fail.get() {
             return Err(AdminError::Dma);
         }
@@ -649,6 +656,7 @@ impl AdminDma for Fake {
     }
 
     async fn dma_from_host(&self, _pfn: Pfn, host_addr: u64, data: &mut [u8]) -> AdminResult<()> {
+        until(|| !self.dma_hold.get()).await;
         if self.dma_fail.get() {
             return Err(AdminError::Dma);
         }
@@ -747,6 +755,9 @@ impl AdminCtrl for Fake {
         base: u64,
         size: u16,
     ) -> AdminResult<()> {
+        if matches!(queue, QueueRef::Admin(_)) && self.admin_queue_fail.get() {
+            return Err(AdminError::Hardware);
+        }
         let sq = Sq {
             pfn: pfn.raw(),
             qid: host_qid,
@@ -896,6 +907,12 @@ impl AdminPcie for Fake {
     async fn complete_flr(&self, pfn: Pfn) -> AdminResult<()> {
         self.flrs.borrow_mut().push(pfn.raw());
         Ok(())
+    }
+
+    fn pcie_reset_pending(&self) -> bool {
+        self.pcie_events
+            .borrow()
+            .is_some_and(|e| e.perst_down || e.perst_up || e.flr || e.vflr != 0)
     }
 
     fn link_status(&self) -> Option<LinkStatus> {

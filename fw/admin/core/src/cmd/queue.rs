@@ -159,7 +159,10 @@ impl<P: AdminPal> Admin<P> {
     ///
     /// Stops fetching from the queue and waits for the commands already
     /// fetched to complete before deleting it. If they do not complete in
-    /// time the queue is deleted anyway; their completions are discarded.
+    /// time, the command fails and the queue stays, stopped: the HSM could
+    /// still complete them into a queue created in its place. The host
+    /// retries the deletion, or disables the controller (whose partition the
+    /// HSM disables before the queues go).
     pub(super) async fn cmd_delete_sq(&self, issuer: Issuer, sqe: &AdminSqe) -> CmdResult {
         let f = issuer.pfn;
         let qid = sqe.cdw(10) as u16;
@@ -181,7 +184,7 @@ impl<P: AdminPal> Admin<P> {
                     f.cntrl_id(),
                     qid
                 );
-                break;
+                return Err(AdminStatus::INTERNAL_ERROR);
             }
             self.pal.sleep_ms(DRAIN_POLL_MS).await;
         }

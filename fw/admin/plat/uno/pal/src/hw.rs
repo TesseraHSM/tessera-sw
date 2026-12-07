@@ -379,6 +379,10 @@ impl AdminPcie for UnoAdminPal {
         }
     }
 
+    fn pcie_reset_pending(&self) -> bool {
+        self.pcie_reset_raised()
+    }
+
     fn link_status(&self) -> Option<LinkStatus> {
         pcie::link_status().map(|(speed, width)| LinkStatus { speed, width })
     }

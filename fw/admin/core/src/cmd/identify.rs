@@ -9,6 +9,7 @@
 use tsra_fw_admin_pal_traits::*;
 
 use super::CmdResult;
+use super::Issuer;
 use crate::Admin;
 
 /// Size of the controller data structure.
@@ -63,8 +64,13 @@ pub(crate) fn identify_data(f: Pfn, id: &Identity) -> [u8; IDENTIFY_SIZE] {
 
 impl<P: AdminPal> Admin<P> {
     /// Identify (0x06): copies the controller data structure to PRP1.
-    pub(super) async fn cmd_identify(&self, f: Pfn, sqe: &AdminSqe) -> CmdResult {
+    ///
+    /// The copy runs under the function's lock, so that it is over before
+    /// the function is disabled or reset (and the host reuses the buffer).
+    pub(super) async fn cmd_identify(&self, issuer: Issuer, sqe: &AdminSqe) -> CmdResult {
+        let f = issuer.pfn;
         let data = identify_data(f, &self.pal.identity());
+        let _guard = self.lock_for(f, issuer).await?;
         if self.pal.dma_to_host(f, sqe.prp1(), &data).await.is_err() {
             return Err(AdminStatus::DATA_TRANSFER_ERROR);
         }

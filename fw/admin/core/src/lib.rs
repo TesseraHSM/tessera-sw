@@ -128,6 +128,10 @@ pub struct Admin<P: AdminPal> {
     lm_buf: Mutex<NoopRawMutex, lm::LmBuf>,
     /// The controller task has no change pending or in progress.
     ctrl_idle: Cell<bool>,
+    /// The PCIe task is handling a PCIe reset.
+    pcie_busy: Cell<bool>,
+    /// Bumped whenever the PCIe task starts handling PCIe resets.
+    pcie_resets: Cell<u32>,
     vflr_pending: Cell<u64>,
     /// The VF FLR task is resetting VFs.
     vflr_busy: Cell<bool>,
@@ -150,6 +154,8 @@ impl<P: AdminPal> Admin<P> {
             cmds_busy: Cell::new(0),
             lm_buf: Mutex::new(lm::LmBuf::new()),
             ctrl_idle: Cell::new(true),
+            pcie_busy: Cell::new(false),
+            pcie_resets: Cell::new(0),
             vflr_pending: Cell::new(0),
             vflr_busy: Cell::new(false),
             vflr_kick: Signal::new(),

@@ -9,6 +9,9 @@
 //! set is reset and every resource is freed. Nothing is freed before the
 //! HSM acknowledges, however long it takes (a hung HSM gets the device
 //! reset by the SP). A VF FLR disables only that VF.
+//!
+//! A firmware update waits until no reset is pending or in progress, and
+//! fails if one starts before it reports readiness (`pcie_resets_idle`).
 
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::mutex::MutexGuard;
@@ -25,20 +28,40 @@ const HSM_RESET_TIMEOUT_MS: u32 = 10_000;
 impl<P: AdminPal> Admin<P> {
     /// Handles PERST#, PF FLR, TDISP and IDE events forever.
     pub async fn run_pcie(&self) -> ! {
+        // The link was brought up since the last PERST# assertion.
         let mut link_up = self.pal.link_status().is_some();
+        // After a warm or firmware-update reset, a link that is not up yet
+        // may still be training from the bring-up of the image before: the
+        // first PERST# assertion resets everything as if it was up.
+        let mut link_unknown = !link_up && self.pal.reset_type() != ResetType::Por;
         loop {
             let events = self.pal.pcie_events().await;
+            // Error notifications first: the SP gets them in priority order,
+            // and the resets below may wait long for the HSM.
+            if let Some(tdisp) = events.tdisp {
+                self.queue_tdisp(TdispSource::Tdisp, tdisp.fns, tdisp.regs);
+            }
+            if let Some(status) = events.ide_insecure {
+                self.queue_tdisp(TdispSource::Ide, FnSet::EMPTY, [status, 0, 0, 0, 0]);
+            }
+            let resets = events.perst_down || events.perst_up || events.flr || events.vflr != 0;
+            if resets {
+                self.pcie_busy.set(true);
+                self.pcie_resets.set(self.pcie_resets.get().wrapping_add(1));
+            }
             if events.perst_down {
                 self.doe.notify(DoeNotice::PerstDown);
                 self.queue_tdisp(TdispSource::PerstDown, FnSet::EMPTY, [0; 5]);
-                if link_up {
+                if link_up || link_unknown {
                     link_up = false;
                     info!(self, "pcie: PERST# asserted");
                     self.reset_all(ResetReason::Perst).await;
                     self.pal.perst_down();
                 }
+                link_unknown = false;
             }
             if events.perst_up {
+                link_unknown = false;
                 if !link_up {
                     match self.pal.perst_up().await {
                         Ok(()) => {
@@ -61,6 +84,14 @@ impl<P: AdminPal> Admin<P> {
             if events.flr {
                 self.doe.notify(DoeNotice::Flr);
                 self.queue_tdisp(TdispSource::Flr, FnSet::EMPTY, [0; 5]);
+                // The link may have come up without a PERST# deassertion
+                // this task saw (it was training when the task started).
+                if !link_up && self.pal.link_status().is_some() {
+                    link_up = true;
+                    link_unknown = false;
+                }
+                // Otherwise PERST# superseded the FLR: the next link
+                // bring-up clears its state.
                 if link_up {
                     info!(self, "pcie: PF FLR");
                     self.reset_all(ResetReason::Flr).await;
@@ -74,13 +105,18 @@ impl<P: AdminPal> Admin<P> {
                 self.vflr_kick.signal(());
                 self.queue_tdisp(TdispSource::Flr, FnSet::EMPTY, [0; 5]);
             }
-            if let Some(tdisp) = events.tdisp {
-                self.queue_tdisp(TdispSource::Tdisp, tdisp.fns, tdisp.regs);
-            }
-            if let Some(status) = events.ide_insecure {
-                self.queue_tdisp(TdispSource::Ide, FnSet::EMPTY, [status, 0, 0, 0, 0]);
-            }
+            self.pcie_busy.set(false);
         }
+    }
+
+    /// Whether no PCIe reset (PERST#, PF or VF FLR) is reported but not
+    /// handled yet, or being handled, VF FLRs waiting for their task
+    /// included.
+    pub(crate) fn pcie_resets_idle(&self) -> bool {
+        !self.pcie_busy.get()
+            && !self.pal.pcie_reset_pending()
+            && self.vflr_pending.get() == 0
+            && !self.vflr_busy.get()
     }
 
     /// Resets every function for PERST# or a PF FLR.
@@ -134,19 +170,25 @@ impl<P: AdminPal> Admin<P> {
                     continue;
                 };
                 let _guard = self.lock_fn(f).await;
-                if self.pal.ctrl_state(f).ready {
+                let due = self.funcs.borrow().func(f).disable_due;
+                if self.pal.ctrl_state(f).ready || due {
                     info!(self, "pcie: VF FLR", n);
-                    match self
+                    let confirmed = match self
                         .pal
                         .hsm_pfn_action(f, PfnAction::Disable, HSM_PFN_TIMEOUT_MS)
                         .await
                     {
-                        Ok(status) if !status.is_success() => {
-                            warn!(self, "pcie: HSM VF disable status", n, status.0)
+                        Ok(status) if status.is_success() => true,
+                        Ok(status) => {
+                            warn!(self, "pcie: HSM VF disable status", n, status.0);
+                            false
                         }
-                        Err(_) => warn!(self, "pcie: HSM VF disable no reply", n),
-                        Ok(_) => {}
-                    }
+                        Err(_) => {
+                            warn!(self, "pcie: HSM VF disable no reply", n);
+                            false
+                        }
+                    };
+                    self.funcs.borrow_mut().set_disable_due(f, !confirmed);
                     self.teardown_fn(f);
                 }
                 if self.pal.complete_flr(f).await.is_err() {
