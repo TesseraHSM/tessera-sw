@@ -13,7 +13,10 @@ use tsra_crypto::Signer;
 use tsra_ddi_tbor_test_harness::dev_rev;
 use tsra_ddi_tbor_test_harness::device_is_little_endian;
 use tsra_ddi_tbor_test_harness::wire_coord_len;
+use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
+use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_types::TborEccGenerateKeyReq;
 use tsra_ddi_tbor_types::TborEcdsaSignReq;
 use tsra_ddi_tbor_types::TborEcdsaVerifyReq;
@@ -22,10 +25,14 @@ use tsra_ddi_tbor_types::ECC_CURVE_P256;
 use tsra_ddi_tbor_types::ECC_CURVE_P384;
 use tsra_ddi_tbor_types::ECC_CURVE_P521;
 use tsra_ddi_tbor_types::HASH_ALGO_SHA256;
+use tsra_ddi_tbor_types::KEY_CLASS_AES;
 use tsra_ddi_tbor_types::KEY_CLASS_ECC;
 use tsra_ddi_tbor_types::KEY_USAGE_DERIVE;
+use tsra_ddi_tbor_types::KEY_USAGE_SIGN;
 
 use crate::commands::common::with_generated_ecc_key;
+use crate::commands::common::CO;
+use crate::commands::common::SCOPE_SESSION;
 use crate::commands::ecc_sign::ECC_CURVES;
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
 use crate::commands::unwrap_key::unwrap;
@@ -377,7 +384,7 @@ fn ecdsa_verify_rejects_invalid_signature_lengths() {
                 let mut signature = sign.signature.clone();
                 signature.resize(invalid_len, 0);
 
-                let result = ctx.tbor_oob(
+                ctx.expect_fw_reject_oob(
                     &TborEcdsaVerifyReq {
                         session_id,
                         masked_key: masked_key.clone(),
@@ -387,11 +394,11 @@ fn ecdsa_verify_rejects_invalid_signature_lengths() {
                         signature,
                     },
                     &[message],
-                );
-
-                assert!(
-                    result.is_err(),
-                    "invalid signature length accepted: curve={curve}, len={invalid_len}"
+                    if invalid_len > 144 {
+                        TborStatus::TborInvalidFixedLength
+                    } else {
+                        TborStatus::InvalidArg
+                    },
                 );
             }
         });
@@ -428,12 +435,8 @@ fn ecdsa_verify_rejects_zero_signature_components() {
 
             let zero_both = vec![0; sign.signature.len()];
 
-            for (name, signature) in [
-                ("zero r", zero_r),
-                ("zero s", zero_s),
-                ("zero r and s", zero_both),
-            ] {
-                let result = ctx.tbor_oob(
+            for signature in [zero_r, zero_s, zero_both] {
+                ctx.expect_fw_reject_oob(
                     &TborEcdsaVerifyReq {
                         session_id,
                         masked_key: masked_key.clone(),
@@ -443,11 +446,7 @@ fn ecdsa_verify_rejects_zero_signature_components() {
                         signature,
                     },
                     &[message],
-                );
-
-                assert!(
-                    result.is_err(),
-                    "invalid signature accepted: curve={curve}, case={name}"
+                    TborStatus::EccVerifyFailed,
                 );
             }
         });
@@ -553,7 +552,7 @@ fn ecdsa_verify_rejects_tampered_masked_key() {
                 let mut corrupted = masked_key.clone();
                 corrupted[offset] ^= 0x01;
 
-                let result = ctx.tbor_oob(
+                ctx.expect_fw_reject_oob(
                     &TborEcdsaVerifyReq {
                         session_id,
                         masked_key: corrupted,
@@ -563,11 +562,11 @@ fn ecdsa_verify_rejects_tampered_masked_key() {
                         signature: sign.signature.clone(),
                     },
                     &[message],
-                );
-
-                assert!(
-                    result.is_err(),
-                    "tampered key accepted: curve={curve}, offset={offset}"
+                    if offset == 0 {
+                        TborStatus::InvalidArg
+                    } else {
+                        TborStatus::AesGcmDecryptTagDoesNotMatch
+                    },
                 );
             }
         });
@@ -601,7 +600,7 @@ fn ecdsa_verify_rejects_truncated_masked_key() {
 
                 let truncated = masked_key[..masked_key.len() - removed].to_vec();
 
-                let result = ctx.tbor_oob(
+                ctx.expect_fw_reject_oob(
                     &TborEcdsaVerifyReq {
                         session_id,
                         masked_key: truncated,
@@ -611,11 +610,11 @@ fn ecdsa_verify_rejects_truncated_masked_key() {
                         signature: sign.signature.clone(),
                     },
                     &[message],
-                );
-
-                assert!(
-                    result.is_err(),
-                    "truncated key accepted: curve={curve}, removed={removed}"
+                    if masked_key.len() - removed < 264 {
+                        TborStatus::TborInvalidFixedLength
+                    } else {
+                        TborStatus::MaskedKeyDecodeFailed
+                    },
                 );
             }
         });
@@ -641,7 +640,7 @@ fn ecdsa_verify_rejects_invalid_hash_algorithm() {
             )
             .expect("EcdsaSign");
 
-        let result = ctx.tbor_oob(
+        ctx.expect_fw_reject_oob(
             &TborEcdsaVerifyReq {
                 session_id,
                 masked_key,
@@ -651,9 +650,8 @@ fn ecdsa_verify_rejects_invalid_hash_algorithm() {
                 signature: sign.signature,
             },
             &[message],
+            TborStatus::InvalidArg,
         );
-
-        assert!(result.is_err(), "unsupported hash algorithm accepted");
     });
 }
 
@@ -661,7 +659,7 @@ fn ecdsa_verify_rejects_invalid_hash_algorithm() {
 #[test]
 fn ecdsa_verify_rejects_invalid_session_id() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
-        let message = b"ECDSA invalid session";
+        let message = b"";
 
         let sign = ctx
             .tbor_oob(
@@ -672,11 +670,11 @@ fn ecdsa_verify_rejects_invalid_session_id() {
                     message_index: 0,
                     message_len: message.len() as u16,
                 },
-                &[message],
+                &[],
             )
             .expect("EcdsaSign");
 
-        let result = ctx.tbor_oob(
+        ctx.expect_session_reject(
             &TborEcdsaVerifyReq {
                 session_id: u16::MAX,
                 masked_key,
@@ -685,10 +683,8 @@ fn ecdsa_verify_rejects_invalid_session_id() {
                 message_len: message.len() as u16,
                 signature: sign.signature,
             },
-            &[message],
+            TborStatus::SessionNotFound,
         );
-
-        assert!(result.is_err(), "invalid session ID accepted");
     });
 }
 
@@ -917,4 +913,87 @@ fn ecdsa_verify_accepts_empty_messages_for_all_curves_and_hashes() {
             }
         });
     }
+}
+
+/// Rejects an authenticated key whose class is AES rather than ECC.
+#[test]
+fn ecdsa_verify_rejects_wrong_key_class() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let aes = unwrap(&ctx, session.session_id, KEY_CLASS_AES, &[0x54; 32]);
+
+    ctx.expect_fw_reject_oob(
+        &TborEcdsaVerifyReq {
+            session_id: session.session_id,
+            masked_key: aes.masked_key,
+            hash_algo: HASH_ALGO_SHA256,
+            message_index: 0,
+            message_len: 0,
+            signature: vec![0; 64],
+        },
+        &[],
+        TborStatus::InvalidKeyType,
+    );
+    ctx.session_close(session.session_id)
+        .expect("close session");
+}
+
+/// A session-scoped ECC key cannot be used by a replacement session.
+#[test]
+fn ecdsa_verify_rejects_key_from_other_session() {
+    let ctx = TestCtx::new();
+    let session_a = finalized_co_session(&ctx);
+    let key = ctx
+        .tbor(&TborEccGenerateKeyReq {
+            session_id: session_a.session_id,
+            scope: SCOPE_SESSION,
+            curve: ECC_CURVE_P256,
+            key_usage: KEY_USAGE_SIGN,
+            key_label: Vec::new(),
+        })
+        .expect("generate session-scoped ECC key");
+    let message = b"ECDSA verification across sessions";
+    let sign = ctx
+        .tbor_oob(
+            &TborEcdsaSignReq {
+                session_id: session_a.session_id,
+                masked_key: key.masked_key.clone(),
+                hash_algo: HASH_ALGO_SHA256,
+                message_index: 0,
+                message_len: message.len() as u16,
+            },
+            &[message],
+        )
+        .expect("sign in originating session");
+    let req = TborEcdsaVerifyReq {
+        session_id: session_a.session_id,
+        masked_key: key.masked_key,
+        hash_algo: HASH_ALGO_SHA256,
+        message_index: 0,
+        message_len: message.len() as u16,
+        signature: sign.signature,
+    };
+    ctx.tbor_oob(&req, &[message])
+        .expect("verify in originating session");
+    ctx.session_close(session_a.session_id)
+        .expect("close originating session");
+
+    let opts = SessionOpenInitOptions::new(CO, SessionSuite::EcdhP384).with_psk(&ROTATED_CO_PSK);
+    let pending = ctx
+        .session_open_init_with_options(opts)
+        .expect("open replacement session");
+    let session_b = ctx
+        .session_open_finish(pending)
+        .expect("finish replacement session");
+
+    ctx.expect_fw_reject_oob(
+        &TborEcdsaVerifyReq {
+            session_id: session_b.session_id,
+            ..req
+        },
+        &[message],
+        TborStatus::AesGcmDecryptTagDoesNotMatch,
+    );
+    ctx.session_close(session_b.session_id)
+        .expect("close replacement session");
 }

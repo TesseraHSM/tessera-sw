@@ -12,9 +12,13 @@ use tsra_crypto::RsaPrivateKey;
 use tsra_crypto::RsaPublicKey;
 use tsra_crypto::Signer;
 use tsra_crypto::Verifier;
+use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
+use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_types::TborRsaSignReq;
 use tsra_ddi_tbor_types::TborStatus;
+use tsra_ddi_tbor_types::KEY_CLASS_AES;
 use tsra_ddi_tbor_types::KEY_CLASS_RSA;
 use tsra_ddi_tbor_types::KEY_CLASS_RSA_CRT;
 use tsra_ddi_tbor_types::KEY_USAGE_DECRYPT;
@@ -27,7 +31,12 @@ use tsra_ddi_tbor_types::RSA_PADDING_PSS;
 use tsra_ddi_tbor_types::RSA_SIGN_MESSAGE_MAX_LEN;
 
 use crate::commands::common::rev;
+use crate::commands::common::unwrap_req;
+use crate::commands::common::CO;
+use crate::commands::common::SCOPE_SESSION;
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
+use crate::commands::unwrap_key::get_unwrapping_key;
+use crate::commands::unwrap_key::unwrap;
 use crate::commands::unwrap_key::unwrap_with_usage;
 
 pub(super) fn import_rsa(
@@ -53,6 +62,27 @@ pub(super) fn import_rsa(
     )
     .masked_key;
     (masked, private, public)
+}
+
+/// Imports an RSA key under Session scope (import_rsa uses Local scope).
+/// Session scope is required for testing masked-key isolation across sessions.
+pub(super) fn import_session_rsa(ctx: &TestCtx, session_id: u16) -> (Vec<u8>, RsaPrivateKey) {
+    let private = RsaPrivateKey::generate(256).expect("generate RSA key");
+    let der = private.to_vec().expect("export RSA private key");
+    let hsm_pub = get_unwrapping_key(ctx, session_id);
+    let mut req = unwrap_req(
+        session_id,
+        &hsm_pub,
+        KEY_CLASS_RSA,
+        KEY_USAGE_SIGN | KEY_USAGE_VERIFY,
+        &der,
+    );
+    req.scope = SCOPE_SESSION;
+    let masked_key = ctx
+        .tbor(&req)
+        .expect("import session-scoped RSA key")
+        .masked_key;
+    (masked_key, private)
 }
 
 #[test]
@@ -346,7 +376,7 @@ fn rsa_sign_rejects_invalid_padding() {
         message_len: message.len() as u16,
     };
 
-    assert!(ctx.tbor_oob(&req, &[message]).is_err());
+    ctx.expect_fw_reject_oob(&req, &[message], TborStatus::InvalidArg);
 }
 
 /// Rejects unsupported RSA hash algorithm selectors.
@@ -367,7 +397,7 @@ fn rsa_sign_rejects_invalid_hash_algorithm() {
         message_len: message.len() as u16,
     };
 
-    assert!(ctx.tbor_oob(&req, &[message]).is_err());
+    ctx.expect_fw_reject_oob(&req, &[message], TborStatus::InvalidArg);
 }
 
 /// Rejects PSS salt lengths exceeding the RSA encoding limit.
@@ -389,10 +419,7 @@ fn rsa_sign_rejects_oversized_pss_salt() {
             message_len: message.len() as u16,
         };
 
-        assert!(
-            ctx.tbor_oob(&req, &[message]).is_err(),
-            "invalid salt length accepted: {salt_len}",
-        );
+        ctx.expect_fw_reject_oob(&req, &[message], TborStatus::InvalidArg);
     }
 }
 
@@ -413,7 +440,7 @@ fn rsa_sign_rejects_empty_masked_key() {
         message_len: message.len() as u16,
     };
 
-    assert!(ctx.tbor_oob(&req, &[message]).is_err());
+    ctx.expect_fw_reject_oob(&req, &[message], TborStatus::InvalidArg);
 }
 
 /// Rejects truncated masked keys in both RSA key forms.
@@ -443,10 +470,14 @@ fn rsa_sign_rejects_truncated_masked_keys() {
                 message_len: message.len() as u16,
             };
 
-            assert!(
-                ctx.tbor_oob(&req, &[message]).is_err(),
-                "truncated key accepted: CRT={crt}, removed={removed}",
-            );
+            // A partial block fails framing; removal of a whole block
+            // preserves framing but invalidates the GCM tag.
+            let expected = if removed == 16 {
+                TborStatus::AesGcmDecryptTagDoesNotMatch
+            } else {
+                TborStatus::MaskedKeyDecodeFailed
+            };
+            ctx.expect_fw_reject_oob(&req, &[message], expected);
         }
     }
 }
@@ -480,10 +511,12 @@ fn rsa_sign_rejects_tampered_masked_keys() {
                 message_len: message.len() as u16,
             };
 
-            assert!(
-                ctx.tbor_oob(&req, &[message]).is_err(),
-                "tampered key accepted: CRT={crt}, offset={offset}",
-            );
+            let expected = if offset == 0 {
+                TborStatus::InvalidArg
+            } else {
+                TborStatus::AesGcmDecryptTagDoesNotMatch
+            };
+            ctx.expect_fw_reject_oob(&req, &[message], expected);
         }
     }
 }
@@ -494,7 +527,7 @@ fn rsa_sign_rejects_invalid_session_id() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
     let (masked_key, _, _) = import_rsa(&ctx, session.session_id, 256, false);
-    let message = b"invalid session";
+    assert_ne!(session.session_id, u16::MAX);
 
     let req = TborRsaSignReq {
         session_id: u16::MAX,
@@ -503,10 +536,10 @@ fn rsa_sign_rejects_invalid_session_id() {
         hash_algo: RSA_HASH_SHA256,
         salt_len: None,
         message_index: 0,
-        message_len: message.len() as u16,
+        message_len: 0,
     };
 
-    assert!(ctx.tbor_oob(&req, &[message]).is_err());
+    ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
 }
 
 /// Signs the message selected by a non-zero OOB descriptor index.
@@ -868,10 +901,7 @@ fn rsa_sign_recovers_after_invalid_request() {
         message_len: message.len() as u16,
     };
 
-    assert!(
-        ctx.tbor_oob(&req, &[message]).is_err(),
-        "oversized salt should be rejected",
-    );
+    ctx.expect_fw_reject_oob(&req, &[message], TborStatus::InvalidArg);
 
     req.salt_len = Some(32);
 
@@ -975,11 +1005,69 @@ fn rsa_sign_enforces_hash_dependent_pss_salt_limits() {
 
             req.salt_len = Some((max_salt + 1) as u16);
 
-            assert!(
-                ctx.tbor_oob(&req, &[message]).is_err(),
-                "oversized PSS salt accepted: modulus={modulus_len}, hash={hash_selector}, salt={}",
-                max_salt + 1,
-            );
+            ctx.expect_fw_reject_oob(&req, &[message], TborStatus::InvalidArg);
         }
     }
+}
+
+/// Rejects an authenticated AES key when supplied to RsaSign.
+#[test]
+fn rsa_sign_rejects_wrong_key_class() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let aes = unwrap(&ctx, session.session_id, KEY_CLASS_AES, &[0x54; 32]);
+
+    ctx.expect_fw_reject(
+        &TborRsaSignReq {
+            session_id: session.session_id,
+            masked_key: aes.masked_key,
+            padding: RSA_PADDING_PKCS1_V15,
+            hash_algo: RSA_HASH_SHA256,
+            ..Default::default()
+        },
+        TborStatus::InvalidKeyType,
+    );
+    ctx.session_close(session.session_id)
+        .expect("close CO session");
+}
+
+/// Rejects a session-scoped RSA key from a replacement CO session.
+#[test]
+fn rsa_sign_rejects_key_from_other_session() {
+    let ctx = TestCtx::new();
+    let session_a = finalized_co_session(&ctx);
+    let (masked_key, _) = import_session_rsa(&ctx, session_a.session_id);
+    let message = b"RSA signing across sessions";
+    let req = TborRsaSignReq {
+        session_id: session_a.session_id,
+        masked_key,
+        padding: RSA_PADDING_PKCS1_V15,
+        hash_algo: RSA_HASH_SHA256,
+        message_index: 0,
+        message_len: message.len() as u16,
+        salt_len: None,
+    };
+    ctx.tbor_oob(&req, &[message])
+        .expect("sign in originating session");
+    ctx.session_close(session_a.session_id)
+        .expect("close originating CO session");
+
+    let opts = SessionOpenInitOptions::new(CO, SessionSuite::EcdhP384).with_psk(&ROTATED_CO_PSK);
+    let pending = ctx
+        .session_open_init_with_options(opts)
+        .expect("open replacement CO session");
+    let session_b = ctx
+        .session_open_finish(pending)
+        .expect("finish replacement CO session");
+
+    ctx.expect_fw_reject_oob(
+        &TborRsaSignReq {
+            session_id: session_b.session_id,
+            ..req
+        },
+        &[message],
+        TborStatus::AesGcmDecryptTagDoesNotMatch,
+    );
+    ctx.session_close(session_b.session_id)
+        .expect("close replacement CO session");
 }

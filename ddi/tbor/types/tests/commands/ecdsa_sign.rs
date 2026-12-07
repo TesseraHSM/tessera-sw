@@ -6,19 +6,25 @@
 use tsra_crypto::HashAlgo;
 use tsra_crypto::Hasher;
 use tsra_ddi_tbor_test_harness::dev_rev;
+use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
+use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_types::TborEcdsaSignReq;
 use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::HASH_ALGO_SHA1;
 use tsra_ddi_tbor_types::HASH_ALGO_SHA256;
 use tsra_ddi_tbor_types::HASH_ALGO_SHA384;
 use tsra_ddi_tbor_types::HASH_ALGO_SHA512;
+use tsra_ddi_tbor_types::KEY_CLASS_AES;
 use tsra_ddi_tbor_types::KEY_USAGE_DERIVE;
 
 use crate::commands::common::verify_wire_ecdsa;
 use crate::commands::common::with_generated_ecc_key;
+use crate::commands::common::CO;
 use crate::commands::ecc_sign::ECC_CURVES;
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
+use crate::commands::unwrap_key::unwrap;
 
 /// Verifies OOB message signing across all supported curves and hash algorithms.
 #[test]
@@ -235,6 +241,7 @@ fn ecdsa_sign_verifies_empty_message_for_all_curves_and_hashes() {
         });
     }
 }
+
 /// Verifies SHA384 and SHA512 signing at padding and message length boundaries.
 #[test]
 fn ecdsa_sign_hashes_sha384_and_sha512_boundaries() {
@@ -302,11 +309,13 @@ fn ecdsa_sign_rejects_tampered_masked_key() {
                     message_len: message.len() as u16,
                 };
 
-                assert!(
-                    ctx.tbor_oob(&req, &[message]).is_err(),
-                    "tampered masked key must be rejected: \
-                         curve={curve}, offset={offset}"
-                );
+                // The header is parsed before the authenticated envelope is opened.
+                let expected = if offset == 0 {
+                    TborStatus::InvalidArg
+                } else {
+                    TborStatus::AesGcmDecryptTagDoesNotMatch
+                };
+                ctx.expect_fw_reject_oob(&req, &[message], expected);
             }
         });
     }
@@ -333,11 +342,7 @@ fn ecdsa_sign_rejects_truncated_masked_key() {
                 message_len: message.len() as u16,
             };
 
-            assert!(
-                ctx.tbor_oob(&req, &[message]).is_err(),
-                "truncated masked key must be rejected: \
-                     removed={removed}"
-            );
+            ctx.expect_fw_reject_oob(&req, &[message], TborStatus::TborInvalidFixedLength);
         }
     });
 }
@@ -356,10 +361,7 @@ fn ecdsa_sign_rejects_empty_masked_key() {
             message_len: message.len() as u16,
         };
 
-        assert!(
-            ctx.tbor_oob(&req, &[message]).is_err(),
-            "empty masked key must be rejected"
-        );
+        ctx.expect_fw_reject_oob(&req, &[message], TborStatus::TborInvalidFixedLength);
     });
 }
 
@@ -382,20 +384,22 @@ fn ecdsa_sign_rejects_extended_masked_key() {
                 message_len: message.len() as u16,
             };
 
-            assert!(
-                ctx.tbor_oob(&req, &[message]).is_err(),
-                "extended masked key must be rejected: \
-                     extra={extra}"
-            );
+            // A non-block-aligned envelope fails framing; a full added block
+            // passes framing but invalidates the authentication tag.
+            let expected = if extra == 16 {
+                TborStatus::AesGcmDecryptTagDoesNotMatch
+            } else {
+                TborStatus::MaskedKeyDecodeFailed
+            };
+            ctx.expect_fw_reject_oob(&req, &[message], expected);
         }
     });
 }
+
 /// Rejects signing requests with an invalid session ID.
 #[test]
 fn ecdsa_sign_rejects_invalid_session_id() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
-        let message = b"invalid session test";
-
         assert_ne!(session_id, u16::MAX);
 
         let req = TborEcdsaSignReq {
@@ -403,15 +407,13 @@ fn ecdsa_sign_rejects_invalid_session_id() {
             masked_key,
             hash_algo: HASH_ALGO_SHA256,
             message_index: 0,
-            message_len: message.len() as u16,
+            message_len: 0,
         };
 
-        assert!(
-            ctx.tbor_oob(&req, &[message]).is_err(),
-            "invalid session ID must be rejected"
-        );
+        ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
     });
 }
+
 /// Rejects signing with a session-scoped key after its session is closed.
 #[test]
 fn ecdsa_sign_rejects_closed_session() {
@@ -432,20 +434,15 @@ fn ecdsa_sign_rejects_closed_session() {
     ctx.session_close(session_id)
         .expect("session close should succeed");
 
-    let message = b"closed session signing test";
-
     let req = TborEcdsaSignReq {
         session_id,
         masked_key: key.masked_key,
         hash_algo: HASH_ALGO_SHA256,
         message_index: 0,
-        message_len: message.len() as u16,
+        message_len: 0,
     };
 
-    assert!(
-        ctx.tbor_oob(&req, &[message]).is_err(),
-        "signing after session closure must be rejected"
-    );
+    ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
 }
 
 /// Verifies that signatures authenticate the original message and reject modified messages.
@@ -483,6 +480,7 @@ fn ecdsa_sign_signature_is_bound_to_original_message() {
         });
     }
 }
+
 /// Verifies that SHA256 signatures fail verification with SHA384 or SHA512 digests.
 #[test]
 fn ecdsa_sign_signature_is_bound_to_hash_algorithm() {
@@ -521,6 +519,7 @@ fn ecdsa_sign_signature_is_bound_to_hash_algorithm() {
         }
     });
 }
+
 /// Verifies that tampered signatures fail independent host verification.
 #[test]
 fn ecdsa_sign_tampered_signature_fails_verification() {
@@ -632,6 +631,7 @@ fn ecdsa_sign_accepts_max_message_for_all_curves_and_hashes() {
         });
     }
 }
+
 /// Verifies that valid signing succeeds after rejected requests.
 #[test]
 fn ecdsa_sign_recovers_after_invalid_requests() {
@@ -676,6 +676,7 @@ fn ecdsa_sign_recovers_after_invalid_requests() {
         );
     });
 }
+
 /// Rejects every unsupported one-byte hash algorithm identifier.
 #[test]
 fn ecdsa_sign_rejects_all_unsupported_hash_algorithms() {
@@ -698,4 +699,72 @@ fn ecdsa_sign_rejects_all_unsupported_hash_algorithms() {
             ctx.expect_fw_reject_oob(&req, &[message], TborStatus::InvalidArg);
         }
     });
+}
+
+/// Rejects an authenticated AES key when supplied to EcdsaSign.
+#[test]
+fn ecdsa_sign_rejects_wrong_key_class() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let aes = unwrap(&ctx, session.session_id, KEY_CLASS_AES, &[0x54; 32]);
+
+    ctx.expect_fw_reject(
+        &TborEcdsaSignReq {
+            session_id: session.session_id,
+            masked_key: aes.masked_key,
+            hash_algo: HASH_ALGO_SHA256,
+            message_index: 0,
+            message_len: 0,
+        },
+        TborStatus::InvalidKeyType,
+    );
+    ctx.session_close(session.session_id)
+        .expect("close CO session");
+}
+
+/// Rejects a session-scoped ECC signing key from a replacement CO session.
+#[test]
+fn ecdsa_sign_rejects_key_from_other_session() {
+    let ctx = TestCtx::new();
+    let session_a = finalized_co_session(&ctx);
+    let key = ctx
+        .tbor(&tsra_ddi_tbor_types::TborEccGenerateKeyReq {
+            session_id: session_a.session_id,
+            scope: crate::commands::common::SCOPE_SESSION,
+            curve: ECC_CURVES[0],
+            key_usage: tsra_ddi_tbor_types::KEY_USAGE_SIGN,
+            key_label: Vec::new(),
+        })
+        .expect("generate session-scoped ECC key");
+    let message = b"ECDSA signing across sessions";
+    let req = TborEcdsaSignReq {
+        session_id: session_a.session_id,
+        masked_key: key.masked_key,
+        hash_algo: HASH_ALGO_SHA256,
+        message_index: 0,
+        message_len: message.len() as u16,
+    };
+    ctx.tbor_oob(&req, &[message])
+        .expect("sign in originating session");
+    ctx.session_close(session_a.session_id)
+        .expect("close originating CO session");
+
+    let opts = SessionOpenInitOptions::new(CO, SessionSuite::EcdhP384).with_psk(&ROTATED_CO_PSK);
+    let pending = ctx
+        .session_open_init_with_options(opts)
+        .expect("open replacement CO session");
+    let session_b = ctx
+        .session_open_finish(pending)
+        .expect("finish replacement CO session");
+
+    ctx.expect_fw_reject_oob(
+        &TborEcdsaSignReq {
+            session_id: session_b.session_id,
+            ..req
+        },
+        &[message],
+        TborStatus::AesGcmDecryptTagDoesNotMatch,
+    );
+    ctx.session_close(session_b.session_id)
+        .expect("close replacement CO session");
 }

@@ -9,21 +9,31 @@ use tsra_crypto::KeyGenerationOp;
 use tsra_crypto::RsaHashSignAlgo;
 use tsra_crypto::RsaPrivateKey;
 use tsra_crypto::Signer;
+use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
+use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_types::TborRsaVerifyReq;
 use tsra_ddi_tbor_types::TborStatus;
+use tsra_ddi_tbor_types::KEY_CLASS_AES;
 use tsra_ddi_tbor_types::KEY_CLASS_RSA;
+use tsra_ddi_tbor_types::KEY_CLASS_RSA_CRT;
 use tsra_ddi_tbor_types::KEY_USAGE_DECRYPT;
 use tsra_ddi_tbor_types::KEY_USAGE_ENCRYPT;
 use tsra_ddi_tbor_types::KEY_USAGE_SIGN;
 use tsra_ddi_tbor_types::KEY_USAGE_VERIFY;
 use tsra_ddi_tbor_types::RSA_HASH_SHA256;
+use tsra_ddi_tbor_types::RSA_HASH_SHA384;
+use tsra_ddi_tbor_types::RSA_HASH_SHA512;
 use tsra_ddi_tbor_types::RSA_PADDING_PKCS1_V15;
 use tsra_ddi_tbor_types::RSA_PADDING_PSS;
 
 use crate::commands::common::rev;
+use crate::commands::common::CO;
 use crate::commands::rsa_sign::import_rsa;
+use crate::commands::rsa_sign::import_session_rsa;
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
+use crate::commands::unwrap_key::unwrap;
 use crate::commands::unwrap_key::unwrap_with_usage;
 
 #[test]
@@ -624,10 +634,7 @@ fn rsa_verify_rejects_oversized_message_before_oob_read() {
     for message_len in [message.len() as u16 + 1, 4096, u16::MAX] {
         req.message_len = message_len;
 
-        assert!(
-            ctx.tbor_oob(&req, &[message]).is_err(),
-            "oversized message must be rejected: len={message_len}"
-        );
+        ctx.expect_fw_reject_oob(&req, &[message], TborStatus::InvalidArg);
     }
 }
 
@@ -662,10 +669,7 @@ fn rsa_verify_rejects_out_of_range_message_index() {
     for message_index in [1, 2, 0xFF] {
         req.message_index = message_index;
 
-        assert!(
-            ctx.tbor_oob(&req, &[message]).is_err(),
-            "invalid message index must be rejected: index={message_index}"
-        );
+        ctx.expect_fw_reject_oob(&req, &[message], TborStatus::InvalidArg);
     }
 }
 
@@ -701,10 +705,12 @@ fn rsa_verify_rejects_tampered_masked_key() {
         req.masked_key = masked_key.clone();
         req.masked_key[index] ^= 0x01;
 
-        assert!(
-            ctx.tbor_oob(&req, &[message]).is_err(),
-            "tampered masked key must be rejected: index={index}"
-        );
+        let expected = if index == 0 {
+            TborStatus::InvalidArg
+        } else {
+            TborStatus::AesGcmDecryptTagDoesNotMatch
+        };
+        ctx.expect_fw_reject_oob(&req, &[message], expected);
     }
 }
 
@@ -739,10 +745,12 @@ fn rsa_verify_rejects_truncated_masked_key() {
     for removed in [1, 2, 4, 8, 16] {
         req.masked_key = masked_key[..masked_key.len() - removed].to_vec();
 
-        assert!(
-            ctx.tbor_oob(&req, &[message]).is_err(),
-            "truncated masked key must be rejected: removed={removed}"
-        );
+        let expected = if removed == 16 {
+            TborStatus::AesGcmDecryptTagDoesNotMatch
+        } else {
+            TborStatus::MaskedKeyDecodeFailed
+        };
+        ctx.expect_fw_reject_oob(&req, &[message], expected);
     }
 }
 
@@ -799,11 +807,11 @@ fn rsa_verify_rejects_invalid_session_id() {
 
     let (masked_key, private_key, _) = import_rsa(&ctx, session.session_id, 256, true);
 
-    let message = b"RSA session validation";
+    assert_ne!(session.session_id, u16::MAX);
 
     let mut signer = RsaHashSignAlgo::with_pkcs1_padding(HashAlgo::sha256());
 
-    let signature = Signer::sign_vec(&mut signer, &private_key, message).expect("host sign");
+    let signature = Signer::sign_vec(&mut signer, &private_key, &[]).expect("host sign");
 
     let mut req = TborRsaVerifyReq {
         session_id: session.session_id,
@@ -811,20 +819,16 @@ fn rsa_verify_rejects_invalid_session_id() {
         padding: RSA_PADDING_PKCS1_V15,
         hash_algo: RSA_HASH_SHA256,
         message_index: 0,
-        message_len: message.len() as u16,
+        message_len: 0,
         signature: rev(&signature),
         ..Default::default()
     };
 
-    ctx.tbor_oob(&req, &[message])
-        .expect("valid session verifies");
+    ctx.tbor(&req).expect("valid session verifies");
 
     req.session_id = u16::MAX;
 
-    assert!(
-        ctx.tbor_oob(&req, &[message]).is_err(),
-        "invalid session ID must be rejected"
-    );
+    ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
 }
 
 /// Confirms successful verification remains possible after repeated failures.
@@ -864,4 +868,293 @@ fn rsa_verify_recovers_after_failed_verification() {
         ctx.tbor_oob(&req, &[message])
             .expect("verification recovers after failure");
     }
+}
+
+/// Rejects an authenticated AES key when supplied to RsaVerify.
+#[test]
+fn rsa_verify_rejects_wrong_key_class() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let (masked_key, private, _) = import_rsa(&ctx, session.session_id, 256, true);
+    let aes = unwrap(&ctx, session.session_id, KEY_CLASS_AES, &[0x54; 32]);
+    let message = b"RSA verify wrong key class";
+    let mut signer = RsaHashSignAlgo::with_pkcs1_padding(HashAlgo::sha256());
+    let signature = Signer::sign_vec(&mut signer, &private, message).expect("host sign");
+    let req = TborRsaVerifyReq {
+        session_id: session.session_id,
+        masked_key,
+        padding: RSA_PADDING_PKCS1_V15,
+        hash_algo: RSA_HASH_SHA256,
+        message_index: 0,
+        message_len: message.len() as u16,
+        signature: rev(&signature),
+        ..Default::default()
+    };
+    ctx.tbor_oob(&req, &[message]).expect("verify with RSA key");
+    ctx.expect_fw_reject_oob(
+        &TborRsaVerifyReq {
+            masked_key: aes.masked_key,
+            ..req
+        },
+        &[message],
+        TborStatus::InvalidKeyType,
+    );
+    ctx.session_close(session.session_id)
+        .expect("close CO session");
+}
+
+/// Rejects a session-scoped RSA verification key from a replacement CO session.
+#[test]
+fn rsa_verify_rejects_key_from_other_session() {
+    let ctx = TestCtx::new();
+    let session_a = finalized_co_session(&ctx);
+    let (masked_key, private) = import_session_rsa(&ctx, session_a.session_id);
+    let message = b"RSA verification across sessions";
+    let mut signer = RsaHashSignAlgo::with_pkcs1_padding(HashAlgo::sha256());
+    let signature = Signer::sign_vec(&mut signer, &private, message).expect("host sign");
+    let req = TborRsaVerifyReq {
+        session_id: session_a.session_id,
+        masked_key,
+        padding: RSA_PADDING_PKCS1_V15,
+        hash_algo: RSA_HASH_SHA256,
+        message_index: 0,
+        message_len: message.len() as u16,
+        signature: rev(&signature),
+        ..Default::default()
+    };
+    ctx.tbor_oob(&req, &[message])
+        .expect("verify in originating session");
+    ctx.session_close(session_a.session_id)
+        .expect("close originating CO session");
+
+    let opts = SessionOpenInitOptions::new(CO, SessionSuite::EcdhP384).with_psk(&ROTATED_CO_PSK);
+    let pending = ctx
+        .session_open_init_with_options(opts)
+        .expect("open replacement CO session");
+    let session_b = ctx
+        .session_open_finish(pending)
+        .expect("finish replacement CO session");
+
+    ctx.expect_fw_reject_oob(
+        &TborRsaVerifyReq {
+            session_id: session_b.session_id,
+            ..req
+        },
+        &[message],
+        TborStatus::AesGcmDecryptTagDoesNotMatch,
+    );
+    ctx.session_close(session_b.session_id)
+        .expect("close replacement CO session");
+}
+
+/// Runs the message-size boundary with an independently generated host signature.
+fn check_rsa_verify_message_limit(message_len: usize, reject: bool) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let (masked_key, private, _) = import_rsa(&ctx, session.session_id, 256, true);
+    let message: Vec<u8> = (0..message_len).map(|index| (index % 251) as u8).collect();
+
+    for padding in [RSA_PADDING_PKCS1_V15, RSA_PADDING_PSS] {
+        let mut signer = if padding == RSA_PADDING_PSS {
+            RsaHashSignAlgo::with_pss_padding(HashAlgo::sha256(), 32)
+        } else {
+            RsaHashSignAlgo::with_pkcs1_padding(HashAlgo::sha256())
+        };
+        let signature = Signer::sign_vec(&mut signer, &private, &message)
+            .expect("host signs complete boundary message");
+        let req = TborRsaVerifyReq {
+            session_id: session.session_id,
+            masked_key: masked_key.clone(),
+            padding,
+            hash_algo: RSA_HASH_SHA256,
+            salt_len: (padding == RSA_PADDING_PSS).then_some(32),
+            message_index: 0,
+            message_len: message_len as u16,
+            signature: rev(&signature),
+        };
+        if reject {
+            // Supply the complete OOB item so the message cap, not a length
+            // mismatch or a bad signature, is the reason for rejection.
+            ctx.expect_fw_reject_oob(&req, &[message.as_slice()], TborStatus::InvalidArg);
+        } else {
+            ctx.tbor_oob(&req, &[message.as_slice()])
+                .expect("8192-byte message verifies");
+        }
+    }
+    ctx.session_close(session.session_id)
+        .expect("close CO session");
+}
+
+/// Accepts the inclusive maximum raw message length for both RSA paddings.
+#[test]
+fn rsa_verify_accepts_message_8192() {
+    check_rsa_verify_message_limit(8192, false);
+}
+
+/// Rejects a complete raw message one byte above the maximum for both paddings.
+#[test]
+fn rsa_verify_rejects_message_8193() {
+    check_rsa_verify_message_limit(8193, true);
+}
+
+/// Checks one modulus/hash-specific PSS limit for both RSA private-key forms.
+fn check_rsa_verify_pss_salt_limit(
+    modulus_len: usize,
+    hash_selector: u8,
+    hash: HashAlgo,
+    max_salt: usize,
+    reject_overflow: bool,
+) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let private = RsaPrivateKey::generate(modulus_len).expect("generate RSA key");
+    let der = private.to_vec().expect("export RSA private key");
+    let message = b"RSA verify hash-dependent PSS salt limit";
+    let mut signer = RsaHashSignAlgo::with_pss_padding(hash, max_salt);
+    let signature = Signer::sign_vec(&mut signer, &private, message)
+        .expect("host PSS sign at exact maximum salt length");
+    let wire_signature = rev(&signature);
+
+    for class in [KEY_CLASS_RSA, KEY_CLASS_RSA_CRT] {
+        let masked_key = unwrap_with_usage(
+            &ctx,
+            session.session_id,
+            class,
+            KEY_USAGE_SIGN | KEY_USAGE_VERIFY,
+            &der,
+        )
+        .masked_key;
+        let mut req = TborRsaVerifyReq {
+            session_id: session.session_id,
+            masked_key,
+            padding: RSA_PADDING_PSS,
+            hash_algo: hash_selector,
+            salt_len: Some(max_salt as u16),
+            message_index: 0,
+            message_len: message.len() as u16,
+            signature: wire_signature.clone(),
+        };
+        ctx.tbor_oob(&req, &[message]).unwrap_or_else(|error| {
+            panic!(
+                "maximum salt verification failed: modulus={modulus_len}, \
+                 class={class}, hash={hash_selector}, salt={max_salt}: {error}"
+            )
+        });
+        if reject_overflow {
+            // Only the salt selector changes. A valid signature at the
+            // boundary must not be accepted with an out-of-range salt.
+            req.salt_len = Some((max_salt + 1) as u16);
+            ctx.expect_fw_reject_oob(&req, &[message], TborStatus::InvalidArg);
+        }
+    }
+    ctx.session_close(session.session_id)
+        .expect("close CO session");
+}
+
+/// Accepts the 222-byte maximum salt for RSA-2048/SHA-256.
+#[test]
+fn rsa_verify_2048_sha256_accepts_max_salt() {
+    check_rsa_verify_pss_salt_limit(256, RSA_HASH_SHA256, HashAlgo::sha256(), 222, false);
+}
+
+/// Rejects 223 bytes of salt (maximum 222) for RSA-2048/SHA-256.
+#[test]
+fn rsa_verify_2048_sha256_rejects_max_salt_plus_one() {
+    check_rsa_verify_pss_salt_limit(256, RSA_HASH_SHA256, HashAlgo::sha256(), 222, true);
+}
+
+/// Accepts the 206-byte maximum salt for RSA-2048/SHA-384.
+#[test]
+fn rsa_verify_2048_sha384_accepts_max_salt() {
+    check_rsa_verify_pss_salt_limit(256, RSA_HASH_SHA384, HashAlgo::sha384(), 206, false);
+}
+
+/// Rejects 207 bytes of salt (maximum 206) for RSA-2048/SHA-384.
+#[test]
+fn rsa_verify_2048_sha384_rejects_max_salt_plus_one() {
+    check_rsa_verify_pss_salt_limit(256, RSA_HASH_SHA384, HashAlgo::sha384(), 206, true);
+}
+
+/// Accepts the 190-byte maximum salt for RSA-2048/SHA-512.
+#[test]
+fn rsa_verify_2048_sha512_accepts_max_salt() {
+    check_rsa_verify_pss_salt_limit(256, RSA_HASH_SHA512, HashAlgo::sha512(), 190, false);
+}
+
+/// Rejects 191 bytes of salt (maximum 190) for RSA-2048/SHA-512.
+#[test]
+fn rsa_verify_2048_sha512_rejects_max_salt_plus_one() {
+    check_rsa_verify_pss_salt_limit(256, RSA_HASH_SHA512, HashAlgo::sha512(), 190, true);
+}
+
+/// Accepts the 350-byte maximum salt for RSA-3072/SHA-256.
+#[test]
+fn rsa_verify_3072_sha256_accepts_max_salt() {
+    check_rsa_verify_pss_salt_limit(384, RSA_HASH_SHA256, HashAlgo::sha256(), 350, false);
+}
+
+/// Rejects 351 bytes of salt (maximum 350) for RSA-3072/SHA-256.
+#[test]
+fn rsa_verify_3072_sha256_rejects_max_salt_plus_one() {
+    check_rsa_verify_pss_salt_limit(384, RSA_HASH_SHA256, HashAlgo::sha256(), 350, true);
+}
+
+/// Accepts the 334-byte maximum salt for RSA-3072/SHA-384.
+#[test]
+fn rsa_verify_3072_sha384_accepts_max_salt() {
+    check_rsa_verify_pss_salt_limit(384, RSA_HASH_SHA384, HashAlgo::sha384(), 334, false);
+}
+
+/// Rejects 335 bytes of salt (maximum 334) for RSA-3072/SHA-384.
+#[test]
+fn rsa_verify_3072_sha384_rejects_max_salt_plus_one() {
+    check_rsa_verify_pss_salt_limit(384, RSA_HASH_SHA384, HashAlgo::sha384(), 334, true);
+}
+
+/// Accepts the 318-byte maximum salt for RSA-3072/SHA-512.
+#[test]
+fn rsa_verify_3072_sha512_accepts_max_salt() {
+    check_rsa_verify_pss_salt_limit(384, RSA_HASH_SHA512, HashAlgo::sha512(), 318, false);
+}
+
+/// Rejects 319 bytes of salt (maximum 318) for RSA-3072/SHA-512.
+#[test]
+fn rsa_verify_3072_sha512_rejects_max_salt_plus_one() {
+    check_rsa_verify_pss_salt_limit(384, RSA_HASH_SHA512, HashAlgo::sha512(), 318, true);
+}
+
+/// Accepts the 478-byte maximum salt for RSA-4096/SHA-256.
+#[test]
+fn rsa_verify_4096_sha256_accepts_max_salt() {
+    check_rsa_verify_pss_salt_limit(512, RSA_HASH_SHA256, HashAlgo::sha256(), 478, false);
+}
+
+/// Rejects 479 bytes of salt (maximum 478) for RSA-4096/SHA-256.
+#[test]
+fn rsa_verify_4096_sha256_rejects_max_salt_plus_one() {
+    check_rsa_verify_pss_salt_limit(512, RSA_HASH_SHA256, HashAlgo::sha256(), 478, true);
+}
+
+/// Accepts the 462-byte maximum salt for RSA-4096/SHA-384.
+#[test]
+fn rsa_verify_4096_sha384_accepts_max_salt() {
+    check_rsa_verify_pss_salt_limit(512, RSA_HASH_SHA384, HashAlgo::sha384(), 462, false);
+}
+
+/// Rejects 463 bytes of salt (maximum 462) for RSA-4096/SHA-384.
+#[test]
+fn rsa_verify_4096_sha384_rejects_max_salt_plus_one() {
+    check_rsa_verify_pss_salt_limit(512, RSA_HASH_SHA384, HashAlgo::sha384(), 462, true);
+}
+
+/// Accepts the 446-byte maximum salt for RSA-4096/SHA-512.
+#[test]
+fn rsa_verify_4096_sha512_accepts_max_salt() {
+    check_rsa_verify_pss_salt_limit(512, RSA_HASH_SHA512, HashAlgo::sha512(), 446, false);
+}
+
+/// Rejects 447 bytes of salt (maximum 446) for RSA-4096/SHA-512.
+#[test]
+fn rsa_verify_4096_sha512_rejects_max_salt_plus_one() {
+    check_rsa_verify_pss_salt_limit(512, RSA_HASH_SHA512, HashAlgo::sha512(), 446, true);
 }
