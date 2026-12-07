@@ -24,7 +24,8 @@ pub trait AdminIo {
     ///
     /// Entries that fail the platform's own checks (bad buffer, unknown
     /// source, fetch error) are released by the platform and never
-    /// returned. Only one task calls this.
+    /// returned, and so are commands fetched from an admin submission queue
+    /// that was deleted since. Only one task calls this.
     async fn recv_cmd(&self) -> AdminCmd;
 
     /// Posts the completion of `cmd` to its function's admin completion

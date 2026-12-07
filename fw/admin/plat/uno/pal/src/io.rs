@@ -6,9 +6,13 @@
 //!
 //! A function has one admin command in flight: its admin submission queue
 //! has one credit, returned with the command's buffer once the command's
-//! completion was posted. A command handle carries the generation of its
-//! function's admin queue, so a command fetched from a queue that was
-//! deleted meanwhile neither completes into nor credits its successor.
+//! completion was posted. Every creation and deletion of a function's admin
+//! submission queue starts a new generation of it. Before a generation
+//! changes, the entries the hardware delivered so far are taken off the
+//! receive ring with the generation they were fetched under, so a command
+//! fetched from a queue deleted since is dropped: it neither runs, nor
+//! completes into or credits the queue created in its place (which starts
+//! with a full credit).
 //!
 //! Host DMA goes through one bounce buffer, one copy at a time. A copy
 //! returns only once the GDMA finished it: a copy the GDMA does not finish
@@ -69,6 +73,9 @@ const DMA_BUF: u32 = IO_GSRAM_BASE + ADMIN_DMA_BUF_OFFSET;
 /// Largest copy (one host page).
 const DMA_CHUNK: usize = 4096;
 
+/// Delivered entries the capture ring holds: one per command buffer.
+const CAPTURE: usize = ucd::RING as usize;
+
 /// Interface (memory location) of a function's host memory.
 pub fn host_ifc(f: Pfn) -> u32 {
     if f.is_pf() {
@@ -102,6 +109,12 @@ pub struct QueueIo {
     tx_wakers: [Cell<Option<Waker>>; TX_SLOTS],
     /// Generation of each function's admin submission queue.
     sq_gen: [Cell<u8>; NUM_FUNCTIONS],
+    /// Delivered entries taken off the receive ring before a generation
+    /// changed, each with the generation it was fetched under: `cap_len`
+    /// entries in order from `cap_head`.
+    captured: [Cell<Option<(ucd::RxEntry, u8)>>; CAPTURE],
+    cap_head: Cell<usize>,
+    cap_len: Cell<usize>,
     dma_lock: Mutex<NoopRawMutex, ()>,
     dma_tag: Cell<u16>,
     dma_done: Pending<Option<(u16, bool)>>,
@@ -117,6 +130,9 @@ impl QueueIo {
             tx: [const { Cell::new(TX_FREE) }; TX_SLOTS],
             tx_wakers: [const { Cell::new(None) }; TX_SLOTS],
             sq_gen: [const { Cell::new(0) }; NUM_FUNCTIONS],
+            captured: [const { Cell::new(None) }; CAPTURE],
+            cap_head: Cell::new(0),
+            cap_len: Cell::new(0),
             dma_lock: Mutex::new(()),
             dma_tag: Cell::new(0),
             dma_done: Pending::new(None),
@@ -125,10 +141,43 @@ impl QueueIo {
     }
 
     /// A new generation of `f`'s admin submission queue (created or
-    /// deleted).
+    /// deleted). The entries delivered so far keep the generation they were
+    /// fetched under.
     pub fn bump_gen(&self, f: Pfn) {
+        self.capture();
         let generation = &self.sq_gen[f.index()];
         generation.set(generation.get().wrapping_add(1));
+    }
+
+    /// The generation of the admin submission queue of controller `queue`
+    /// now.
+    fn generation_of(&self, queue: u32) -> u8 {
+        Pfn::from_cntrl_id(queue).map_or(0, |f| self.sq_gen[f.index()].get())
+    }
+
+    /// Takes every entry delivered so far off the receive ring, with the
+    /// generation of its admin submission queue.
+    fn capture(&self) {
+        while self.cap_len.get() < CAPTURE {
+            let Some(rx) = ucd::rx_pop() else {
+                break;
+            };
+            let i = (self.cap_head.get() + self.cap_len.get()) % CAPTURE;
+            self.captured[i].set(Some((rx, self.generation_of(rx.queue))));
+            self.cap_len.set(self.cap_len.get() + 1);
+        }
+    }
+
+    /// The next delivered entry with the generation it was fetched under:
+    /// the captured entries first, in order.
+    fn next_rx(&self) -> Option<(ucd::RxEntry, u8)> {
+        if self.cap_len.get() == 0 {
+            return ucd::rx_pop().map(|rx| (rx, self.generation_of(rx.queue)));
+        }
+        let i = self.cap_head.get();
+        self.cap_head.set((i + 1) % CAPTURE);
+        self.cap_len.set(self.cap_len.get() - 1);
+        self.captured[i].take()
     }
 
     // -- Run loop -------------------------------------------------------
@@ -164,20 +213,32 @@ impl QueueIo {
 
     // -- Commands --------------------------------------------------------
 
-    /// Turns a delivered entry into a command, or releases it.
-    fn accept(&self, rx: ucd::RxEntry) -> Option<AdminCmd> {
+    /// Turns a delivered entry, fetched under admin queue generation
+    /// `generation`, into a command, or releases it.
+    fn accept(&self, rx: ucd::RxEntry, generation: u8) -> Option<AdminCmd> {
         let Some(slot) = ucd::sqe_index(rx.buf) else {
             LOG.log(Level::Error, 0, "io: command in unknown buffer", &[rx.buf]);
             return None;
         };
+        let source = Pfn::from_cntrl_id(rx.queue);
+        // An entry of an admin queue deleted since has no queue to complete
+        // into, and its credit went with the queue.
+        let current = source.is_some_and(|f| self.sq_gen[f.index()].get() == generation);
         match pfn_of_ifc(rx.ifc) {
-            Some(f) if rx.ok && rx.queue == u32::from(f.cntrl_id()) => {
-                let generation = self.sq_gen[f.index()].get();
-                Some(AdminCmd {
-                    pfn: f,
-                    sqe: AdminSqe(ucd::read_sqe(rx.buf)),
-                    slot: slot as u16 | u16::from(generation) << 8,
-                })
+            Some(f) if rx.ok && source == Some(f) && current => Some(AdminCmd {
+                pfn: f,
+                sqe: AdminSqe(ucd::read_sqe(rx.buf)),
+                slot: slot as u16 | u16::from(generation) << 8,
+            }),
+            Some(f) if rx.ok && source == Some(f) => {
+                LOG.log(
+                    Level::Info,
+                    0,
+                    "io: dropped command of a deleted admin queue",
+                    &[rx.queue],
+                );
+                ucd::rx_release(rx.buf);
+                None
             }
             _ => {
                 LOG.log(
@@ -187,11 +248,8 @@ impl QueueIo {
                     &[rx.queue, rx.ifc, u32::from(rx.ok)],
                 );
                 ucd::rx_release(rx.buf);
-                if (rx.queue as usize) < NUM_FUNCTIONS {
-                    ucd::return_credit(DevQueue {
-                        group: 0,
-                        dev: rx.queue as usize,
-                    });
+                if let (Some(f), true) = (source, current) {
+                    ucd::return_credit(admin_dev(f));
                 }
                 None
             }
@@ -200,8 +258,8 @@ impl QueueIo {
 
     pub async fn recv(&self) -> AdminCmd {
         loop {
-            while let Some(rx) = ucd::rx_pop() {
-                if let Some(cmd) = self.accept(rx) {
+            while let Some((rx, generation)) = self.next_rx() {
+                if let Some(cmd) = self.accept(rx, generation) {
                     return cmd;
                 }
             }
