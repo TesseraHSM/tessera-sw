@@ -11,9 +11,12 @@
 //! partition is `Enabled` with its identity kept and can be provisioned again.
 //!
 //! Behaviour on this firmware:
-//! - Requires a device (PF or VF) and firmware with Tessera test hooks.
-//!   [`common::has_test_capabilities`] checks both before any setup and
-//!   skips the case otherwise; a failed capability query fails it.
+//! - Skipped on the socket simulator.
+//! - Requires firmware with Tessera test hooks. Before any setup, the test
+//!   opens a short-lived CU session and calls
+//!   [`common::has_test_capabilities`] on it; production images and the
+//!   socket simulator have no test hooks and the case is skipped, as is
+//!   firmware built without `tsra_test_hooks`.
 //! - The crash is sent as an MBOR `TestAction` on a TBOR CU session, through
 //!   the same device handle that owns that session.
 //! - Holds the test-hook suite's cross-process lock, so it never resets or
@@ -168,6 +171,24 @@ fn poll_recovered(ctx: &TestCtx) -> Result<TborPartInfoResp, String> {
     }
 }
 
+/// Check the firmware's test hooks before any setup, on a short-lived CU
+/// session (`TestCapabilities` is an in-session `TestAction`).
+///
+/// Uses its own [`TestCtx`]: `bootstrap_rotated_cu` rotates the CU PSK, and
+/// the test's own `TestCtx::new` resets the device again, so the rotation
+/// does not carry over into the test.
+fn tbor_has_test_capabilities(required: u32) -> bool {
+    let ctx = TestCtx::new();
+    let cu = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
+    let supported = has_test_capabilities(ctx.dev(), cu.session_id, required);
+    let close = ctx.session_close(cu.session_id);
+    assert!(
+        close.is_ok(),
+        "capability check: CU session close failed: {close:?}"
+    );
+    supported
+}
+
 /// Crash the Admin core with the partition provisioned to `stage`, then
 /// confirm it recovers to `Enabled` with the same identity, and that the host
 /// can provision it again and open CO and CU sessions.
@@ -179,10 +200,14 @@ fn poll_recovered(ctx: &TestCtx) -> Result<TborPartInfoResp, String> {
 /// - Open CO/CU sessions: the next test opens fresh ones after its NSSR.
 /// - A device that does not recover: later tests fail for that reason.
 fn crash_and_recover(stage: Stage) {
-    if !has_test_capabilities(TEST_CAP_TSRA_TEST_HOOKS) {
+    if tsra_ddi::sock_selected() {
+        println!("Skipped TBOR crash test on the socket simulator.");
         return;
     }
     let _hardware_test_lock = HardwareTestLock::acquire();
+    if !tbor_has_test_capabilities(TEST_CAP_TSRA_TEST_HOOKS) {
+        return;
+    }
     let ctx = TestCtx::new();
 
     // CU session that may carry a crash; set before `TriggerCrash` is sent.

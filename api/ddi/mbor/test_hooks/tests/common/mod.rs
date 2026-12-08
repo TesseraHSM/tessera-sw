@@ -116,43 +116,33 @@ impl Drop for HardwareTestLock {
     }
 }
 
-/// Entry gate for every test-hook test: call it first and return when it
-/// returns `false`.
+/// Entry check for every test-hook test: call it first, on the test's own
+/// session, and return when it returns `false`.
 ///
-/// Queries every listed device, since [`ddi_dev_test`] sets up and tests
-/// each of them. Returns `false`, after printing why, on the socket
-/// simulator and when any device's firmware lacks a `TEST_CAP_*` bit in
-/// `required` (wrong test hooks compiled), so no device is set up for a test
-/// it can't run. Panics if a capability query fails: every image answers it,
-/// without a session. When it returns `true`, the test can treat its
-/// test-hook commands as supported on every device.
-pub fn has_test_capabilities(required: u32) -> bool {
-    if sock_selected() {
-        println!("Skipped: test hooks need a device, not the socket simulator.");
-        return false;
-    }
-    let _hardware_test_lock = HardwareTestLock::acquire();
-    let ddi = DdiTest::default();
-    let dev_infos = ddi.dev_info_list();
-    assert!(!dev_infos.is_empty(), "No devices found");
-    for dev_info in dev_infos.iter() {
-        let dev = ddi.open_dev(&dev_info.path).unwrap();
-        let caps = helper_test_capabilities(&dev);
-        assert!(
-            caps.is_ok(),
-            "{}: TestCapabilities failed: {caps:?}",
-            dev_info.path
-        );
-        let caps = caps.unwrap();
-        if caps & required != required {
+/// `TestCapabilities` is a `TestAction` sub-action, so it needs a session.
+/// [`ddi_dev_test`] opens one per device, so each device is checked before
+/// its test body runs. Returns `false`, after printing why, when the
+/// firmware has no test hooks (it answers `UnsupportedCmd`: a production
+/// image or the socket simulator) or lacks a `TEST_CAP_*` bit in `required`
+/// (wrong test hooks compiled). Panics on any other error. When it returns
+/// `true`, the test can treat its test-hook commands as supported.
+pub fn has_test_capabilities(dev: &<DdiTest as Ddi>::Dev, session_id: u16, required: u32) -> bool {
+    match helper_test_capabilities(dev, session_id) {
+        Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) => {
             println!(
-                "Skipped: wrong test hooks compiled on {} (firmware caps {caps:#x}, test needs {required:#x}).",
-                dev_info.path
+                "Skipped: firmware has no test hooks (TestCapabilities answered UnsupportedCmd)."
             );
-            return false;
+            false
         }
+        Err(err) => panic!("TestCapabilities failed: {err:?}"),
+        Ok(caps) if caps & required != required => {
+            println!(
+                "Skipped: wrong test hooks compiled (firmware caps {caps:#x}, test needs {required:#x})."
+            );
+            false
+        }
+        Ok(_) => true,
     }
-    true
 }
 
 /// Run `test` against every discovered device, wrapping it in the shared

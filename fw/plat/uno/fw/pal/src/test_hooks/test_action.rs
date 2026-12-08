@@ -33,6 +33,7 @@ use super::get_rng;
 use super::negative_self_test;
 #[cfg(feature = "fips_validation_hooks")]
 use super::raw_key_import;
+use super::test_capabilities;
 #[cfg(feature = "tsra_test_hooks")]
 use super::trigger_crash;
 use crate::UnoHsmIo;
@@ -81,6 +82,8 @@ enum SupportedTestAction {
     /// Generate random bytes for validation.
     #[cfg(feature = "fips_validation_hooks")]
     GetRng = 27,
+    /// Report which hook features this image has.
+    TestCapabilities = 28,
 }
 
 /// Decoded action and field count from the outer TestAction request map.
@@ -123,6 +126,9 @@ impl TryFrom<u32> for SupportedTestAction {
         #[cfg(feature = "fips_validation_hooks")]
         if value == Self::GetRng as u32 {
             return Ok(Self::GetRng);
+        }
+        if value == Self::TestCapabilities as u32 {
+            return Ok(Self::TestCapabilities);
         }
         Err(HsmError::UnsupportedCmd)
     }
@@ -195,6 +201,14 @@ pub(super) async fn dispatch<'p>(
             let mut payload_decoder = MborDecoder::new(payload);
             get_rng::dispatch(pal, io, hdr, &mut payload_decoder, payload_len)
         }
+        SupportedTestAction::TestCapabilities => test_capabilities::dispatch(
+            pal,
+            io,
+            hdr,
+            decoder,
+            selector.request_field_count,
+            request_len,
+        ),
     }
 }
 
@@ -247,7 +261,6 @@ where
 ///
 /// Parameterless actions contain `{1: action, 2: bytes()}` and must carry an
 /// empty payload with no trailing outer bytes.
-#[cfg(feature = "tsra_test_hooks")]
 pub(super) fn expect_empty_payload(
     decoder: &mut MborDecoder<'_>,
     request_field_count: u8,
@@ -291,10 +304,20 @@ pub(super) fn encode_success<'p>(
     io: &UnoHsmIo,
     hdr: &ReqHdr,
 ) -> HsmResult<&'p HsmDmaBuf> {
+    encode_result(pal, io, hdr, None)
+}
+
+/// Encode a successful action response carrying `result`.
+pub(super) fn encode_result<'p>(
+    pal: &'p UnoHsmPal,
+    io: &UnoHsmIo,
+    hdr: &ReqHdr,
+    result: Option<u32>,
+) -> HsmResult<&'p HsmDmaBuf> {
     let resp = pal.dma_alloc_var(io, |buf| {
         encode_resp(
             &success_hdr(hdr, hdr.sess_id),
-            &DdiTestActionResp { result: None },
+            &DdiTestActionResp { result },
             buf,
         )
     })?;
