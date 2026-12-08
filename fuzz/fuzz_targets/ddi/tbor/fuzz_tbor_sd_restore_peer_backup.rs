@@ -438,7 +438,7 @@ fuzz_target!(|input: FuzzInput| {
 
         match result {
             Err(err) if req.session_id != backup.session_id => {
-                assertions::assert_session_rejects(
+                ctx.assert_unknown_session_rejects(
                     &err,
                     TborStatus::FileHandleSessionIdDoesNotMatch,
                 );

@@ -99,9 +99,11 @@ use tsra_ddi_sock_proto::MAX_DMA_BUFFER;
 use tsra_ddi_sock_proto::MAX_OOB_ITEM;
 use tsra_ddi_sock_proto::MAX_OOB_ITEMS;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NEEDS_RENEGOTIATION;
+use tsra_ddi_sock_proto::TRANSPORT_SESSION_NOT_FOUND;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NOT_OWNED;
 use tsra_ddi_tbor_types::TborOpReq;
 use tsra_ddi_tbor_types::TborResp;
+use tsra_ddi_tbor_types::TborStatus;
 
 /// Default endpoint on Unix.
 #[cfg(unix)]
@@ -611,6 +613,9 @@ impl DdiSockDev {
             TRANSPORT_SESSION_NOT_OWNED => Err(DdiError::DdiStatus(
                 DdiStatus::FileHandleSessionIdDoesNotMatch,
             )),
+            TRANSPORT_SESSION_NOT_FOUND => {
+                Err(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession))
+            }
             TRANSPORT_SESSION_NEEDS_RENEGOTIATION => {
                 Err(DdiError::DdiStatus(DdiStatus::SessionNeedsRenegotiation))
             }
@@ -719,7 +724,13 @@ impl DdiSockDev {
             oob_items,
             tail: Vec::new(),
         };
-        let resp = Self::exchange_locked(stream, &req)?;
+        let resp = Self::exchange_locked(stream, &req).map_err(|error| {
+            if op == OP_TBOR {
+                tbor_transport_error(error)
+            } else {
+                error
+            }
+        })?;
 
         // Device-level status lives in the completion entry.
         let cqe_raw: RawCqe = resp
@@ -866,7 +877,8 @@ impl DdiSockDev {
             oob_items,
             tail: Vec::new(),
         };
-        let resp = Self::exchange_locked(&mut *self.lock_stream()?, &req)?;
+        let resp =
+            Self::exchange_locked(&mut *self.lock_stream()?, &req).map_err(tbor_transport_error)?;
         let raw: DuoRawCqe = resp
             .cqe
             .as_slice()
@@ -1416,6 +1428,18 @@ impl DdiDev for DdiSockDev {
         }
         let sqe = self.duo_sqe(DuoOp::FlushSession, session_id, 0, 0).build();
         self.submit_duo(sqe, Vec::new(), Vec::new()).map(|_| ())
+    }
+}
+
+fn tbor_transport_error(error: DdiError) -> DdiError {
+    match error {
+        DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession) => {
+            DdiError::TborStatus(TborStatus::SessionNotFound)
+        }
+        DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch) => {
+            DdiError::TborStatus(TborStatus::FileHandleSessionIdDoesNotMatch)
+        }
+        other => other,
     }
 }
 

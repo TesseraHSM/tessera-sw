@@ -39,10 +39,11 @@ fn session_reopen_rejects_another_slots_valid_recovery_material() {
         .session_open_init(CU, SessionSuite::EcdhP384)
         .expect("first init");
     let first = ctx.session_open_finish(first).expect("first finish");
-    let other = ctx
+    let other_ctx = TestCtx::new_with_path(ctx.path());
+    let other = other_ctx
         .session_open_init(CU, SessionSuite::EcdhP384)
         .expect("other init");
-    let other = ctx.session_open_finish(other).expect("other finish");
+    let other = other_ctx.session_open_finish(other).expect("other finish");
     ctx.erase().expect("migration");
     let opts = || SessionOpenInitOptions::new(CU, first.suite).for_reopen(first.session_id);
     let pending = ctx
@@ -66,10 +67,11 @@ fn session_reopen_rejects_another_slots_valid_recovery_material() {
         .expect("correct lineage succeeds");
     ctx.session_close(first.session_id)
         .expect("close recovered");
-    ctx.tbor(&tsra_ddi_tbor_types::TborSessionClosePlainReq {
-        session_id: other.session_id,
-    })
-    .expect("close stale peer");
+    other_ctx
+        .tbor(&tsra_ddi_tbor_types::TborSessionClosePlainReq {
+            session_id: other.session_id,
+        })
+        .expect("close stale peer");
 }
 
 #[test]
@@ -451,9 +453,14 @@ fn open_session_mldsa_signature_requires_an_exact_oob_output_without_consuming_s
             .expect_err("wrong signature output length");
         assert_fw_rejects(&error, TborStatus::InvalidArg);
     }
-    let sessions: Vec<_> = (0..7)
-        .map(|_| {
-            ctx.open_session(CU, suite)
+    let ctxs: Vec<_> = (0..CU_SESSION_LIMIT)
+        .map(|_| TestCtx::new_with_path(ctx.path()))
+        .collect();
+    let sessions: Vec<_> = ctxs
+        .iter()
+        .map(|session_ctx| {
+            session_ctx
+                .open_session(CU, suite)
                 .expect("failed outputs did not consume slots")
         })
         .collect();
@@ -1117,7 +1124,7 @@ fn failed_finish_mac_reclaims_session_state() {
         .tbor(&replay)
         .expect_err("failed authentication must destroy the pending slot");
 
-    ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+    ctx.assert_unknown_session_rejects(&err, TborStatus::SessionTransportError);
 
     // The original fd may remain session-bound after failed Phase-2.
     // Open the full CU capacity on fresh fds. If the failed pending slot

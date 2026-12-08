@@ -425,14 +425,14 @@ fn key_outcome(masked: &[u8], original: &[u8]) -> Expected {
     }
 }
 
-/// Assert both directions of the oracle, including socket session-ownership rejections.
-fn check_result(result: Result<Vec<u8>, DdiError>, expected: Expected) -> Option<Vec<u8>> {
-    match (result, expected) {
+/// Assert both directions of the oracle with the request's exact rejection status.
+fn check_result(ctx: &TestCtx, req: &TborKeyReportReq, expected: Expected) -> Option<Vec<u8>> {
+    match (ctx.key_report(req), expected) {
         (Ok(response), Expected::Success) => Some(response),
         (Ok(_), _) => panic!("invalid KeyReport unexpectedly succeeded: {expected:?}"),
         (Err(error), Expected::Success) => panic!("valid KeyReport failed: {error:?}"),
         (Err(error), Expected::Status(wanted)) => {
-            assertions::assert_session_rejects(&error, wanted);
+            assertions::assert_fw_rejects(&error, ctx.device_status(req, wanted));
             None
         }
         (Err(DdiError::TborStatus(status)), Expected::MalformedKey) => {
@@ -609,7 +609,8 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
             auth_envelope: Vec::new(),
         };
         check_result(
-            ctx.key_report(&req),
+            ctx,
+            &req,
             Expected::Status(TborStatus::DefaultPskMustRotate),
         );
         session.close().expect("close default-PSK session");
@@ -652,10 +653,7 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
     };
     if scenario == Scenario::Unfinalized {
         req.auth_envelope = seal_key_report_auth(&session.param_key, &req).expect("authenticate");
-        check_result(
-            caller.key_report(&req),
-            Expected::Status(TborStatus::InvalidArg),
-        );
+        check_result(caller, &req, Expected::Status(TborStatus::InvalidArg));
         caller
             .session_close(session.session_id)
             .expect("close unfinalized session");
@@ -733,7 +731,7 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
             fresh_req.session_id = fresh.session_id;
             fresh_req.auth_envelope = seal_key_report_auth(&fresh.param_key, &fresh_req)
                 .expect("authenticate fresh credential");
-            let response = check_result(other.key_report(&fresh_req), Expected::Success)
+            let response = check_result(&other, &fresh_req, Expected::Success)
                 .expect("fresh credential remains valid");
             verify_report(ctx, &response, &fresh_req, &key, &next_psk[..16]);
             other
@@ -900,15 +898,14 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
         _ => {}
     }
     let request_ctx = extra.as_ref().unwrap_or(caller);
-    if let Some(response) = check_result(request_ctx.key_report(&req), expected) {
+    if let Some(response) = check_result(request_ctx, &req, expected) {
         verify_report(ctx, &response, &req, &key, &psk[..16]);
     }
     if !matches!(expected, Expected::Success)
         && !closed
         && !matches!(scenario, Scenario::StaleCredential | Scenario::Symmetric)
     {
-        let response =
-            check_result(caller.key_report(&original), Expected::Success).expect("valid retry");
+        let response = check_result(caller, &original, Expected::Success).expect("valid retry");
         verify_report(ctx, &response, &original, &key, &psk[..16]);
     }
     if !closed {

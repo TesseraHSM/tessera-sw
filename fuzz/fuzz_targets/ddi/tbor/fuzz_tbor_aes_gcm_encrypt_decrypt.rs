@@ -633,11 +633,7 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
         }
         Expected::Status(status) => {
             let err = result.expect_err("invalid GCM request unexpectedly succeeded");
-            if active_sid != Some(req.session_id) {
-                assertions::assert_session_rejects(&err, status);
-            } else {
-                assertions::assert_fw_rejects(&err, status);
-            }
+            assertions::assert_fw_rejects(&err, ctx.device_status(&req, status));
         }
         Expected::BadKey => {
             let err = result.expect_err("arbitrary masked key unexpectedly authenticated");
