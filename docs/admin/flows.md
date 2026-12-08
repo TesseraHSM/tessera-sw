@@ -59,12 +59,14 @@ disable, for the queues to drain count against it.
    the HSM did not answer for counts as left enabled. The controller stays
    not ready, and the host times out; to retry, it clears and sets `CC.EN`
    again.
-4. Create the admin completion queue (interrupt vector 0) and submission
-   queue from `ACQ`, `ASQ` and `AQA`. On failure: log an error, and send
-   PFN Enable/Disable (*disable*) to the HSM to undo the enable, for the
-   rest of the 10 s; unless the HSM confirms in time, the partition counts
-   as left enabled. The controller stays not ready.
-5. Set `CSTS.RDY` (which clears `CSTS.CFS`), mark the function's admin
+4. If the host cleared `CC.EN` meanwhile (it is tearing its admin queues
+   down), send PFN Enable/Disable (*disable*) to the HSM to undo the
+   enable, for the rest of the 10 s; unless the HSM confirms in time, the
+   partition counts as left enabled. The controller stays not ready.
+5. Create the admin completion queue (interrupt vector 0) and submission
+   queue from `ACQ`, `ASQ` and `AQA`. On failure: log an error, and undo
+   the enable as in step 4. The controller stays not ready.
+6. Set `CSTS.RDY` (which clears `CSTS.CFS`), mark the function's admin
    queues valid (a new epoch) and enable the function's MSI-X messages.
 
 ### Disable and subsystem reset

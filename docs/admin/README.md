@@ -464,23 +464,23 @@ of different functions, stale completions and commands of a disabled
 controller, host copies and completions that outlast a disable, controller
 disable (within the host's time limit, and IO that does not drain) and NVM
 subsystem reset, a failed admin queue creation (also undone within the
-enable's time limit), partitions the HSM may have left enabled (also not
-enabled before the HSM confirms their disable), PERST# (also with a late
-HSM acknowledgement, and after a warm reset with the link still training),
-PF and VF FLRs (also with IO to drain or that does not drain, a flow in
-progress, and on a link that came up without PERST#), TDISP notifications
-(priority, time limits, ahead of a reset), stop interface (also with
-functions that fail in time, and IO that does not drain), firmware update
-(success, a missing reset, a DOE exchange, controller change or PCIe reset
-in progress, an inbound engine still fetching, a late SP reply to a DOE
-request, a PCIe reset during the HSM's shutdown, a new DOE exchange
-refused, failure and drain timeout), the RNG self-test quiesce (also
-without Done, with a late one, or with requests at the guard's expiry), DOE
-exchanges (also outlived by an abort or an SP timeout), a live-migration
-round trip, a VF Stop whose IO does not drain, a failed VF Save and a VF
-Restore that fails its checks, its programming or the disable of a
-partition left enabled, and warm and firmware-update resets. A new scenario
-looks like this:
+enable's time limit), a `CC.EN` cleared during the HSM's enable, partitions
+the HSM may have left enabled (also not enabled before the HSM confirms
+their disable), PERST# (also with a late HSM acknowledgement, and after a
+warm reset with the link still training), PF and VF FLRs (also with IO to
+drain or that does not drain, a flow in progress, and on a link that came
+up without PERST#), TDISP notifications (priority, time limits, ahead of a
+reset), stop interface (also with functions that fail in time, and IO that
+does not drain), firmware update (success, a missing reset, a DOE exchange,
+controller change or PCIe reset in progress, an inbound engine still
+fetching, a late SP reply to a DOE request, a PCIe reset during the HSM's
+shutdown, a new DOE exchange refused, failure and drain timeout), the RNG
+self-test quiesce (also without Done, with a late one, or with requests at
+the guard's expiry), DOE exchanges (also outlived by an abort or an SP
+timeout), a live-migration round trip, a VF Stop whose IO does not drain, a
+failed VF Save and a VF Restore that fails its checks, its programming or
+the disable of a partition left enabled, and warm and firmware-update
+resets. A new scenario looks like this:
 
 ```rust
 #[test]
