@@ -415,8 +415,8 @@ admin build:
 
 | Feature | Effect |
 |---|---|
-| `tsra_fw_uno_admin_app/fips_validation_hooks` | Validation builds only, with the HSM's feature of the same name (`--features tsra_fw_uno_pal/fips_validation_hooks`) |
-| `tsra_fw_uno_admin_app/bulk_crypto` | Follows the HSM firmware's `bulk_crypto` (`tsra_fw_uno_app/bulk_crypto` or `tsra_fw_uno_pal/bulk_crypto` in `--features`): the build adds it, and refuses it without the HSM's, so the validation self-test selection follows the self-tests that HSM build runs |
+| `tsra_fw_uno_admin_app/fips_validation_hooks` | Validation builds only, with the HSM's feature of the same name (`--features tsra_fw_uno_pal/fips_validation_hooks`); the build refuses it without the HSM's, which would ignore the selected negative self-test. The HSM's alone serve its periodic self-tests |
+| `tsra_fw_uno_admin_app/bulk_crypto` | Follows the HSM firmware's `bulk_crypto` (`tsra_fw_uno_app/bulk_crypto`, `tsra_fw_uno_pal/bulk_crypto` or the bare `bulk_crypto` in `--features`): the build adds it, and refuses it (in any spelling) without the HSM's, so the validation self-test selection follows the self-tests that HSM build runs |
 
 `cargo xtask precheck --build` also builds the validation flavor (with the
 HSM's test hooks too), before the default flavor that stays in `target/`.
@@ -431,7 +431,8 @@ the ELF:
 
 The boot stage copies sections in 16-byte units, so each blob must be at
 least 16 bytes and a multiple of 16 bytes: `memory.x` aligns the end of
-`.data` to 16 bytes, and the application keeps a 16-byte static in `.data`.
+`.data` to 16 bytes and keeps the application's 16-byte static in `.data`,
+and the link checks the size.
 The reset handler does not copy `.data` (cortex-m-rt's `skip-data-copy`).
 The HSM image's start-up trampoline sends the admin core to the vector
 table at `0x2002_0000`.
@@ -465,22 +466,26 @@ controller, host copies and completions that outlast a disable, controller
 disable (within the host's time limit, and IO that does not drain) and NVM
 subsystem reset, a failed admin queue creation (also undone within the
 enable's time limit), a `CC.EN` cleared during the HSM's enable, partitions
-the HSM may have left enabled (also not enabled before the HSM confirms
-their disable), PERST# (also with a late HSM acknowledgement, and after a
-warm reset with the link still training), PF and VF FLRs (also with IO to
-drain or that does not drain, a flow in progress, and on a link that came
-up without PERST#), TDISP notifications (priority, time limits, ahead of a
-reset), stop interface (also with functions that fail in time, and IO that
-does not drain), firmware update (success, a missing reset, a DOE exchange,
-controller change or PCIe reset in progress, an inbound engine still
-fetching, a late SP reply to a DOE request, a PCIe reset during the HSM's
-shutdown, a new DOE exchange refused, failure and drain timeout), the RNG
-self-test quiesce (also without Done, with a late one, or with requests at
-the guard's expiry), DOE exchanges (also outlived by an abort or an SP
-timeout), a live-migration round trip, a VF Stop whose IO does not drain, a
-failed VF Save and a VF Restore that fails its checks, its programming or
-the disable of a partition left enabled, and warm and firmware-update
-resets. A new scenario looks like this:
+the HSM may have left enabled (also not enabled or restored before the HSM
+confirms their disable, or the migrate of a subsystem reset, a disable due
+across a subsystem reset, and a migrated VF's partition disabled before the
+VF changes hands), PERST# (also with a
+late HSM acknowledgement, and after a warm reset with the link still
+training), PF and VF FLRs (also with IO to drain or that does not drain, a
+flow in progress, and on a link that came up without PERST#), TDISP
+notifications (priority, time limits, ahead of a reset), stop interface
+(also with functions that fail in time, and IO that does not drain),
+firmware update (success, a missing reset, a DOE exchange, controller
+change or PCIe reset in progress, an inbound engine still fetching, a late
+SP reply to a DOE request, a PCIe reset during the HSM's shutdown, a new
+DOE exchange refused, failure and drain timeout), the RNG self-test quiesce
+(also without Done, with a late one, or with requests at the guard's
+expiry), DOE exchanges (also after a warm reset with the link still
+training, outlived by an abort or an SP timeout), a live-migration round
+trip, a VF Stop whose IO does not drain, a failed VF Save and a VF Restore
+that fails its checks, its programming or the disable of a partition left
+enabled, and warm and firmware-update resets. A new scenario looks like
+this:
 
 ```rust
 #[test]

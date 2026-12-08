@@ -199,16 +199,16 @@ Opcode `0x05`, payload length 2.
 | Action | Sent for |
 |---|---|
 | Enable | A controller enable; a VF Restore; a Set Resource Count of a ready PF with resources (a partition provisioned again is left allocated) |
-| Disable | A controller disable; a Set Resource Count or VF Save of a ready VF; a VF FLR of a ready VF; each function of a Stop Interface; undoing an enable whose admin queues could not be created, or a VF Restore that failed; again, at the function's next change, for a partition [left enabled](flows.md#partitions-left-enabled) |
-| Migrate | An NVM subsystem reset |
+| Disable | A controller disable; a Set Resource Count or VF Save of a ready VF; a Set Resource Count of a VF that is not ready, unless it repeats the count and GUID the HSM confirmed; a VF FLR of a ready VF; each function of a Stop Interface; undoing an enable whose admin queues could not be created, or a VF Restore that failed; again, at the function's next change, for a partition [left enabled](flows.md#partitions-left-enabled) |
+| Migrate | An NVM subsystem reset; again, until the HSM confirms it, before the function's controller is enabled or restored, and when `CC.EN` is cleared on a controller that is not ready |
 
 Status 0 accepts. For an enable, any other status keeps the controller not
 ready. The HSM refuses to enable a VF that has no resources yet; it accepts
 the PF's enable before its Set Resource, and an enable of an enabled
 partition, also one the host provisioned further, which it leaves as it is
 (as in the reference firmware). So the admin core enables a controller only
-once the HSM confirmed the disable of a partition [left
-enabled](flows.md#partitions-left-enabled). A disable of a partition that
+once the HSM confirmed what it missed: the migrate of a subsystem reset, and
+the disable of a partition [left enabled](flows.md#partitions-left-enabled). A disable of a partition that
 is not enabled succeeds and changes nothing, so a retry of a disable whose
 reply was lost succeeds. The admin core sends a disable or a migrate only
 with none of the function's host IO in flight: the HSM changes the
@@ -312,8 +312,8 @@ A crashing core notifies the others with TCON wakeup timer 1 (see
 |---|---|---|
 | HSM boot status 2, then 3 (handshake) | 2 s each | The handshake step fails |
 | HSM acknowledgement of a State Change | 1 s | The handshake step fails |
-| HSM reply to PFN Enable/Disable: controller enable, controller disable, NSSR | What is left of 10 s from the start of the change, the waits for the drain (disable) and the channel included; an enable's undo, or a disable sent before it, shares the time | Enable: the controller stays not ready. Otherwise logged; the flow goes on. An enable without a reply or an unconfirmed disable leaves the partition [left enabled](flows.md#partitions-left-enabled) |
-| HSM reply to PFN Enable/Disable: a partition left enabled, when `CC.EN` is cleared on a controller that is not ready or at a VF's Set Resource Count; undoing a VF Restore | 10 s, the wait for the channel included | Logged; the partition stays left enabled |
+| HSM reply to PFN Enable/Disable: controller enable, controller disable, NSSR | What is left of 10 s from the start of the change, the waits for the drain (disable) and the channel included; an enable's undo, or a migrate or disable sent before it, shares the time | Enable: the controller stays not ready. Otherwise logged; the flow goes on. An enable without a reply or an unconfirmed disable leaves the partition [left enabled](flows.md#partitions-left-enabled); an unconfirmed migrate stays due |
+| HSM reply to PFN Enable/Disable: what the HSM missed (a migrate, or the disable of a partition left enabled), when `CC.EN` is cleared on a controller that is not ready; the disable at a VF's Set Resource Count; undoing a VF Restore | 10 s, the wait for the channel included | Logged; the migrate or the disable stays due |
 | HSM reply to PFN Enable/Disable: VF FLR | 10 s | Logged; the flow goes on, and the partition is left enabled |
 | HSM reply to PFN Enable/Disable: stop interface | What is left of 1.1 s per function, the waits for the function's lock, its drain and the channel included | Logged; the reply to the SP is status 5 |
 | HSM reply to PFN Enable/Disable: VF Restore | 10 s | VF Restore fails |

@@ -243,9 +243,12 @@ Under the target's lock:
    ready, the admin core then disables it before any resource changes: its
    IO submission queues drain (up to 1.25 s, or the admin core stops), the
    HSM disables its partition, and its queues are deleted (all within
-   10 s). If the controller is not ready but the HSM may still have its
-   partition enabled (see [Flows](flows.md#partitions-left-enabled)), the
-   HSM is asked to disable it again. Unless the HSM confirms the disable,
+   10 s). If the controller is not ready, the HSM is asked to disable the
+   partition, which it may still have enabled: left enabled, or kept
+   enabled by the *migrate* of a subsystem reset (see
+   [Flows](flows.md#partitions-left-enabled)). Only a repeat of the count
+   and GUID the HSM confirmed (step 2), with no disable due, keeps it: the
+   same VM gets its partition back. Unless the HSM confirms the disable,
    the command fails and nothing changes: the VF does not change hands
    while its old partition may be enabled. The HSM's disable of a
    partition that is not enabled succeeds, so the host's retry goes
@@ -337,7 +340,7 @@ failed VF Save leaves the VF as it was. VF Restore also checks:
 | An IO queue of the image has size 0 or above 1023, a base address that is not dword aligned or a head or tail beyond its size, or a submission queue's completion queue id is not its own id | Internal error |
 | A queue id of the image names no queue of the VF | Invalid Queue Identifier or internal error |
 | An IO queue of the image exists already or appears twice, or a submission queue's completion queue is not in the image | Internal error |
-| The HSM does not confirm the disable of a partition [left enabled](flows.md#partitions-left-enabled), within 10 s | Internal error |
+| The HSM does not confirm the *migrate* or *disable* it missed for the partition (see [Flows](flows.md#partitions-left-enabled)), within 10 s | Internal error |
 | The HSM refuses to enable the VF, or does not reply within 10 s | Internal error |
 | The queue controller refuses a queue | Internal error |
 

@@ -37,7 +37,7 @@ Each change runs under the function's lock and compares `CC.EN` with
 |---|---|---|
 | 1 | 0 | Enable |
 | 0 | 1 | Disable |
-| 0 | 0 | Disable the partition, if it was [left enabled](#partitions-left-enabled) |
+| 0 | 0 | Send the HSM what it missed for the partition, if anything (see [Partitions left enabled](#partitions-left-enabled)) |
 | 1 | 1 | None |
 
 An NSSR runs the disable steps whatever the controller state.
@@ -48,10 +48,12 @@ disable, for the queues to drain count against it.
 
 ### Enable
 
-1. If the partition was [left enabled](#partitions-left-enabled), send
-   PFN Enable/Disable (*disable*) to the HSM first. Unless the HSM
-   confirms it, stop: the controller stays not ready (the HSM's *enable*
-   accepts an enabled partition).
+1. If the HSM missed a reset of the partition (see
+   [Partitions left enabled](#partitions-left-enabled)), send it first:
+   PFN Enable/Disable (*migrate*) for a subsystem reset whose *migrate*
+   the HSM did not confirm, then (*disable*) for a partition left enabled.
+   Unless the HSM confirms them, stop: the controller stays not ready (the
+   HSM's *enable* accepts an enabled partition).
 2. Send PFN Enable/Disable (*enable*) to the HSM and wait for its reply,
    within the 10 s.
 3. If the HSM refuses (any non-zero status; for example a VF that has no
@@ -79,8 +81,8 @@ disable, for the queues to drain count against it.
    and the SP resets the device.
 2. Send PFN Enable/Disable to the HSM — *disable*, or *migrate* for an
    NSSR — and wait for its reply for the rest of the 10 s. A refusal or no
-   reply is logged, and after a *disable* the partition counts as left
-   enabled; the steps go on.
+   reply is logged: the partition counts as left enabled, or the *migrate*
+   stays due. The steps go on.
 3. Tear the function down: delete its IO submission and completion queues
    and its admin queues, clear `CSTS.RDY`, forget the queues (the function
    keeps its resources), invalidate its commands in flight (a new epoch),
@@ -93,11 +95,21 @@ not ready: it did not confirm a *disable*, or did not answer an *enable*.
 The admin core then sends PFN Enable/Disable (*disable*) again at the
 function's next controller change (before an enable, or when `CC.EN` is
 cleared), VF FLR or, for a VF, Set Resource Count or VF Restore, until the
-HSM confirms. Until then the controller is not enabled, and a VF's
+HSM confirms. Likewise, after a subsystem reset whose *migrate* the HSM did
+not confirm, the admin core sends *migrate* again, first (before an enable
+or a VF Restore, or when `CC.EN` is cleared), so that the partition does
+not keep its state from before the reset. Until the HSM confirms them, the
+controller is not enabled; until it confirms the *disable*, a VF's
 resources do not change hands. The HSM's *disable* of a partition that is
 not enabled succeeds, so the retry of a disable whose reply was lost
 succeeds. Once the controller is ready again, and after PERST# or a PF FLR
 (the HSM releases every partition), nothing is due.
+
+A *migrate* the HSM confirmed leaves the partition enabled as well, with
+the VM's migrated state, for the controller's next enable. So a VF's Set
+Resource Count has the HSM disable the partition of a VF that is not ready
+before the VF changes hands; only a repeat of the count and GUID the HSM
+confirmed (the same VM) keeps it.
 
 While a firmware update holds them masked, controller events wait: masking
 clears only the queue controller's event interrupt enable, and the event
@@ -348,7 +360,7 @@ host.
 
 | State | Meaning |
 |---|---|
-| Standby | From PERST# assertion (or a start-up without a link) to the next PERST# deassertion: mailbox events are ignored |
+| Standby | From PERST# assertion (or a start-up without a link) to the next PERST# deassertion: mailbox events are ignored. After a warm or firmware-update reset, a link still training from the bring-up before comes up without a PERST# deassertion: the admin core checks it every 100 ms, and serves the mailbox once it is up |
 | Idle | No exchange |
 | Receiving | Request data is arriving |
 | Sending | The host is reading the response |
