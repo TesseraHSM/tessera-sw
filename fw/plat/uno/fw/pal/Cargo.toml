@@ -83,6 +83,7 @@ semihosting = [
 fips_validation_hooks = [
   "dep:tsra_fw_core_crypto_key_masking",
   "dep:tsra_fw_ddi_mbor_types",
+  "tsra_fw_uno_drivers_rng/fips_validation_hooks",
 ]
 tsra_test_hooks = []
 

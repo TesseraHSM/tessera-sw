@@ -207,7 +207,9 @@ CK_RV C_GenerateKey(
     }
 
     /* A generated key is private unless the template says otherwise (see
-     * tsra_pkcs11_keygen_build_template); the scope does not depend on it. */
+     * tsra_pkcs11_keygen_build_template); the scope does not depend on it.
+     * Only an absent attribute fails the read and keeps that default:
+     * tsra_pkcs11_keygen_check_template refused a malformed one. */
     CK_BBOOL priv = CK_TRUE;
     (void)tsra_pkcs11_tmpl_bool(tsra_pkcs11_tmpl_find(pTemplate, ulCount, CKA_PRIVATE), &priv);
 
@@ -333,7 +335,9 @@ static CK_RV ec_generate_pair(
     }
 
     /* The private key is private unless its template says otherwise; the
-     * scope does not depend on it. */
+     * scope does not depend on it. Only an absent attribute fails the read
+     * and keeps that default: tsra_pkcs11_ec_keygen_check refused a
+     * malformed one. */
     CK_BBOOL priv_private = CK_TRUE;
     (void
     )tsra_pkcs11_tmpl_bool(tsra_pkcs11_tmpl_find(priv, priv_count, CKA_PRIVATE), &priv_private);
