@@ -124,25 +124,24 @@ impl Drop for HardwareTestLock {
 /// its test body runs. Returns `false`, after printing why, when the
 /// firmware has no test hooks (it answers `UnsupportedCmd`: a production
 /// image or the socket simulator) or lacks a `TEST_CAP_*` bit in `required`
-/// (wrong test hooks compiled). Panics on any other error. When it returns
-/// `true`, the test can treat its test-hook commands as supported.
+/// (wrong test hooks compiled). Fails the test (assert) on any other error.
+/// When it returns `true`, the test can treat its test-hook commands as
+/// supported.
 pub fn has_test_capabilities(dev: &<DdiTest as Ddi>::Dev, session_id: u16, required: u32) -> bool {
-    match helper_test_capabilities(dev, session_id) {
-        Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) => {
-            println!(
-                "Skipped: firmware has no test hooks (TestCapabilities answered UnsupportedCmd)."
-            );
-            false
-        }
-        Err(err) => panic!("TestCapabilities failed: {err:?}"),
-        Ok(caps) if caps & required != required => {
-            println!(
-                "Skipped: wrong test hooks compiled (firmware caps {caps:#x}, test needs {required:#x})."
-            );
-            false
-        }
-        Ok(_) => true,
+    let caps = helper_test_capabilities(dev, session_id);
+    if matches!(caps, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))) {
+        println!("Skipped: firmware has no test hooks (TestCapabilities answered UnsupportedCmd).");
+        return false;
     }
+    assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
+    let caps = caps.unwrap();
+    if caps & required != required {
+        println!(
+            "Skipped: wrong test hooks compiled (firmware caps {caps:#x}, test needs {required:#x})."
+        );
+        return false;
+    }
+    true
 }
 
 /// Run `test` against every discovered device, wrapping it in the shared
