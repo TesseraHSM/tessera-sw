@@ -38,6 +38,9 @@ impl Xtask for Build {
         let sh = Shell::new()?;
         let fw = FwPaths::new(&ctx)?;
         let toolchain = format!("+{NIGHTLY_TOOLCHAIN}");
+        // Before any build, so that a refused combination changes no image.
+        let admin_features =
+            admin_features(self.features.as_deref(), self.admin_features.as_deref())?;
 
         // SP firmware workspace, honouring the requested feature selection.
         {
@@ -72,8 +75,6 @@ impl Xtask for Build {
         {
             let _dir = sh.push_dir(&fw.admin_dir);
 
-            let admin_features =
-                admin_features(self.features.as_deref(), self.admin_features.as_deref())?;
             let mut args = vec![toolchain.as_str(), "build", "--release"];
             if !admin_features.is_empty() {
                 args.push("--features");
