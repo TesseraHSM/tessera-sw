@@ -12,14 +12,24 @@
 //! Requires `ENGINE_SO` (the engine `.so`) and `MASKED_KEYGEN` (the helper that
 //! stages the blob), set by `xtask integration-tests` / the engine matrix. The
 //! blob is staged out-of-process, sharing the keymat set up here so it unmasks.
+//!
+//! Run with `cargo nextest`, as the engine matrix does: a dynamic engine binds
+//! at most once per process, so each test needs its own process, which also
+//! gives it its own auto-started simulator and keymat. A plain `cargo test`
+//! fails every test after the first at `LOAD`.
 
 #![cfg(feature = "integration")]
 #![allow(clippy::unwrap_used)]
 
+// Starts an in-process DDI sock server before `main`; the children this
+// harness spawns inherit its endpoint via `TSRA_TEST_ARGS`.
 use std::ffi::CString;
 use std::path::PathBuf;
 use std::process::Command;
 
+use ddi_sock_server as _;
+use openssl::cipher_ctx::CipherCtx;
+use openssl::cipher_ctx::CipherCtxFlags;
 use openssl::ec::EcGroup;
 use openssl::ec::EcKey;
 use openssl::encrypt::Encrypter;
@@ -27,6 +37,7 @@ use openssl::hash::MessageDigest;
 use openssl::nid::Nid;
 use openssl::pkey::PKey;
 use openssl::pkey::Private;
+use openssl::pkey::Public;
 use openssl::rsa::Padding;
 use openssl::rsa::Rsa;
 use openssl::sign::RsaPssSaltlen;
@@ -42,6 +53,13 @@ const FILE_OUTPUT_SIZE_HINT: usize = 1;
 
 /// The AES-GCM tag size (core `cipher_method::GCM_TAG_LEN`).
 const GCM_TAG_LEN: usize = 16;
+
+/// The AES-XTS tweak size (core `cipher_method::XTS_TWEAK_LEN`).
+const XTS_TWEAK_LEN: usize = 16;
+
+/// The longest AES-XTS data unit with an HSM key (core
+/// `cipher_method::XTS_MAX_DATA_UNIT`).
+const XTS_MAX_DATA_UNIT: usize = 8192;
 
 /// OpenSSL's success return.
 const OSSL_OK: std::ffi::c_int = 1;
@@ -99,6 +117,9 @@ fn setup_keymat() -> PathBuf {
         // SAFETY: single-threaded test setup before any HSM/engine call.
         unsafe { std::env::set_var(k, v) };
     };
+    // Credentials the simulated HSM is provisioned with by the test suite.
+    set("TSRA_CREDENTIALS_ID", "01".repeat(16));
+    set("TSRA_CREDENTIALS_PIN", "02".repeat(16));
     set("TSRA_RESILIENCY_ENABLED", "1".into());
     set("TSRA_RESILIENCY_STORAGE_DIR", res.display().to_string());
     set("TSRA_OBK_SOURCE", "caller".into());
@@ -428,6 +449,134 @@ fn keygen_ec_key_via_engine_capi() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The DER SubjectPublicKeyInfo of `pkey`.
+#[allow(unsafe_code)]
+fn pub_der(pkey: *mut ffi::EVP_PKEY) -> Vec<u8> {
+    // SAFETY: two-pass i2d on a live key: the size query, then the encoding
+    // into a buffer of that size.
+    unsafe {
+        let len = ffi::i2d_PUBKEY(pkey, std::ptr::null_mut());
+        assert!(len > 0, "i2d_PUBKEY size");
+        let mut der = vec![0u8; usize::try_from(len).unwrap()];
+        let mut p = der.as_mut_ptr();
+        assert_eq!(ffi::i2d_PUBKEY(pkey, &mut p), len, "i2d_PUBKEY");
+        der
+    }
+}
+
+/// Wrap `pkcs8` for `tsra.wrapped_key` the way an external party does with
+/// OpenSSL 1.1.1 against the exported unwrapping key `unwrap_pub`: RSA-OAEP
+/// (SHA-256, MGF1 SHA-256, no label) of a random 32-byte KEK, followed by the
+/// AES-256 key wrap with padding (RFC 5649) of the key under that KEK.
+fn external_rsa_aes_wrap(unwrap_pub: &PKey<Public>, pkcs8: &[u8]) -> Vec<u8> {
+    let mut kek = [0u8; 32];
+    openssl::rand::rand_bytes(&mut kek).unwrap();
+    let mut rsa = Encrypter::new(unwrap_pub).unwrap();
+    rsa.set_rsa_padding(Padding::PKCS1_OAEP).unwrap();
+    rsa.set_rsa_oaep_md(MessageDigest::sha256()).unwrap();
+    rsa.set_rsa_mgf1_md(MessageDigest::sha256()).unwrap();
+    let mut wrapped = vec![0u8; rsa.encrypt_len(&kek).unwrap()];
+    let len = rsa.encrypt(&kek, &mut wrapped).unwrap();
+    wrapped.truncate(len);
+
+    // `openssl enc` refuses wrap ciphers in 1.1.1; EVP needs WRAP_ALLOW.
+    let mut kwp = CipherCtx::new().unwrap();
+    kwp.set_flags(CipherCtxFlags::FLAG_WRAP_ALLOW);
+    kwp.encrypt_init(
+        Some(openssl::cipher::Cipher::aes_256_wrap_pad()),
+        Some(&kek),
+        None,
+    )
+    .unwrap();
+    kwp.cipher_update_vec(pkcs8, &mut wrapped).unwrap();
+    kwp.cipher_final_vec(&mut wrapped).unwrap();
+    wrapped
+}
+
+/// EC import over the real C ABI from both sources: a software P-384 key as
+/// `tsra.input_key`, and as `tsra.wrapped_key` wrapped with plain OpenSSL
+/// against the unwrapping key the engine exports. Each import carries the
+/// software key's public key, signs verifiably under it, and writes a masked
+/// blob that loads through `ENGINE_load_private_key`.
+#[test]
+#[serial]
+#[allow(unsafe_code)]
+fn import_ec_key_via_engine_capi() {
+    let engine_so = std::env::var("ENGINE_SO").expect("ENGINE_SO must point to the engine .so");
+    let dir = setup_keymat();
+    let e = open_dynamic_engine(&engine_so);
+
+    let group = EcGroup::from_curve_name(Nid::SECP384R1).unwrap();
+    let sw = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+    let sw_pub = sw.public_key_to_der().unwrap();
+    let pkcs8 = sw.private_key_to_pkcs8().unwrap();
+    let input = dir.join("ec_import_input.der");
+    write_secret(&input, &pkcs8);
+
+    let unwrap_key = capi_keygen(
+        e,
+        ffi::EVP_PKEY_RSA as std::ffi::c_int,
+        &[
+            ("rsa_keygen_bits", "2048"),
+            ("tsra.key_usage", "keyWrapping"),
+        ],
+    );
+    let unwrap_pub = PKey::public_key_from_der(&pub_der(unwrap_key)).unwrap();
+    // SAFETY: unwrap_key is the owning EVP_PKEY from capi_keygen.
+    unsafe { ffi::EVP_PKEY_free(unwrap_key) };
+    let wrapped = dir.join("ec_import_wrapped.bin");
+    write_secret(&wrapped, &external_rsa_aes_wrap(&unwrap_pub, &pkcs8));
+
+    let blob = dir.join("ec_import_masked.bin");
+    for (option, source) in [("tsra.input_key", &input), ("tsra.wrapped_key", &wrapped)] {
+        let _ = std::fs::remove_file(&blob);
+        let imported = capi_keygen(
+            e,
+            ffi::EVP_PKEY_EC as std::ffi::c_int,
+            &[
+                ("ec_paramgen_curve", "P-384"),
+                (option, source.to_str().unwrap()),
+                ("tsra.masked_key", blob.to_str().unwrap()),
+            ],
+        );
+        assert_eq!(pub_der(imported), sw_pub, "{option}: imported public key");
+
+        let msg = b"engine ecdsa signing with a capi-imported key";
+        let sig = evp_digest_sign_sha384(imported, msg);
+        let mut verifier = Verifier::new(MessageDigest::sha384(), &sw).unwrap();
+        verifier.update(msg).unwrap();
+        assert!(
+            verifier.verify(&sig).unwrap(),
+            "{option}: the signature must verify under the software key"
+        );
+
+        let uri = CString::new(format!("tsra://{};type=ec", blob.display())).unwrap();
+        // SAFETY: e is a live, initialised engine handle; uri is NUL-terminated.
+        let loaded = unsafe {
+            ffi::ENGINE_load_private_key(
+                e,
+                uri.as_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(!loaded.is_null(), "{option}: the masked blob must load");
+        assert_eq!(pub_der(loaded), sw_pub, "{option}: loaded public key");
+        // SAFETY: both are owning EVP_PKEYs (keygen, ENGINE_load_private_key).
+        unsafe {
+            ffi::EVP_PKEY_free(imported);
+            ffi::EVP_PKEY_free(loaded);
+        }
+    }
+
+    // SAFETY: e is ours.
+    unsafe {
+        ffi::ENGINE_finish(e);
+        ffi::ENGINE_free(e);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// ECDH through the real C ABI for one curve: generate a keyAgreement key on
 /// `e`, then derive against a software peer through contexts created WITHOUT
 /// an engine handle — the ameth-bound key must resolve the engine on its own
@@ -598,6 +747,161 @@ fn capi_ecdh_ikm(e: *mut ffi::ENGINE, dir: &std::path::Path, tag: &str) -> PathB
         ffi::EVP_PKEY_free(pkey);
     }
     ikm
+}
+
+/// Derive an HMAC key with HKDF (`md`, `bits`) from the masked secret `ikm`
+/// on engine `e`, writing its masked blob to `out`.
+#[allow(unsafe_code)]
+fn capi_hkdf_hmac_key(
+    e: *mut ffi::ENGINE,
+    ikm: &std::path::Path,
+    md: &str,
+    bits: &str,
+    out: &std::path::Path,
+) {
+    let cstr = |s: &str| CString::new(s).unwrap();
+    // SAFETY: standard NID_hkdf derive sequence; all return codes checked and
+    // the ctx freed.
+    unsafe {
+        let ctx = ffi::EVP_PKEY_CTX_new_id(ffi::NID_hkdf as std::ffi::c_int, e);
+        assert!(!ctx.is_null(), "EVP_PKEY_CTX_new_id(NID_hkdf, engine)");
+        assert_eq!(ffi::EVP_PKEY_derive_init(ctx), 1);
+        for (k, v) in [
+            ("md", md),
+            ("tsra.ikm_file", ikm.to_str().unwrap()),
+            ("derived_key_type", "hmac"),
+            ("derived_key_bits", bits),
+            ("output_file", out.to_str().unwrap()),
+        ] {
+            let key = cstr(k);
+            let value = cstr(v);
+            assert_eq!(
+                ffi::EVP_PKEY_CTX_ctrl_str(ctx, key.as_ptr(), value.as_ptr()),
+                1,
+                "HKDF option {k}"
+            );
+        }
+        let mut n = FILE_OUTPUT_SIZE_HINT;
+        let mut hint = vec![0u8; n];
+        assert_eq!(
+            ffi::EVP_PKEY_derive(ctx, hint.as_mut_ptr(), &mut n),
+            1,
+            "HKDF derive"
+        );
+        ffi::EVP_PKEY_CTX_free(ctx);
+    }
+    assert!(out.is_file(), "HMAC key blob not written");
+}
+
+/// MAC `chunks` (one update each) with `pkey` and `md` through
+/// `EVP_DigestSign*` on a NULL-engine context; `None` if any step fails.
+#[allow(unsafe_code)]
+fn capi_hmac(
+    pkey: *mut ffi::EVP_PKEY,
+    md: *const ffi::EVP_MD,
+    chunks: &[&[u8]],
+) -> Option<Vec<u8>> {
+    // SAFETY: the EVP_DigestSign sequence on a live key; ctx freed on every
+    // path.
+    unsafe {
+        let ctx = ffi::EVP_MD_CTX_new();
+        assert!(!ctx.is_null());
+        let mac = (|| {
+            if ffi::EVP_DigestSignInit(ctx, std::ptr::null_mut(), md, std::ptr::null_mut(), pkey)
+                != OSSL_OK
+            {
+                return None;
+            }
+            for chunk in chunks {
+                if ffi::EVP_DigestUpdate(ctx, chunk.as_ptr().cast(), chunk.len()) != OSSL_OK {
+                    return None;
+                }
+            }
+            let mut len = 0usize;
+            if ffi::EVP_DigestSignFinal(ctx, std::ptr::null_mut(), &mut len) != OSSL_OK {
+                return None;
+            }
+            let mut mac = vec![0u8; len];
+            if ffi::EVP_DigestSignFinal(ctx, mac.as_mut_ptr(), &mut len) != OSSL_OK {
+                return None;
+            }
+            mac.truncate(len);
+            Some(mac)
+        })();
+        ffi::EVP_MD_CTX_free(ctx);
+        mac
+    }
+}
+
+/// HMAC over the real C ABI: an HKDF-derived HMAC-SHA256 key loaded through
+/// `ENGINE_load_private_key` MACs through `EVP_DigestSign*`. The MAC repeats
+/// for the same message (also in pieces) and differs for another; SHA-384 and
+/// a 1025-byte message are refused; a software HMAC key computes the RFC 4231
+/// vector with the engine loaded.
+#[test]
+#[serial]
+#[allow(unsafe_code)]
+fn hmac_via_engine_capi() {
+    let engine_so = std::env::var("ENGINE_SO").expect("ENGINE_SO must point to the engine .so");
+    let dir = setup_keymat();
+    let e = open_dynamic_engine(&engine_so);
+    let ikm = capi_ecdh_ikm(e, &dir, "hmac");
+    let blob = dir.join("hmac_key.bin");
+    capi_hkdf_hmac_key(e, &ikm, "SHA256", "256", &blob);
+
+    let uri = CString::new(format!("tsra://{};type=hmac", blob.display())).unwrap();
+    // SAFETY: e is a live, initialized engine; uri is NUL-terminated; the
+    // digest accessors return process-lifetime constants; every key is freed.
+    unsafe {
+        let key = ffi::ENGINE_load_private_key(
+            e,
+            uri.as_ptr(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        assert!(!key.is_null(), "ENGINE_load_private_key(type=hmac)");
+        let sha256 = ffi::EVP_sha256();
+        let msg = b"engine hmac over the capi path";
+        let mac = capi_hmac(key, sha256, &[msg]).expect("HMAC");
+        assert_eq!(mac.len(), 32, "HMAC-SHA256 length");
+        assert_eq!(capi_hmac(key, sha256, &[msg]), Some(mac.clone()), "repeat");
+        assert_eq!(
+            capi_hmac(key, sha256, &[&msg[..7], &msg[7..]]),
+            Some(mac.clone()),
+            "pieces"
+        );
+        assert_ne!(
+            capi_hmac(key, sha256, &[b"another message"]),
+            Some(mac),
+            "another message"
+        );
+        assert_eq!(capi_hmac(key, ffi::EVP_sha384(), &[msg]), None, "SHA-384");
+        assert_eq!(capi_hmac(key, sha256, &[&[0u8; 1025]]), None, "1025 bytes");
+        ffi::EVP_PKEY_free(key);
+
+        let sw_key = b"Jefe";
+        let sw = ffi::EVP_PKEY_new_raw_private_key(
+            ffi::EVP_PKEY_HMAC as std::ffi::c_int,
+            std::ptr::null_mut(),
+            sw_key.as_ptr(),
+            sw_key.len(),
+        );
+        assert!(!sw.is_null(), "software HMAC key");
+        let rfc4231_case2: [u8; 32] = [
+            0x5b, 0xdc, 0xc1, 0x46, 0xbf, 0x60, 0x75, 0x4e, 0x6a, 0x04, 0x24, 0x26, 0x08, 0x95,
+            0x75, 0xc7, 0x5a, 0x00, 0x3f, 0x08, 0x9d, 0x27, 0x39, 0x83, 0x9d, 0xec, 0x58, 0xb9,
+            0x64, 0xec, 0x38, 0x43,
+        ];
+        assert_eq!(
+            capi_hmac(sw, sha256, &[b"what do ya want for nothing?"]),
+            Some(rfc4231_case2.to_vec()),
+            "software HMAC (RFC 4231 test case 2)"
+        );
+        ffi::EVP_PKEY_free(sw);
+        ffi::ENGINE_finish(e);
+        ffi::ENGINE_free(e);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Chained ECDH → HKDF through the C ABI: derive a masked shared secret,
@@ -1026,8 +1330,10 @@ fn capi_rsa_decrypt(pkey: *mut ffi::EVP_PKEY, ct: &[u8], oaep: bool) -> Option<V
 
 /// RSA decrypt over the real C ABI: import a software RSA key with
 /// `keyEncipherment` usage (writing the masked blob), load it back through
-/// `ENGINE_load_private_key`, and decrypt software-encrypted OAEP and PKCS#1
-/// v1.5 ciphertexts with it on the HSM. A tampered OAEP ciphertext must fail.
+/// `ENGINE_load_private_key`, and decrypt a software-encrypted OAEP ciphertext
+/// with it on the HSM. A tampered OAEP ciphertext must fail. PKCS#1 v1.5
+/// decryption is refused with the same error for a valid and a tampered
+/// ciphertext.
 #[test]
 #[serial]
 #[allow(unsafe_code)]
@@ -1067,17 +1373,32 @@ fn decrypt_rsa_key_via_engine_capi() {
     assert_eq!(unsafe { ffi::EVP_PKEY_set1_engine(raw, e) }, 1);
 
     let msg = b"engine rsa decryption over the capi path";
-    for oaep in [true, false] {
-        let ct = sw_rsa_encrypt(&sw, msg, oaep);
-        let pt = capi_rsa_decrypt(raw, &ct, oaep).expect("HSM decrypt failed");
-        assert_eq!(pt, msg, "decrypted plaintext mismatch (oaep={oaep})");
-    }
+    let ct = sw_rsa_encrypt(&sw, msg, true);
+    let pt = capi_rsa_decrypt(raw, &ct, true).expect("HSM decrypt failed");
+    assert_eq!(pt, msg, "decrypted plaintext mismatch");
     let mut bad = sw_rsa_encrypt(&sw, msg, true);
     bad[0] ^= 0xff;
     assert!(
         capi_rsa_decrypt(raw, &bad, true).is_none(),
         "tampered ciphertext unexpectedly decrypted"
     );
+
+    let pkcs1 = sw_rsa_encrypt(&sw, msg, false);
+    let mut pkcs1_bad = pkcs1.clone();
+    pkcs1_bad[0] ^= 0xff;
+    for ct in [&pkcs1, &pkcs1_bad] {
+        // Drop errors left by the tampered OAEP decrypt above.
+        drop(openssl::error::ErrorStack::get());
+        assert!(
+            capi_rsa_decrypt(raw, ct, false).is_none(),
+            "PKCS#1 v1.5 decryption must be refused"
+        );
+        let err = openssl::error::ErrorStack::get().to_string();
+        assert!(
+            err.contains("PKCS#1 v1.5 decryption is not supported"),
+            "unexpected error: {err}"
+        );
+    }
 
     // SAFETY: raw is the owning EVP_PKEY from ENGINE_load_private_key; e is ours.
     unsafe {
@@ -2004,6 +2325,390 @@ fn aes_gcm_engine_as_default_capi() {
         assert_eq!(
             ffi::EVP_EncryptInit_ex(ctx, builtin, no_engine, key.as_ptr(), iv.as_ptr()),
             1
+        );
+        assert_eq!(
+            ffi::EVP_CIPHER_CTX_cipher(ctx),
+            builtin,
+            "unregistering must restore the built-in"
+        );
+        ffi::EVP_CIPHER_CTX_free(ctx);
+
+        ffi::ENGINE_finish(e);
+        ffi::ENGINE_free(e);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An AES-256-XTS context with `blob` attached and no tweak set yet; `None`
+/// (errors cleared) if a step fails.
+#[allow(unsafe_code)]
+fn capi_xts_ctx(
+    e: *mut ffi::ENGINE,
+    blob: &std::path::Path,
+    encrypt: bool,
+) -> Option<*mut ffi::EVP_CIPHER_CTX> {
+    let enc = std::ffi::c_int::from(encrypt);
+    let null = std::ptr::null();
+    let uri = CString::new(format!("tsra://{};type=aes-xts", blob.display())).unwrap();
+    let nid = std::ffi::c_int::try_from(ffi::NID_aes_256_xts).unwrap();
+    // SAFETY: standard EVP cipher calls on a fresh context, freed on failure;
+    // uri is NUL-terminated.
+    unsafe {
+        let cipher = ffi::ENGINE_get_cipher(e, nid);
+        assert!(!cipher.is_null(), "ENGINE_get_cipher(AES-256-XTS)");
+        let ctx = ffi::EVP_CIPHER_CTX_new();
+        let ready = ffi::EVP_CipherInit_ex(ctx, cipher, e, null, null, enc) == OSSL_OK
+            && ffi::EVP_CIPHER_CTX_ctrl(ctx, ctrl_set_key_uri(), 0, uri.as_ptr().cast_mut().cast())
+                == OSSL_OK;
+        if ready {
+            Some(ctx)
+        } else {
+            ffi::EVP_CIPHER_CTX_free(ctx);
+            ffi::ERR_clear_error();
+            None
+        }
+    }
+}
+
+/// One data unit on `ctx`: an init setting `tweak` (keeping the direction),
+/// then one update that must write all of it. `None` (errors cleared) if a
+/// step fails.
+#[allow(unsafe_code)]
+fn capi_xts_unit(
+    ctx: *mut ffi::EVP_CIPHER_CTX,
+    tweak: &[u8; XTS_TWEAK_LEN],
+    input: &[u8],
+) -> Option<Vec<u8>> {
+    // EVP_CipherInit_ex's "keep the direction".
+    let keep = -1;
+    let len = std::ffi::c_int::try_from(input.len()).unwrap();
+    let (null, no_engine) = (std::ptr::null(), std::ptr::null_mut());
+    let mut out = vec![0u8; input.len()];
+    let mut n = 0;
+    // SAFETY: init/update calls on a live context; tweak holds the IV length
+    // and out has room for input.
+    let ok = unsafe {
+        ffi::EVP_CipherInit_ex(ctx, std::ptr::null(), no_engine, null, tweak.as_ptr(), keep)
+            == OSSL_OK
+            && ffi::EVP_CipherUpdate(ctx, out.as_mut_ptr(), &mut n, input.as_ptr(), len) == OSSL_OK
+            && n == len
+    };
+    if !ok {
+        // SAFETY: clears this thread's error queue.
+        unsafe { ffi::ERR_clear_error() };
+        return None;
+    }
+    Some(out)
+}
+
+/// One data unit under `tweak` on a fresh context with `blob` attached; `None`
+/// if a step fails.
+#[allow(unsafe_code)]
+fn capi_aes_xts(
+    e: *mut ffi::ENGINE,
+    blob: &std::path::Path,
+    encrypt: bool,
+    tweak: &[u8; XTS_TWEAK_LEN],
+    input: &[u8],
+) -> Option<Vec<u8>> {
+    let ctx = capi_xts_ctx(e, blob, encrypt)?;
+    let out = capi_xts_unit(ctx, tweak, input);
+    // SAFETY: ctx is the live context from capi_xts_ctx, not used afterwards.
+    unsafe { ffi::EVP_CIPHER_CTX_free(ctx) };
+    out
+}
+
+/// AES-256-XTS with an HSM key over the C ABI, one data unit per update under
+/// the tweak set for it; the emu round trip checks equality with the SDK.
+#[test]
+#[serial]
+#[allow(unsafe_code)]
+fn aes_xts_via_engine_capi() {
+    let engine_so = std::env::var("ENGINE_SO").expect("ENGINE_SO must point to the engine .so");
+    let dir = setup_keymat();
+    let e = open_dynamic_engine(&engine_so);
+    let blob = dir.join("aes_xts.bin");
+    assert!(capi_generate_key(
+        e,
+        &format!("tsra://{};type=aes-xts", blob.display())
+    ));
+    // The AES block: the XTS cipher itself reports a block size of 1.
+    let block = Cipher::aes_128_cbc().block_size();
+    let tweak: [u8; XTS_TWEAK_LEN] = pattern(XTS_TWEAK_LEN).try_into().unwrap();
+    let mut other_tweak = tweak;
+    other_tweak[XTS_TWEAK_LEN - 1] ^= 1;
+
+    for len in [block, 512, 4096, XTS_MAX_DATA_UNIT] {
+        let msg = pattern(len);
+        let ct = capi_aes_xts(e, &blob, true, &tweak, &msg).expect("HSM AES-XTS encrypt");
+        assert_ne!(ct, msg, "{len} bytes");
+        assert_eq!(
+            capi_aes_xts(e, &blob, false, &tweak, &ct),
+            Some(msg.clone()),
+            "{len} bytes"
+        );
+        let wrong = capi_aes_xts(e, &blob, false, &other_tweak, &ct).expect("HSM AES-XTS decrypt");
+        assert_ne!(wrong, msg, "{len} bytes under another tweak");
+    }
+    for len in [1, block - 1, block + 1, XTS_MAX_DATA_UNIT + block] {
+        assert!(
+            capi_aes_xts(e, &blob, true, &tweak, &pattern(len)).is_none(),
+            "a {len}-byte data unit must be refused"
+        );
+    }
+    for encrypt in [true, false] {
+        assert!(
+            capi_aes_xts(e, &blob, encrypt, &[u8::MAX; XTS_TWEAK_LEN], &pattern(512)).is_none(),
+            "the all-ones tweak must be refused"
+        );
+    }
+
+    let msg = pattern(512);
+    let mut out = vec![0u8; msg.len()];
+    let mut n = 0;
+    let len = std::ffi::c_int::try_from(msg.len()).unwrap();
+    // SAFETY: standard EVP calls on live contexts from capi_xts_ctx, freed
+    // below; out has room for the whole message.
+    unsafe {
+        let ctx = capi_xts_ctx(e, &blob, true).unwrap();
+        assert_ne!(
+            ffi::EVP_EncryptUpdate(ctx, out.as_mut_ptr(), &mut n, msg.as_ptr(), len),
+            OSSL_OK,
+            "a data unit before the tweak is set"
+        );
+        ffi::ERR_clear_error();
+        let first = capi_xts_unit(ctx, &tweak, &msg).expect("first data unit");
+        assert_eq!(
+            ffi::EVP_EncryptUpdate(ctx, out.as_mut_ptr(), &mut n, msg.as_ptr(), len),
+            OSSL_OK
+        );
+        assert_eq!(out, first, "the tweak stays as set");
+        let second = capi_xts_unit(ctx, &other_tweak, &msg).expect("second data unit");
+        assert_ne!(second, first, "a new tweak changes the output");
+        assert_eq!(
+            ffi::EVP_EncryptFinal_ex(ctx, out.as_mut_ptr(), &mut n),
+            OSSL_OK
+        );
+        assert_eq!(n, 0, "the final writes nothing");
+        ffi::EVP_CIPHER_CTX_free(ctx);
+    }
+
+    for ty in ["aes", "aes-gcm"] {
+        let other = dir.join(format!("xts_other_{ty}.bin"));
+        assert!(capi_generate_key(
+            e,
+            &format!("tsra://{};type={ty}", other.display())
+        ));
+        assert!(
+            capi_xts_ctx(e, &other, true).is_none(),
+            "an {ty} key must not attach to AES-256-XTS"
+        );
+    }
+
+    // SAFETY: e is the initialized ENGINE from open_dynamic_engine.
+    unsafe {
+        ffi::ENGINE_finish(e);
+        ffi::ENGINE_free(e);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The first two blocks of IEEE Std 1619 XTS-AES-256 vector 10 (whole blocks
+/// are enciphered independently): key, tweak, plaintext and ciphertext.
+fn xts_vector_10() -> (Vec<u8>, [u8; XTS_TWEAK_LEN], Vec<u8>, Vec<u8>) {
+    let key = hex(concat!(
+        "2718281828459045235360287471352662497757247093699959574966967627",
+        "3141592653589793238462643383279502884197169399375105820974944592"
+    ));
+    let tweak = hex("ff000000000000000000000000000000").try_into().unwrap();
+    let ct = hex("1c3b3a102f770386e4836c99e370cf9bea00803f5e482357a4ae12d414a3e63b");
+    (key, tweak, pattern(32), ct)
+}
+
+/// How an AES-256-XTS context holds its key over the C ABI: none yet, in
+/// place, across a copy, after another attach and after a raw key.
+#[test]
+#[serial]
+#[allow(unsafe_code)]
+fn aes_xts_context_handling_capi() {
+    let engine_so = std::env::var("ENGINE_SO").expect("ENGINE_SO must point to the engine .so");
+    let dir = setup_keymat();
+    let e = open_dynamic_engine(&engine_so);
+    let blob = dir.join("aes_xts.bin");
+    let uri = CString::new(format!("tsra://{};type=aes-xts", blob.display())).unwrap();
+    assert!(capi_generate_key(e, uri.to_str().unwrap()));
+    let tweak: [u8; XTS_TWEAK_LEN] = pattern(XTS_TWEAK_LEN).try_into().unwrap();
+    let msg = pattern(512);
+    let len = std::ffi::c_int::try_from(msg.len()).unwrap();
+    let ct = capi_aes_xts(e, &blob, true, &tweak, &msg).expect("HSM AES-XTS encrypt");
+    let nid = std::ffi::c_int::try_from(ffi::NID_aes_256_xts).unwrap();
+    // EVP_CipherInit_ex's "keep the direction".
+    let keep = -1;
+    let (null, no_cipher, no_engine) = (std::ptr::null(), std::ptr::null(), std::ptr::null_mut());
+    let mut out = vec![0u8; msg.len()];
+    let mut n = 0;
+    // SAFETY: standard EVP calls on live contexts, each freed below; the
+    // buffers hold len bytes and uri is NUL-terminated.
+    unsafe {
+        // No key: an IV alone does not make the context usable.
+        let ctx = ffi::EVP_CIPHER_CTX_new();
+        let cipher = ffi::ENGINE_get_cipher(e, nid);
+        assert_eq!(
+            ffi::EVP_EncryptInit_ex(ctx, cipher, e, null, tweak.as_ptr()),
+            OSSL_OK
+        );
+        assert_ne!(
+            ffi::EVP_EncryptUpdate(ctx, out.as_mut_ptr(), &mut n, msg.as_ptr(), len),
+            OSSL_OK,
+            "a data unit without a key"
+        );
+        ffi::ERR_clear_error();
+        ffi::EVP_CIPHER_CTX_free(ctx);
+
+        // In place, both directions.
+        let mut buf = msg.clone();
+        for (encrypt, expected) in [(true, &ct), (false, &msg)] {
+            let ctx = capi_xts_ctx(e, &blob, encrypt).unwrap();
+            assert_eq!(
+                ffi::EVP_CipherInit_ex(ctx, no_cipher, no_engine, null, tweak.as_ptr(), keep),
+                OSSL_OK
+            );
+            let data = buf.as_mut_ptr();
+            assert_eq!(
+                ffi::EVP_CipherUpdate(ctx, data, &mut n, data.cast_const(), len),
+                OSSL_OK
+            );
+            assert_eq!(&buf, expected, "in place, encrypt {encrypt}");
+            ffi::EVP_CIPHER_CTX_free(ctx);
+        }
+
+        // A copy carries the key and the tweak.
+        let ctx = capi_xts_ctx(e, &blob, true).unwrap();
+        assert_eq!(capi_xts_unit(ctx, &tweak, &msg).as_ref(), Some(&ct));
+        let dup = ffi::EVP_CIPHER_CTX_new();
+        assert_eq!(ffi::EVP_CIPHER_CTX_copy(dup, ctx), OSSL_OK);
+        assert_eq!(
+            ffi::EVP_EncryptUpdate(dup, out.as_mut_ptr(), &mut n, msg.as_ptr(), len),
+            OSSL_OK
+        );
+        assert_eq!(out, ct, "the copy's data unit");
+
+        // Another attach clears the tweak, on its own context only.
+        assert_eq!(
+            ffi::EVP_CIPHER_CTX_ctrl(ctx, ctrl_set_key_uri(), 0, uri.as_ptr().cast_mut().cast()),
+            OSSL_OK
+        );
+        assert_ne!(
+            ffi::EVP_EncryptUpdate(ctx, out.as_mut_ptr(), &mut n, msg.as_ptr(), len),
+            OSSL_OK,
+            "a data unit before the tweak is set again"
+        );
+        ffi::ERR_clear_error();
+        assert_eq!(capi_xts_unit(ctx, &tweak, &msg).as_ref(), Some(&ct));
+        ffi::EVP_CIPHER_CTX_free(ctx);
+        out.fill(0);
+        assert_eq!(
+            ffi::EVP_EncryptUpdate(dup, out.as_mut_ptr(), &mut n, msg.as_ptr(), len),
+            OSSL_OK
+        );
+        assert_eq!(out, ct, "the copy outlives its source");
+
+        // A raw key replaces the HSM key.
+        let (raw_key, raw_tweak, raw_pt, raw_ct) = xts_vector_10();
+        assert_eq!(
+            ffi::EVP_CipherInit_ex(
+                dup,
+                no_cipher,
+                no_engine,
+                raw_key.as_ptr(),
+                raw_tweak.as_ptr(),
+                keep
+            ),
+            OSSL_OK
+        );
+        assert_eq!(
+            capi_cipher_run(dup, &raw_pt, raw_pt.len()),
+            Some(raw_ct),
+            "IEEE 1619 vector 10 after an HSM key"
+        );
+        ffi::EVP_CIPHER_CTX_free(dup);
+
+        ffi::ENGINE_finish(e);
+        ffi::ENGINE_free(e);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The engine as the default AES-256-XTS: raw keys still match IEEE Std 1619
+/// XTS-AES-256 vector 10, and an HSM key attaches to such a context as well.
+/// Unregistering restores the built-in.
+#[test]
+#[serial]
+#[allow(unsafe_code)]
+fn aes_xts_engine_as_default_capi() {
+    let engine_so = std::env::var("ENGINE_SO").expect("ENGINE_SO must point to the engine .so");
+    let dir = setup_keymat();
+    let e = open_dynamic_engine(&engine_so);
+    let blob = dir.join("aes_xts.bin");
+    assert!(capi_generate_key(
+        e,
+        &format!("tsra://{};type=aes-xts", blob.display())
+    ));
+    let (key, iv, pt, ct) = xts_vector_10();
+    let nid = std::ffi::c_int::try_from(ffi::NID_aes_256_xts).unwrap();
+    let (null, no_engine) = (std::ptr::null(), std::ptr::null_mut());
+    // SAFETY: standard ENGINE/EVP calls; every context is freed and the
+    // default registration is undone before the engine is released.
+    unsafe {
+        assert_eq!(ffi::ENGINE_set_default_ciphers(e), OSSL_OK);
+        let ours = ffi::ENGINE_get_cipher(e, nid);
+
+        let builtin = ffi::EVP_aes_256_xts();
+        for (encrypt, input, expected) in [(true, &pt, &ct), (false, &ct, &pt)] {
+            let ctx = ffi::EVP_CIPHER_CTX_new();
+            let enc = std::ffi::c_int::from(encrypt);
+            assert_eq!(
+                ffi::EVP_CipherInit_ex(ctx, builtin, no_engine, key.as_ptr(), iv.as_ptr(), enc),
+                OSSL_OK
+            );
+            assert_eq!(
+                ffi::EVP_CIPHER_CTX_cipher(ctx),
+                ours,
+                "the default engine must serve AES-256-XTS"
+            );
+            assert_eq!(
+                capi_cipher_run(ctx, input, input.len()).as_ref(),
+                Some(expected),
+                "IEEE 1619 vector 10, encrypt {encrypt}"
+            );
+            ffi::EVP_CIPHER_CTX_free(ctx);
+        }
+
+        let uri = CString::new(format!("tsra://{};type=aes-xts", blob.display())).unwrap();
+        let ctx = ffi::EVP_CIPHER_CTX_new();
+        assert_eq!(
+            ffi::EVP_EncryptInit_ex(ctx, builtin, no_engine, null, null),
+            OSSL_OK
+        );
+        assert_eq!(
+            ffi::EVP_CIPHER_CTX_ctrl(ctx, ctrl_set_key_uri(), 0, uri.as_ptr().cast_mut().cast()),
+            OSSL_OK,
+            "an HSM key must attach to a default-engine context"
+        );
+        let hsm_ct = capi_xts_unit(ctx, &iv, &pt).expect("HSM AES-XTS encrypt");
+        ffi::EVP_CIPHER_CTX_free(ctx);
+        assert_ne!(hsm_ct, ct, "the HSM key is not the raw key");
+        assert_eq!(
+            capi_aes_xts(e, &blob, false, &iv, &hsm_ct),
+            Some(pt),
+            "HSM AES-XTS decrypt"
+        );
+
+        ffi::ENGINE_unregister_ciphers(e);
+        let ctx = ffi::EVP_CIPHER_CTX_new();
+        assert_eq!(
+            ffi::EVP_EncryptInit_ex(ctx, builtin, no_engine, key.as_ptr(), iv.as_ptr()),
+            OSSL_OK
         );
         assert_eq!(
             ffi::EVP_CIPHER_CTX_cipher(ctx),

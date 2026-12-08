@@ -30,6 +30,7 @@ use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmVault;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyAttrs;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyKind;
+use tsra_fw_uno_drivers_part_store::GUID_LEN;
 use tsra_fw_uno_drivers_part_store::HsmPartId;
 use tsra_fw_uno_drivers_part_store::PartResetKind;
 use tsra_fw_uno_drivers_part_store::PartStore;
@@ -69,24 +70,26 @@ impl UnoHsmPal {
     ///   this provisions the deferred enable-time keys too and leaves the
     ///   partition [`HsmPartState::Enabled`], ready for host IO.
     ///
-    /// Re-asserting the same mask on an already-provisioned partition is a
-    /// no-op (the recovery replay path). Otherwise any existing allocation is
-    /// freed first — except the PF pre-enable case, which must preserve the
-    /// enable — so `SetResource` is a declarative "set the resources to this
-    /// mask" operation.
+    /// Re-asserting the same mask on an already-provisioned partition keeps
+    /// the existing allocation and identity and only stores the request's VM
+    /// launch GUID (the recovery replay path). Otherwise any existing
+    /// allocation is freed first — except the PF pre-enable case, which must
+    /// preserve the enable — so `SetResource` is a declarative "set the
+    /// resources to this mask" operation.
     ///
     /// [`part_enable`]: Self::part_enable
     pub(crate) async fn part_alloc(
         &self,
         pid: HsmPartId,
         mask: u128,
-        vm_launch_guid: &[u8; 16],
+        vm_launch_guid: &[u8; GUID_LEN],
         is_pf: bool,
     ) -> HsmResult<()> {
         let part = PartStore::partition(pid)?;
 
         // Re-asserting the *same* resource mask on an already-provisioned
-        // partition is a no-op. The driver replays `SetResource` verbatim
+        // partition keeps the allocation and only stores the VM launch GUID.
+        // The driver replays `SetResource` verbatim
         // during controller re-initialization (an NVMe Level-2 abort and
         // firmware-crash recovery both re-run Identify → SetResCount), and
         // `init()` deliberately preserved this partition's GSRAM state across
@@ -100,19 +103,25 @@ impl UnoHsmPal {
         // tables (see `crate::vault::vault`), so a *changed* mask falls
         // through to the free-and-reallocate path below — otherwise the
         // existing keys would be stranded in tables the partition no longer
-        // owns. `id_key_id` is the "identifiers present" marker: `part_free`
-        // and `rollback_alloc` clear it and `part_migrate` re-provisions it,
+        // owns. `id_valid` is the "identifiers present" marker: it is set
+        // once the identity is stored, kept across Disable (which drops only
+        // the vault copy), and cleared by `part_free` and `rollback_alloc`,
         // so a partially-provisioned slot never short-circuits here.
         //
         // A `Faulted` partition (its free failed on a PCIe reset) still holds
         // its mask and identity, so it never short-circuits: it falls through
         // to retry `part_free` and reprovision, which clears the fault.
         //
-        // Nothing is re-run on this path. Gate 1 in particular is already
-        // re-armed for every partition with a non-zero `res_mask` by
-        // `PartStore::rearm_unwrapping_key_required()` in `init()`.
+        // Apart from storing the GUID (only after the checks that can still
+        // reject the request), nothing is re-run on this path. Gate 1 in
+        // particular is already re-armed for every partition with a non-zero
+        // `res_mask` by `PartStore::rearm_unwrapping_key_required()` in
+        // `init()`.
         let state = part.state()?;
-        if state != HsmPartState::Faulted && mask == part.res_mask() && part.id_key_id().is_some() {
+        if state != HsmPartState::Faulted && mask == part.res_mask() && part.id_valid() {
+            // As in the reference `handle_set_res_cnt`, every SetResource
+            // (replays included) binds its VM launch GUID.
+            part.set_vm_launch_guid(vm_launch_guid);
             return Ok(());
         }
 
@@ -223,6 +232,7 @@ impl UnoHsmPal {
         }
         part.clear_identity();
         part.clear_masked_bk_boot();
+        part.set_vm_launch_guid(&[0u8; GUID_LEN]);
         // Disarm Gate 1 and wipe any SP-staged unwrapping key: `set_resource`
         // armed Gate 1 before provisioning, so on this failure path the SP must
         // not be left thinking a key is still required for a partition rolled
@@ -295,6 +305,9 @@ impl UnoHsmPal {
         // The masked boot key persists across enable/disable; it is wiped
         // only here, on free.
         part.clear_masked_bk_boot();
+        // Likewise the VM launch GUID (reference `reset()`); the next
+        // `SetResource` binds the new launch's GUID.
+        part.set_vm_launch_guid(&[0u8; GUID_LEN]);
         // Disarm Gate 1 and wipe the SP-published unwrapping key. Like the
         // masked boot key, it persists across enable/disable and belongs to
         // the allocation; a later `SetResource` re-arms Gate 1 so the SP
@@ -311,9 +324,7 @@ impl UnoHsmPal {
     /// Generates an internal ECC P-384 key pair, stores the private key in
     /// partition `pid`'s vault, and returns `(key_handle, public_key)`.
     ///
-    /// Mirrors the reference firmware's `create_internal_ecc384_key`. The
-    /// `pct` argument is accepted for parity with the trait; the uno PKA
-    /// path performs no pairwise-consistency self-test.
+    /// Runs the selected PCT and reports the partition-key-specific failure.
     async fn create_internal_ecc384(
         &self,
         pid: HsmPartId,
@@ -334,30 +345,44 @@ impl UnoHsmPal {
             let (_priv_len, pub_len) = self
                 .ecc_gen_keypair(
                     admin_io,
-                    alloc,
                     HsmEccCurve::P384,
+                    HsmEccPct::None,
                     Some((priv_buf, pub_buf)),
-                    pct,
                 )
                 .await?;
+            if !tsra_fw_uno_pct::ecc_pct(
+                self,
+                admin_io,
+                alloc,
+                HsmEccCurve::P384,
+                &pct,
+                priv_buf,
+                pub_buf,
+            )
+            .await?
+            {
+                let error = match kind {
+                    HsmVaultKeyKind::EstablishCred => {
+                        HsmError::PctValidationEstablishCredEncKeyFailed
+                    }
+                    HsmVaultKeyKind::SessionEncryption => {
+                        HsmError::PctValidationSessionEncKeyFailed
+                    }
+                    _ => HsmError::PartitionIdKeyGenerationPctFailed,
+                };
+                tsra_fw_uno_fault::enter_error_state(error);
+            }
 
             if pub_len != ID_PUB_KEY_LEN {
                 return Err(HsmError::InternalError);
             }
 
-            // Persist the freshly generated public key into its part_store
-            // field (selected by `kind`). This borrow of the PartStore slot is
-            // strictly synchronous — no `.await` is reached while it is held.
+            // Persist the freshly generated identity private key or public
+            // key into its part_store field (selected by `kind`). This borrow
+            // of the PartStore slot is strictly synchronous — no `.await` is
+            // reached while it is held.
             match kind {
-                HsmVaultKeyKind::Ecc384Private => {
-                    // The PKA emits the public key little-endian; store the identity
-                    // key big-endian (natural SEC1/DER order) so every host-facing
-                    // consumer (PartInfo, POTA verify, X.509 leaf, session HPKE)
-                    // reads `part_id_pub_key` directly without per-handler swaps.
-                    pub_buf[..ID_PUB_KEY_LEN / 2].reverse();
-                    pub_buf[ID_PUB_KEY_LEN / 2..].reverse();
-                    part.set_id_pub_key(pub_buf)?
-                }
+                HsmVaultKeyKind::Ecc384Private => part.set_id_priv_key(priv_buf)?,
                 HsmVaultKeyKind::EstablishCred => part.set_ec_pub_key(pub_buf)?,
                 HsmVaultKeyKind::SessionEncryption => part.set_se_pub_key(pub_buf)?,
                 _ => return Err(HsmError::InternalError),
@@ -398,22 +423,25 @@ impl UnoHsmPal {
         Ok(buf)
     }
 
-    /// Generates the partition's random ID and ECC P-384 identity key,
-    /// storing the private key in the partition's vault and caching the
-    /// ID, key handle, and public key in the partition table.
-    async fn provision_identity(&self, pid: HsmPartId) -> HsmResult<()> {
-        let mut part = PartStore::partition(pid)?;
-
-        let attrs = HsmVaultKeyAttrs::new()
+    /// Vault attributes of the partition identity key.
+    fn identity_key_attrs() -> HsmVaultKeyAttrs {
+        HsmVaultKeyAttrs::new()
             .with_internal(true)
             .with_local(true)
-            .with_sign(true);
+            .with_sign(true)
+    }
+
+    /// Generates the partition's random ID and ECC P-384 identity key,
+    /// persisting the ID and private key in the partition store (the stable
+    /// copy, as in the reference firmware) and a working copy in the vault.
+    async fn provision_identity(&self, pid: HsmPartId) -> HsmResult<()> {
+        let mut part = PartStore::partition(pid)?;
 
         let key_id = self
             .create_internal_ecc384(
                 pid,
                 HsmVaultKeyKind::Ecc384Private,
-                attrs,
+                Self::identity_key_attrs(),
                 HsmEccPct::SignVerify,
             )
             .await?;
@@ -423,6 +451,45 @@ impl UnoHsmPal {
         // part_store field (RNG fill is a plain CPU copy, no DMA buffer
         // needed).
         self.rng.fill_bytes(part.id_mut())?;
+        part.set_id_valid(true);
+        Ok(())
+    }
+
+    /// Rebuilds the vault copy of the identity key from the stored private
+    /// key, so the partition keeps its identity across Disable/Enable and warm
+    /// reset. An existing handle is deleted first, as it can be stale: an
+    /// `Allocated` partition gets no Disable after a warm reset erases the
+    /// vault. Generates a new identity if none is stored (older images).
+    async fn restore_identity(&self, pid: HsmPartId) -> HsmResult<()> {
+        let part = PartStore::partition(pid)?;
+        if let Some(key_id) = part.id_key_id() {
+            // Ignore the result: `KeyNotFound` is the normal warm-reset case;
+            // any other error is corrupted metadata a retry would not fix.
+            self.with_admin_io(pid, async |admin_io, _alloc| {
+                self.delete_key(admin_io, key_id).await;
+            })
+            .await;
+            part.set_id_key_id(None);
+        }
+        let stored = part.id_valid() && part.id_priv_key().iter().any(|&b| b != 0);
+        if !stored {
+            part.clear_identity();
+            return self.provision_identity(pid).await;
+        }
+        // Synchronous CPU-copy insert of the `&'static` GSRAM key, so no
+        // transient scratch copy of the private key is made.
+        let key_id = self
+            .with_admin_io(pid, async |admin_io, _alloc| {
+                crate::vault::vault(admin_io).create_sync(
+                    u8::from(pid),
+                    part.id_priv_key(),
+                    HsmVaultKeyKind::Ecc384Private,
+                    None,
+                    Self::identity_key_attrs(),
+                )
+            })
+            .await?;
+        part.set_id_key_id(Some(key_id));
         Ok(())
     }
 
@@ -487,23 +554,31 @@ impl UnoHsmPal {
             .await;
     }
 
-    /// Clears partition `pid`'s per-tenant state — deletes every
-    /// enable-time and provisioning vault key plus the mapped Active/Pending
-    /// session blobs, then zeroizes cached public keys, caller-presented
-    /// secrets, write-once provisioning fields, the nonce, VM launch GUID,
-    /// and BK3 incarnation flag. Established logical session slots remain
-    /// reserved as NeedsRenegotiation; pending slots are released.
+    /// Clears partition `pid`'s per-tenant state — deletes the vault copy of
+    /// the identity key, every enable-time and provisioning vault key plus
+    /// the mapped Active/Pending session blobs, then zeroizes cached public
+    /// keys, caller-presented secrets, write-once provisioning fields, the
+    /// nonce, and BK3 incarnation flag. The VM launch GUID is kept, as in the
+    /// reference `disable()`. Established logical
+    /// session slots remain reserved as NeedsRenegotiation; pending slots are
+    /// released.
     ///
-    /// This helper preserves the partition identity and `Masked_BK_BOOT`.
-    /// Best-effort and idempotent: keys are deleted only if present, so it is
-    /// safe to call regardless of the current lifecycle state.
+    /// The stored identity (ID and private key) and `Masked_BK_BOOT` are
+    /// preserved; the next [`part_enable`] re-imports the identity key, so a
+    /// Disable/Enable cycle (driver reload, NVMe Level-2 abort, crash
+    /// recovery) keeps the partition identity. Best-effort and idempotent:
+    /// keys are deleted only if present, so it is safe to call regardless of
+    /// the current lifecycle state.
+    ///
+    /// [`part_enable`]: Self::part_enable
     async fn clear_enabled_state(&self, admin_io: &UnoHsmIo, pid: HsmPartId) {
         let Ok(part) = PartStore::partition(pid) else {
             return;
         };
-        // Delete every enable-time and provisioning vault key before the
-        // backing handles are zeroized below.
+        // Delete the identity and every enable-time and provisioning vault
+        // key before the backing handles are zeroized below.
         for key_id in [
+            part.id_key_id(),
             part.ec_key_id(),
             part.se_key_id(),
             part.mk_key_id(),
@@ -512,6 +587,7 @@ impl UnoHsmPal {
             part.unwrapping_key_id(),
             part.local_mk_key_id(),
             part.ephemeral_mk_key_id(),
+            part.sd_mk_key_id(),
         ]
         .into_iter()
         .flatten()
@@ -534,12 +610,16 @@ impl UnoHsmPal {
             sessions.mark_all_needs_renego();
         }
         part.clear_state(PartResetKind::Disable);
+        // Drop only the vault copy of the identity key (deleted above); the
+        // stored ID and private key stay, and the next Enable re-imports them.
+        part.set_id_key_id(None);
     }
 
     /// Enables partition `pid` (mirrors the reference firmware's
     /// `part_enable`). The accepted transitions depend on the PF/VF ordering:
     ///
-    /// - **VF / re-enable** (`Allocated | Disabled → Enabled`): the
+    /// - **VF / re-enable** (`Allocated | Disabled → Enabled`): the vault copy
+    ///   of the identity key is rebuilt from the stored key, the
     ///   establish-credential and session-encryption ECC P-384 key pairs are
     ///   generated here with a fresh nonce and default PSKs are installed,
     ///   then host IO is accepted. Each role must rotate its PSK again.
@@ -561,6 +641,7 @@ impl UnoHsmPal {
     /// Returns [`HsmError::InvalidArg`] for an illegal transition.
     ///
     /// [`part_alloc`]: Self::part_alloc
+    /// [`part_migrate`]: Self::part_migrate
     pub(crate) async fn part_enable(&self, pid: HsmPartId, is_pf: bool) -> HsmResult<()> {
         let part = PartStore::partition(pid)?;
         if is_pf && part.state()? == HsmPartState::Faulted {
@@ -568,6 +649,7 @@ impl UnoHsmPal {
         }
         match part.state()? {
             HsmPartState::Allocated | HsmPartState::Disabled => {
+                self.restore_identity(pid).await?;
                 self.provision_enabled_keys(pid).await?;
                 part.bake_default_psks();
                 part.set_state(HsmPartState::Enabled);
@@ -587,17 +669,22 @@ impl UnoHsmPal {
         }
     }
 
-    /// Disables partition `pid`: `Enabled` → `Disabled`.
+    /// Disables partition `pid`: `Enabled | Initializing | Initialized` →
+    /// `Disabled`.
     ///
-    /// Deletes session-owned keys before clearing the enable-time keys and
-    /// session mappings. If session-key cleanup fails, mappings are kept so
-    /// the operation can be retried.
+    /// Deletes session-owned keys before clearing the vault copy of the
+    /// identity key, enable-time keys, TBOR provisioning keys, and session
+    /// mappings; the stored identity is kept. A TBOR-provisioned
+    /// partition is accepted so a host Disable/Enable cycle returns it to
+    /// `Enabled`, from which the host repeats `PartInit`/`PartFinal`. If
+    /// session-key cleanup fails, mappings are kept so the operation can be
+    /// retried.
     ///
     /// Returns [`HsmError::InvalidArg`] for an illegal transition.
     pub(crate) async fn part_disable(&self, pid: HsmPartId) -> HsmResult<()> {
         let part = PartStore::partition(pid)?;
         match part.state()? {
-            HsmPartState::Enabled => {
+            HsmPartState::Enabled | HsmPartState::Initializing | HsmPartState::Initialized => {
                 self.with_admin_io(pid, async |admin_io, _alloc| -> HsmResult<()> {
                     let sessions = SessionStore::partition(pid)?;
                     for (slot, key_id) in sessions.occupied_physical_ids().into_iter().enumerate() {
@@ -628,14 +715,15 @@ impl UnoHsmPal {
     /// reference does `vault().clear()` / `KeyStore::nuke()`) so no prior
     /// tenant key survives, then clears only the per-tenant persistent state
     /// (credential, enable-time/provisioning key handles, nonce, session table,
-    /// BK3 session key, PIN policy) while PRESERVING the provisioning material
-    /// (sealed BK3 + incarnation flag, PTA public key, policy hash,
-    /// POTA/SATA/SAPOTA thumbprints, PSKs, VM launch GUID, and
-    /// `Masked_BK_BOOT`). Because the vault wipe also removes the identity
-    /// private key, a fresh partition identity (keypair + id blob) is
-    /// regenerated — matching the *std* reference firmware, whose NSSR/erase
-    /// always provisions a fresh identity. Finally refreshes the nonce and regenerates
-    /// the establish-credential and session-encryption keys.
+    /// BK3 session key, PIN policy) and `PartInit`'s provisioning (policy hash
+    /// and PTA public key), while PRESERVING the migrated state (sealed BK3 +
+    /// incarnation flag, VM launch GUID, and `Masked_BK_BOOT`). The PSKs are
+    /// not migrated: they return to their defaults, and every slot's
+    /// PSK-change-consumed bit is cleared, so each role rotates its PSK again.
+    /// Because the vault wipe also removes the identity private key, a fresh
+    /// partition identity (keypair + id blob) is regenerated, as a migration
+    /// target presents its own identity. Finally refreshes the nonce and
+    /// regenerates the establish-credential and session-encryption keys.
     ///
     /// Established session slots are marked for renegotiation
     /// (`SessionTable::mark_all_needs_renego`), mirroring `state.migrate()`'s
@@ -643,9 +731,10 @@ impl UnoHsmPal {
     /// `SessionNeedsRenegotiation` until the host reopens the session, and
     /// `CloseSession` still succeeds. Pending handshakes are released.
     ///
-    /// Provisioning survives NSSR with a freshly regenerated identity, and
-    /// credentials can be re-established. A full [`part_disable`] additionally
-    /// tears down the provisioning material. This does not implement IDFU
+    /// The partition is provisioned again (`PartInit` / `PartFinal`) after
+    /// NSSR, under a freshly regenerated identity, and credentials can be
+    /// re-established. A full [`part_disable`] additionally tears down the
+    /// migrated state. This does not implement IDFU
     /// queue quiesce/resume.
     ///
     /// # Accepted states
@@ -661,7 +750,9 @@ impl UnoHsmPal {
     ///   per-tenant state and identity fields are cleared; provisioning is
     ///   left to the later `SetResource` → [`part_alloc`] path.
     /// - Anything else — full wipe, then re-provision and leave the
-    ///   partition `Enabled` and re-provisionable.
+    ///   partition `Enabled` and re-provisionable. The partition is
+    ///   `Disabled` while it is rebuilt, so a failure leaves it not serving;
+    ///   a later NSSR retries the migration, and an enable restores it too.
     ///
     /// Note the last case leaves a previously-`Disabled` partition
     /// `Enabled`, so an NSSR is also an implicit re-enable.
@@ -692,6 +783,10 @@ impl UnoHsmPal {
             return Ok(());
         }
 
+        // Not serving while the partition is rebuilt: a failure below leaves
+        // it `Disabled` rather than in its earlier state over cleared tenant
+        // state.
+        part.set_state(HsmPartState::Disabled);
         // Wipe every vault key (app + session + internal) so no prior
         // tenant key material survives the reset, and release the partition's
         // fast-path engine bulk-key slots. Runs inside a `with_admin_io`
@@ -708,7 +803,7 @@ impl UnoHsmPal {
         SessionStore::partition(pid)?.mark_all_needs_renego();
         part.clear_state(PartResetKind::Migrate);
         // The `vault.clear()` above also deleted the identity private key.
-        // Zero the identity fields (id, `id_key_id`, cached public key)
+        // Zero the identity fields (id, `id_key_id`)
         // *before* awaiting so no concurrent reader can observe `id_key_id`
         // dangling at a deleted vault key while a fresh identity is being
         // provisioned across the await points below.
@@ -946,13 +1041,11 @@ impl HsmPartitionManager for UnoHsmPal {
             // been provisioned (identity at SetResource, the others at
             // enable).
             HsmPartPropId::PART_ID if p.id_key_id().is_some() => Ok(p.id()),
-            HsmPartPropId::PART_ID_ECC_PUB_KEY if p.id_key_id().is_some() => Ok(p.id_pub_key()),
             HsmPartPropId::ESTABLISH_CRED_ECC_PUB_KEY if p.ec_key_id().is_some() => {
                 Ok(p.ec_pub_key())
             }
             HsmPartPropId::SESSION_ENC_ECC_PUB_KEY if p.se_key_id().is_some() => Ok(p.se_pub_key()),
             HsmPartPropId::PART_ID
-            | HsmPartPropId::PART_ID_ECC_PUB_KEY
             | HsmPartPropId::ESTABLISH_CRED_ECC_PUB_KEY
             | HsmPartPropId::SESSION_ENC_ECC_PUB_KEY => Err(HsmError::PartPropNotFound),
 
@@ -965,21 +1058,11 @@ impl HsmPartitionManager for UnoHsmPal {
 
             // AbsentUntilSet fields — `PartPropNotFound` until provisioned.
             HsmPartPropId::CREDENTIAL if p.credential_valid() => Ok(p.credential()),
-            HsmPartPropId::POTA_THUMBPRINT if p.pota_thumbprint_valid() => Ok(p.pota_thumbprint()),
-            HsmPartPropId::SATA_THUMBPRINT if p.sata_thumbprint_valid() => Ok(p.sata_thumbprint()),
-            HsmPartPropId::SAPOTA_THUMBPRINT if p.sapota_thumbprint_valid() => {
-                Ok(p.sapota_thumbprint())
-            }
             HsmPartPropId::BK3_SESSION if p.bk3_session_valid() => Ok(p.bk3_session()),
-            HsmPartPropId::PTA_ECC_PUB_KEY if p.pta_pub_key_valid() => Ok(p.pta_pub_key()),
             HsmPartPropId::POLICY_HASH if p.policy_hash_valid() => Ok(p.policy_hash()),
-            HsmPartPropId::CREDENTIAL
-            | HsmPartPropId::POTA_THUMBPRINT
-            | HsmPartPropId::SATA_THUMBPRINT
-            | HsmPartPropId::SAPOTA_THUMBPRINT
-            | HsmPartPropId::BK3_SESSION
-            | HsmPartPropId::PTA_ECC_PUB_KEY
-            | HsmPartPropId::POLICY_HASH => Err(HsmError::PartPropNotFound),
+            HsmPartPropId::CREDENTIAL | HsmPartPropId::BK3_SESSION | HsmPartPropId::POLICY_HASH => {
+                Err(HsmError::PartPropNotFound)
+            }
             // Variable-length blobs are absent when their stored length is 0.
             HsmPartPropId::SEALED_BK3 => {
                 let b = p.sealed_bk3();
@@ -1029,10 +1112,6 @@ impl HsmPartitionManager for UnoHsmPal {
             }
             HsmPartPropId::MASKED_BK_BOOT => p.set_masked_bk_boot(data),
             HsmPartPropId::BK3_SESSION => p.set_bk3_session(data),
-            HsmPartPropId::POTA_THUMBPRINT => p.set_pota_thumbprint(data),
-            HsmPartPropId::SATA_THUMBPRINT => p.set_sata_thumbprint(data),
-            HsmPartPropId::SAPOTA_THUMBPRINT => p.set_sapota_thumbprint(data),
-            HsmPartPropId::PTA_ECC_PUB_KEY => p.set_pta_pub_key(data),
             HsmPartPropId::POLICY_HASH => p.set_policy_hash(data),
             _ => Err(HsmError::UnsupportedCmd),
         }
@@ -1052,13 +1131,9 @@ impl HsmPartitionManager for UnoHsmPal {
             HsmPartPropId::SD_MK_KEY_ID => p.set_sd_mk_key_id(None),
             // AbsentUntilSet byte fields zeroize and reset to absent.
             HsmPartPropId::CREDENTIAL => p.clear_credential(),
-            HsmPartPropId::POTA_THUMBPRINT => p.clear_pota_thumbprint(),
-            HsmPartPropId::SATA_THUMBPRINT => p.clear_sata_thumbprint(),
-            HsmPartPropId::SAPOTA_THUMBPRINT => p.clear_sapota_thumbprint(),
             HsmPartPropId::BK3_SESSION => p.clear_bk3_session(),
             HsmPartPropId::SEALED_BK3 => p.clear_sealed_bk3(),
             HsmPartPropId::MASKED_BK_BOOT => p.clear_masked_bk_boot(),
-            HsmPartPropId::PTA_ECC_PUB_KEY => p.clear_pta_pub_key(),
             HsmPartPropId::POLICY_HASH => p.clear_policy_hash(),
             _ => return Err(HsmError::UnsupportedCmd),
         }

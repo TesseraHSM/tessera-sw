@@ -28,6 +28,7 @@ use std::time::Instant;
 
 use tsra_crypto::*;
 use tsra_ddi_interface::DdiError;
+use tsra_ddi_tbor_test_harness::dev_rev;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_types::*;
 
@@ -149,6 +150,50 @@ fn unwrap_key_aes() {
     assert!(resp.pub_key.is_empty(), "a symmetric key has no public key");
 }
 
+/// Expanded ML-KEM private keys are not supported by UnwrapKey. Sweep the
+/// class byte so a newly added ML-KEM class cannot silently bypass this
+/// regression; enabling import requires revisiting this expectation.
+#[test]
+fn unwrap_key_mlkem_rejected() {
+    for variant in [
+        MlKemVariant::MlKem512,
+        MlKemVariant::MlKem768,
+        MlKemVariant::MlKem1024,
+    ] {
+        let ctx = TestCtx::new();
+        let session = finalized_co_session(&ctx);
+        let ecc = EccPrivateKey::from_curve(EccCurve::P256).expect("generate ECC control");
+        let ecc_der = ecc.to_vec().expect("export ECC control");
+        let control = unwrap_with_usage(
+            &ctx,
+            session.session_id,
+            KEY_CLASS_ECC,
+            KEY_USAGE_DERIVE,
+            &ecc_der,
+        );
+        assert_eq!(control.key_kind, KEY_KIND_ECC256_PRIVATE);
+
+        let key = MlKemPrivateKey::from_seed(variant, &[0xA5; MLKEM_SEED_LEN])
+            .expect("generate ML-KEM private key");
+        let expanded = key.to_vec().expect("export expanded ML-KEM private key");
+        let mut req = unwrap_req(
+            &ctx,
+            session.session_id,
+            KEY_CLASS_ECC,
+            KEY_USAGE_DERIVE,
+            &expanded,
+        );
+        for key_class in u8::MIN..=u8::MAX {
+            req.key_class = key_class;
+            let result = ctx.tbor(&req);
+            assert!(
+                matches!(result, Err(DdiError::TborStatus(_))),
+                "expanded {variant:?} unwrap must be rejected (class {key_class}); got {result:?}",
+            );
+        }
+    }
+}
+
 /// Retrieves the unwrapping public key, retrying while generation is pending.
 pub(crate) fn get_unwrapping_key(ctx: &TestCtx, session_id: u16) -> Vec<u8> {
     let timeout = Duration::from_secs(30);
@@ -179,11 +224,7 @@ fn unwrap_key_all_oaep_hashes() {
     let ecc_key = EccPrivateKey::from_curve(EccCurve::P256).expect("generate ECC key");
     let ecc_der = ecc_key.to_vec().expect("export ECC key");
     let (x_be, y_be) = ecc_key.coord_vec().expect("export ECC public coordinates");
-    let expected_pub: Vec<u8> = x_be
-        .into_iter()
-        .rev()
-        .chain(y_be.into_iter().rev())
-        .collect();
+    let expected_pub = [dev_rev(&x_be), dev_rev(&y_be)].concat();
     let aes_key = [0x42u8; 32];
 
     for (hash_id, hash) in [

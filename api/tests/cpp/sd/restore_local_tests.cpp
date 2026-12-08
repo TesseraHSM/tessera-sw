@@ -32,7 +32,6 @@ namespace
 // and returns false on error.
 bool create_sd_capture(
     tsra_handle session,
-    std::vector<uint8_t> &masked,
     const tsra_sd_cert_chain &receiver_chain,
 
     const tsra_sd_evidence &receiver,
@@ -41,12 +40,10 @@ bool create_sd_capture(
     std::vector<uint8_t> &out_mk
 )
 {
-    tsra_buffer masked_buf{ masked.data(), static_cast<uint32_t>(masked.size()) };
     tsra_buffer policy_buf{ const_cast<uint8_t *>(policy.data()),
                             static_cast<uint32_t>(policy.size()) };
     tsra_sd_create_remote_backup_params params{
         &policy_buf,
-        &masked_buf,
         receiver_chain,
         &receiver,
     };
@@ -58,7 +55,7 @@ bool create_sd_capture(
     tsra_buffer local_buf{ nullptr, 0 };
     tsra_buffer mk_buf{ nullptr, 0 };
     tsra_status err = TSRA_STATUS_BUFFER_TOO_SMALL;
-    for (int attempt = 0; attempt < 4; ++attempt)
+    for (int attempt = 0; attempt < 5; ++attempt)
     {
         err = tsra_sd_create_remote_backup(session, &params, &remote_buf, &local_buf, &mk_buf);
         if (err != TSRA_STATUS_BUFFER_TOO_SMALL)
@@ -176,6 +173,10 @@ class tsra_sd_restore_local_backup_test : public ::testing::Test
 // non-zero refreshed device-local backups of the pinned lengths.
 TEST_F(tsra_sd_restore_local_backup_test, restore_local_backup_roundtrip)
 {
+    if (!api_rev_at_least(1, 1))
+    {
+        return;
+    }
     part_list_.for_each_part([](std::vector<tsra_char> &path) {
         tsra_handle part_handle = open_reset_partition(path);
         if (part_handle == 0)
@@ -212,7 +213,6 @@ TEST_F(tsra_sd_restore_local_backup_test, restore_local_backup_roundtrip)
         std::vector<uint8_t> sd_mk_backup;
         ASSERT_TRUE(create_sd_capture(
             dev1.session,
-            key.masked,
             evidence.receiver_chain(),
             evidence.get(),
             dev1.policy,
@@ -263,6 +263,10 @@ TEST_F(tsra_sd_restore_local_backup_test, restore_local_backup_roundtrip)
 // session resolves and before the restore is performed.
 TEST_F(tsra_sd_restore_local_backup_test, restore_local_backup_null_params)
 {
+    if (!api_rev_at_least(1, 1))
+    {
+        return;
+    }
     part_list_.for_each_part([](std::vector<tsra_char> &path) {
         tsra_handle part_handle = open_reset_partition(path);
         if (part_handle == 0)
@@ -291,6 +295,10 @@ TEST_F(tsra_sd_restore_local_backup_test, restore_local_backup_null_params)
 // the firmware's one-shot gate.
 TEST_F(tsra_sd_restore_local_backup_test, restore_local_backup_is_one_shot)
 {
+    if (!api_rev_at_least(1, 1))
+    {
+        return;
+    }
     part_list_.for_each_part([](std::vector<tsra_char> &path) {
         tsra_handle part_handle = open_reset_partition(path);
         if (part_handle == 0)
@@ -318,7 +326,6 @@ TEST_F(tsra_sd_restore_local_backup_test, restore_local_backup_is_one_shot)
         std::vector<uint8_t> sd_mk_backup;
         ASSERT_TRUE(create_sd_capture(
             ctx.session,
-            key.masked,
             evidence.receiver_chain(),
             evidence.get(),
             ctx.policy,

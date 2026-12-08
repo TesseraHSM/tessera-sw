@@ -208,7 +208,7 @@ fn provision(ctx: &TestCtx, session: &SessionHandshake, partition: PartitionStat
 fn setup_session<'a>(ctx: &'a TestCtx, input: &FuzzInput<'_>) -> SessionGuard<'a> {
     if input.scenario == Scenario::DefaultPsk {
         return ctx
-            .open_session(input.role.psk_id(), input.role.session_type())
+            .open_session(input.role.psk_id(), input.role.suite())
             .expect("open default-PSK session");
     }
     if matches!(input.role, common::FuzzRole::Co) || input.partition != PartitionState::BeforeFinal
@@ -308,7 +308,12 @@ fn run(input: &FuzzInput<'_>) {
         match expected {
             Ok(()) => assert_success(ctx, &req, input.msg),
             Err(status) => {
-                ctx.expect_fw_reject(&req, status);
+                if input.scenario == Scenario::ClosedSession || req.session_id != active_session_id
+                {
+                    ctx.expect_session_reject(&req, status);
+                } else {
+                    ctx.expect_fw_reject(&req, status);
+                }
                 if session.is_some() && input.scenario != Scenario::DefaultPsk {
                     let follow_up = TborHmacGenerateKeyReq {
                         session_id: active_session_id,

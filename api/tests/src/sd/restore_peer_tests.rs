@@ -12,8 +12,7 @@
 //! `PartLocalMK` via `part_final` (so the captured sealing key unmasks) and
 //! restores the security domain from the peer backup. A successful restore
 //! is itself the correctness check: the HPKE open only succeeds if the
-//! receiver key and attested source-peer key match those that sealed the
-//! backup.
+//! receiver key and PID-signed operation report bind the same backup.
 
 use tsra_api::*;
 use tsra_ddi_tbor_types::MASKED_SD_LEN;
@@ -22,7 +21,7 @@ use tsra_ddi_tbor_types::SD_MK_BACKUP_LEN;
 
 use crate::utils::partition_ex_helpers::PARTITION_LOCK;
 use crate::utils::sd_provision::CaKey;
-use crate::utils::sd_provision::build_receiver_evidence;
+use crate::utils::sd_provision::build_evidence;
 use crate::utils::sd_provision::masked_key_and_report;
 use crate::utils::sd_provision::provision_backing;
 use crate::utils::sd_provision::provision_backing_ex;
@@ -32,6 +31,9 @@ use crate::utils::sd_provision::provision_backing_ex;
 /// non-zero refreshed device-local backups of the pinned lengths.
 #[test]
 fn sd_restore_peer_backup_roundtrip() {
+    if !crate::utils::session::api_rev_at_least(1, 1) {
+        return;
+    }
     let _guard = PARTITION_LOCK.lock();
     let sata = CaKey::generate();
     let pota = CaKey::generate();
@@ -41,31 +43,61 @@ fn sd_restore_peer_backup_roundtrip() {
     // needs to restore.
     let (session1, policy, pid_pub, local_mk) = provision_backing(&sata, &pota, None, None);
     let (masked, rcvr_pub, report) = masked_key_and_report(&session1);
-    let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata, &report);
+    let evidence = build_evidence(&pid_pub, &rcvr_pub, &sata, &pota, &report);
     let created = evidence
         .with_create_backup(|rcvr_chain, ev| {
-            session1.sd_create_remote_backup(&policy, &masked, rcvr_chain, ev)
+            session1.sd_create_remote_backup(&policy, rcvr_chain, ev)
         })
         .expect("create remote backup");
     // Self-peer backup: seal to our own attested identity as destination.
     let pok_peer_backup = evidence
         .with_hsm_evidence(|dst| {
-            session1.sd_create_peer_backup(&policy, &masked, dst, &created.pok_local_backup)
+            session1.sd_create_peer_backup(&policy, dst, &created.pok_local_backup)
         })
         .expect("create peer backup");
     drop(session1);
-
     // Device 2 (reboot, same seed): restore PartLocalMK from device 1's
     // backup, then restore the security domain from the peer backup.
     let (session2, _policy2, _pid_pub2, _lmk2) =
         provision_backing(&sata, &pota, Some(&policy), Some(&local_mk));
+    let invalid_source = evidence.with_hsm_identity(|src| {
+        session2.sd_restore_peer_backup(
+            &policy,
+            &masked,
+            src,
+            evidence.report(),
+            &created.sd_mk_backup,
+        )
+    });
+    assert!(
+        invalid_source.is_err(),
+        "a PublicKey report cannot replace a signed SD backup"
+    );
+    evidence.with_hsm_identity(|src| {
+        let src = HsmSdIdentityEvidence {
+            part_owner_cert_chain: &[],
+            ..*src
+        };
+        assert!(
+            session2
+                .sd_restore_peer_backup(
+                    &policy,
+                    &masked,
+                    &src,
+                    &pok_peer_backup.backup,
+                    &created.sd_mk_backup,
+                )
+                .is_err(),
+            "peer restore still requires POTA-authorized source identity",
+        );
+    });
     let restored = evidence
-        .with_hsm_evidence(|src| {
+        .with_hsm_identity(|src| {
             session2.sd_restore_peer_backup(
                 &policy,
                 &masked,
                 src,
-                &pok_peer_backup,
+                &pok_peer_backup.backup,
                 &created.sd_mk_backup,
             )
         })
@@ -90,30 +122,33 @@ fn sd_restore_peer_backup_roundtrip() {
 /// rejected by the firmware's one-shot gate.
 #[test]
 fn sd_restore_peer_backup_is_one_shot() {
+    if !crate::utils::session::api_rev_at_least(1, 1) {
+        return;
+    }
     let _guard = PARTITION_LOCK.lock();
     let sata = CaKey::generate();
     let pota = CaKey::generate();
 
     let (session, policy, pid_pub, _local_mk) = provision_backing(&sata, &pota, None, None);
     let (masked, rcvr_pub, report) = masked_key_and_report(&session);
-    let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata, &report);
+    let evidence = build_evidence(&pid_pub, &rcvr_pub, &sata, &pota, &report);
     let created = evidence
         .with_create_backup(|rcvr_chain, ev| {
-            session.sd_create_remote_backup(&policy, &masked, rcvr_chain, ev)
+            session.sd_create_remote_backup(&policy, rcvr_chain, ev)
         })
         .expect("create remote backup");
     let pok_peer_backup = evidence
         .with_hsm_evidence(|dst| {
-            session.sd_create_peer_backup(&policy, &masked, dst, &created.pok_local_backup)
+            session.sd_create_peer_backup(&policy, dst, &created.pok_local_backup)
         })
         .expect("create peer backup");
 
-    let restored = evidence.with_hsm_evidence(|src| {
+    let restored = evidence.with_hsm_identity(|src| {
         session.sd_restore_peer_backup(
             &policy,
             &masked,
             src,
-            &pok_peer_backup,
+            &pok_peer_backup.backup,
             &created.sd_mk_backup,
         )
     });
@@ -130,6 +165,9 @@ fn sd_restore_peer_backup_is_one_shot() {
 /// backup blobs can be zero-filled placeholders.
 #[test]
 fn sd_restore_peer_backup_rejects_without_peer_cloning() {
+    if !crate::utils::session::api_rev_at_least(1, 1) {
+        return;
+    }
     let _guard = PARTITION_LOCK.lock();
     let sata = CaKey::generate();
     let pota = CaKey::generate();
@@ -137,11 +175,11 @@ fn sd_restore_peer_backup_rejects_without_peer_cloning() {
     let (session, policy, pid_pub, _local_mk) =
         provision_backing_ex(&sata, &pota, None, None, false);
     let (masked, rcvr_pub, report) = masked_key_and_report(&session);
-    let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata, &report);
+    let evidence = build_evidence(&pid_pub, &rcvr_pub, &sata, &pota, &report);
 
     let pok_peer_backup = [0u8; POK_REMOTE_BACKUP_LEN];
     let prev_sd_mk_backup = [0u8; SD_MK_BACKUP_LEN];
-    let restored = evidence.with_hsm_evidence(|src| {
+    let restored = evidence.with_hsm_identity(|src| {
         session.sd_restore_peer_backup(&policy, &masked, src, &pok_peer_backup, &prev_sd_mk_backup)
     });
     assert!(

@@ -53,6 +53,23 @@ pub(crate) fn engine_data_slot() -> EngineResult<EngineExData<EngineData>> {
     Ok(slot)
 }
 
+/// Run `f` with the [`EngineData`] parked on `engine`, or `None` if `engine` is
+/// NULL or carries none. For callbacks on engine-bound key objects
+/// (`RSA`/`EC_KEY` `finish`/`copy`), which hold a functional reference on
+/// `engine`, so it and its data are live for the call.
+pub(crate) fn with_engine_data<R>(
+    engine: *mut ffi::ENGINE,
+    f: impl FnOnce(&EngineData) -> R,
+) -> Option<R> {
+    let engine = NonNull::new(engine)?;
+    let slot = ENGINE_DATA_SLOT.get()?;
+    // SAFETY: per this fn's contract the ENGINE is live for the call; the
+    // wrapper is non-owning and dropped before returning.
+    #[allow(unsafe_code)]
+    let engine = unsafe { Engine::from_ptr(engine) };
+    slot.get(&engine).map(f)
+}
+
 struct TsraLoadPrivKey;
 impl LoadPrivKeyHandler for TsraLoadPrivKey {
     fn load(engine: &Engine, key_id: &CStr) -> EngineResult<*mut ffi::EVP_PKEY> {
@@ -118,9 +135,11 @@ impl DestroyHandler for TsraDestroy {
         // Unconditional (no-op-safe): if bind failed after registering the
         // methods but before parking EngineData, the table entries and the
         // global ASN1 registration still need cleaning. The framework has
-        // already freed the methods themselves (engine_pkey_(asn1_)meths_free
-        // run before this hook); only stale pointers are dropped here.
+        // already freed the advertised methods (engine_pkey_(asn1_)meths_free
+        // run before this hook); release_pkey_methods frees the unadvertised
+        // HMAC method and drops the stale pointers.
         tsra_ossl_engine_core::pkey_method::release_pkey_methods(engine);
+        tsra_ossl_engine_core::hmac_method::release_hmac_keys(engine);
         tsra_ossl_engine_core::asn1_method::release_ec_asn1_method(engine);
         // The framework never frees engine ciphers: free this ENGINE's copies.
         // SAFETY: the destroy hook runs once the last functional reference on
@@ -247,13 +266,16 @@ fn bind_helper(engine: &mut Engine, id: &CStr) -> EngineResult<()> {
         crate::rsasign::TsraRsaPssSign,
         crate::rsadecrypt::TsraRsaDecrypt,
     >(engine)?;
+    // HMAC on the HSM for keys loaded with type=hmac; other HMAC keys never
+    // reach this method (see tsra_ossl_engine_core::hmac_method).
+    tsra_ossl_engine_core::hmac_method::register_hmac_pkey_method(engine)?;
     // Provider-parity serialization for HSM-backed keys (-text info block,
     // clean export refusal); software EC keys keep the built-in behavior via
     // the ported fallbacks (see tsra_ossl_engine_core::asn1_method).
     // The global registration holds an engine reference until ENGINE_cleanup,
     // so a dynamic engine loads at most once per process.
     tsra_ossl_engine_core::asn1_method::register_ec_asn1_method::<crate::asn1::TsraEcAsn1>(engine)?;
-    // AES-CBC and AES-256-GCM with HSM keys attached via
+    // AES-CBC, AES-256-GCM and AES-256-XTS with HSM keys attached via
     // TSRA_CTRL_SET_KEY_URI; contexts with a raw key run the built-in software
     // AES (see tsra_ossl_engine_core::cipher_method).
     tsra_ossl_engine_core::cipher_method::register_aes_ciphers::<crate::aes::TsraAes>(engine)?;

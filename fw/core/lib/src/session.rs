@@ -9,15 +9,21 @@
 //! to a given session.  See [`tsra_fw_hsm_pal_traits::PSK_LEN`]
 //! for the `app_id ‖ app_pin` PSK layout.
 
+use tsra_fw_hsm_pal_traits::HsmDigestForm;
 use tsra_fw_hsm_pal_traits::HsmDmaBuf;
 use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmHashAlgo;
+use tsra_fw_hsm_pal_traits::HsmIo;
 use tsra_fw_hsm_pal_traits::HsmPal;
+use tsra_fw_hsm_pal_traits::HsmRequest;
 use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_hsm_pal_traits::HsmScopedAlloc;
 use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmSessionRole;
+use tsra_fw_hsm_pal_traits::HsmSessionState;
+use tsra_fw_hsm_pal_traits::HsmSqe;
 use tsra_fw_hsm_pal_traits::APP_ID_LEN;
+use tsra_fw_hsm_pal_traits::DEFAULT_PSK_CU;
 use tsra_fw_hsm_pal_traits::PSK_LEN;
 use tsra_fw_hsm_pal_traits::SESSION_AUTH_BINDING_LEN;
 
@@ -50,6 +56,42 @@ pub(crate) fn record_psk_auth_result<P: HsmPal, T>(
     }
     crate::part_state::part_set_psk_policy(pal, io, &policy)?;
     result
+}
+
+/// Receive a TBOR request under the caller's Pending-session partition lock.
+///
+/// A wrong PSK fails transport authentication before Finish can run.
+pub(crate) async fn recv_request<'p, P: HsmPal>(
+    pal: &'p P,
+    io: &P::Io,
+) -> HsmResult<HsmRequest<'p>> {
+    let pending = io
+        .sqe()
+        .session_id()
+        .map(HsmSessId::from)
+        .filter(|&id| matches!(pal.session_state(io, id), HsmSessionState::Pending));
+    if pending.is_some() {
+        check_psk_login(pal, io)?;
+    }
+    match (pal.recv_request(io).await, pending) {
+        (Err(HsmError::AesGcmDecryptTagDoesNotMatch), Some(id)) => {
+            let result = record_psk_auth_result(pal, io, Err(HsmError::SessionAuthFailure));
+            if pal
+                .session_recovery_binding(io, id)?
+                .iter()
+                .any(|&b| b != 0)
+            {
+                pal.session_rollback_reopen(io, id).await?;
+            } else {
+                pal.session_destroy(io, id).await?;
+            }
+            result.map_err(|error| match error {
+                HsmError::SessionAuthFailure => HsmError::SessionTransportError,
+                error => error,
+            })
+        }
+        (result, _) => result,
+    }
 }
 
 /// Snapshot vault-backed session identity before any asynchronous work.
@@ -86,8 +128,8 @@ pub(crate) async fn capture_auth_binding<'a, P: HsmPal>(
         io,
         HsmHashAlgo::Sha384,
         psk,
-        &mut binding[4 + APP_ID_LEN..],
-        true,
+        HsmDigestForm::Standard,
+        Some(&mut binding[4 + APP_ID_LEN..]),
     )
     .await?;
     Ok(binding)
@@ -99,7 +141,7 @@ pub(crate) async fn validate_auth_binding<P: HsmPal>(
     io: &P::Io,
     alloc: &impl HsmScopedAlloc,
     id: HsmSessId,
-    binding: &HsmDmaBuf,
+    binding: &[u8],
 ) -> HsmResult<()> {
     let role = id.role();
     let expected_role = u32::from(role == HsmSessionRole::CryptoUser).to_le_bytes();
@@ -110,11 +152,62 @@ pub(crate) async fn validate_auth_binding<P: HsmPal>(
     let psk = alloc.dma_alloc(PSK_LEN)?;
     psk.copy_from_slice(crate::part_state::part_psk(pal, io, psk_id)?);
     let digest = alloc.dma_alloc(48)?;
-    pal.hash(io, HsmHashAlgo::Sha384, psk, digest, true).await?;
-    if binding[4 + APP_ID_LEN..] != digest[..] {
+    pal.hash(
+        io,
+        HsmHashAlgo::Sha384,
+        psk,
+        HsmDigestForm::Standard,
+        Some(digest),
+    )
+    .await?;
+    if digest[..] != binding[4 + APP_ID_LEN..] {
+        if role == HsmSessionRole::CryptoUser {
+            psk.copy_from_slice(&DEFAULT_PSK_CU);
+            pal.hash(
+                io,
+                HsmHashAlgo::Sha384,
+                psk,
+                HsmDigestForm::Standard,
+                Some(digest),
+            )
+            .await?;
+            if digest[..] == binding[4 + APP_ID_LEN..] {
+                return Err(HsmError::DefaultPskChanged);
+            }
+        }
         return Err(HsmError::SessionAuthFailure);
     }
     Ok(())
+}
+
+/// Apply CU credential policy to the bulk path, which bypasses TBOR dispatch.
+///
+/// The binding is copied to the stack rather than the IO's DMA heap: it is
+/// only compared, and a platform may give a bulk IO a small heap (Uno uses
+/// the IO's 128-byte bulk scratch), which then needs to hold only the PSK
+/// and its digest.
+pub(crate) async fn validate_bulk_session<P: HsmPal>(pal: &P, io: &P::Io) -> HsmResult<()> {
+    let id = HsmSessId::from(io.sqe().session_id().ok_or(HsmError::SessionNotFound)?);
+    if id.role() != HsmSessionRole::CryptoUser {
+        return Ok(());
+    }
+    let mut binding = [0u8; SESSION_AUTH_BINDING_LEN];
+    match pal.session_auth_binding(io, id) {
+        Ok(source) if source.len() == SESSION_AUTH_BINDING_LEN => binding.copy_from_slice(source),
+        Ok(_) => return Err(HsmError::InvalidPermissions),
+        // Legacy MBOR sessions have no SessionEx binding and retain
+        // their existing bulk authorization and key-binding rules.
+        Err(HsmError::InvalidPermissions) => return Ok(()),
+        Err(err) => return Err(err),
+    }
+    pal.alloc_scoped_async(io, async |alloc| {
+        validate_auth_binding(pal, io, alloc, id, &binding).await?;
+        if crate::part_state::part_psk_is_default(pal, io, 1)? {
+            return Err(HsmError::DefaultPskMustRotate);
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Returns the public AppId bound to `sess_id`'s partition PSK slot.
@@ -127,11 +220,8 @@ pub(crate) async fn validate_auth_binding<P: HsmPal>(
 /// itself is public by design (it is surfaced in attestation
 /// reports such as PTAReport).
 ///
-/// Combined with the dispatcher's post-`ChangePsk` "drained
-/// session" gate, the returned value is stable for the lifetime of
-/// the session: once a session has rotated its PSK the only
-/// admissible follow-up is `CloseSession`, so no handler can ever
-/// observe a post-rotation AppId.
+/// Callers must validate the session's authentication binding under the
+/// partition credential lock before using the current credential's AppId.
 ///
 /// # Parameters
 ///

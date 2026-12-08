@@ -10,11 +10,17 @@
 /// already throws before any of these.
 
 #include <gtest/gtest.h>
+#include <string>
 #include <vector>
 
+#include "tsra_pkcs11_ec_template.h"
 #include "tsra_pkcs11_template.h"
 #include "utils/aes_helpers.hpp"
+#include "utils/ec_helpers.hpp"
 #include "utils/module.hpp"
+#include "utils/sock_server.hpp"
+#include "utils/subprocess.hpp"
+#include "utils/unwrap_helpers.hpp"
 
 class smoke : public PublicSession
 {
@@ -42,6 +48,60 @@ TEST_F(smoke, slot_zero_has_a_login_required_token)
     ASSERT_CKR_OK(p11()->C_GetTokenInfo(kSlot, &tinfo));
     EXPECT_NE(0u, tinfo.flags & CKF_LOGIN_REQUIRED)
         << "every key-backed call needs the device session behind C_Login";
+}
+
+TEST(api_revision, a_partition_without_revision_1_0_is_not_recognized)
+{
+    if (PrivateSimulator::server_bin().empty())
+    {
+        GTEST_SKIP() << "needs simulators of its own: set server_bin in TSRA_TEST_ARGS";
+    }
+    struct
+    {
+        const char *api_rev; /* the server's --api-rev, empty for its default */
+        CK_RV want;
+        const char *what;
+    } rows[] = {
+        { "", CKR_OK, "a device serving 1.0 and 1.1 is the token" },
+        { "2_0", CKR_TOKEN_NOT_RECOGNIZED, "a device serving only 2.0 takes only V2 sessions" },
+    };
+    for (const auto &row : rows)
+    {
+        PrivateSimulator sim(row.api_rev);
+        ASSERT_TRUE(sim.ok()) << "could not start " << PrivateSimulator::server_bin();
+        SubprocessModule::Result child =
+            SubprocessModule::run("api_revision_child.reports_the_token", sim.env());
+        ASSERT_EQ(0, child.exit_code) << row.what;
+        ASSERT_EQ("1", child.values["ran"]) << row.what;
+        EXPECT_EQ(std::to_string(CKR_OK), child.values["slot_info"]) << "the slot stays listed";
+        for (const char *call :
+             { "token_info", "open_session", "mechanism_list", "mechanism_info" })
+        {
+            EXPECT_EQ(std::to_string(row.want), child.values[call]) << call << ": " << row.what;
+        }
+    }
+}
+
+TEST(api_revision_child, reports_the_token)
+{
+    SUBPROCESS_ONLY();
+    CK_SLOT_INFO slot{};
+    SubprocessModule::report("slot_info", std::to_string(p11()->C_GetSlotInfo(kSlot, &slot)));
+    CK_TOKEN_INFO token{};
+    SubprocessModule::report("token_info", std::to_string(p11()->C_GetTokenInfo(kSlot, &token)));
+    CK_SESSION_HANDLE s = 0;
+    CK_RV rv = p11()->C_OpenSession(kSlot, CKF_SERIAL_SESSION, nullptr, nullptr, &s);
+    SubprocessModule::report("open_session", std::to_string(rv));
+    if (rv == CKR_OK)
+    {
+        EXPECT_CKR_OK(p11()->C_CloseSession(s));
+    }
+    CK_ULONG count = 0;
+    rv = p11()->C_GetMechanismList(kSlot, nullptr, &count);
+    SubprocessModule::report("mechanism_list", std::to_string(rv));
+    CK_MECHANISM_INFO mech{};
+    rv = p11()->C_GetMechanismInfo(kSlot, CKM_SHA256, &mech);
+    SubprocessModule::report("mechanism_info", std::to_string(rv));
 }
 
 TEST_F(smoke, aes_mechanisms_are_advertised)
@@ -154,6 +214,8 @@ TEST_F(smoke_login, every_advertised_mechanism_has_an_init_path)
     ASSERT_CKR_OK(gen_aes_key(s_, 32, CK_TRUE, CK_TRUE, "init-cbc", &cbc));
     ASSERT_CKR_OK(gen_gcm_key(s_, "init-gcm", &gcm));
     ASSERT_CKR_OK(gen_xts_key(s_, "init-xts", &xts));
+    CK_OBJECT_HANDLE ec_pub = 0, ec_priv = 0;
+    ASSERT_CKR_OK(gen_p256(s_, &ec_pub, &ec_priv));
     CK_BYTE iv[kAesBlock] = { 0 };
     CK_GCM_PARAMS gcm_params{};
     gcm_params.pIv = iv;
@@ -161,13 +223,16 @@ TEST_F(smoke_login, every_advertised_mechanism_has_an_init_path)
     gcm_params.ulIvBits = AES_GCM_IV_LEN * 8;
     gcm_params.ulTagBits = AES_GCM_TAG_LEN * 8;
 
-    const CK_FLAGS driven = CKF_DIGEST | CKF_GENERATE | CKF_ENCRYPT | CKF_DECRYPT;
+    const CK_FLAGS driven = CKF_DIGEST | CKF_GENERATE | CKF_GENERATE_KEY_PAIR | CKF_ENCRYPT |
+                            CKF_DECRYPT | CKF_SIGN | CKF_VERIFY | CKF_UNWRAP;
     for (CK_MECHANISM_TYPE m : mechs)
     {
         SCOPED_TRACE(::testing::Message() << "mechanism 0x" << std::hex << m);
         CK_MECHANISM_INFO info{};
         ASSERT_CKR_OK(p11()->C_GetMechanismInfo(kSlot, m, &info));
-        EXPECT_EQ(0u, info.flags & ~driven) << "an entry point this test does not drive";
+        // The EC capability flags describe a mechanism and name no entry point.
+        EXPECT_EQ(0u, info.flags & ~(driven | EC_MECH_FLAGS))
+            << "an entry point this test does not drive";
 
         CK_MECHANISM mech = { m, nullptr, 0 };
         if ((info.flags & CKF_DIGEST) != 0)
@@ -181,6 +246,65 @@ TEST_F(smoke_login, every_advertised_mechanism_has_an_init_path)
             CK_ATTRIBUTE tmpl[] = { { CKA_VALUE_LEN, &len, sizeof(len) } };
             CK_OBJECT_HANDLE key = 0;
             EXPECT_CKR_OK(p11()->C_GenerateKey(s_, &mech, tmpl, 1, &key));
+        }
+        if ((info.flags & CKF_GENERATE_KEY_PAIR) != 0)
+        {
+            CK_OBJECT_HANDLE pub = 0, priv = 0;
+            switch (m)
+            {
+            case CKM_EC_KEY_PAIR_GEN:
+                EXPECT_CKR_OK(gen_p256(s_, &pub, &priv));
+                break;
+            case CKM_RSA_PKCS_KEY_PAIR_GEN:
+                EXPECT_CKR_OK(gen_unwrapping_pair(s_, &pub, &priv));
+                break;
+            default:
+                ADD_FAILURE() << "no template for this key-pair mechanism";
+                break;
+            }
+        }
+        if ((info.flags & CKF_UNWRAP) != 0)
+        {
+            ASSERT_EQ(CKM_RSA_AES_KEY_WRAP, m) << "no blob for this unwrap mechanism";
+            CK_OBJECT_HANDLE pub = 0, priv = 0;
+            ASSERT_CKR_OK(gen_unwrapping_pair(s_, &pub, &priv));
+            std::vector<CK_BYTE> n;
+            std::vector<CK_BYTE> e;
+            ASSERT_CKR_OK(get_bytes(s_, pub, CKA_MODULUS, n));
+            ASSERT_CKR_OK(get_bytes(s_, pub, CKA_PUBLIC_EXPONENT, e));
+            host::Pkey host_pub = host::rsa_public(n, e);
+            RsaAesMechanism wrap;
+            CK_OBJECT_HANDLE key = 0;
+            EXPECT_CKR_OK(unwrap_key(
+                s_,
+                priv,
+                &wrap.mech,
+                host::rsa_aes_key_wrap(host_pub.get(), "SHA256", host::Bytes(32, 0x01)),
+                CKM_AES_CBC,
+                &key
+            ));
+        }
+        if ((info.flags & (CKF_SIGN | CKF_VERIFY)) != 0)
+        {
+            CK_OBJECT_HANDLE priv = 0, pub = 0;
+            switch (m)
+            {
+            case CKM_ECDSA:
+            case CKM_ECDSA_SHA1:
+            case CKM_ECDSA_SHA256:
+            case CKM_ECDSA_SHA384:
+            case CKM_ECDSA_SHA512:
+                priv = ec_priv;
+                pub = ec_pub;
+                break;
+            default:
+                ADD_FAILURE() << "no key for this sign mechanism";
+                continue;
+            }
+            EXPECT_CKR_OK(p11()->C_SignInit(s_, &mech, priv));
+            EXPECT_CKR_OK(p11()->C_SignInit(s_, nullptr, priv));
+            EXPECT_CKR_OK(p11()->C_VerifyInit(s_, &mech, pub));
+            EXPECT_CKR_OK(p11()->C_VerifyInit(s_, nullptr, pub));
         }
         if ((info.flags & (CKF_ENCRYPT | CKF_DECRYPT)) != 0)
         {

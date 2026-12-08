@@ -203,7 +203,6 @@ fn test_live_migration_sim_basic() {
                 Some(session_id),
                 Some(DdiApiRev { major: 1, minor: 0 }),
                 DdiAesKeySize::Aes256,
-                Some(0x1234),
                 key_props,
             );
             assert!(resp.is_ok(), "Failed to generate AES key: {:?}", resp);
@@ -222,7 +221,6 @@ fn test_live_migration_sim_basic() {
                 Some(session_id),
                 Some(DdiApiRev { major: 1, minor: 0 }),
                 DdiAesKeySize::Aes128,
-                Some(0x5678),
                 key_props,
             );
             assert!(resp.is_err(), "Should fail after migration");
@@ -278,15 +276,13 @@ fn test_live_migration_sim_basic() {
                 Some(session_id),
                 Some(DdiApiRev { major: 1, minor: 0 }),
                 DdiAesKeySize::Aes192,
-                Some(0x9ABC),
                 key_props,
             );
             assert!(resp.is_ok(), "Should work after session reopen: {:?}", resp);
         },
     );
 }
-// Test: get sealed BK3, simulate live migration, set sealed BK3
-#[cfg(feature = "emu")]
+// Test: get sealed BK3, simulate live migration, the sealed BK3 is migrated
 #[test]
 fn test_live_migration_sealed_bk3() {
     ddi_dev_test(
@@ -294,8 +290,14 @@ fn test_live_migration_sealed_bk3() {
         common_cleanup,
         |dev, _ddi, _path, _session_id| {
             // `init_bk3` is one-shot per power cycle; reuse the existing
-            // sealed BK3 if it has already been provisioned.
-            let sealed_bk3 = helper_get_or_init_bk3(dev);
+            // sealed BK3 if it has already been provisioned. With TPM-sourced
+            // keys the helper returns the unsealed BK3, so read the sealed
+            // blob back.
+            helper_get_or_init_bk3(dev);
+            let sealed_bk3 = helper_get_sealed_bk3(dev)
+                .expect("sealed BK3 before migration")
+                .data
+                .sealed_bk3;
             info!("Retrieved sealed BK3 data: {} bytes", sealed_bk3.len());
 
             let migration_result = dev.erase();
@@ -306,35 +308,27 @@ fn test_live_migration_sealed_bk3() {
             );
             info!("Live migration simulation completed successfully");
 
-            // Migration lands on a fresh partition: the host re-provisions the
-            // sealed BK3 it saved before migrating, exactly once.
+            // The sealed BK3 is part of the migrated state: the partition
+            // still holds it, so it cannot be set again.
             let set_result = helper_set_sealed_bk3(dev, sealed_bk3.as_slice().to_vec());
             assert!(
-                set_result.is_ok(),
-                "Setting sealed BK3 after migration should succeed: {:?}",
-                set_result
-            );
-            let reset_result = helper_set_sealed_bk3(dev, sealed_bk3.as_slice().to_vec());
-            assert!(
                 matches!(
-                    reset_result,
+                    set_result,
                     Err(DdiError::DdiStatus(DdiStatus::SealedBk3AlreadySet))
                 ),
-                "Second set should fail with SealedBk3AlreadySet: {:?}",
-                reset_result
+                "Set after migration should fail with SealedBk3AlreadySet: {:?}",
+                set_result
             );
 
-            // Verify: Get sealed BK3 again to confirm it was migrated correctly
             let sealed_bk3_after = helper_get_sealed_bk3(dev);
             assert!(
                 sealed_bk3_after.is_ok(),
-                "Failed to get sealed BK3 after setting: {:?}",
+                "Failed to get sealed BK3 after migration: {:?}",
                 sealed_bk3_after
             );
-            let sealed_bk3_after_data = sealed_bk3_after.unwrap();
-
             assert_eq!(
-                sealed_bk3, sealed_bk3_after_data.data.sealed_bk3,
+                sealed_bk3,
+                sealed_bk3_after.unwrap().data.sealed_bk3,
                 "Sealed BK3 data should be identical before and after migration"
             );
             info!("Verified sealed BK3 data integrity across migration");
@@ -759,7 +753,6 @@ fn test_live_migration_repeated_cycles() {
                     Some(session_id),
                     Some(DdiApiRev { major: 1, minor: 0 }),
                     DdiAesKeySize::Aes256,
-                    Some(0x1000 + i as u16), // Use different key IDs for each cycle
                     key_props,
                 );
                 assert!(
@@ -913,7 +906,6 @@ fn test_live_migration_concurrent_shared_session() {
                         Some(session_id),
                         Some(DdiApiRev { major: 1, minor: 0 }),
                         DdiAesKeySize::Aes256,
-                        Some(0x4000 + (thread_id * 1000) + i as u16), // Unique key IDs per thread
                         key_props,
                     )
                 };
@@ -1044,13 +1036,11 @@ fn test_live_migration_concurrent_separate_sessions() {
         barrier.wait(); // Wait for all threads to be ready
         info!("Thread {}: Passed barrier, starting main loop", thread_id);
 
-        let mut key_counter = 0u16;
         let mut loop_count = 0;
         const MAX_LOOPS: usize = 20; // Prevent infinite loops
 
         while loop_count < MAX_LOOPS {
             loop_count += 1;
-            key_counter += 1;
 
             info!(
                 "Thread {}: Attempting to add session key (attempt {})",
@@ -1067,7 +1057,6 @@ fn test_live_migration_concurrent_separate_sessions() {
                     Some(session_id),
                     Some(DdiApiRev { major: 1, minor: 0 }),
                     DdiAesKeySize::Aes256,
-                    Some(0x3000 + (thread_id as u16 * 1000) + key_counter), // Unique key IDs per thread
                     key_props,
                 )
             };
@@ -1235,7 +1224,6 @@ fn test_live_migration_concurrent_separate_sessions() {
 // Check the cert chain hash before and after live migration. emu
 // regenerates its identity on erase; on hardware, certificate(s) only
 // change across an impactless update or similar.
-#[cfg(feature = "emu")]
 #[test]
 fn test_get_cert_chain_info_during_live_migration() {
     ddi_dev_test(

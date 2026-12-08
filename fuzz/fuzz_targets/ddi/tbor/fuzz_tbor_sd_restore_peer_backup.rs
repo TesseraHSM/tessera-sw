@@ -15,8 +15,6 @@ use tsra_ddi_tbor_test_harness::x509_fixture::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::tbor_int::U16;
 use tsra_ddi_tbor_types::*;
-use zerocopy::IntoBytes;
-use zerocopy::TryFromBytes;
 
 #[derive(Arbitrary, Debug)]
 enum ByteMutation {
@@ -76,30 +74,6 @@ impl DescriptorMutation {
     }
 }
 
-#[derive(Arbitrary, Debug)]
-enum ReportMutation {
-    Keep,
-    InvalidIndex,
-    WrongLength { mask: u16 },
-}
-
-impl ReportMutation {
-    /// Corrupt the report's OOB index or length, returning whether it changed.
-    fn apply(&self, report: &mut ReportDescriptor) -> bool {
-        match self {
-            Self::Keep => false,
-            Self::InvalidIndex => {
-                report.index = u8::MAX;
-                true
-            }
-            Self::WrongLength { mask } => {
-                report.length = U16::new(report.length.get() ^ (*mask | 1));
-                true
-            }
-        }
-    }
-}
-
 #[derive(Arbitrary, Debug, Clone, Copy)]
 enum MutationTarget {
     Valid,
@@ -109,7 +83,7 @@ enum MutationTarget {
     ManufacturerChain,
     OwnerChain,
     PartitionOwnerChain,
-    Report,
+    Signature,
     PeerBackup,
     PreviousSdMkBackup,
     OobEvidence,
@@ -120,7 +94,6 @@ struct FuzzInput {
     target: MutationTarget,
     bytes: ByteMutation,
     descriptors: DescriptorMutation,
-    report: ReportMutation,
     key_scope: common::KeyScope,
 }
 
@@ -140,7 +113,7 @@ impl Evidence {
         self.items.iter().map(Vec::as_slice).collect()
     }
 
-    /// Collect the certificate and report OOB indices used by peer restore,
+    /// Collect the certificate OOB indices used by peer restore,
     /// excluding the receiver chain used only during remote-backup creation.
     fn referenced_indices(&self) -> Vec<u8> {
         self.manufacturer
@@ -148,7 +121,6 @@ impl Evidence {
             .chain(&self.owner)
             .chain(&self.partition_owner)
             .map(|descriptor| descriptor.index)
-            .chain(core::iter::once(self.report.index))
             .collect()
     }
 }
@@ -159,12 +131,13 @@ fn build_evidence(
     pid_pub: &[u8; RAW_PUB_LEN],
     sealing_pub: &[u8; RAW_PUB_LEN],
     sata: &CaKey,
+    pota: &CaKey,
     report_bytes: &[u8],
 ) -> Evidence {
     let receiver = make_chain(sata, sealing_pub);
     let manufacturer = make_chain(&CaKey::generate(), pid_pub);
     let owner = make_chain(&CaKey::generate(), pid_pub);
-    let partition_owner = make_chain(sata, pid_pub);
+    let partition_owner = make_chain(pota, pid_pub);
 
     let mut items = Vec::new();
     let receiver_descriptors = receiver
@@ -204,7 +177,7 @@ fn build_evidence(
 
 struct PeerBackup {
     masked_sealing_key: [u8; MASKED_SEALING_KEY_LEN],
-    policy: PartPolicy,
+    policy: Vec<u8>,
     evidence: Evidence,
     peer_backup: [u8; POK_REMOTE_BACKUP_LEN],
     previous_sd_mk_backup: [u8; SD_MK_BACKUP_LEN],
@@ -225,39 +198,21 @@ fn create_peer_backup(ctx: &TestCtx, key_scope: common::KeyScope) -> Option<Peer
     let pota = CaKey::generate();
     let sata = CaKey::generate();
 
-    let mut policy_bytes = common::known_good_part_policy(pota.raw_pub());
-    let mut policy = PartPolicy::try_read_from_bytes(&policy_bytes)
-        .expect("common known-good policy should decode");
-    policy.sata_pub_key = tsra_ddi_tbor_types::PolicyPubKey::new(
-        PolicyKeyKind::Ecc384,
-        POLICY_MAX_KEY_LEN as u16,
-        sata.raw_pub(),
-    );
-    policy.backup_part_id.copy_from_slice(&part_info.pid);
     let pid_pub: [u8; RAW_PUB_LEN] = part_info
         .pid_pub_key
         .as_slice()
         .try_into()
         .expect("partition public key must be P-384");
-    policy.backup_part_pub_key = tsra_ddi_tbor_types::PolicyPubKey::new(
-        PolicyKeyKind::Ecc384,
-        POLICY_MAX_KEY_LEN as u16,
-        pid_pub,
-    );
-    policy.flags = policy.flags.with_allow_peer_cloning(true);
-    policy_bytes.copy_from_slice(policy.as_bytes());
+    let policy = common::backup_test_policy(&pota, &sata, &part_info.pid, &pid_pub)
+        .with_flags(PolicyFlags::ALLOW_PEER_CLONING)
+        .encode();
 
     let init = ctx
-        .part_init(
-            &session,
-            &common::mach_seed(),
-            &policy_bytes,
-            &common::pota_thumbprint(),
-        )
+        .part_init(&session, &common::mach_seed(), &policy)
         .expect("PartInit should succeed");
     let pta_chain = make_pta_chain(&pota, &pta_pub_from_csr(&init.pta_csr));
     let local_mk_backup = ctx
-        .part_final(&session, &policy_bytes, &[], &pta_chain.der_items())
+        .part_final(&session, &policy, &[], &pta_chain.der_items())
         .expect("PartFinal should succeed")
         .local_mk_backup;
 
@@ -301,11 +256,10 @@ fn create_peer_backup(ctx: &TestCtx, key_scope: common::KeyScope) -> Option<Peer
         })
         .expect("KeyReport should succeed")
         .report;
-    let evidence = build_evidence(&pid_pub, &sealing_pub, &sata, &key_report);
+    let evidence = build_evidence(&pid_pub, &sealing_pub, &sata, &pota, &key_report);
 
     let create_remote = TborSdCreateRemoteBackupReq {
         session_id: session.session_id,
-        masked_sealing_key: sealing_key.masked_key,
         receiver_cert_chain: evidence.receiver.clone(),
         receiver_mfgr_cert_chain: evidence.manufacturer.clone(),
         receiver_owner_cert_chain: evidence.owner.clone(),
@@ -348,7 +302,7 @@ fn create_peer_backup(ctx: &TestCtx, key_scope: common::KeyScope) -> Option<Peer
         }
         (
             sealing_key,
-            build_evidence(&pid_pub, &public_key, &sata, &report),
+            build_evidence(&pid_pub, &public_key, &sata, &pota, &report),
         )
     } else {
         (sealing_key, evidence)
@@ -356,7 +310,6 @@ fn create_peer_backup(ctx: &TestCtx, key_scope: common::KeyScope) -> Option<Peer
 
     let create_peer = TborSdCreatePeerBackupReq {
         session_id: session.session_id,
-        masked_sealing_key: peer_sealing_key.masked_key,
         policy: policy.clone(),
         dst_mfgr_cert_chain: peer_evidence.manufacturer.clone(),
         dst_owner_cert_chain: peer_evidence.owner.clone(),
@@ -374,17 +327,12 @@ fn create_peer_backup(ctx: &TestCtx, key_scope: common::KeyScope) -> Option<Peer
 
     let restore_session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
     let init = ctx
-        .part_init(
-            &restore_session,
-            &common::mach_seed(),
-            &policy_bytes,
-            &common::pota_thumbprint(),
-        )
+        .part_init(&restore_session, &common::mach_seed(), &policy)
         .expect("PartInit after reset should succeed");
     let pta_chain = make_pta_chain(&pota, &pta_pub_from_csr(&init.pta_csr));
     ctx.part_final(
         &restore_session,
-        &policy_bytes,
+        &policy,
         &local_mk_backup,
         &pta_chain.der_items(),
     )
@@ -416,13 +364,15 @@ fn mutate_request(
             true
         }
         MutationTarget::MaskedSealingKey => input.bytes.apply(&mut req.masked_sealing_key),
-        MutationTarget::Policy => input.bytes.apply(&mut req.policy.info),
+        MutationTarget::Policy => input.bytes.apply(&mut req.policy),
         MutationTarget::ManufacturerChain => input.descriptors.apply(&mut req.src_mfgr_cert_chain),
         MutationTarget::OwnerChain => input.descriptors.apply(&mut req.src_owner_cert_chain),
         MutationTarget::PartitionOwnerChain => {
             input.descriptors.apply(&mut req.src_part_owner_cert_chain)
         }
-        MutationTarget::Report => input.report.apply(&mut req.src_report),
+        MutationTarget::Signature => input
+            .bytes
+            .apply(&mut req.pok_peer_backup[POK_REMOTE_BACKUP_LEN - 96..]),
         MutationTarget::PeerBackup => input.bytes.apply(&mut req.pok_peer_backup),
         MutationTarget::PreviousSdMkBackup => input.bytes.apply(&mut req.prev_sd_mk_backup),
         MutationTarget::OobEvidence => {
@@ -463,7 +413,6 @@ fuzz_target!(|input: FuzzInput| {
             src_mfgr_cert_chain: evidence.manufacturer.clone(),
             src_owner_cert_chain: evidence.owner.clone(),
             src_part_owner_cert_chain: evidence.partition_owner.clone(),
-            src_report: evidence.report,
             pok_peer_backup: backup.peer_backup,
             prev_sd_mk_backup: backup.previous_sd_mk_backup,
         };
@@ -478,6 +427,12 @@ fuzz_target!(|input: FuzzInput| {
         let must_succeed = input.key_scope == common::KeyScope::Local && !changed;
 
         match result {
+            Err(err) if req.session_id != backup.session_id => {
+                assertions::assert_session_rejects(
+                    &err,
+                    TborStatus::FileHandleSessionIdDoesNotMatch,
+                );
+            }
             Err(DdiError::TborStatus(_)) if !must_succeed => {}
             Err(DdiError::TborEncodeError)
                 if req.src_mfgr_cert_chain.len() > EVIDENCE_CHAIN_MAX_CERTS

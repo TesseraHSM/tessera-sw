@@ -1,9 +1,9 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! Unit tests (emu) and hardware smoke tests for the engine context, split
+//! Unit tests (simulator) and hardware smoke tests for the engine context, split
 //! out of `context.rs` for readability. Shared round-trip bodies live in
-//! `round_trips`; `emu` runs them against the emulator, `hw_tests` against a
+//! `round_trips`; `sim` runs them against the simulator, `hw_tests` against a
 //! real device (`#[ignore]`d).
 
 use std::io::Write;
@@ -15,6 +15,19 @@ use tsra_ossl_engine_core::ffi;
 use tsra_ossl_engine_core::rsa_pkey_method::ANY_KEYTYPE;
 
 use super::*;
+
+/// Credentials the simulated HSM is provisioned with by the API test suite
+/// (`api/tests/src/utils/partition.rs`).
+const DEFAULT_CRED_ID: [u8; CREDENTIALS_SIZE] = [1u8; CREDENTIALS_SIZE];
+const DEFAULT_CRED_PIN: [u8; CREDENTIALS_SIZE] = [2u8; CREDENTIALS_SIZE];
+
+/// Test helper: the API revisions `data`'s partition and session were opened
+/// with, `None` while the HSM is not open.
+fn opened_api_revs(data: &EngineData) -> Option<(HsmApiRev, HsmApiRev)> {
+    let hsm = data.hsm.lock();
+    let hsm = hsm.as_ref()?;
+    Some((hsm.partition.api_rev(), hsm.session.api_rev()))
+}
 
 /// Test helper: write key-material bytes to `path` with owner-only permissions
 /// and the same open hardening the engine uses for secret files — create a new
@@ -76,7 +89,7 @@ fn new_test_engine() -> (Engine, *mut ffi::ENGINE) {
 
 /// Sign `msg` (hashed with `md`) through `pkey` via OpenSSL's EVP interface —
 /// the same path the ABI and `openssl dgst -sign` take. Exercises the loaded
-/// key's `EC_KEY_METHOD` `sign_sig` (→ HSM). Shared by emu and hardware
+/// key's `EC_KEY_METHOD` `sign_sig` (→ HSM). Shared by simulator and hardware
 /// sign tests.
 #[allow(unsafe_code)]
 fn evp_digest_sign(pkey: *mut ffi::EVP_PKEY, msg: &[u8], md: *const ffi::EVP_MD) -> Vec<u8> {
@@ -169,7 +182,7 @@ fn evp_pkey_sign(pkey: *mut ffi::EVP_PKEY, digest: &[u8], md: *const ffi::EVP_MD
 }
 
 /// Shared round-trip test bodies, driven against an already-opened
-/// [`EngineData`] so the same flow runs on emu (always) and on real
+/// [`EngineData`] so the same flow runs on the simulator (always) and on real
 /// hardware (the `hw_tests` smokes). Only the `open` differs between the two.
 mod round_trips {
     use std::ffi::CString;
@@ -185,6 +198,7 @@ mod round_trips {
     use openssl::hash::MessageDigest;
     use openssl::nid::Nid;
     use openssl::pkey::PKey;
+    use openssl::pkey::Private;
     use openssl::pkey::Public;
     use openssl::sign::Verifier;
     use tsra_api::HsmAesCbcAlgo;
@@ -194,10 +208,11 @@ mod round_trips {
     use tsra_api::HsmAesKey;
     use tsra_api::HsmAesKeyGenAlgo;
     use tsra_api::HsmAesKeyUnmaskAlgo;
+    use tsra_api::HsmAesXtsAlgo;
+    use tsra_api::HsmAesXtsKey;
     use tsra_api::HsmAesXtsKeyUnmaskAlgo;
     use tsra_api::HsmEccCurve;
     use tsra_api::HsmEccKeyGenAlgo;
-    #[cfg(feature = "emu")]
     use tsra_api::HsmEccPrivateKey;
     use tsra_api::HsmEncrypter;
     use tsra_api::HsmError;
@@ -217,6 +232,8 @@ mod round_trips {
     use tsra_ossl_engine_core::cipher_method::GCM_IV_LEN;
     use tsra_ossl_engine_core::cipher_method::GCM_TAG_LEN;
     use tsra_ossl_engine_core::cipher_method::TSRA_CTRL_SET_KEY_URI;
+    use tsra_ossl_engine_core::cipher_method::XTS_MAX_DATA_UNIT;
+    use tsra_ossl_engine_core::cipher_method::XTS_TWEAK_LEN;
     use tsra_ossl_engine_core::cipher_method::register_aes_ciphers;
     use tsra_ossl_engine_core::cipher_method::release_aes_ciphers;
     use tsra_ossl_engine_core::error::RetCode;
@@ -225,9 +242,8 @@ mod round_trips {
     use crate::uri::AesKind;
 
     /// Generate a persistent EC P-384 signing key pair on the open HSM and
-    /// return the private-key handle. Only emu-only deletion tests take a
+    /// return the private-key handle. Only the deletion tests take a
     /// live handle; the curve round trips use [`generate_masked`] instead.
-    #[cfg(feature = "emu")]
     pub(super) fn generate_p384_key(data: &EngineData) -> EngineResult<HsmEccPrivateKey> {
         data.with_session(|session| {
             let priv_props = HsmKeyPropsBuilder::default()
@@ -333,7 +349,7 @@ mod round_trips {
 
     /// Generate a key on `curve` on `data`'s HSM, load it back through the
     /// engine, and verify the returned public key matches. Backend-agnostic:
-    /// the caller opens `data` against emu or a real device.
+    /// the caller opens `data` against the simulator or a real device.
     #[allow(unsafe_code)]
     pub(super) fn run_load(data: &EngineData, curve: HsmEccCurve) -> EngineResult<()> {
         let (masked, expected_pub_der) = generate_masked(data, curve)?;
@@ -1300,6 +1316,241 @@ mod round_trips {
         Ok(())
     }
 
+    /// Each `(tweak, data unit)` of `units` in turn through one context of
+    /// `engine_raw`'s AES-256-XTS cipher with the key at `uri` attached: an
+    /// init setting the tweak, then one update; the final must write nothing.
+    /// The concatenated output, or `None` if a step fails.
+    #[allow(unsafe_code)]
+    #[allow(clippy::unwrap_used)]
+    fn aes_xts(
+        engine_raw: *mut ffi::ENGINE,
+        uri: &str,
+        encrypt: bool,
+        units: &[(&[u8; XTS_TWEAK_LEN], &[u8])],
+    ) -> Option<Vec<u8>> {
+        let ok = RetCode::Success as c_int;
+        let uri = CString::new(uri).unwrap();
+        let enc = c_int::from(encrypt);
+        let mut out = vec![0u8; units.iter().map(|(_, unit)| unit.len()).sum()];
+        let mut total = 0usize;
+        let mut n: c_int = 0;
+        // SAFETY: standard EVP cipher calls on a fresh context, freed below; uri
+        // is NUL-terminated and out has room for every data unit.
+        let done = unsafe {
+            let nid = c_int::try_from(ffi::NID_aes_256_xts).unwrap();
+            let cipher = ffi::ENGINE_get_cipher(engine_raw, nid);
+            assert!(!cipher.is_null(), "engine AES-256-XTS cipher");
+            let ctx = ffi::EVP_CIPHER_CTX_new();
+            assert!(!ctx.is_null());
+            let uri_ptr = uri.as_ptr().cast_mut().cast::<c_void>();
+            let mut done = ffi::EVP_CipherInit_ex(ctx, cipher, engine_raw, null(), null(), enc)
+                == ok
+                && ffi::EVP_CIPHER_CTX_ctrl(ctx, TSRA_CTRL_SET_KEY_URI, 0, uri_ptr) == ok;
+            for (tweak, unit) in units {
+                let len = c_int::try_from(unit.len()).unwrap();
+                done = done
+                    && ffi::EVP_CipherInit_ex(ctx, null(), null_mut(), null(), tweak.as_ptr(), enc)
+                        == ok
+                    && ffi::EVP_CipherUpdate(
+                        ctx,
+                        out[total..].as_mut_ptr(),
+                        &mut n,
+                        unit.as_ptr(),
+                        len,
+                    ) == ok
+                    && n == len;
+                if !done {
+                    break;
+                }
+                total = total.saturating_add(unit.len());
+            }
+            done = done && ffi::EVP_CipherFinal_ex(ctx, out.as_mut_ptr(), &mut n) == ok && n == 0;
+            ffi::EVP_CIPHER_CTX_free(ctx);
+            ffi::ERR_clear_error();
+            done
+        };
+        done.then_some(out)
+    }
+
+    /// The SDK's own AES-XTS encryption of `msg` under `key`, in data units
+    /// of `dul` bytes from `tweak` on: the reference the engine's output must
+    /// equal.
+    fn sdk_xts_encrypt(
+        key: &HsmAesXtsKey,
+        tweak: &[u8; XTS_TWEAK_LEN],
+        dul: usize,
+        msg: &[u8],
+    ) -> EngineResult<Vec<u8>> {
+        let mut algo =
+            HsmAesXtsAlgo::new(tweak, dul).map_err(|e| EngineError::wrap("AES-XTS algo", e))?;
+        HsmEncrypter::encrypt_vec(&mut algo, key, msg)
+            .map_err(|e| EngineError::wrap("SDK AES-XTS", e))
+    }
+
+    /// AES-256-XTS with a `GENERATE_KEY` key matches the SDK's, one data unit
+    /// per update under the tweak set for it; data units that are not whole
+    /// blocks or exceed the limit, and keys of another kind, size or file, are
+    /// refused. Backend-agnostic.
+    #[allow(unsafe_code)]
+    #[allow(clippy::unwrap_used)]
+    pub(super) fn run_aes_xts(data: EngineData, dir: &Path) -> EngineResult<()> {
+        let (mut engine, engine_raw) = keygen_engine(data)?;
+        engine.set_ctrl::<crate::engine_impl::TsraCtrl>()?;
+        register_aes_ciphers::<crate::aes::TsraAes>(&engine)?;
+        let slot = crate::engine_impl::engine_data_slot()?;
+        let data = slot
+            .get(&engine)
+            .ok_or(EngineError::NullParam("engine_data"))?;
+        let pid = std::process::id();
+        let path = dir.join(format!("aes-xts-{pid}.bin"));
+        let _guard = TempFile(path.clone());
+        let uri = format!("tsra://{};type=aes-xts", path.display());
+        assert!(generate_key_cmd(engine_raw, &uri), "{uri}");
+        let masked = std::fs::read(&path).map_err(|e| EngineError::wrap("read XTS blob", e))?;
+        let key = data.with_session(|session| {
+            HsmKeyManager::unmask_key(session, &mut HsmAesXtsKeyUnmaskAlgo::default(), &masked)
+                .map_err(|e| EngineError::wrap("unmask XTS key", e))
+        })?;
+
+        // Every byte set, and the next data unit's tweak carries out of the
+        // first byte: a dropped or byte-swapped tweak changes the output.
+        let tweak: [u8; XTS_TWEAK_LEN] = [
+            0xff, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
+            0xee, 0xf1,
+        ];
+        let next_tweak = u128::from_le_bytes(tweak).wrapping_add(1).to_le_bytes();
+        for len in [AES_BLOCK, 48, 512, 4096, XTS_MAX_DATA_UNIT] {
+            let msg = pattern(len);
+            let ct = sdk_xts_encrypt(&key, &tweak, len, &msg)?;
+            assert_ne!(ct, msg, "{len} bytes");
+            assert_eq!(
+                aes_xts(engine_raw, &uri, true, &[(&tweak, &msg)]),
+                Some(ct.clone()),
+                "{len} bytes"
+            );
+            assert_eq!(
+                aes_xts(engine_raw, &uri, false, &[(&tweak, &ct)]),
+                Some(msg),
+                "{len} bytes"
+            );
+        }
+
+        // Two equal data units on one context, each under its own tweak,
+        // against the SDK's run over both from the first tweak.
+        let unit = pattern(512);
+        let both = [unit.as_slice(), unit.as_slice()].concat();
+        let ct = sdk_xts_encrypt(&key, &tweak, unit.len(), &both)?;
+        let (ct_first, ct_second) = ct.split_at(unit.len());
+        assert_ne!(ct_first, ct_second, "the tweak must change the output");
+        assert_eq!(
+            aes_xts(
+                engine_raw,
+                &uri,
+                true,
+                &[(&tweak, &unit), (&next_tweak, &unit)]
+            ),
+            Some(ct.clone())
+        );
+        assert_eq!(
+            aes_xts(
+                engine_raw,
+                &uri,
+                false,
+                &[(&tweak, ct_first), (&next_tweak, ct_second)]
+            ),
+            Some(both)
+        );
+        // The context does not advance the tweak itself.
+        assert_eq!(
+            aes_xts(engine_raw, &uri, true, &[(&tweak, &unit), (&tweak, &unit)]),
+            Some([ct_first, ct_first].concat())
+        );
+        // The SDK cannot advance the all-ones tweak; the engine refuses it.
+        let ones = [u8::MAX; XTS_TWEAK_LEN];
+        assert!(sdk_xts_encrypt(&key, &ones, unit.len(), &unit).is_err());
+        assert!(aes_xts(engine_raw, &uri, true, &[(&ones, &unit)]).is_none());
+        assert!(aes_xts(engine_raw, &uri, false, &[(&ones, &unit)]).is_none());
+
+        for len in [
+            1usize,
+            AES_BLOCK.saturating_sub(1),
+            AES_BLOCK.saturating_add(1),
+            XTS_MAX_DATA_UNIT.saturating_sub(1),
+            XTS_MAX_DATA_UNIT.saturating_add(AES_BLOCK),
+        ] {
+            assert!(
+                aes_xts(engine_raw, &uri, true, &[(&tweak, &pattern(len))]).is_none(),
+                "a {len}-byte data unit must be refused"
+            );
+        }
+
+        let aes_path = dir.join(format!("aes-xts-plain-{pid}.bin"));
+        let _aes_guard = TempFile(aes_path.clone());
+        assert!(generate_key_cmd(
+            engine_raw,
+            &format!("tsra://{};type=aes", aes_path.display())
+        ));
+        let gcm_path = dir.join(format!("aes-xts-gcm-{pid}.bin"));
+        let _gcm_guard = TempFile(gcm_path.clone());
+        assert!(generate_key_cmd(
+            engine_raw,
+            &format!("tsra://{};type=aes-gcm", gcm_path.display())
+        ));
+        let garbage = dir.join(format!("aes-xts-garbage-{pid}.bin"));
+        let _garbage_guard = TempFile(garbage.clone());
+        write_key_material(&garbage, &[0x5au8; 64])
+            .map_err(|e| EngineError::wrap("write garbage blob", e))?;
+        for bad_uri in [
+            format!("tsra://{};type=aes", path.display()),
+            format!("tsra://{};type=aes-gcm", path.display()),
+            format!("{uri};bits=256"),
+            format!("tsra://{};type=aes-xts", aes_path.display()),
+            format!("tsra://{};type=aes-xts", gcm_path.display()),
+            format!(
+                "tsra://{};type=aes-xts",
+                dir.join("no-such-xts-key.bin").display()
+            ),
+            format!("tsra://{};type=aes-xts", garbage.display()),
+        ] {
+            assert!(
+                aes_xts(engine_raw, &bad_uri, true, &[(&tweak, &unit)]).is_none(),
+                "{bad_uri} must be refused"
+            );
+        }
+        // The XTS key serves no other cipher.
+        assert!(
+            aes_gcm(engine_raw, &uri, &random_gcm_iv(), &[], &unit, None).is_none(),
+            "an XTS key must not attach to AES-256-GCM"
+        );
+        let aes256 = c_int::try_from(ffi::NID_aes_256_cbc).unwrap();
+        assert!(
+            aes_cbc(engine_raw, aes256, &uri, &tweak, true, &unit, unit.len()).is_none(),
+            "an XTS key must not attach to AES-256-CBC"
+        );
+
+        // A second handle observes the wrapper's delete on drop.
+        let observer = key.clone();
+        assert!(
+            sdk_xts_encrypt(&observer, &tweak, unit.len(), &unit).is_ok(),
+            "key usable"
+        );
+        drop(crate::aes::CipherKey::new(key));
+        assert!(
+            sdk_xts_encrypt(&observer, &tweak, unit.len(), &unit).is_err(),
+            "a released key must be deleted from the HSM"
+        );
+
+        let _ = slot.take(&mut engine)?;
+        tsra_ossl_engine_core::pkey_method::release_pkey_methods(&engine);
+        // SAFETY: every cipher context above is freed; engine_raw is the
+        // ENGINE_new ref from new_test_engine.
+        unsafe {
+            release_aes_ciphers(&engine);
+            ffi::ENGINE_free(engine_raw);
+        }
+        Ok(())
+    }
+
     /// Import a software RSA key into the HSM, then sign a digest through the
     /// engine (HSM PKCS#1 v1.5 via `EVP_DigestSign`, routed to our RSA_METHOD
     /// sign slot) and verify the signature against the public half in software.
@@ -1411,9 +1662,8 @@ mod round_trips {
     /// the real `EVP_PKEY_sign` dispatch on a ctx bound to the engine — so our
     /// `EVP_PKEY_METHOD` sign override actually runs — rather than calling the
     /// handler directly; a regression that delegated software PSS would fail here.
-    /// No HSM is opened (the reject precedes any HSM work); only emu unit
+    /// No HSM is opened (the reject precedes any HSM work); only simulator unit
     /// test drives it (the hardware smokes do not need a software-key path).
-    #[cfg(feature = "emu")]
     #[allow(unsafe_code)]
     #[allow(clippy::unwrap_used)]
     pub(super) fn run_rsa_pss_rejects_software_key(data: EngineData) -> EngineResult<()> {
@@ -1507,8 +1757,7 @@ mod round_trips {
     /// (`genpkey ... -pkeyopt tsra.key_usage:keyWrapping`) and prove it is a
     /// usable 2048-bit RSA public key. Also pins that a non-2048 size is
     /// rejected up front (the HSM unwrapping key is fixed at 2048 bits). Only
-    /// emu test exercises this today; the hardware smoke follows.
-    #[cfg(feature = "emu")]
+    /// simulator test exercises this today; the hardware smoke follows.
     #[allow(unsafe_code)]
     #[allow(clippy::unwrap_used)]
     pub(super) fn run_rsa_export_unwrapping_key(data: EngineData) -> EngineResult<()> {
@@ -1564,8 +1813,7 @@ mod round_trips {
     /// unwrapping public key (RSA-OAEP-SHA256 + AES-256-KWP, via the same wrap
     /// an external SDK holder would use), import the blob, and prove the masked
     /// kind and reloaded public key — the wrapped-blob analogue of
-    /// [`run_rsa_import`]. Emu-only: it uses the cached unwrapping key handle.
-    #[cfg(feature = "emu")]
+    /// [`run_rsa_import`]. It uses the cached unwrapping key handle.
     #[allow(unsafe_code)]
     #[allow(clippy::unwrap_used)]
     pub(super) fn run_rsa_import_wrapped(data: EngineData, dir: &Path) -> EngineResult<()> {
@@ -1603,8 +1851,8 @@ mod round_trips {
             ed.with_session(|session| {
                 ed.with_unwrapping_key(session, |_unwrap_priv, unwrap_pub| {
                     let mut wrap = HsmRsaAesWrapAlgo::new(
-                        crate::rsaimport::WRAP_HASH,
-                        crate::rsaimport::WRAP_KEK_BYTES,
+                        crate::import::WRAP_HASH,
+                        crate::import::WRAP_KEK_BYTES,
                     );
                     HsmEncrypter::encrypt_vec(&mut wrap, unwrap_pub, &pkcs8)
                         .map_err(|e| EngineError::wrap("external RSA-AES wrap", e))
@@ -1690,8 +1938,7 @@ mod round_trips {
     /// the string form) must be recorded in the import state. Request
     /// keyWrapping with a direct-set 3072 and confirm it is rejected for not
     /// being 2048 — it would wrongly fall back to the 2048 default if the
-    /// numeric ctrl were not recorded. Emu-only.
-    #[cfg(feature = "emu")]
+    /// numeric ctrl were not recorded.
     #[allow(unsafe_code)]
     #[allow(clippy::unwrap_used)]
     pub(super) fn run_rsa_keygen_bits_direct_ctrl(data: EngineData) -> EngineResult<()> {
@@ -2335,7 +2582,7 @@ mod round_trips {
     /// verifies in software, and reloads the written masked blob through the
     /// loader to prove the generate→persist→reload cycle closes. `curve` is
     /// the OpenSSL curve name (e.g. "P-384"). Backend-agnostic: the caller
-    /// opens `data` against emu or a real device.
+    /// opens `data` against the simulator or a real device.
     #[allow(unsafe_code)]
     pub(super) fn run_keygen(data: EngineData, dir: &Path, curve: &str) -> EngineResult<()> {
         let (mut engine, engine_raw) = keygen_engine(data)?;
@@ -2477,10 +2724,809 @@ mod round_trips {
         let _ = std::fs::remove_file(&blob_path);
         Ok(())
     }
+
+    /// A software key on `curve` (an OpenSSL curve name) with its digests:
+    /// the `EVP_MD` for engine signing and the `MessageDigest` for software
+    /// verification.
+    #[allow(unsafe_code)]
+    fn software_ec_key(
+        curve: &str,
+    ) -> EngineResult<(PKey<Private>, *const ffi::EVP_MD, MessageDigest)> {
+        // SAFETY: the EVP_sha* accessors return process-lifetime constants.
+        let (nid, evp_md, md) = unsafe {
+            match curve {
+                "P-256" => (
+                    Nid::X9_62_PRIME256V1,
+                    ffi::EVP_sha256(),
+                    MessageDigest::sha256(),
+                ),
+                "P-384" => (Nid::SECP384R1, ffi::EVP_sha384(), MessageDigest::sha384()),
+                "P-521" => (Nid::SECP521R1, ffi::EVP_sha512(), MessageDigest::sha512()),
+                other => return Err(EngineError::Other(format!("no test curve {other}"))),
+            }
+        };
+        let group = EcGroup::from_curve_name(nid).map_err(|e| EngineError::wrap("ec group", e))?;
+        let ec = EcKey::generate(&group).map_err(|e| EngineError::wrap("gen sw ec", e))?;
+        let key = PKey::from_ec_key(ec).map_err(|e| EngineError::wrap("wrap sw ec", e))?;
+        Ok((key, evp_md, md))
+    }
+
+    /// Wrap `pkcs8` against the HSM's unwrapping public key, as an external
+    /// party holding that key would for `tsra.wrapped_key`.
+    fn wrap_for_import(engine: &Engine, pkcs8: &[u8]) -> EngineResult<Vec<u8>> {
+        let slot = crate::engine_impl::engine_data_slot()?;
+        let data = slot
+            .get(engine)
+            .ok_or(EngineError::NullParam("engine_data"))?;
+        data.with_session(|session| {
+            data.with_unwrapping_key(session, |_unwrap_priv, unwrap_pub| {
+                let mut wrap = tsra_api::HsmRsaAesWrapAlgo::new(
+                    crate::import::WRAP_HASH,
+                    crate::import::WRAP_KEK_BYTES,
+                );
+                HsmEncrypter::encrypt_vec(&mut wrap, unwrap_pub, pkcs8)
+                    .map_err(|e| EngineError::wrap("external RSA-AES wrap", e))
+            })
+        })
+    }
+
+    /// The DER public key of the live `raw`.
+    #[allow(unsafe_code)]
+    fn public_der(raw: *mut ffi::EVP_PKEY) -> EngineResult<Vec<u8>> {
+        // SAFETY: raw is a live EVP_PKEY; up-ref it so the wrapper owns its own
+        // reference.
+        let key: PKey<Public> = unsafe {
+            ffi::EVP_PKEY_up_ref(raw);
+            PKey::from_ptr(raw.cast())
+        };
+        key.public_key_to_der()
+            .map_err(|e| EngineError::wrap("encode public key", e))
+    }
+
+    /// Sign through the engine key `raw` with `evp_md` and assert the signature
+    /// verifies under the software key `sw` with `md`.
+    fn assert_signs_as(
+        raw: *mut ffi::EVP_PKEY,
+        sw: &PKey<Private>,
+        evp_md: *const ffi::EVP_MD,
+        md: MessageDigest,
+    ) -> EngineResult<()> {
+        let msg = b"engine ecdsa signing with an imported key";
+        let sig = evp_digest_sign(raw, msg, evp_md);
+        let mut verifier =
+            Verifier::new(md, sw).map_err(|e| EngineError::wrap("init verifier", e))?;
+        verifier
+            .update(msg)
+            .map_err(|e| EngineError::wrap("verifier update", e))?;
+        assert!(
+            verifier
+                .verify(&sig)
+                .map_err(|e| EngineError::wrap("verify", e))?,
+            "the engine key's signature must verify under the software key"
+        );
+        Ok(())
+    }
+
+    /// Import a software EC key on `curve` through `EVP_PKEY_keygen` from each
+    /// source — `tsra.input_key` as PKCS#8 and as SEC1 DER (also without or
+    /// with a compressed public key, see
+    /// [`ec_key_forms`](crate::import::ec_key_forms)), `tsra.wrapped_key` —
+    /// and check the result is that key: same public key, its signatures
+    /// verify in software, and the masked blob reloads with the same public
+    /// key. Also imports it as a `keyAgreement` key (derives) and as a session
+    /// key without a blob (signs). Backend-agnostic.
+    #[allow(unsafe_code)]
+    pub(super) fn run_ec_import(data: EngineData, dir: &Path, curve: &str) -> EngineResult<()> {
+        let (mut engine, engine_raw) = keygen_engine(data)?;
+        let slot = crate::engine_impl::engine_data_slot()?;
+        tsra_ossl_engine_core::asn1_method::register_ec_asn1_method::<crate::asn1::TsraEcAsn1>(
+            &engine,
+        )?;
+
+        let (sw, evp_md, md) = software_ec_key(curve)?;
+        let sw_pub = sw
+            .public_key_to_der()
+            .map_err(|e| EngineError::wrap("encode sw pub", e))?;
+        let pkcs8 = sw
+            .private_key_to_pkcs8()
+            .map_err(|e| EngineError::wrap("encode pkcs8", e))?;
+        let sec1 = sw
+            .ec_key()
+            .and_then(|ec| ec.private_key_to_der())
+            .map_err(|e| EngineError::wrap("encode sec1", e))?;
+        let wrapped = wrap_for_import(&engine, &pkcs8)?;
+
+        let tag = format!("{curve}-{}", std::process::id());
+        let pkcs8_path = dir.join(format!("ec-import-pkcs8-{tag}.der"));
+        let sec1_path = dir.join(format!("ec-import-sec1-{tag}.der"));
+        let wrapped_path = dir.join(format!("ec-import-wrapped-{tag}.bin"));
+        let blob_path = dir.join(format!("ec-import-masked-{tag}.bin"));
+        // The forms OpenSSL parses; SEC1 without a public key is a reject.
+        let [_, forms @ ..] = crate::import::ec_key_forms(&sw)?;
+        let form_paths: Vec<_> = (0..forms.len())
+            .map(|i| dir.join(format!("ec-import-form{i}-{tag}.der")))
+            .collect();
+        for (path, bytes) in [
+            (&pkcs8_path, &pkcs8),
+            (&sec1_path, &sec1),
+            (&wrapped_path, &wrapped),
+        ]
+        .into_iter()
+        .chain(form_paths.iter().zip(forms.iter().map(|(_, der)| der)))
+        {
+            let _ = std::fs::remove_file(path);
+            write_key_material(path, bytes).map_err(|e| EngineError::wrap("write source", e))?;
+        }
+        let path_str = |p: &Path| {
+            p.to_str()
+                .map(str::to_owned)
+                .ok_or(EngineError::Other("path".into()))
+        };
+
+        for (option, source) in [
+            ("tsra.input_key", &pkcs8_path),
+            ("tsra.input_key", &sec1_path),
+            ("tsra.wrapped_key", &wrapped_path),
+        ]
+        .into_iter()
+        .chain(form_paths.iter().map(|p| ("tsra.input_key", p)))
+        {
+            let _ = std::fs::remove_file(&blob_path);
+            let raw = try_armed_keygen(
+                engine_raw,
+                curve,
+                Some(&blob_path),
+                &[(option, &path_str(source)?)],
+            )
+            .map_err(|e| {
+                EngineError::Other(format!("{option} {} import: {e}", source.display()))
+            })?;
+            assert_eq!(public_der(raw)?, sw_pub, "imported public key ({option})");
+            assert_signs_as(raw, &sw, evp_md, md)?;
+
+            let uri = format!("tsra://{};type=ec", blob_path.display());
+            let reloaded = crate::keyload::load_key(
+                &engine,
+                slot.get(&engine)
+                    .ok_or(EngineError::NullParam("engine_data"))?,
+                &uri,
+            )?;
+            assert_eq!(
+                public_der(reloaded)?,
+                sw_pub,
+                "reloaded public key ({option})"
+            );
+            assert_signs_as(reloaded, &sw, evp_md, md)?;
+            // SAFETY: raw and reloaded are the owning keys from keygen/load.
+            unsafe {
+                ffi::EVP_PKEY_free(raw);
+                ffi::EVP_PKEY_free(reloaded);
+            }
+        }
+
+        // keyAgreement: derives against a software peer.
+        let (peer, _, _) = software_ec_key(curve)?;
+        let raw = try_armed_keygen(
+            engine_raw,
+            curve,
+            Some(&blob_path),
+            &[
+                ("tsra.input_key", &path_str(&pkcs8_path)?),
+                ("tsra.key_usage", "keyAgreement"),
+            ],
+        )
+        .map_err(|e| EngineError::Other(format!("keyAgreement import: {e}")))?;
+        assert_eq!(public_der(raw)?, sw_pub, "imported keyAgreement public key");
+        let secret = derive_masked(engine_raw, raw, peer.as_ptr().cast(), None);
+        assert!(
+            !secret.is_empty(),
+            "the imported keyAgreement key must derive"
+        );
+        // SAFETY: raw is the owning key from keygen.
+        unsafe { ffi::EVP_PKEY_free(raw) };
+
+        // Session key: no blob needed.
+        let raw = try_armed_keygen(
+            engine_raw,
+            curve,
+            None,
+            &[
+                ("tsra.input_key", &path_str(&pkcs8_path)?),
+                ("tsra.session", "true"),
+            ],
+        )
+        .map_err(|e| EngineError::Other(format!("session import: {e}")))?;
+        assert_eq!(public_der(raw)?, sw_pub, "imported session public key");
+        assert_signs_as(raw, &sw, evp_md, md)?;
+        // SAFETY: raw is the owning key from keygen.
+        unsafe { ffi::EVP_PKEY_free(raw) };
+
+        // Teardown (see run_keygen for the release ordering contract).
+        let _ = slot.take(&mut engine)?;
+        tsra_ossl_engine_core::asn1_method::release_ec_asn1_method(&engine);
+        // SAFETY: engine_raw is the ENGINE_new ref from new_test_engine.
+        unsafe { ffi::ENGINE_free(engine_raw) };
+        tsra_ossl_engine_core::pkey_method::release_pkey_methods(&engine);
+        for p in [&pkcs8_path, &sec1_path, &wrapped_path, &blob_path]
+            .into_iter()
+            .chain(&form_paths)
+        {
+            let _ = std::fs::remove_file(p);
+        }
+        Ok(())
+    }
+
+    /// EC imports that must fail with nothing written: both sources, no
+    /// `tsra.masked_key`/`tsra.session`, a key on each curve requested as each
+    /// other curve (either source), an RSA key or RSA wrapped blob, a
+    /// corrupted, truncated or empty blob, bad plaintext (empty, truncated,
+    /// trailing byte, not DER, SEC1 without public key) as `tsra.input_key`
+    /// and wrapped as `tsra.wrapped_key`, a missing or symlinked source file.
+    /// Backend-agnostic.
+    #[allow(unsafe_code)]
+    pub(super) fn run_ec_import_rejects(data: EngineData, dir: &Path) -> EngineResult<()> {
+        use openssl::rsa::Rsa;
+
+        let (mut engine, engine_raw) = keygen_engine(data)?;
+        let slot = crate::engine_impl::engine_data_slot()?;
+
+        let (p384, _, _) = software_ec_key("P-384")?;
+        let pkcs8 = p384
+            .private_key_to_pkcs8()
+            .map_err(|e| EngineError::wrap("encode pkcs8", e))?;
+        let wrapped = wrap_for_import(&engine, &pkcs8)?;
+        let rsa = PKey::from_rsa(Rsa::generate(2048).map_err(|e| EngineError::wrap("gen rsa", e))?)
+            .map_err(|e| EngineError::wrap("wrap rsa", e))?;
+        let rsa_pkcs8 = rsa
+            .private_key_to_pkcs8()
+            .map_err(|e| EngineError::wrap("encode rsa pkcs8", e))?;
+        let rsa_wrapped = wrap_for_import(&engine, &rsa_pkcs8)?;
+        let mut corrupted = wrapped.clone();
+        if let Some(last) = corrupted.last_mut() {
+            *last ^= 1;
+        }
+        let truncated = wrapped[..wrapped.len() / 2].to_vec();
+        let empty = Vec::new();
+
+        let tag = std::process::id();
+        let file = |name: &str| dir.join(format!("ec-import-reject-{name}-{tag}"));
+        let sources = [
+            ("pkcs8", &pkcs8),
+            ("wrapped", &wrapped),
+            ("rsa", &rsa_pkcs8),
+            ("rsa-wrapped", &rsa_wrapped),
+            ("corrupted", &corrupted),
+            ("truncated", &truncated),
+            ("empty", &empty),
+        ];
+        for (name, bytes) in sources {
+            let _ = std::fs::remove_file(file(name));
+            write_key_material(&file(name), bytes)
+                .map_err(|e| EngineError::wrap("write source", e))?;
+        }
+        let symlink = file("symlink");
+        let _ = std::fs::remove_file(&symlink);
+        std::os::unix::fs::symlink(file("pkcs8"), &symlink)
+            .map_err(|e| EngineError::wrap("symlink source", e))?;
+        let missing = file("missing");
+        let _ = std::fs::remove_file(&missing);
+        let blob = file("masked");
+        let s = |p: &Path| p.to_str().unwrap_or_default().to_owned();
+
+        let cases: [(&str, &str, Option<&Path>, Vec<(&str, String)>, &str); 9] = [
+            (
+                "both sources",
+                "P-384",
+                Some(blob.as_path()),
+                vec![
+                    ("tsra.input_key", s(&file("pkcs8"))),
+                    ("tsra.wrapped_key", s(&file("wrapped"))),
+                ],
+                "mutually exclusive",
+            ),
+            (
+                "no masked_key or session",
+                "P-384",
+                None,
+                vec![("tsra.input_key", s(&file("pkcs8")))],
+                "need tsra.masked_key",
+            ),
+            (
+                "RSA input_key",
+                "P-384",
+                Some(blob.as_path()),
+                vec![("tsra.input_key", s(&file("rsa")))],
+                "not an EC key",
+            ),
+            (
+                "RSA wrapped_key",
+                "P-384",
+                Some(blob.as_path()),
+                vec![("tsra.wrapped_key", s(&file("rsa-wrapped")))],
+                "unwrap EC key",
+            ),
+            (
+                "corrupted wrapped_key",
+                "P-384",
+                Some(blob.as_path()),
+                vec![("tsra.wrapped_key", s(&file("corrupted")))],
+                "unwrap EC key",
+            ),
+            (
+                "truncated wrapped_key",
+                "P-384",
+                Some(blob.as_path()),
+                vec![("tsra.wrapped_key", s(&file("truncated")))],
+                "unwrap EC key",
+            ),
+            (
+                "empty wrapped_key",
+                "P-384",
+                Some(blob.as_path()),
+                vec![("tsra.wrapped_key", s(&file("empty")))],
+                "unwrap EC key",
+            ),
+            (
+                "missing input_key",
+                "P-384",
+                Some(blob.as_path()),
+                vec![("tsra.input_key", s(&missing))],
+                "masked key",
+            ),
+            (
+                "symlinked input_key",
+                "P-384",
+                Some(blob.as_path()),
+                vec![("tsra.input_key", s(&symlink))],
+                "masked key",
+            ),
+        ];
+        let check = |name: &str,
+                     curve: &str,
+                     masked: Option<&Path>,
+                     opts: &[(&str, String)],
+                     expected: &str|
+         -> EngineResult<()> {
+            let _ = std::fs::remove_file(&blob);
+            let opts: Vec<(&str, &str)> = opts.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let result = try_armed_keygen(engine_raw, curve, masked, &opts);
+            if let Ok(raw) = result {
+                // SAFETY: raw is the owning key from keygen.
+                unsafe { ffi::EVP_PKEY_free(raw) };
+                return Err(EngineError::Other(format!("{name}: the import must fail")));
+            }
+            let err = result.err().unwrap_or_default();
+            assert!(
+                err.contains(expected),
+                "{name}: expected {expected:?} in {err}"
+            );
+            assert!(!blob.exists(), "{name}: no masked blob may be written");
+            Ok(())
+        };
+        for (name, curve, masked, opts, expected) in cases {
+            check(name, curve, masked, &opts, expected)?;
+        }
+
+        let mut extra_files = Vec::new();
+        let mut write_extra = |name: String, bytes: &[u8]| -> EngineResult<String> {
+            let path = file(&name);
+            let _ = std::fs::remove_file(&path);
+            write_key_material(&path, bytes).map_err(|e| EngineError::wrap("write source", e))?;
+            let path_str = s(&path);
+            extra_files.push(path);
+            Ok(path_str)
+        };
+
+        // A key on each curve, requested as each other curve.
+        let curves = ["P-256", "P-384", "P-521"];
+        for key_curve in curves {
+            let (key, _, _) = software_ec_key(key_curve)?;
+            let der = key
+                .private_key_to_pkcs8()
+                .map_err(|e| EngineError::wrap("encode pkcs8", e))?;
+            let plain = write_extra(format!("curve-{key_curve}"), &der)?;
+            let wrapped = write_extra(
+                format!("curve-{key_curve}-wrapped"),
+                &wrap_for_import(&engine, &der)?,
+            )?;
+            for curve in curves.into_iter().filter(|c| *c != key_curve) {
+                check(
+                    &format!("{key_curve} input_key as {curve}"),
+                    curve,
+                    Some(blob.as_path()),
+                    &[("tsra.input_key", plain.clone())],
+                    "is on curve",
+                )?;
+                check(
+                    &format!("{key_curve} wrapped_key as {curve}"),
+                    curve,
+                    Some(blob.as_path()),
+                    &[("tsra.wrapped_key", wrapped.clone())],
+                    "unwrap EC key",
+                )?;
+            }
+        }
+
+        // Bad plaintext, as tsra.input_key and wrapped as tsra.wrapped_key.
+        let mut trailing = pkcs8.clone();
+        trailing.push(0);
+        let [(no_pub_name, no_pub), ..] = crate::import::ec_key_forms(&p384)?;
+        let bad = [
+            ("empty", Vec::new(), "parse tsra.input_key DER"),
+            (
+                "truncated",
+                pkcs8[..pkcs8.len() / 2].to_vec(),
+                "parse tsra.input_key DER",
+            ),
+            ("trailing byte", trailing, "data after its DER key"),
+            ("not DER", vec![0x41; 64], "parse tsra.input_key DER"),
+            (no_pub_name, no_pub, "parse tsra.input_key DER"),
+        ];
+        for (i, (name, der, expected)) in bad.iter().enumerate() {
+            let plain = write_extra(format!("bad-{i}"), der)?;
+            let wrapped = write_extra(format!("bad-{i}-wrapped"), &wrap_for_import(&engine, der)?)?;
+            check(
+                &format!("{name} input_key"),
+                "P-384",
+                Some(blob.as_path()),
+                &[("tsra.input_key", plain)],
+                expected,
+            )?;
+            check(
+                &format!("{name} wrapped_key"),
+                "P-384",
+                Some(blob.as_path()),
+                &[("tsra.wrapped_key", wrapped)],
+                "unwrap EC key",
+            )?;
+        }
+
+        // Teardown (see run_keygen for the release ordering contract).
+        let _ = slot.take(&mut engine)?;
+        // SAFETY: engine_raw is the ENGINE_new ref from new_test_engine.
+        unsafe { ffi::ENGINE_free(engine_raw) };
+        tsra_ossl_engine_core::pkey_method::release_pkey_methods(&engine);
+        for name in [
+            "pkcs8",
+            "wrapped",
+            "rsa",
+            "rsa-wrapped",
+            "corrupted",
+            "truncated",
+            "empty",
+            "symlink",
+            "masked",
+        ] {
+            let _ = std::fs::remove_file(file(name));
+        }
+        for path in extra_files {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(())
+    }
+
+    /// The HMAC key kinds: the HKDF digest name, the key bits and the matching
+    /// EVP digest.
+    #[allow(unsafe_code)]
+    fn hmac_kinds() -> [(&'static str, u32, *const ffi::EVP_MD); 3] {
+        // SAFETY: the EVP_sha* accessors return process-lifetime constants.
+        unsafe {
+            [
+                ("SHA256", 256, ffi::EVP_sha256()),
+                ("SHA384", 384, ffi::EVP_sha384()),
+                ("SHA512", 512, ffi::EVP_sha512()),
+            ]
+        }
+    }
+
+    /// A masked ECDH shared secret written to `dir`, the IKM HMAC keys are
+    /// derived from (HMAC keys come from HKDF; the HSM does not generate them
+    /// on this session type).
+    #[allow(unsafe_code)]
+    fn hmac_ikm(engine_raw: *mut ffi::ENGINE, dir: &Path) -> EngineResult<std::path::PathBuf> {
+        let tag = std::process::id();
+        let agree_blob = dir.join(format!("hmac-agree-{tag}.bin"));
+        let _ = std::fs::remove_file(&agree_blob);
+        let raw = try_armed_keygen(
+            engine_raw,
+            "P-384",
+            Some(&agree_blob),
+            &[("tsra.key_usage", "keyAgreement")],
+        )
+        .map_err(|e| EngineError::Other(format!("keyAgreement keygen failed: {e}")))?;
+        let group =
+            EcGroup::from_curve_name(Nid::SECP384R1).map_err(|e| EngineError::wrap("group", e))?;
+        let peer =
+            PKey::from_ec_key(EcKey::generate(&group).map_err(|e| EngineError::wrap("peer", e))?)
+                .map_err(|e| EngineError::wrap("peer", e))?;
+        let secret = derive_masked(engine_raw, raw, peer.as_ptr().cast(), None);
+        // SAFETY: raw is the owning key from keygen.
+        unsafe { ffi::EVP_PKEY_free(raw) };
+        let _ = std::fs::remove_file(&agree_blob);
+        let ikm = dir.join(format!("hmac-ikm-{tag}.bin"));
+        let _ = std::fs::remove_file(&ikm);
+        write_key_material(&ikm, &secret).map_err(|e| EngineError::wrap("write IKM", e))?;
+        Ok(ikm)
+    }
+
+    /// Derive an HMAC key with HKDF (`md`, `bits`) from `ikm`, write its masked
+    /// blob to `path`, and return the SDK's MAC of each of `messages` under it.
+    fn hmac_blob(
+        engine_raw: *mut ffi::ENGINE,
+        data: &EngineData,
+        ikm: &Path,
+        (md, bits): (&str, u32),
+        path: &Path,
+        messages: &[&[u8]],
+    ) -> EngineResult<Vec<Vec<u8>>> {
+        let ikm = ikm.to_str().ok_or(EngineError::Other("IKM path".into()))?;
+        let bits_str = bits.to_string();
+        let masked = try_hkdf(
+            engine_raw,
+            &[
+                ("md", md),
+                ("tsra.ikm_file", ikm),
+                ("derived_key_type", "hmac"),
+                ("derived_key_bits", &bits_str),
+            ],
+            None,
+        )
+        .map_err(|e| EngineError::Other(format!("HKDF-{md} HMAC key: {e}")))?;
+        let macs = data.with_session(|session| {
+            let key = HsmKeyManager::unmask_key(
+                session,
+                &mut tsra_api::HsmHmacKeyUnmaskAlgo::default(),
+                &masked,
+            )
+            .map_err(|e| EngineError::wrap("unmask HMAC key", e))?;
+            let macs = messages
+                .iter()
+                .map(|m| {
+                    HsmSigner::sign_vec(&mut tsra_api::HsmHmacAlgo::new(), &key, m)
+                        .map_err(|e| EngineError::wrap("SDK HMAC", e))
+                })
+                .collect::<EngineResult<Vec<_>>>();
+            crate::context::delete_hsm_key(key, "test HMAC key");
+            macs
+        })?;
+        let _ = std::fs::remove_file(path);
+        write_key_material(path, &masked).map_err(|e| EngineError::wrap("write HMAC blob", e))?;
+        Ok(macs)
+    }
+
+    /// MAC `chunks` (one update each) with `pkey` and `md` through
+    /// `EVP_DigestSign*`; the OpenSSL error text on failure.
+    #[allow(unsafe_code)]
+    pub(super) fn try_hmac(
+        pkey: *mut ffi::EVP_PKEY,
+        md: *const ffi::EVP_MD,
+        chunks: &[&[u8]],
+    ) -> Result<Vec<u8>, String> {
+        // SAFETY: the EVP_DigestSign sequence on a live key; the context is
+        // freed on every path.
+        unsafe {
+            let ctx = ffi::EVP_MD_CTX_new();
+            assert!(!ctx.is_null(), "EVP_MD_CTX_new");
+            let result = (|| {
+                if ffi::EVP_DigestSignInit(ctx, null_mut(), md, null_mut(), pkey) != 1 {
+                    return Err(());
+                }
+                for chunk in chunks {
+                    if ffi::EVP_DigestUpdate(ctx, chunk.as_ptr().cast(), chunk.len()) != 1 {
+                        return Err(());
+                    }
+                }
+                let mut len = 0usize;
+                if ffi::EVP_DigestSignFinal(ctx, null_mut(), &mut len) != 1 {
+                    return Err(());
+                }
+                let mut mac = vec![0u8; len];
+                if ffi::EVP_DigestSignFinal(ctx, mac.as_mut_ptr(), &mut len) != 1 {
+                    return Err(());
+                }
+                mac.truncate(len);
+                Ok(mac)
+            })();
+            ffi::EVP_MD_CTX_free(ctx);
+            result.map_err(|()| openssl::error::ErrorStack::get().to_string())
+        }
+    }
+
+    /// An engine for the HMAC tests: the pkey methods, including HMAC. Undo with
+    /// [`hmac_engine_teardown`].
+    fn hmac_engine(data: EngineData) -> EngineResult<(Engine, *mut ffi::ENGINE)> {
+        let (engine, engine_raw) = keygen_engine(data)?;
+        tsra_ossl_engine_core::hmac_method::register_hmac_pkey_method(&engine)?;
+        Ok((engine, engine_raw))
+    }
+
+    /// Drop the engine's HMAC keys and the parked EngineData, then free the
+    /// engine (see run_keygen for the release ordering contract).
+    #[allow(unsafe_code)]
+    fn hmac_engine_teardown(mut engine: Engine, engine_raw: *mut ffi::ENGINE) -> EngineResult<()> {
+        tsra_ossl_engine_core::hmac_method::release_hmac_keys(&engine);
+        let slot = crate::engine_impl::engine_data_slot()?;
+        let _ = slot.take(&mut engine)?;
+        // SAFETY: engine_raw is the ENGINE_new ref from new_test_engine.
+        unsafe { ffi::ENGINE_free(engine_raw) };
+        tsra_ossl_engine_core::pkey_method::release_pkey_methods(&engine);
+        Ok(())
+    }
+
+    /// HMAC with HSM keys of every kind through `EVP_DigestSign*` equals the
+    /// SDK's HMAC under the same key, for 0, 1 and 1024 message bytes, in one
+    /// update or in pieces; with no digest given (SHA-256) only the SHA-256 key
+    /// MACs. Software HMAC keys keep working (RFC 4231 case 2) and a software
+    /// key without key bytes is refused. Backend-agnostic.
+    #[allow(unsafe_code)]
+    pub(super) fn run_hmac(data: EngineData, dir: &Path) -> EngineResult<()> {
+        use tsra_ossl_engine_core::hmac_method::HMAC_MAX_MESSAGE;
+
+        let (engine, engine_raw) = hmac_engine(data)?;
+        let slot = crate::engine_impl::engine_data_slot()?;
+        let ed = slot
+            .get(&engine)
+            .ok_or(EngineError::NullParam("engine_data"))?;
+        let msg = pattern(HMAC_MAX_MESSAGE);
+        let messages: [&[u8]; 3] = [&[], &msg[..1], &msg];
+        let ikm = hmac_ikm(engine_raw, dir)?;
+
+        for (md_name, bits, md) in hmac_kinds() {
+            let path = dir.join(format!("hmac-{bits}-{}.bin", std::process::id()));
+            let expected = hmac_blob(engine_raw, ed, &ikm, (md_name, bits), &path, &messages)?;
+            let uri = format!("tsra://{};type=hmac", path.display());
+            let pkey = crate::keyload::load_key(&engine, ed, &uri)?;
+            for (m, want) in messages.iter().zip(&expected) {
+                let mac = try_hmac(pkey, md, &[m])
+                    .map_err(|e| EngineError::Other(format!("HMAC-{bits}: {e}")))?;
+                assert_eq!(&mac, want, "HMAC-{bits} over {} bytes", m.len());
+            }
+            let pieces = try_hmac(pkey, md, &[&msg[..1], &msg[1..512], &msg[512..]])
+                .map_err(|e| EngineError::Other(format!("HMAC-{bits} in pieces: {e}")))?;
+            assert_eq!(pieces, expected[2], "HMAC-{bits} in pieces");
+            // No digest given: OpenSSL's HMAC default, SHA-256.
+            let default = try_hmac(pkey, std::ptr::null(), &[&msg]);
+            if bits == 256 {
+                assert_eq!(
+                    default.map_err(EngineError::Other)?,
+                    expected[2],
+                    "default digest"
+                );
+            } else {
+                assert!(
+                    default.is_err_and(|e| e.contains("computes with digest")),
+                    "HMAC-{bits} with the default digest"
+                );
+            }
+            // SAFETY: pkey is the owning key from load_key.
+            unsafe { ffi::EVP_PKEY_free(pkey) };
+            let _ = std::fs::remove_file(&path);
+        }
+        let _ = std::fs::remove_file(&ikm);
+
+        // SAFETY: software HMAC keys built through the public API, freed below.
+        unsafe {
+            let key = b"Jefe";
+            let sw = ffi::EVP_PKEY_new_raw_private_key(
+                ffi::EVP_PKEY_HMAC as c_int,
+                null_mut(),
+                key.as_ptr(),
+                key.len(),
+            );
+            assert!(!sw.is_null(), "software HMAC key");
+            let mac = try_hmac(sw, ffi::EVP_sha256(), &[b"what do ya want for nothing?"])
+                .map_err(EngineError::Other)?;
+            let rfc4231_case2: [u8; 32] = [
+                0x5b, 0xdc, 0xc1, 0x46, 0xbf, 0x60, 0x75, 0x4e, 0x6a, 0x04, 0x24, 0x26, 0x08, 0x95,
+                0x75, 0xc7, 0x5a, 0x00, 0x3f, 0x08, 0x9d, 0x27, 0x39, 0x83, 0x9d, 0xec, 0x58, 0xb9,
+                0x64, 0xec, 0x38, 0x43,
+            ];
+            assert_eq!(mac, rfc4231_case2, "software HMAC (RFC 4231 test case 2)");
+
+            let empty = ffi::EVP_PKEY_new();
+            assert!(!empty.is_null());
+            assert_eq!(
+                ffi::EVP_PKEY_assign(
+                    empty,
+                    ffi::EVP_PKEY_HMAC as c_int,
+                    ffi::ASN1_STRING_new().cast()
+                ),
+                1
+            );
+            assert!(
+                try_hmac(empty, ffi::EVP_sha256(), &[b"m"]).is_err(),
+                "a software key without key bytes must be refused"
+            );
+            ffi::EVP_PKEY_free(sw);
+            ffi::EVP_PKEY_free(empty);
+        }
+
+        hmac_engine_teardown(engine, engine_raw)
+    }
+
+    /// HMAC uses that must fail: a digest other than the key's (incl. SHA-1),
+    /// more than 1024 message bytes (at the update that crosses the limit), a
+    /// short output buffer, a raw key on an HSM key's context, and HMAC and EC
+    /// blobs under each other's URI type.
+    /// Backend-agnostic.
+    #[allow(unsafe_code)]
+    pub(super) fn run_hmac_rejects(data: EngineData, dir: &Path) -> EngineResult<()> {
+        use std::ffi::CString;
+
+        use tsra_ossl_engine_core::hmac_method::HMAC_MAX_MESSAGE;
+
+        let (engine, engine_raw) = hmac_engine(data)?;
+        let slot = crate::engine_impl::engine_data_slot()?;
+        let ed = slot
+            .get(&engine)
+            .ok_or(EngineError::NullParam("engine_data"))?;
+        let path = dir.join(format!("hmac-reject-{}.bin", std::process::id()));
+        let ikm = hmac_ikm(engine_raw, dir)?;
+        hmac_blob(engine_raw, ed, &ikm, ("SHA256", 256), &path, &[])?;
+        let _ = std::fs::remove_file(&ikm);
+        let uri = format!("tsra://{};type=hmac", path.display());
+        let pkey = crate::keyload::load_key(&engine, ed, &uri)?;
+        let msg = pattern(HMAC_MAX_MESSAGE + 1);
+
+        // SAFETY: EVP digest accessors return process-lifetime constants; the
+        // contexts are freed on every path.
+        unsafe {
+            for (name, md) in [("SHA-384", ffi::EVP_sha384()), ("SHA-1", ffi::EVP_sha1())] {
+                let err = try_hmac(pkey, md, &[b"m"]).expect_err(name);
+                assert!(err.contains("computes with digest"), "{name}: {err}");
+            }
+            let err = try_hmac(pkey, ffi::EVP_sha256(), &[&msg[..1000], &msg[1000..]])
+                .expect_err("1025 bytes");
+            assert!(err.contains("at most 1024"), "1025 bytes: {err}");
+
+            let ctx = ffi::EVP_MD_CTX_new();
+            let mut pctx = null_mut();
+            assert_eq!(
+                ffi::EVP_DigestSignInit(ctx, &mut pctx, ffi::EVP_sha256(), null_mut(), pkey),
+                1
+            );
+            let key = CString::new("key").unwrap_or_default();
+            let value = CString::new("raw").unwrap_or_default();
+            assert!(
+                ffi::EVP_PKEY_CTX_ctrl_str(pctx, key.as_ptr(), value.as_ptr()) <= 0,
+                "a raw key on an HSM key's context must be refused"
+            );
+            let mut short = [0u8; 16];
+            let mut len = short.len();
+            assert_ne!(
+                ffi::EVP_DigestSignFinal(ctx, short.as_mut_ptr(), &mut len),
+                1,
+                "a 16-byte buffer for a 32-byte MAC must be refused"
+            );
+            let err = openssl::error::ErrorStack::get().to_string();
+            assert!(err.contains("fewer than 32"), "short buffer: {err}");
+            ffi::EVP_MD_CTX_free(ctx);
+            ffi::EVP_PKEY_free(pkey);
+        }
+
+        let ec_path = dir.join(format!("hmac-reject-ec-{}.bin", std::process::id()));
+        let (ec_blob, _) = generate_masked(ed, HsmEccCurve::P384)?;
+        let _ = std::fs::remove_file(&ec_path);
+        write_key_material(&ec_path, &ec_blob)
+            .map_err(|e| EngineError::wrap("write EC blob", e))?;
+        for uri in [
+            format!("tsra://{};type=hmac", ec_path.display()),
+            format!("tsra://{};type=ec", path.display()),
+        ] {
+            assert!(
+                crate::keyload::load_key(&engine, ed, &uri).is_err(),
+                "{uri} must not load"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&ec_path);
+
+        hmac_engine_teardown(engine, engine_raw)
+    }
 }
 
-#[cfg(all(test, feature = "emu"))]
-mod emu {
+#[cfg(test)]
+mod sim {
     #![allow(clippy::unwrap_used)]
 
     use std::fs;
@@ -2501,7 +3547,7 @@ mod emu {
 
     use super::*;
 
-    /// Shared per-process MOBK path. The emu device's BK3 is global to the
+    /// Shared per-process MOBK path. The simulated device's BK3 is global to the
     /// process: the first test establishes it (plaintext OBK) and the engine
     /// persists the MOBK here; later tests re-init from that MOBK (re-running
     /// init_bk3 fails). Shared across tests so the second open sees the first
@@ -2557,7 +3603,7 @@ mod emu {
         }
     }
 
-    // `#[serial]`: these share the process-global emu device (BK3 state),
+    // `#[serial]`: these share the process-global simulated device (BK3 state),
     // so they must not run concurrently.
     #[test]
     #[serial]
@@ -2573,6 +3619,8 @@ mod emu {
         assert!(!data.is_hsm_open());
         data.open_hsm_with(settings, creds).unwrap();
         assert!(data.is_hsm_open());
+        // The simulator also offers 1.1.
+        assert_eq!(opened_api_revs(&data), Some((API_REV, API_REV)));
     }
 
     /// Full engine key-load round trip: generate an EC key + its masked blob in
@@ -2627,8 +3675,9 @@ mod emu {
             "key must be usable before release"
         );
 
-        let ptr = data.retain_loaded_key(key);
-        data.release_loaded_key(ptr);
+        let owner = std::ptr::dangling::<ffi::EC_KEY>();
+        let _ = data.retain_loaded_key(key, owner);
+        data.release_loaded_key(owner);
         assert!(
             !hsm_sign_works(&observer),
             "release_loaded_key must delete the key from the HSM"
@@ -2656,12 +3705,169 @@ mod emu {
             "key must be usable before teardown"
         );
 
-        let _ = data.retain_loaded_key(key);
+        let _ = data.retain_loaded_key(key, std::ptr::dangling::<ffi::EC_KEY>());
         drop(data);
         assert!(
             !hsm_sign_works(&observer),
             "EngineData teardown must delete retained keys from the HSM"
         );
+    }
+
+    // Freeing an engine-bound EC_KEY must delete its HSM key once no copy uses
+    // it (the EC_KEY_METHOD finish/copy hooks), not defer it to teardown.
+    #[test]
+    #[serial]
+    #[allow(unsafe_code)]
+    fn freeing_bound_ec_key_deletes_key_from_hsm() {
+        let scratch = Scratch::new("free-del");
+        let data = EngineData::new();
+        data.open_hsm_with(
+            caller_settings(&scratch),
+            HsmCredentials::new(&DEFAULT_CRED_ID, &DEFAULT_CRED_PIN),
+        )
+        .unwrap();
+
+        let key = round_trips::generate_p384_key(&data).unwrap();
+        let observer = key.clone();
+        let der = tsra_api::HsmKeyCommonProps::pub_key_der_vec(&key).unwrap();
+        let (engine, engine_raw) = round_trips::keygen_engine(data).unwrap();
+        let slot = crate::engine_impl::engine_data_slot().unwrap();
+        let data = slot.get(&engine).unwrap();
+        let ec = crate::keyload::build_bound_ec_key(&engine, data, &der, key).unwrap();
+
+        // SAFETY: ec is our engine-bound EC_KEY; the dup and both frees are
+        // standard OpenSSL calls on keys we own. engine_raw is the ENGINE_new
+        // ref from keygen_engine, freed after every key bound to it.
+        unsafe {
+            let dup = ffi::EC_KEY_dup(ec);
+            assert!(!dup.is_null(), "EC_KEY_dup of a bound key");
+            ffi::EC_KEY_free(ec);
+            assert!(
+                hsm_sign_works(&observer),
+                "a live EC_KEY copy must keep the HSM key"
+            );
+            ffi::EC_KEY_free(dup);
+            assert!(
+                !hsm_sign_works(&observer),
+                "freeing the last EC_KEY must delete its HSM key"
+            );
+            ffi::ENGINE_free(engine_raw);
+        }
+    }
+
+    // EC_KEY_copy into an EC_KEY already bound to another HSM key overwrites
+    // its ex_data without a finish: the displaced key must still be deleted,
+    // and the shared one only once both EC_KEYs are gone.
+    #[test]
+    #[serial]
+    #[allow(unsafe_code)]
+    fn copy_into_bound_ec_key_deletes_displaced_key() {
+        let scratch = Scratch::new("copy-over");
+        let data = EngineData::new();
+        data.open_hsm_with(
+            caller_settings(&scratch),
+            HsmCredentials::new(&DEFAULT_CRED_ID, &DEFAULT_CRED_PIN),
+        )
+        .unwrap();
+
+        let src_key = round_trips::generate_p384_key(&data).unwrap();
+        let src_observer = src_key.clone();
+        let src_der = tsra_api::HsmKeyCommonProps::pub_key_der_vec(&src_key).unwrap();
+        let mut dest_keys = Vec::new();
+        for _ in 0..3 {
+            let key = round_trips::generate_p384_key(&data).unwrap();
+            let der = tsra_api::HsmKeyCommonProps::pub_key_der_vec(&key).unwrap();
+            dest_keys.push((key, der));
+        }
+        let (engine, engine_raw) = round_trips::keygen_engine(data).unwrap();
+        let slot = crate::engine_impl::engine_data_slot().unwrap();
+        let data = slot.get(&engine).unwrap();
+        let src = crate::keyload::build_bound_ec_key(&engine, data, &src_der, src_key).unwrap();
+
+        // SAFETY: src/dest are our engine-bound EC_KEYs; the copies and frees
+        // are standard OpenSSL calls on keys we own. engine_raw is the
+        // ENGINE_new ref from keygen_engine, freed after every key bound to it.
+        unsafe {
+            for (key, der) in dest_keys {
+                let observer = key.clone();
+                let dest = crate::keyload::build_bound_ec_key(&engine, data, &der, key).unwrap();
+                assert!(!ffi::EC_KEY_copy(dest, src).is_null(), "EC_KEY_copy");
+                assert!(
+                    !hsm_sign_works(&observer),
+                    "the key displaced by EC_KEY_copy must be deleted"
+                );
+                ffi::EC_KEY_free(dest);
+                assert!(
+                    hsm_sign_works(&src_observer),
+                    "freeing a copy must keep the source's HSM key"
+                );
+            }
+            ffi::EC_KEY_free(src);
+            assert!(
+                !hsm_sign_works(&src_observer),
+                "freeing the last EC_KEY must delete its HSM key"
+            );
+            ffi::ENGINE_free(engine_raw);
+        }
+    }
+
+    // EC_KEY_set_method runs finish on a still-live key: its HSM key must be
+    // released and detached, so the later free neither touches nor releases
+    // the freed pointer again.
+    #[test]
+    #[serial]
+    #[allow(unsafe_code)]
+    fn set_method_detaches_and_releases_ec_key() {
+        let scratch = Scratch::new("set-method");
+        let data = EngineData::new();
+        data.open_hsm_with(
+            caller_settings(&scratch),
+            HsmCredentials::new(&DEFAULT_CRED_ID, &DEFAULT_CRED_PIN),
+        )
+        .unwrap();
+
+        let key = round_trips::generate_p384_key(&data).unwrap();
+        let observer = key.clone();
+        let der = tsra_api::HsmKeyCommonProps::pub_key_der_vec(&key).unwrap();
+        let (engine, engine_raw) = round_trips::keygen_engine(data).unwrap();
+        let slot = crate::engine_impl::engine_data_slot().unwrap();
+        let data = slot.get(&engine).unwrap();
+        let ec = crate::keyload::build_bound_ec_key(&engine, data, &der, key).unwrap();
+
+        // SAFETY: ec is our engine-bound EC_KEY; set_method and free are
+        // standard OpenSSL calls on a key we own. engine_raw is the ENGINE_new
+        // ref from keygen_engine, freed after every key bound to it.
+        unsafe {
+            assert_eq!(ffi::EC_KEY_set_method(ec, ffi::EC_KEY_OpenSSL()), 1);
+            assert!(
+                crate::keyload::ec_key_hsm_key(ec).is_null(),
+                "finish must detach the HSM key from a live EC_KEY"
+            );
+            assert!(
+                !hsm_sign_works(&observer),
+                "finish must release the HSM key"
+            );
+            ffi::EC_KEY_free(ec);
+            ffi::ENGINE_free(engine_raw);
+        }
+    }
+
+    // Ownership is tracked per owner: rebinding moves an owner off its old
+    // key (returning it once unowned) and shared keys live until their last
+    // owner goes.
+    #[test]
+    fn retained_keys_track_owners() {
+        let keys = RetainedKeys::<u32>::new();
+        let a = keys.retain(1, 10);
+        let b = keys.retain(2, 20);
+        assert_eq!(keys.rebind(30, a), (true, None));
+        assert_eq!(keys.rebind(20, a), (true, Some(2)));
+        assert_eq!(keys.rebind(20, a), (true, None));
+        assert_eq!(keys.rebind(40, b), (false, None));
+        assert_eq!(keys.release(10), None);
+        assert_eq!(keys.release(30), None);
+        assert_eq!(keys.rebind(20, std::ptr::null()), (true, Some(1)));
+        assert_eq!(keys.release(20), None);
     }
 
     // A signature produced through a loaded key (HSM sign via our EC_KEY_METHOD,
@@ -2723,6 +3929,70 @@ mod emu {
         }
     }
 
+    // Import a software key into the HSM through the real EVP_PKEY_keygen path
+    // — the ABI equivalent of `openssl genpkey -engine tsra -algorithm EC
+    // -pkeyopt ec_paramgen_curve:<curve> -pkeyopt tsra.input_key:<der>
+    // -pkeyopt tsra.masked_key:<path>` — from every source, per supported
+    // curve (see round_trips::run_ec_import).
+    #[test]
+    #[serial]
+    fn ec_import_via_pkey_method_matches_software_key() {
+        for curve in ["P-256", "P-384", "P-521"] {
+            let scratch = Scratch::new("ec-import");
+            let data = EngineData::new();
+            data.open_hsm_with(
+                caller_settings(&scratch),
+                HsmCredentials::new(&DEFAULT_CRED_ID, &DEFAULT_CRED_PIN),
+            )
+            .unwrap();
+            round_trips::run_ec_import(data, &scratch.0, curve).unwrap();
+        }
+    }
+
+    // Bad EC imports fail with nothing written (see
+    // round_trips::run_ec_import_rejects).
+    #[test]
+    #[serial]
+    fn ec_import_rejects_bad_input() {
+        let scratch = Scratch::new("ec-import-reject");
+        let data = EngineData::new();
+        data.open_hsm_with(
+            caller_settings(&scratch),
+            HsmCredentials::new(&DEFAULT_CRED_ID, &DEFAULT_CRED_PIN),
+        )
+        .unwrap();
+        round_trips::run_ec_import_rejects(data, &scratch.0).unwrap();
+    }
+
+    // HMAC with HSM keys through EVP_DigestSign*, every key kind (see
+    // round_trips::run_hmac).
+    #[test]
+    #[serial]
+    fn hmac_via_pkey_method_matches_sdk() {
+        let scratch = Scratch::new("hmac");
+        let data = EngineData::new();
+        data.open_hsm_with(
+            caller_settings(&scratch),
+            HsmCredentials::new(&DEFAULT_CRED_ID, &DEFAULT_CRED_PIN),
+        )
+        .unwrap();
+        round_trips::run_hmac(data, &scratch.0).unwrap();
+    }
+
+    // HMAC uses that must fail (see round_trips::run_hmac_rejects).
+    #[test]
+    #[serial]
+    fn hmac_rejects_bad_use() {
+        let scratch = Scratch::new("hmac-reject");
+        let data = EngineData::new();
+        data.open_hsm_with(
+            caller_settings(&scratch),
+            HsmCredentials::new(&DEFAULT_CRED_ID, &DEFAULT_CRED_PIN),
+        )
+        .unwrap();
+        round_trips::run_hmac_rejects(data, &scratch.0).unwrap();
+    }
+
     // Import an external RSA key into the HSM through the real EVP_PKEY_keygen
     // (import) path — the ABI equivalent of `openssl genpkey -engine tsra
     // -algorithm RSA -pkeyopt tsra.input_key:<der> -pkeyopt
@@ -2770,6 +4040,21 @@ mod emu {
         )
         .unwrap();
         round_trips::run_aes_gcm(data, &scratch.0).unwrap();
+    }
+
+    // AES-256-XTS with an HSM key through the engine's cipher, cross-checked
+    // against the SDK on the same device (see round_trips::run_aes_xts).
+    #[test]
+    #[serial]
+    fn aes_xts_via_engine_cipher() {
+        let scratch = Scratch::new("aes-xts");
+        let data = EngineData::new();
+        data.open_hsm_with(
+            caller_settings(&scratch),
+            HsmCredentials::new(&DEFAULT_CRED_ID, &DEFAULT_CRED_PIN),
+        )
+        .unwrap();
+        round_trips::run_aes_xts(data, &scratch.0).unwrap();
     }
 
     // The GENERATE_KEY ctrl command for every AES key kind and size (see
@@ -3032,6 +4317,49 @@ mod emu {
         assert!(data.is_hsm_open());
     }
 
+    /// Test helper: the revision range `min..=max`, each as (major, minor).
+    fn rev_range(min: (u32, u32), max: (u32, u32)) -> HsmApiRevRange {
+        HsmApiRevRange::new(
+            HsmApiRev {
+                major: min.0,
+                minor: min.1,
+            },
+            HsmApiRev {
+                major: max.0,
+                minor: max.1,
+            },
+        )
+    }
+
+    /// Any range covering [`API_REV`] yields it, also when the device supports
+    /// newer revisions.
+    #[test]
+    fn supported_api_rev_within_range() {
+        for (min, max) in [((1, 0), (1, 0)), ((1, 0), (1, 1)), ((0, 9), (2, 0))] {
+            let rev = supported_api_rev("part", rev_range(min, max)).unwrap();
+            assert_eq!(rev, API_REV, "range {min:?}..={max:?}");
+        }
+    }
+
+    /// A range above or below [`API_REV`] is refused, with both named in the
+    /// error.
+    #[test]
+    fn supported_api_rev_outside_range_is_refused() {
+        for (min, max, range) in [
+            ((1, 1), (2, 0), "1.1 to 2.0"),
+            ((2, 0), (2, 0), "2.0 to 2.0"),
+            ((0, 1), (0, 9), "0.1 to 0.9"),
+        ] {
+            let err = supported_api_rev("part", rev_range(min, max))
+                .unwrap_err()
+                .to_string();
+            let needs = format!("needs {}.{}", API_REV.major, API_REV.minor);
+            assert!(err.contains("partition part"), "{err}");
+            assert!(err.contains(range), "{err}");
+            assert!(err.contains(&needs), "{err}");
+        }
+    }
+
     #[test]
     fn hex_decode_rejects_wrong_length() {
         assert!(decode_credential_hex("abcd", "X").is_err());
@@ -3053,29 +4381,21 @@ mod emu {
         );
     }
 
-    // An unset credential with no default must be a hard error, not a silent
-    // fallback. (In production builds cred_field is called with None.)
+    // An unset credential must be a hard error, not a silent fallback.
     #[test]
-    fn cred_field_missing_without_default_errors() {
-        let r = cred_field("TSRA_CRED_FIELD_DEFINITELY_UNSET_XYZ", None);
+    fn cred_field_missing_errors() {
+        let r = cred_field("TSRA_CRED_FIELD_DEFINITELY_UNSET_XYZ");
         assert!(matches!(r, Err(EngineError::Other(_))));
-    }
-
-    #[test]
-    fn cred_field_missing_with_default_uses_default() {
-        let def = [7u8; 16];
-        let got = cred_field("TSRA_CRED_FIELD_DEFINITELY_UNSET_XYZ", Some(def)).unwrap();
-        assert_eq!(got, def);
     }
 }
 
 /// Hardware smoke test. Drives the full device open (`open_hsm_from_env`:
 /// partition open → init → session) using the ambient `TSRA_*` environment,
 /// so a real HSM host can validate a configuration end to end — e.g. the TPM
-/// OBK/POTA sources, which emu cannot exercise.
+/// OBK/POTA sources, which the simulator cannot exercise.
 ///
-/// Compiled only in non-emu builds and `#[ignore]`d, so it never runs in the
-/// normal (emu) CI cell — invoke it explicitly on a provisioned host:
+/// Compiled only in non-sock builds and `#[ignore]`d, so it never runs in the
+/// normal (sock) CI cell — invoke it explicitly on a provisioned host:
 ///
 /// ```text
 /// export TSRA_CREDENTIALS_ID=<32 hex>  TSRA_CREDENTIALS_PIN=<32 hex>
@@ -3088,7 +4408,7 @@ mod emu {
 /// umask 0077
 /// cargo test -p tsra_ossl_engine --features engine open_from_env_smoke -- --ignored --nocapture
 /// ```
-#[cfg(all(test, not(feature = "emu")))]
+#[cfg(test)]
 mod hw_tests {
     use openssl::hash::MessageDigest;
     use tsra_api::HsmEccCurve;
@@ -3104,12 +4424,13 @@ mod hw_tests {
             data.is_hsm_open(),
             "HSM should be open after open_hsm_from_env"
         );
+        assert_eq!(opened_api_revs(&data), Some((API_REV, API_REV)));
         Ok(())
     }
 
     /// Hardware key-loading round trips against a real device, one per
     /// supported curve — the same flow
-    /// `emu::load_ec_key_round_trips_through_engine` runs on emu (see
+    /// `sim::load_ec_key_round_trips_through_engine` runs on the simulator (see
     /// [`super::round_trips::run_load`]).
     ///
     /// Same env setup as `open_from_env_smoke` (configure `TSRA_*` first):
@@ -3130,7 +4451,7 @@ mod hw_tests {
 
     /// Hardware ECDSA signing round trips against a real device, one per
     /// supported curve — the same flow
-    /// `emu::sign_through_loaded_key_verifies` runs on emu (see
+    /// `sim::sign_through_loaded_key_verifies` runs on the simulator (see
     /// [`super::round_trips::run_sign`]). Proves the device produces a valid
     /// ECDSA signature.
     ///
@@ -3152,10 +4473,10 @@ mod hw_tests {
 
     /// A digest longer than the curve order (SHA-512 over P-384, 64 > 48 bytes)
     /// on a real device — the hardware counterpart of
-    /// `emu::sign_with_digest_longer_than_curve_order_verifies`. The device
+    /// `sim::sign_with_digest_longer_than_curve_order_verifies`. The device
     /// must truncate per the ECDSA spec (its signature must verify in software
     /// with the same digest), so a firmware change breaking the truncation
-    /// convention is caught on hardware, not only on emu.
+    /// convention is caught on hardware, not only on the simulator.
     ///
     /// Same env setup as `open_from_env_smoke` (configure `TSRA_*` first):
     ///
@@ -3174,8 +4495,8 @@ mod hw_tests {
     }
 
     /// Hardware EC keygen round trips against a real device, one per supported
-    /// curve — the same flow `emu::keygen_via_pkey_method_signs_and_reloads`
-    /// runs on emu (see [`super::round_trips::run_keygen`]): generate
+    /// curve — the same flow `sim::keygen_via_pkey_method_signs_and_reloads`
+    /// runs on the simulator (see [`super::round_trips::run_keygen`]): generate
     /// through `EVP_PKEY_keygen`, sign, verify in software, and reload the
     /// written masked blob.
     ///
@@ -3184,6 +4505,24 @@ mod hw_tests {
     /// ```text
     /// cargo test -p tsra_ossl_engine --features engine keygen_ec_key_from_env_smoke -- --ignored --nocapture
     /// ```
+    /// Hardware HMAC, same flows as the simulator tests (see
+    /// [`super::round_trips::run_hmac`] and
+    /// [`super::round_trips::run_hmac_rejects`]); env setup as above:
+    ///
+    /// ```text
+    /// cargo test -p tsra_ossl_engine --features engine hmac_from_env_smoke -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "requires a provisioned HSM host; configure TSRA_* env first"]
+    fn hmac_from_env_smoke() -> EngineResult<()> {
+        let data = EngineData::new();
+        data.open_hsm_from_env()?;
+        round_trips::run_hmac(data, &std::env::temp_dir())?;
+        let data = EngineData::new();
+        data.open_hsm_from_env()?;
+        round_trips::run_hmac_rejects(data, &std::env::temp_dir())
+    }
+
     #[test]
     #[ignore = "requires a provisioned HSM host; configure TSRA_* env first"]
     fn keygen_ec_key_from_env_smoke() -> EngineResult<()> {
@@ -3195,7 +4534,27 @@ mod hw_tests {
         Ok(())
     }
 
-    /// Hardware ECDH round trips, same flow as emu test (see
+    /// Hardware EC import from every source and the rejected inputs, same flow
+    /// as the simulator tests (see [`super::round_trips::run_ec_import`] and
+    /// [`super::round_trips::run_ec_import_rejects`]); env setup as above:
+    ///
+    /// ```text
+    /// cargo test -p tsra_ossl_engine --features engine ec_import_from_env_smoke -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "requires a provisioned HSM host; configure TSRA_* env first"]
+    fn ec_import_from_env_smoke() -> EngineResult<()> {
+        for curve in ["P-256", "P-384", "P-521"] {
+            let data = EngineData::new();
+            data.open_hsm_from_env()?;
+            round_trips::run_ec_import(data, &std::env::temp_dir(), curve)?;
+        }
+        let data = EngineData::new();
+        data.open_hsm_from_env()?;
+        round_trips::run_ec_import_rejects(data, &std::env::temp_dir())
+    }
+
+    /// Hardware ECDH round trips, same flow as the simulator test (see
     /// [`super::round_trips::run_derive`]); env setup as above:
     ///
     /// ```text
@@ -3212,7 +4571,7 @@ mod hw_tests {
         Ok(())
     }
 
-    /// Hardware RSA import round trips, same flow as emu test (see
+    /// Hardware RSA import round trips, same flow as the simulator test (see
     /// [`super::round_trips::run_rsa_import`]); env setup as above:
     ///
     /// ```text
@@ -3229,7 +4588,7 @@ mod hw_tests {
         Ok(())
     }
 
-    /// Hardware RSA sign round trip, same flow as emu test (see
+    /// Hardware RSA sign round trip, same flow as the simulator test (see
     /// [`super::round_trips::run_rsa_sign`]): import a software RSA key, sign a
     /// digest on the device via `EVP_DigestSign`, and verify in software. Env
     /// setup as above:
@@ -3245,7 +4604,7 @@ mod hw_tests {
         round_trips::run_rsa_sign(data, &std::env::temp_dir())
     }
 
-    /// Hardware ECDH → HKDF chain, same flow as emu test (see
+    /// Hardware ECDH → HKDF chain, same flow as the simulator test (see
     /// [`super::round_trips::run_hkdf`]); env setup as above:
     ///
     /// ```text
@@ -3259,7 +4618,7 @@ mod hw_tests {
         round_trips::run_hkdf(data, &std::env::temp_dir())
     }
 
-    /// Hardware session keys, same flow as emu test (see
+    /// Hardware session keys, same flow as the simulator test (see
     /// [`super::round_trips::run_session_keys`]); env setup as above:
     ///
     /// ```text
@@ -3273,7 +4632,7 @@ mod hw_tests {
         round_trips::run_session_keys(data, &std::env::temp_dir())
     }
 
-    /// Hardware AES-CBC through the engine's ciphers, same flow as emu
+    /// Hardware AES-CBC through the engine's ciphers, same flow as the simulator
     /// test (see [`super::round_trips::run_aes_cbc`]); env setup as above:
     ///
     /// ```text
@@ -3300,7 +4659,20 @@ mod hw_tests {
         round_trips::run_aes_gcm(data, &std::env::temp_dir())
     }
 
-    /// Hardware `GENERATE_KEY`, same flow as emu test (see
+    /// [`super::round_trips::run_aes_xts`] on hardware; env setup as above:
+    ///
+    /// ```text
+    /// cargo test -p tsra_ossl_engine --features engine aes_xts_from_env_smoke -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "requires a provisioned HSM host; configure TSRA_* env first"]
+    fn aes_xts_from_env_smoke() -> EngineResult<()> {
+        let data = EngineData::new();
+        data.open_hsm_from_env()?;
+        round_trips::run_aes_xts(data, &std::env::temp_dir())
+    }
+
+    /// Hardware `GENERATE_KEY`, same flow as the simulator test (see
     /// [`super::round_trips::run_generate_key`]); env setup as above:
     ///
     /// ```text

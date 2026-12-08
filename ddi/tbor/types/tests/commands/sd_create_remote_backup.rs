@@ -6,7 +6,7 @@
 //! `SdCreateRemoteBackup` creates a security domain: it mints a fresh
 //! BKS3 and a random security-domain masking key (`SDMK`), provisions
 //! `SDMK` in the vault as the partition's SecurityDomain-scope masking
-//! key, and returns three backups — the 161-byte HPKE-Auth
+//! key, and returns three backups — the 431-byte HPKE Base
 //! `pok_remote_backup`, the 280-byte `pok_local_backup` (BKS3 masked
 //! under `PartLocalMK`), and the 264-byte `sd_mk_backup` (`SDMK` masked
 //! under the derived `SDBMK`).
@@ -15,11 +15,11 @@
 //! mints an SD sealing key, attests it via `KeyReport`, then seals to its
 //! own attested public key.  This exercises the full path — the OOB SGL
 //! transport, the COSE_Key `RcvrPub` extraction, the sealing-key unmask,
-//! the HPKE-Auth seal, and the SDMK provisioning — without a second
+//! the HPKE Base seal, and the SDMK provisioning — without a second
 //! device.
 //!
 //! Coverage:
-//! * Happy path — non-zero `pok_remote_backup` (161 B), `pok_local_backup`
+//! * Happy path — non-zero `pok_remote_backup` (431 B), `pok_local_backup`
 //!   (280 B), and `sd_mk_backup` (264 B).
 //! * One-shot: a second create on the now-initialized partition →
 //!   `SdAlreadyInitialized`.
@@ -35,7 +35,7 @@
 //! `sd_create_remote_backup_is_one_shot` asserts.
 //!
 //! The gate is cleared by `clear_state` on every partition reset kind,
-//! including the `Migrate` driven by the harness factory reset, so each
+//! including the `Migrate` driven by the harness's NSSR, so each
 //! test starts from an uninitialized security domain and the file is
 //! self-isolating on hardware. That was not always true: uno previously
 //! cleared the flag only on `Disable`, so it survived an NSSR while the
@@ -45,19 +45,21 @@
 //! `clear_enabled_state`.
 
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
+use tsra_ddi_tbor_test_harness::dev_rev_in_place;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_chain;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_pta_chain;
 use tsra_ddi_tbor_test_harness::x509_fixture::pta_pub_from_csr;
+use tsra_ddi_tbor_test_harness::x509_fixture::spki_thumbprint;
 use tsra_ddi_tbor_test_harness::x509_fixture::CaKey;
 use tsra_ddi_tbor_test_harness::x509_fixture::GeneratedChain;
 use tsra_ddi_tbor_test_harness::x509_fixture::RAW_PUB_LEN;
 use tsra_ddi_tbor_test_harness::SessionHandshake;
 use tsra_ddi_tbor_test_harness::TestCtx;
+use tsra_ddi_tbor_test_harness::TestPolicy;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_types::tbor_int::U16;
 use tsra_ddi_tbor_types::CertDescriptor;
-use tsra_ddi_tbor_types::PartPolicy;
-use tsra_ddi_tbor_types::PolicyKeyKind;
+use tsra_ddi_tbor_types::PolicyFlags;
 use tsra_ddi_tbor_types::ReportDescriptor;
 use tsra_ddi_tbor_types::TborDarcKexKeyGenReq;
 use tsra_ddi_tbor_types::TborKeyReportReq;
@@ -67,50 +69,25 @@ use tsra_ddi_tbor_types::TborSdSealingKeyGenReq;
 use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::KEY_REPORT_DATA_LEN;
 use tsra_ddi_tbor_types::MASKED_SD_LEN;
-use tsra_ddi_tbor_types::PART_POLICY_LEN;
 use tsra_ddi_tbor_types::POK_REMOTE_BACKUP_LEN;
-use tsra_ddi_tbor_types::POLICY_MAX_KEY_LEN;
+use tsra_ddi_tbor_types::POLICY_BACKUP_PART_ID_LEN;
 use tsra_ddi_tbor_types::SD_MK_BACKUP_LEN;
-use zerocopy::TryFromBytes;
 
 use crate::commands::part_info::assert_part_state;
 use crate::commands::part_info::PART_STATE_ENABLED;
 use crate::commands::part_info::PART_STATE_INITIALIZED;
 use crate::commands::part_init::known_good_part_policy;
+use crate::commands::part_init::known_good_test_policy;
 use crate::commands::part_init::mach_seed;
-use crate::commands::part_init::part_policy_with_pota;
-use crate::commands::part_init::pota_thumbprint;
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
 
 /// `KeyScope::Local` discriminant (wire mirror of the firmware
 /// `HsmKeyScope`).
 const SCOPE_LOCAL: u8 = 0b011;
 
-/// Byte offset of the SATA public-key **data** inside the 484-byte
-/// `PartPolicy` image: `sata_pub_key` starts at 102 (`kind(2) ‖ len(2) ‖
-/// data(96)`), so the raw `X ‖ Y` coordinates begin at 106.
-const OFF_SATA_PUB_KEY_DATA: usize = 106;
-
-/// Byte offsets of the backing-partition fields inside the 484-byte
-/// `PartPolicy` image (mirror of `fw/core/ddi/tbor/types/src/policy.rs`).
-const OFF_BACKUP_PART_ID: usize = 302;
-const OFF_BACKUP_PART_PUB_KEY: usize = 318;
-const BACKUP_PART_ID_LEN: usize = 16;
-
-/// Byte offsets of the SAPOTA anchor and the policy flags inside the
-/// 484-byte `PartPolicy` image (mirror of
-/// `fw/core/ddi/tbor/types/src/policy.rs`): `sapota_pub_key` starts at 202
-/// (`kind(2) ‖ len(2) ‖ data(96)`), so its data begins at 206; the flags
-/// byte is at 418.
-const OFF_SAPOTA_PUB_KEY: usize = 202;
-const OFF_SAPOTA_PUB_KEY_DATA: usize = 206;
-const OFF_FLAGS: usize = 418;
-
-/// `PolicyFlags` bit for `require_trusted_sa_key` (bit 1).
-const FLAG_REQUIRE_TRUSTED_SA_KEY: u8 = 0b010;
-
 /// Build a policy naming **this** partition as the backing partition
-/// (`backup_part_id = PID`, `backup_part_pub_key = PID public key`) and
+/// (`backup_part_id = PID`, `backup_part_spki_thumbprint = SPKI thumbprint
+/// of the PID public key`) and
 /// anchoring the security domain to `sata_pub` (raw `X ‖ Y`, big-endian).
 ///
 /// The caller learns the PID / PID public key from `PartInfo` (before
@@ -121,24 +98,27 @@ pub(crate) fn backing_part_policy(
     pid_pub: &[u8],
     sata_pub: &[u8; RAW_PUB_LEN],
     pota_pub: &[u8; RAW_PUB_LEN],
-) -> [u8; PART_POLICY_LEN] {
-    // Anchor the policy to a real POTA key so `PartFinal` can validate a
-    // PTA certificate chain against it.
-    let mut bytes = part_policy_with_pota(pota_pub);
+) -> Vec<u8> {
+    backing_test_policy(pid, pid_pub, sata_pub, pota_pub).encode()
+}
 
-    // Overwrite the placeholder SATA key with the test anchor's real
-    // P-384 public coordinates (kind / len already Ecc384 / 96).
-    bytes[OFF_SATA_PUB_KEY_DATA..OFF_SATA_PUB_KEY_DATA + RAW_PUB_LEN].copy_from_slice(sata_pub);
-
-    bytes[OFF_BACKUP_PART_ID..OFF_BACKUP_PART_ID + BACKUP_PART_ID_LEN].copy_from_slice(pid);
-
-    // backup_part_pub_key = { kind: Ecc384 (LE), len: 96 (LE), data }.
-    let off = OFF_BACKUP_PART_PUB_KEY;
-    bytes[off..off + 2].copy_from_slice(&PolicyKeyKind::Ecc384.0.to_le_bytes());
-    bytes[off + 2..off + 4].copy_from_slice(&(POLICY_MAX_KEY_LEN as u16).to_le_bytes());
-    bytes[off + 4..off + 4 + POLICY_MAX_KEY_LEN].copy_from_slice(pid_pub);
-
-    bytes
+/// The [`TestPolicy`] behind [`backing_part_policy`], for callers that
+/// add further anchors before encoding.  Every trust anchor is bound by
+/// the SPKI thumbprint of its real P-384 key: POTA so `PartFinal` can
+/// validate a PTA chain, SATA for the receiver chain, and the PID key
+/// for the backing-partition check.
+pub(crate) fn backing_test_policy(
+    pid: &[u8],
+    pid_pub: &[u8],
+    sata_pub: &[u8; RAW_PUB_LEN],
+    pota_pub: &[u8; RAW_PUB_LEN],
+) -> TestPolicy {
+    let pid: [u8; POLICY_BACKUP_PART_ID_LEN] = pid.try_into().expect("PID is 16 bytes");
+    let pid_pub: &[u8; RAW_PUB_LEN] = pid_pub.try_into().expect("PID public key is raw X || Y");
+    let mut p = known_good_test_policy().with_backup_part(pid, spki_thumbprint(pid_pub));
+    p.pota_spki_thumbprint = spki_thumbprint(pota_pub);
+    p.sata_spki_thumbprint = spki_thumbprint(sata_pub);
+    p
 }
 
 /// Drive `PartInit → PartFinal` with a backing-partition policy anchored
@@ -149,7 +129,17 @@ pub(crate) fn backing_part_policy(
 pub(crate) fn finalized_backing_session(
     ctx: &TestCtx,
     sata_key: &CaKey,
-) -> (SessionHandshake, [u8; PART_POLICY_LEN], [u8; RAW_PUB_LEN]) {
+) -> (SessionHandshake, Vec<u8>, [u8; RAW_PUB_LEN]) {
+    finalized_backing_session_with_pota(ctx, sata_key, &CaKey::generate())
+}
+
+/// [`finalized_backing_session`] with a caller-held POTA key, for commands
+/// whose evidence must chain to the partition's POTA.
+pub(crate) fn finalized_backing_session_with_pota(
+    ctx: &TestCtx,
+    sata_key: &CaKey,
+    pota: &CaKey,
+) -> (SessionHandshake, Vec<u8>, [u8; RAW_PUB_LEN]) {
     let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
 
     // PID / PID public key are materialized before PartInit.
@@ -158,7 +148,6 @@ pub(crate) fn finalized_backing_session(
     pid_pub.copy_from_slice(&info.pid_pub_key);
 
     // POTA anchor for the PTA certificate chain `PartFinal` validates.
-    let pota = CaKey::generate();
     let policy = backing_part_policy(
         &info.pid,
         &info.pid_pub_key,
@@ -167,9 +156,9 @@ pub(crate) fn finalized_backing_session(
     );
 
     let init = ctx
-        .part_init(&session, &mach_seed(), &policy, &pota_thumbprint())
+        .part_init(&session, &mach_seed(), &policy)
         .expect("PartInit");
-    let chain = make_pta_chain(&pota, &pta_pub_from_csr(&init.pta_csr));
+    let chain = make_pta_chain(pota, &pta_pub_from_csr(&init.pta_csr));
     ctx.part_final(&session, &policy, &[], &chain.der_items())
         .expect("PartFinal");
 
@@ -178,7 +167,7 @@ pub(crate) fn finalized_backing_session(
 
 /// Build a backing-partition policy that additionally **requires a trusted
 /// Sealing Authority key** (`require_trusted_sa_key` set): like
-/// [`backing_part_policy`] but with the `sapota_pub_key` anchor populated
+/// [`backing_part_policy`] but with the SAPOTA anchor thumbprint populated
 /// and the flag set. Under this policy `SdCreateRemoteBackup` validates the
 /// three-chain evidence (partition-owner chain anchored to SAPOTA) in
 /// addition to the always-required receiver certificate chain.
@@ -188,20 +177,11 @@ pub(crate) fn backing_part_policy_trusted(
     sata_pub: &[u8; RAW_PUB_LEN],
     sapota_pub: &[u8; RAW_PUB_LEN],
     pota_pub: &[u8; RAW_PUB_LEN],
-) -> [u8; PART_POLICY_LEN] {
-    let mut bytes = backing_part_policy(pid, pid_pub, sata_pub, pota_pub);
-
-    // Populate the SAPOTA slot { kind: Ecc384 (LE), len: 96 (LE), data }.
-    bytes[OFF_SAPOTA_PUB_KEY..OFF_SAPOTA_PUB_KEY + 2]
-        .copy_from_slice(&PolicyKeyKind::Ecc384.0.to_le_bytes());
-    bytes[OFF_SAPOTA_PUB_KEY + 2..OFF_SAPOTA_PUB_KEY + 4]
-        .copy_from_slice(&(POLICY_MAX_KEY_LEN as u16).to_le_bytes());
-    bytes[OFF_SAPOTA_PUB_KEY_DATA..OFF_SAPOTA_PUB_KEY_DATA + RAW_PUB_LEN]
-        .copy_from_slice(sapota_pub);
-
-    bytes[OFF_FLAGS] |= FLAG_REQUIRE_TRUSTED_SA_KEY;
-
-    bytes
+) -> Vec<u8> {
+    backing_test_policy(pid, pid_pub, sata_pub, pota_pub)
+        .with_sapota(spki_thumbprint(sapota_pub))
+        .with_flags(PolicyFlags::REQUIRE_TRUSTED_SA_KEY)
+        .encode()
 }
 
 /// Like [`finalized_backing_session`], but provisions the partition under a
@@ -211,7 +191,7 @@ pub(crate) fn finalized_backing_session_trusted(
     ctx: &TestCtx,
     sata_key: &CaKey,
     sapota_key: &CaKey,
-) -> (SessionHandshake, [u8; PART_POLICY_LEN], [u8; RAW_PUB_LEN]) {
+) -> (SessionHandshake, Vec<u8>, [u8; RAW_PUB_LEN]) {
     let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
 
     let info = ctx.tbor(&TborPartInfoReq::new()).expect("PartInfo");
@@ -228,7 +208,7 @@ pub(crate) fn finalized_backing_session_trusted(
     );
 
     let init = ctx
-        .part_init(&session, &mach_seed(), &policy, &pota_thumbprint())
+        .part_init(&session, &mach_seed(), &policy)
         .expect("PartInit");
     let chain = make_pta_chain(&pota, &pta_pub_from_csr(&init.pta_csr));
     ctx.part_final(&session, &policy, &[], &chain.der_items())
@@ -239,8 +219,8 @@ pub(crate) fn finalized_backing_session_trusted(
 
 /// Mint an SD sealing key and attest it, returning
 /// `(masked_sealing_key, key_report_bytes)`.  In the self-backup tests
-/// this key is both the sender's authentication key and (via its report)
-/// the receiver's `RcvrPub` source; the report is signed by the PID key.
+/// this key supplies the receiver's `RcvrPub` via its PID-signed report;
+/// the source authenticates its transfer with the separate PID private key.
 pub(crate) fn masked_key_and_report(ctx: &TestCtx, session_id: u16) -> (Vec<u8>, Vec<u8>) {
     let (masked, report, _pub) = masked_key_report_and_pub(ctx, session_id);
     (masked, report)
@@ -265,18 +245,9 @@ pub(crate) fn masked_key_report_and_pub(
 
     const COORD_LEN: usize = RAW_PUB_LEN / 2;
     let mut rcvr_pub = [0u8; RAW_PUB_LEN];
-    for (dst, src) in rcvr_pub[..COORD_LEN]
-        .iter_mut()
-        .zip(seal.pub_key[..COORD_LEN].iter().rev())
-    {
-        *dst = *src;
-    }
-    for (dst, src) in rcvr_pub[COORD_LEN..]
-        .iter_mut()
-        .zip(seal.pub_key[COORD_LEN..].iter().rev())
-    {
-        *dst = *src;
-    }
+    rcvr_pub.copy_from_slice(&seal.pub_key);
+    dev_rev_in_place(&mut rcvr_pub[..COORD_LEN]);
+    dev_rev_in_place(&mut rcvr_pub[COORD_LEN..]);
 
     let report = ctx
         .tbor(&TborKeyReportReq {
@@ -294,6 +265,7 @@ pub(crate) fn masked_key_report_and_pub(
 /// Receiver attestation evidence: the OOB items (the receiver key chain,
 /// then the three evidence cert chains, then the report, in index order)
 /// plus the descriptors referencing them.
+#[derive(Clone)]
 pub(crate) struct ReceiverEvidence {
     /// OOB SGL items in index order: `[receiver root, receiver leaf, mfgr
     /// root, mfgr leaf, owner root, owner leaf, part-owner root, part-owner
@@ -312,6 +284,24 @@ impl ReceiverEvidence {
     /// Borrow the OOB items as the `&[&[u8]]` slice `tbor_oob` expects.
     pub(crate) fn oob(&self) -> Vec<&[u8]> {
         self.oob_items.iter().map(Vec::as_slice).collect()
+    }
+
+    /// Copy this evidence, replacing only the partition-owner chain with
+    /// `part_owner` (appended as new OOB items).
+    pub(crate) fn with_part_owner_chain(&self, part_owner: &GeneratedChain) -> Self {
+        let mut oob_items = self.oob_items.clone();
+        let part_owner_desc = vec![
+            push_item(&mut oob_items, &part_owner.root_der),
+            push_item(&mut oob_items, &part_owner.leaf_der),
+        ];
+        Self {
+            oob_items,
+            receiver: self.receiver.clone(),
+            mfgr: self.mfgr.clone(),
+            owner: self.owner.clone(),
+            part_owner: part_owner_desc,
+            report: self.report,
+        }
     }
 }
 
@@ -381,10 +371,23 @@ pub(crate) fn build_receiver_evidence(
     sata_key: &CaKey,
     report: &[u8],
 ) -> ReceiverEvidence {
+    build_evidence(pid_pub, rcvr_pub, sata_key, sata_key, report)
+}
+
+/// Like [`build_receiver_evidence`], but roots the partition-owner chain at
+/// `part_owner_anchor` (the policy POTA key for peer and reseal evidence)
+/// while the receiver chain stays rooted at `sata_key`.
+pub(crate) fn build_evidence(
+    pid_pub: &[u8; RAW_PUB_LEN],
+    rcvr_pub: &[u8; RAW_PUB_LEN],
+    sata_key: &CaKey,
+    part_owner_anchor: &CaKey,
+    report: &[u8],
+) -> ReceiverEvidence {
     let receiver = make_chain(sata_key, rcvr_pub);
     let mfgr = make_chain(&CaKey::generate(), pid_pub);
     let owner = make_chain(&CaKey::generate(), pid_pub);
-    let part_owner = make_chain(sata_key, pid_pub);
+    let part_owner = make_chain(part_owner_anchor, pid_pub);
     evidence_from_chains(&receiver, &mfgr, &owner, &part_owner, report)
 }
 
@@ -392,22 +395,17 @@ pub(crate) fn build_receiver_evidence(
 /// certificate chains and the attestation-report descriptor.
 pub(crate) fn backup_request(
     session_id: u16,
-    masked_sealing_key: Vec<u8>,
     evidence: &ReceiverEvidence,
-    policy: &[u8; PART_POLICY_LEN],
+    policy: &[u8],
 ) -> TborSdCreateRemoteBackupReq {
     TborSdCreateRemoteBackupReq {
         session_id,
-        masked_sealing_key: masked_sealing_key
-            .as_slice()
-            .try_into()
-            .expect("masked sealing key is exactly MASKED_SEALING_KEY_LEN bytes"),
         receiver_cert_chain: evidence.receiver.clone(),
         receiver_mfgr_cert_chain: evidence.mfgr.clone(),
         receiver_owner_cert_chain: evidence.owner.clone(),
         receiver_part_owner_cert_chain: evidence.part_owner.clone(),
         receiver_report: evidence.report,
-        policy: PartPolicy::try_read_from_bytes(policy).expect("policy image is canonical"),
+        policy: policy.to_vec(),
     }
 }
 
@@ -434,10 +432,10 @@ fn sd_create_remote_backup_roundtrip() {
     let sata_key = CaKey::generate();
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
     assert_part_state(&ctx, PART_STATE_INITIALIZED, false);
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
     let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata_key, &report);
 
-    let req = backup_request(session.session_id, masked, &evidence, &policy);
+    let req = backup_request(session.session_id, &evidence, &policy);
     let resp = ctx
         .tbor_oob(&req, &evidence.oob())
         .expect("SdCreateRemoteBackup roundtrip");
@@ -449,7 +447,7 @@ fn sd_create_remote_backup_roundtrip() {
     })
     .expect("DarcKexKeyGen must remain available after SD provisioning");
 
-    // HPKE-Auth seal: enc(97) ‖ ct(64) = 161 B, non-zero.
+    // Canonical header, encapsulation, BKS3 ciphertext, and tag.
     assert_eq!(resp.pok_remote_backup.len(), POK_REMOTE_BACKUP_LEN);
     assert!(
         resp.pok_remote_backup.iter().any(|&b| b != 0),
@@ -477,10 +475,10 @@ fn sd_create_remote_backup_is_one_shot() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
     let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata_key, &report);
 
-    let req = backup_request(session.session_id, masked, &evidence, &policy);
+    let req = backup_request(session.session_id, &evidence, &policy);
     let first = ctx.tbor_oob(&req, &evidence.oob()).expect("first create");
     assert!(
         first.pok_remote_backup.iter().any(|&b| b != 0),
@@ -502,9 +500,9 @@ fn sd_create_remote_backup_state_clears_on_erase() {
         assert_part_state(&ctx, PART_STATE_ENABLED, false);
         let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
         assert_part_state(&ctx, PART_STATE_INITIALIZED, false);
-        let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+        let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
         let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata_key, &report);
-        let req = backup_request(session.session_id, masked, &evidence, &policy);
+        let req = backup_request(session.session_id, &evidence, &policy);
         ctx.tbor_oob(&req, &evidence.oob())
             .expect("SdCreateRemoteBackup after reset");
         assert_part_state(&ctx, PART_STATE_INITIALIZED, true);
@@ -520,12 +518,12 @@ fn sd_create_remote_backup_rejects_missing_oob() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
     let (session, policy, _pid_pub) = finalized_backing_session(&ctx, &sata_key);
-    let (masked, report) = masked_key_and_report(&ctx, session.session_id);
+    let (_, report) = masked_key_and_report(&ctx, session.session_id);
 
     // The receiver evidence descriptors reference OOB items, but no OOB
     // page is supplied → the handler rejects before any crypto.
     let evidence = dummy_evidence(&report);
-    let req = backup_request(session.session_id, masked, &evidence, &policy);
+    let req = backup_request(session.session_id, &evidence, &policy);
     ctx.expect_fw_reject(&req, TborStatus::InvalidArg);
 }
 
@@ -539,11 +537,11 @@ fn sd_create_remote_backup_rejects_non_backing_policy() {
     // identity binding fails (before any evidence validation) because
     // `backup_part_id` / `backup_part_pub_key` do not name this partition.
     let session = finalized_co_session(&ctx);
-    let (masked, report) = masked_key_and_report(&ctx, session.session_id);
+    let (_, report) = masked_key_and_report(&ctx, session.session_id);
 
     let policy = known_good_part_policy();
     let evidence = dummy_evidence(&report);
-    let req = backup_request(session.session_id, masked, &evidence, &policy);
+    let req = backup_request(session.session_id, &evidence, &policy);
     ctx.expect_fw_reject_oob(&req, &evidence.oob(), TborStatus::InvalidArg);
 }
 
@@ -560,7 +558,7 @@ fn sd_create_remote_backup_rejects_wrong_sata_anchor() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
-    let (masked, report) = masked_key_and_report(&ctx, session.session_id);
+    let (_, report) = masked_key_and_report(&ctx, session.session_id);
 
     // The receiver certificate chain is internally valid but rooted at a CA
     // the policy SATA key does not match → the anchor binding fails.  The
@@ -572,7 +570,7 @@ fn sd_create_remote_backup_rejects_wrong_sata_anchor() {
     let part_owner = make_chain(&sata_key, &pid_pub);
     let evidence = evidence_from_chains(&receiver, &mfgr, &owner, &part_owner, &report);
 
-    let req = backup_request(session.session_id, masked, &evidence, &policy);
+    let req = backup_request(session.session_id, &evidence, &policy);
     ctx.expect_fw_reject_oob(&req, &evidence.oob(), TborStatus::InvalidArg);
 }
 
@@ -581,7 +579,7 @@ fn sd_create_remote_backup_rejects_tampered_cert_sig() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
-    let (masked, report) = masked_key_and_report(&ctx, session.session_id);
+    let (_, report) = masked_key_and_report(&ctx, session.session_id);
 
     // Corrupt the receiver leaf's signature: the chain is structurally valid
     // but the leaf's ECDSA signature no longer verifies.
@@ -592,7 +590,7 @@ fn sd_create_remote_backup_rejects_tampered_cert_sig() {
     let part_owner = make_chain(&sata_key, &pid_pub);
     let evidence = evidence_from_chains(&receiver, &mfgr, &owner, &part_owner, &report);
 
-    let req = backup_request(session.session_id, masked, &evidence, &policy);
+    let req = backup_request(session.session_id, &evidence, &policy);
     ctx.expect_fw_reject_oob(&req, &evidence.oob(), TborStatus::X509SignatureInvalid);
 }
 
@@ -603,7 +601,7 @@ fn sd_create_remote_backup_trusted_sa_roundtrip() {
     let sapota_key = CaKey::generate();
     let (session, policy, pid_pub) =
         finalized_backing_session_trusted(&ctx, &sata_key, &sapota_key);
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
 
     // The receiver chain leaf is the attested sealing key (`RcvrPub`),
     // SATA-anchored; the evidence part-owner chain is SAPOTA-anchored and
@@ -616,7 +614,7 @@ fn sd_create_remote_backup_trusted_sa_roundtrip() {
     let part_owner = make_chain(&sapota_key, &pid_pub);
     let evidence = evidence_from_chains(&receiver, &mfgr, &owner, &part_owner, &report);
 
-    let req = backup_request(session.session_id, masked, &evidence, &policy);
+    let req = backup_request(session.session_id, &evidence, &policy);
     let resp = ctx
         .tbor_oob(&req, &evidence.oob())
         .expect("SdCreateRemoteBackup trusted-SA roundtrip");
@@ -637,7 +635,7 @@ fn sd_create_remote_backup_trusted_sa_rejects_evidence_leaf_mismatch() {
     let sapota_key = CaKey::generate();
     let (session, policy, pid_pub) =
         finalized_backing_session_trusted(&ctx, &sata_key, &sapota_key);
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
 
     // Under `require_trusted_sa_key` the three-chain evidence is validated
     // (partition-owner chain anchored to SAPOTA).  The owner chain certifies
@@ -652,7 +650,7 @@ fn sd_create_remote_backup_trusted_sa_rejects_evidence_leaf_mismatch() {
     let part_owner = make_chain(&sapota_key, &pid_pub);
     let evidence = evidence_from_chains(&receiver, &mfgr, &owner, &part_owner, &report);
 
-    let req = backup_request(session.session_id, masked, &evidence, &policy);
+    let req = backup_request(session.session_id, &evidence, &policy);
     ctx.expect_fw_reject_oob(&req, &evidence.oob(), TborStatus::InvalidArg);
 }
 
@@ -663,7 +661,7 @@ fn sd_create_remote_backup_trusted_sa_rejects_rcvr_pub_mismatch() {
     let sapota_key = CaKey::generate();
     let (session, policy, pid_pub) =
         finalized_backing_session_trusted(&ctx, &sata_key, &sapota_key);
-    let (masked, report, _rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, _rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
 
     // Under `require_trusted_sa_key`, the receiver certificate chain
     // certifies an unrelated key, so the recovered `RcvrPub` differs from
@@ -676,7 +674,7 @@ fn sd_create_remote_backup_trusted_sa_rejects_rcvr_pub_mismatch() {
     let part_owner = make_chain(&sapota_key, &pid_pub);
     let evidence = evidence_from_chains(&receiver, &mfgr, &owner, &part_owner, &report);
 
-    let req = backup_request(session.session_id, masked, &evidence, &policy);
+    let req = backup_request(session.session_id, &evidence, &policy);
     ctx.expect_fw_reject_oob(&req, &evidence.oob(), TborStatus::InvalidArg);
 }
 
@@ -687,7 +685,7 @@ fn sd_create_remote_backup_trusted_sa_rejects_tampered_report() {
     let sapota_key = CaKey::generate();
     let (session, policy, pid_pub) =
         finalized_backing_session_trusted(&ctx, &sata_key, &sapota_key);
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
 
     // Under `require_trusted_sa_key`, all chains are valid and the receiver
     // chain certifies the attested sealing key (`RcvrPub`), so the
@@ -700,7 +698,7 @@ fn sd_create_remote_backup_trusted_sa_rejects_tampered_report() {
     let part_owner = make_chain(&sapota_key, &pid_pub);
     let evidence = evidence_from_chains(&receiver, &mfgr, &owner, &part_owner, &tampered_report);
 
-    let req = backup_request(session.session_id, masked, &evidence, &policy);
+    let req = backup_request(session.session_id, &evidence, &policy);
     ctx.expect_fw_reject_oob(&req, &evidence.oob(), TborStatus::InvalidArg);
 }
 
@@ -710,10 +708,10 @@ fn sd_create_remote_backup_rejects_invalid_session_id() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
     let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata_key, &report);
 
-    let mut req = backup_request(session.session_id, masked, &evidence, &policy);
+    let mut req = backup_request(session.session_id, &evidence, &policy);
     req.session_id = u16::MAX;
 
     assert!(
@@ -722,39 +720,41 @@ fn sd_create_remote_backup_rejects_invalid_session_id() {
     );
 }
 
-/// Verifies that a zero-filled masked sealing key cannot create a remote backup.
+/// A PID report does not substitute for SATA authorization of the recipient.
 #[test]
-fn sd_create_remote_backup_rejects_zeroed_masked_sealing_key() {
+fn sd_create_remote_backup_rejects_missing_recipient_authorization() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
     let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata_key, &report);
 
-    let mut req = backup_request(session.session_id, masked, &evidence, &policy);
-    req.masked_sealing_key.fill(0);
+    let mut req = backup_request(session.session_id, &evidence, &policy);
+    req.receiver_cert_chain.clear();
 
     assert!(
         ctx.tbor_oob(&req, &evidence.oob()).is_err(),
-        "zeroed masked sealing key must be rejected",
+        "missing recipient authorization must be rejected",
     );
 }
 
-/// Verifies that corruption of the masked sealing key is rejected.
+/// Corruption of the SATA recipient certificate is rejected.
 #[test]
-fn sd_create_remote_backup_rejects_tampered_masked_sealing_key() {
+fn sd_create_remote_backup_rejects_tampered_recipient_certificate() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
-    let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata_key, &report);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let mut evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata_key, &report);
 
-    let mut req = backup_request(session.session_id, masked, &evidence, &policy);
-    req.masked_sealing_key[0] ^= 0xFF;
+    let req = backup_request(session.session_id, &evidence, &policy);
+    let leaf = &mut evidence.oob_items[req.receiver_cert_chain[1].index as usize];
+    let last = leaf.len() - 1;
+    leaf[last] ^= 0xFF;
 
     assert!(
         ctx.tbor_oob(&req, &evidence.oob()).is_err(),
-        "tampered masked sealing key must be rejected",
+        "tampered recipient certificate must be rejected",
     );
 }
 
@@ -764,13 +764,16 @@ fn sd_create_remote_backup_rejects_policy_hash_mismatch() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
     let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata_key, &report);
 
+    // Flip a byte inside the trailing `info` value: still a valid policy,
+    // but with a different hash.
     let mut modified_policy = policy;
-    modified_policy[OFF_FLAGS] ^= 0x01;
+    let last = modified_policy.len() - 1;
+    modified_policy[last] ^= 0x01;
 
-    let req = backup_request(session.session_id, masked, &evidence, &modified_policy);
+    let req = backup_request(session.session_id, &evidence, &modified_policy);
 
     assert!(
         ctx.tbor_oob(&req, &evidence.oob()).is_err(),
@@ -784,10 +787,10 @@ fn sd_create_remote_backup_rejects_invalid_receiver_cert_index() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
     let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata_key, &report);
 
-    let mut req = backup_request(session.session_id, masked, &evidence, &policy);
+    let mut req = backup_request(session.session_id, &evidence, &policy);
     req.receiver_cert_chain[0].index = u8::MAX;
 
     assert!(
@@ -802,10 +805,10 @@ fn sd_create_remote_backup_rejects_receiver_cert_length_mismatch() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
     let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata_key, &report);
 
-    let mut req = backup_request(session.session_id, masked, &evidence, &policy);
+    let mut req = backup_request(session.session_id, &evidence, &policy);
     req.receiver_cert_chain[0].length = U16::new(0);
 
     assert!(
@@ -824,7 +827,7 @@ fn sd_create_remote_backup_rejects_invalid_report_index() {
     let (session, policy, pid_pub) =
         finalized_backing_session_trusted(&ctx, &sata_key, &sapota_key);
 
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
 
     let receiver = make_chain(&sata_key, &rcvr_pub);
     let mfgr = make_chain(&CaKey::generate(), &pid_pub);
@@ -833,7 +836,7 @@ fn sd_create_remote_backup_rejects_invalid_report_index() {
 
     let evidence = evidence_from_chains(&receiver, &mfgr, &owner, &part_owner, &report);
 
-    let mut req = backup_request(session.session_id, masked, &evidence, &policy);
+    let mut req = backup_request(session.session_id, &evidence, &policy);
 
     req.receiver_report.index = u8::MAX;
 
@@ -853,7 +856,7 @@ fn sd_create_remote_backup_rejects_report_length_mismatch() {
     let (session, policy, pid_pub) =
         finalized_backing_session_trusted(&ctx, &sata_key, &sapota_key);
 
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
 
     let receiver = make_chain(&sata_key, &rcvr_pub);
     let mfgr = make_chain(&CaKey::generate(), &pid_pub);
@@ -862,7 +865,7 @@ fn sd_create_remote_backup_rejects_report_length_mismatch() {
 
     let evidence = evidence_from_chains(&receiver, &mfgr, &owner, &part_owner, &report);
 
-    let mut req = backup_request(session.session_id, masked, &evidence, &policy);
+    let mut req = backup_request(session.session_id, &evidence, &policy);
 
     req.receiver_report.length = U16::new(0);
 
@@ -879,11 +882,11 @@ fn sd_create_remote_backup_rejects_empty_receiver_cert_chain() {
     let sata_key = CaKey::generate();
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
 
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
 
     let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata_key, &report);
 
-    let mut req = backup_request(session.session_id, masked, &evidence, &policy);
+    let mut req = backup_request(session.session_id, &evidence, &policy);
 
     req.receiver_cert_chain.clear();
 
@@ -900,7 +903,7 @@ fn sd_create_remote_backup_rejects_corrupted_receiver_cert() {
     let sata_key = CaKey::generate();
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
 
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
 
     let receiver = make_chain(&sata_key, &rcvr_pub);
     let mfgr = make_chain(&CaKey::generate(), &pid_pub);
@@ -911,7 +914,7 @@ fn sd_create_remote_backup_rejects_corrupted_receiver_cert() {
 
     evidence.oob_items[1][0] ^= 0xFF;
 
-    let req = backup_request(session.session_id, masked, &evidence, &policy);
+    let req = backup_request(session.session_id, &evidence, &policy);
 
     assert!(
         ctx.tbor_oob(&req, &evidence.oob()).is_err(),
@@ -929,7 +932,7 @@ fn sd_create_remote_backup_rejects_missing_report_oob() {
     let (session, policy, pid_pub) =
         finalized_backing_session_trusted(&ctx, &sata_key, &sapota_key);
 
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
 
     let receiver = make_chain(&sata_key, &rcvr_pub);
     let mfgr = make_chain(&CaKey::generate(), &pid_pub);
@@ -940,7 +943,7 @@ fn sd_create_remote_backup_rejects_missing_report_oob() {
 
     evidence.oob_items.pop();
 
-    let req = backup_request(session.session_id, masked, &evidence, &policy);
+    let req = backup_request(session.session_id, &evidence, &policy);
 
     assert!(
         ctx.tbor_oob(&req, &evidence.oob()).is_err(),
@@ -956,11 +959,11 @@ fn sd_create_remote_backup_failed_create_allows_retry() {
 
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
 
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
 
     let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata_key, &report);
 
-    let valid_req = backup_request(session.session_id, masked, &evidence, &policy);
+    let valid_req = backup_request(session.session_id, &evidence, &policy);
 
     let mut invalid_req = valid_req.clone();
     invalid_req.receiver_cert_chain.clear();
@@ -1010,11 +1013,11 @@ fn sd_create_remote_backup_accepts_duplicate_receiver_cert_descriptor() {
 
     let (session, policy, pid_pub) = finalized_backing_session(&ctx, &sata_key);
 
-    let (masked, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
+    let (_, report, rcvr_pub) = masked_key_report_and_pub(&ctx, session.session_id);
 
     let evidence = build_receiver_evidence(&pid_pub, &rcvr_pub, &sata_key, &report);
 
-    let mut req = backup_request(session.session_id, masked, &evidence, &policy);
+    let mut req = backup_request(session.session_id, &evidence, &policy);
 
     req.receiver_cert_chain[1] = req.receiver_cert_chain[0];
 

@@ -30,21 +30,31 @@
 
 use core::cell::Cell;
 use core::num::NonZeroU64;
+use core::sync::atomic::AtomicPtr;
+use core::sync::atomic::Ordering;
 
 use embassy_futures::select::Either;
 use embassy_futures::select::select;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+#[cfg(feature = "tsra_test_hooks")]
+use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
 use embassy_time::Duration;
 use embassy_time::Instant;
+use tsra_fw_hsm_pal_traits::HsmApiRevision;
+use tsra_fw_hsm_pal_traits::HsmByteOrder;
 use tsra_fw_hsm_pal_traits::HsmCmdBuf;
+use tsra_fw_hsm_pal_traits::HsmCryptoOrder;
 use tsra_fw_hsm_pal_traits::HsmCustomDispatch;
 use tsra_fw_hsm_pal_traits::HsmDmaBuf;
 use tsra_fw_hsm_pal_traits::HsmError;
+use tsra_fw_hsm_pal_traits::HsmIoKind;
 use tsra_fw_hsm_pal_traits::HsmPal;
+use tsra_fw_hsm_pal_traits::HsmPalFeatures;
 use tsra_fw_hsm_pal_traits::HsmPartState;
 use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_hsm_pal_traits::PskPolicySnapshot;
+use tsra_fw_hsm_pal_traits::UnoIo;
 use tsra_fw_static_init::static_init;
 use tsra_fw_uno_drivers_aes::AesDriver;
 // Cargo cannot drop a dependency for a feature; the BCP is unused here.
@@ -77,12 +87,49 @@ use tsra_fw_uno_drivers_systick as systick_driver;
 use tsra_fw_uno_drivers_tcon::Tcon;
 use tsra_fw_uno_drivers_upka::UpkaDriver;
 use tsra_fw_uno_pac::Interrupt;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_FP2_ICQ_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_FP2_ICQ_TAIL_SHADOW_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_FP2_ISQ_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_FP2_OCQ_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_FP2_OCQ_TAIL_SHADOW_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_FP2_OSQ_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_ICQ_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_ICQ_TAIL_SHADOW_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_IO_CQ_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_IO_CQ_STRIDE;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_IO_META_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_IO_SQ_COUNT;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_IO_SQ_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_IO_SQ_STRIDE;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_ISQ_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_OCQ_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_OCQ_TAIL_SHADOW_OFFSET;
+#[cfg(not(feature = "bulk_crypto"))]
+use tsra_fw_uno_reg_soc::io_gsram::BULK_OSQ_OFFSET;
 use tsra_fw_uno_reg_soc::io_gsram::GDMA_CQ_OFFSET;
 use tsra_fw_uno_reg_soc::io_gsram::GDMA_CQ_TAIL_SHADOW_OFFSET;
 use tsra_fw_uno_reg_soc::io_gsram::GDMA_SQ_OFFSET;
 use tsra_fw_uno_reg_soc::io_gsram::ICQ_OFFSET;
 use tsra_fw_uno_reg_soc::io_gsram::ICQ_TAIL_SHADOW_OFFSET;
 use tsra_fw_uno_reg_soc::io_gsram::IO_CQ_OFFSET;
+use tsra_fw_uno_reg_soc::io_gsram::IO_CQ_STRIDE;
 use tsra_fw_uno_reg_soc::io_gsram::IO_GSRAM_BASE;
 use tsra_fw_uno_reg_soc::io_gsram::IO_META_OFFSET;
 use tsra_fw_uno_reg_soc::io_gsram::IO_SQ_COUNT;
@@ -125,10 +172,14 @@ use crate::ipc::*;
 
 type Iic = IicDriver<IO_QUEUE_DEPTH>;
 type Oic = OicDriver<IO_QUEUE_DEPTH>;
-type Gdma = GdmaDriver<IO_QUEUE_DEPTH>;
+#[cfg(not(feature = "bulk_crypto"))]
+pub(crate) type BulkIic = IicDriver<BULK_QUEUE_DEPTH>;
+#[cfg(not(feature = "bulk_crypto"))]
+pub(crate) type BulkOic = OicDriver<BULK_QUEUE_DEPTH>;
+type Gdma = GdmaDriver<GDMA_RING_DEPTH, GDMA_TAGS>;
 type Ipc = IpcDriver<IPC_PAIRS>;
-type Aes = AesDriver<IO_QUEUE_DEPTH>;
-type Sha = ShaDriver<IO_QUEUE_DEPTH>;
+type Aes = AesDriver<CRYPTO_QUEUE_DEPTH>;
+type Sha = ShaDriver<CRYPTO_QUEUE_DEPTH>;
 type Upka = UpkaDriver<IO_QUEUE_DEPTH, 16>;
 
 /// Boot handshake phase — tracks PAL lifecycle state.
@@ -142,8 +193,54 @@ pub enum BootPhase {
     Running,
 }
 
-/// Queue depth for all IO queues (ISQ, ICQ, OSQ, OCQ, GDMA SQ/CQ).
+/// Queue depth for the command IO queues (ISQ, ICQ, OSQ, OCQ).
 const IO_QUEUE_DEPTH: usize = 32;
+
+/// GDMA tag count. A transfer that finds every tag taken fails rather than
+/// waits, so there is a tag for every IO slot that can hold a transfer: the
+/// host command slots (each copies one transfer at a time; a detached reply
+/// copy holds its slot's tag until the slot frees) and the bulk slots. The
+/// admin and self-test slots scrub with the CPU (`scrub_io_slot`) and take
+/// none.
+const GDMA_TAGS: usize = 64;
+const _: () =
+    assert!(GDMA_TAGS >= crate::alloc::ADMIN_IO_INDEX as usize + crate::alloc::BULK_ALLOC_SLOTS);
+
+/// GDMA SQ/CQ ring depth. A ring holds one entry fewer than its depth, so
+/// it is deeper than [`GDMA_TAGS`]: with every tag in flight and none
+/// fetched by the engine, the SQ still has room.
+const GDMA_RING_DEPTH: usize = 128;
+
+/// AES and SHA queue depth. Each queue is a software FIFO (the engine runs
+/// one command at a time), and a request that finds it full fails rather
+/// than waits, so it holds one request for every IO slot, each served by one
+/// task at a time: host command, admin, self-test and bulk.
+const CRYPTO_QUEUE_DEPTH: usize = 128;
+const _: () =
+    assert!(CRYPTO_QUEUE_DEPTH >= crate::alloc::IO_SLOTS + crate::alloc::BULK_ALLOC_SLOTS);
+
+/// Queue depth for the bulk (fast-path) IIC/OIC queues.
+#[cfg(not(feature = "bulk_crypto"))]
+const BULK_QUEUE_DEPTH: usize = 32;
+
+/// Bulk slots (of `BULK_IO_SQ`) the FP2 channel posts. Admin binds only the
+/// 65th function resource's two device SQs to FP2, every other bulk SQ to
+/// FP1, so FP2 gets a small share. The channels share the bulk slot
+/// arrays; FP1 posts the slots below [`BULK_FP1_SLOTS`], FP2 the rest.
+#[cfg(not(feature = "bulk_crypto"))]
+const BULK_FP2_SLOTS: u16 = 8;
+
+/// Bulk slots the FP1 channel posts, from slot 0.
+#[cfg(not(feature = "bulk_crypto"))]
+pub(crate) const BULK_FP1_SLOTS: u16 = BULK_IO_SQ_COUNT as u16 - BULK_FP2_SLOTS;
+
+#[cfg(not(feature = "bulk_crypto"))]
+const _: () = assert!(
+    BULK_FP2_SLOTS > 0
+        && BULK_FP1_SLOTS > 0
+        && BULK_FP1_SLOTS as usize <= BULK_QUEUE_DEPTH
+        && BULK_FP2_SLOTS as usize <= BULK_QUEUE_DEPTH
+);
 
 /// Number of IPC pairs configured for the firmware.
 const IPC_PAIRS: usize = 4;
@@ -169,92 +266,93 @@ pub enum IpcChannel {
 
 type WakeFn = fn(&UnoHsmPal, u16);
 
-/// Wake the PKA driver engine that owns the given IRQ.
-///
-/// PKA IRQs are laid out as two contiguous ranges of 16: done IRQs
-/// `UPKA_0_DONE..=UPKA_15_DONE` (32..=47) and error IRQs
-/// `UPKA_0_ERROR..=UPKA_15_ERROR` (0..=15). Either edge maps to the
-/// same engine index `irq & 0x0F`.
-///
-/// # Parameters
-/// - `pal`: Shared PAL instance that owns the PKA driver.
-/// - `irq`: Raw NVIC IRQ number in the PKA done/error ranges.
-///
-/// # Returns
-/// Returns `()`.
-///
-/// # Side Effects
-/// Wakes exactly one PKA engine by deriving its index from the low
-/// nibble of `irq`.
-fn wake_pka(pal: &UnoHsmPal, irq: u16) {
-    pal.pka.wake_engine((irq & 0x0F) as u8);
+/// First PKA done and error IRQs. Each block of sixteen starts on a
+/// multiple of sixteen, so an IRQ's low four bits are its engine's index
+/// (see [`UPKA_IRQ`]).
+const PKA_DONE_IRQ: u16 = Interrupt::UPKA_0_DONE as u16;
+const PKA_ERROR_IRQ: u16 = Interrupt::UPKA_0_ERROR as u16;
+const _: () = assert!(
+    PKA_DONE_IRQ.is_multiple_of(16)
+        && PKA_ERROR_IRQ.is_multiple_of(16)
+        && Interrupt::UPKA_15_DONE as u16 == PKA_DONE_IRQ + 15
+        && Interrupt::UPKA_15_ERROR as u16 == PKA_ERROR_IRQ + 15
+);
+
+/// Runs `fut`, polling it from the GSRAM code region (see `gsram.x`): for
+/// work that never runs on a request path, such as the admin IPC, so that
+/// its code leaves ITCM to the request path. The caller pins `fut`, so that
+/// its state is stored once.
+async fn poll_cold<F: core::future::Future>(mut fut: core::pin::Pin<&mut F>) -> F::Output {
+    core::future::poll_fn(|cx| poll_cold_once(fut.as_mut(), cx)).await
 }
 
-/// First PKA done and error IRQs. Each block of sixteen sits inside one
-/// pending register, at the engine's index (see [`wake_pka`]).
-const PKA_DONE_IRQ: usize = Interrupt::UPKA_0_DONE as usize;
-const PKA_ERROR_IRQ: usize = Interrupt::UPKA_0_ERROR as usize;
-const _: () = assert!(
-    PKA_DONE_IRQ % 32 + 16 <= 32
-        && PKA_ERROR_IRQ % 32 + 16 <= 32
-        && Interrupt::UPKA_15_DONE as usize == PKA_DONE_IRQ + 15
-        && Interrupt::UPKA_15_ERROR as usize == PKA_ERROR_IRQ + 15
-);
+#[inline(never)]
+#[unsafe(link_section = ".gsram_text.cold")]
+fn poll_cold_once<F: core::future::Future>(
+    fut: core::pin::Pin<&mut F>,
+    cx: &mut core::task::Context<'_>,
+) -> core::task::Poll<F::Output> {
+    fut.poll(cx)
+}
+
+/// The PKA driver, for [`UPKA_IRQ`]: set by `init` before it enables the
+/// engines' interrupts.
+static PKA_IRQ_DRIVER: AtomicPtr<Upka> = AtomicPtr::new(core::ptr::null_mut());
+
+/// The PKA engines' done and error interrupt handler (the vector table
+/// routes all thirty-two here). It hands a finished engine its wipe, or its
+/// next queued command, at once: polled, an engine sat idle until the run
+/// loop next scanned the NVIC, twice per command.
+#[unsafe(no_mangle)]
+extern "C" fn UPKA_IRQ() {
+    let ipsr: u32;
+    // SAFETY: reads the active exception number; touches no memory.
+    unsafe {
+        core::arch::asm!("mrs {}, IPSR", out(reg) ipsr, options(nomem, nostack, preserves_flags));
+    }
+    // SAFETY: null, or the `'static` driver the PAL owns (see `init`).
+    if let Some(pka) = unsafe { PKA_IRQ_DRIVER.load(Ordering::Relaxed).as_ref() } {
+        // The exception number is the IRQ's plus sixteen.
+        pka.wake_engine((ipsr.wrapping_sub(16) & 0x0F) as u8);
+    }
+}
 
 /// `(IRQ number, wake function)` pairs registered for NVIC dispatch.
 ///
 /// Adding a new peripheral interrupt requires one entry here. The
 /// [`ISPR_MASKS`] and [`WAKE_TABLE`] are derived automatically. Each
 /// wake function receives the IRQ number so a single handler can
-/// distinguish between multiple IRQs routed to the same driver — used
-/// by [`wake_pka`] to derive the engine index from the IRQ.
+/// distinguish between multiple IRQs routed to the same driver. The PKA
+/// engines' IRQs are not here: their handler, [`UPKA_IRQ`], serves them.
 const WAKE_ENTRIES: &[(u16, WakeFn)] = &[
     // Per-peripheral wakers. Most peripherals register a single IRQ, but
     // AES and SHA each route two vectors (Done and Error) to the same
     // driver wake handler — the engine fires exactly one of them per
     // command completion.
-    (Interrupt::IIC_ICQ as u16, |pal, irq| pal.iic.wake(irq)),
+    (Interrupt::IIC_ICQ as u16, |pal, irq| pal.wake_iic(irq)),
     (Interrupt::OIC_OCQ as u16, |pal, irq| pal.oic.wake(irq)),
+    #[cfg(not(feature = "bulk_crypto"))]
+    (Interrupt::IIC_ICQ_FP1 as u16, |pal, irq| {
+        pal.bulk_iic.wake(irq)
+    }),
+    #[cfg(not(feature = "bulk_crypto"))]
+    (Interrupt::OIC_OCQ_FP1 as u16, |pal, irq| {
+        pal.bulk_oic.wake(irq)
+    }),
+    #[cfg(not(feature = "bulk_crypto"))]
+    (Interrupt::IIC_ICQ_FP2 as u16, |pal, irq| {
+        pal.bulk_fp2_iic.wake(irq)
+    }),
+    #[cfg(not(feature = "bulk_crypto"))]
+    (Interrupt::OIC_OCQ_FP2 as u16, |pal, irq| {
+        pal.bulk_fp2_oic.wake(irq)
+    }),
     (Interrupt::AES_DONE as u16, |pal, _| pal.aes.wake()),
     (Interrupt::SHA_DONE as u16, |pal, _| pal.sha.wake()),
     (Interrupt::AES_ERROR as u16, |pal, _| pal.aes.wake()),
     (Interrupt::SHA_ERROR as u16, |pal, _| pal.sha.wake()),
     (Interrupt::GDMA_CQ as u16, |pal, irq| pal.gdma.wake(irq)),
     (Interrupt::INTC_IPC as u16, |pal, irq| pal.ipc.wake(irq)),
-    // PKA done IRQs (32..=47) — `wake_pka` derives the engine index.
-    (Interrupt::UPKA_0_DONE as u16, wake_pka),
-    (Interrupt::UPKA_1_DONE as u16, wake_pka),
-    (Interrupt::UPKA_2_DONE as u16, wake_pka),
-    (Interrupt::UPKA_3_DONE as u16, wake_pka),
-    (Interrupt::UPKA_4_DONE as u16, wake_pka),
-    (Interrupt::UPKA_5_DONE as u16, wake_pka),
-    (Interrupt::UPKA_6_DONE as u16, wake_pka),
-    (Interrupt::UPKA_7_DONE as u16, wake_pka),
-    (Interrupt::UPKA_8_DONE as u16, wake_pka),
-    (Interrupt::UPKA_9_DONE as u16, wake_pka),
-    (Interrupt::UPKA_10_DONE as u16, wake_pka),
-    (Interrupt::UPKA_11_DONE as u16, wake_pka),
-    (Interrupt::UPKA_12_DONE as u16, wake_pka),
-    (Interrupt::UPKA_13_DONE as u16, wake_pka),
-    (Interrupt::UPKA_14_DONE as u16, wake_pka),
-    (Interrupt::UPKA_15_DONE as u16, wake_pka),
-    // PKA error IRQs (0..=15) — same routing as the done IRQs.
-    (Interrupt::UPKA_0_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_1_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_2_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_3_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_4_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_5_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_6_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_7_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_8_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_9_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_10_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_11_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_12_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_13_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_14_ERROR as u16, wake_pka),
-    (Interrupt::UPKA_15_ERROR as u16, wake_pka),
 ];
 
 /// Highest IRQ number in WAKE_ENTRIES — computed at compile time.
@@ -313,6 +411,25 @@ pub struct UnoHsmPal {
     /// Outbound IO Controller — sends CQEs back to the host.
     pub oic: &'static Oic,
 
+    /// Bulk Inbound IO Controller — receives bulk SQEs from the host on
+    /// the fast-path controller's FP1 channel. Absent with `bulk_crypto`,
+    /// where the FP firmware owns that controller.
+    #[cfg(not(feature = "bulk_crypto"))]
+    pub bulk_iic: &'static BulkIic,
+
+    /// Bulk Outbound IO Controller — sends FP1 bulk CQEs back to the host.
+    #[cfg(not(feature = "bulk_crypto"))]
+    pub bulk_oic: &'static BulkOic,
+
+    /// Bulk Inbound IO Controller for the fast-path controller's FP2
+    /// channel, which carries the 65th function resource's bulk SQs.
+    #[cfg(not(feature = "bulk_crypto"))]
+    pub bulk_fp2_iic: &'static BulkIic,
+
+    /// Bulk Outbound IO Controller — sends FP2 bulk CQEs back to the host.
+    #[cfg(not(feature = "bulk_crypto"))]
+    pub bulk_fp2_oic: &'static BulkOic,
+
     /// General DMA Controller — copies data between host and device.
     pub gdma: &'static Gdma,
 
@@ -342,6 +459,11 @@ pub struct UnoHsmPal {
 
     /// Boot handshake phase (PAL lifecycle state).
     boot_phase: Cell<BootPhase>,
+
+    /// Which inbound queue [`poll_io`](tsra_fw_hsm_pal_traits::HsmIoController::poll_io)
+    /// polls first next: 0 = command, 1 = bulk FP1, 2 = bulk FP2.
+    #[cfg(not(feature = "bulk_crypto"))]
+    pub(crate) poll_turn: Cell<u8>,
 
     /// Per-IO bump allocator state (watermarks for Local + Global heaps).
     pub(crate) io_alloc: IoAllocTable,
@@ -376,17 +498,39 @@ pub struct UnoHsmPal {
     /// partitions.
     io_in_flight: Cell<u32>,
 
-    /// Per host IO slot: what finishing a detached IO still needs.
-    pub(crate) detached: [Cell<crate::io::DetachedIo>; IO_SQ_COUNT as usize],
+    /// The bulk IOs among [`io_in_flight`](Self::io_in_flight).
+    bulk_io_in_flight: Cell<u32>,
 
-    /// Host IO slots whose detached completion post found the OIC full.
-    pub(crate) detached_post_pending: Cell<u32>,
+    /// Per host IO slot: what the run loop does for it while no task holds
+    /// its IO.
+    pub(crate) stages: [Cell<crate::io::Stage>; IO_SQ_COUNT as usize],
+
+    /// Per host IO slot: the transport binding of its IO's sealed request,
+    /// kept until the IO's reply is sealed. Here rather than in the IO, so
+    /// an IO stays small to move.
+    pub(crate) bindings:
+        [Cell<Option<tsra_fw_hsm_io::sealed::SessionTransportBinding>>; IO_SQ_COUNT as usize],
+
+    /// Host IO slots whose next detached step (a reply copy or completion
+    /// post) found its engine full: retried every run-loop pass.
+    pub(crate) detached_retry: Cell<u32>,
+
+    /// One negative self-test request for the periodic task.
+    #[cfg(feature = "tsra_test_hooks")]
+    pub(crate) negative_cast: Channel<NoopRawMutex, crate::self_test::SelfTest, 1>,
+
+    /// Reservation across the HSM and Admin negative-test paths.
+    #[cfg(feature = "tsra_test_hooks")]
+    pub(crate) negative_cast_pending: Cell<bool>,
 
     /// Set while a PCIe reset (PERST / FLR) frees partitions. IO received
     /// while it is set is recycled without being dispatched, so no new host
     /// IO starts while partition keys are being deleted and no pre-reset IO
     /// runs after the reset.
     io_paused: Cell<bool>,
+    /// Where the run loop hands each received host IO, once the app has
+    /// set it. See [`set_io_dispatch`](Self::set_io_dispatch).
+    pub(crate) io_dispatch: Cell<Option<crate::io::IoDispatch>>,
     /// Per-partition claim on the SP-published unwrapping key's pairwise
     /// consistency test, so only one IO tests a partition's slot at a time.
     /// See [`crate::unwrapping_key`].
@@ -394,15 +538,20 @@ pub struct UnoHsmPal {
 }
 
 // SAFETY: UnoHsmPal is only accessed from a single-threaded Embassy
-// executor on a single-core Cortex-M7 with no preemptive ISRs.  The
-// interior-mutable fields (e.g. Cell<BootPhase>) are never accessed from
-// interrupt context, so concurrent access is impossible despite the
-// asserted Sync.
+// executor on a single-core Cortex-M7.  The interior-mutable fields (e.g.
+// Cell<BootPhase>) are never accessed from interrupt context (the PKA
+// engines' handler reaches only the PKA driver, whose state masks
+// interrupts), so concurrent access is impossible despite the asserted
+// Sync.
 unsafe impl Sync for UnoHsmPal {}
 
 impl Default for UnoHsmPal {
+    // Boot only: runs from the GSRAM code region (see `gsram.x`).
+    #[inline(never)]
+    #[unsafe(link_section = ".gsram_text.boot")]
     fn default() -> Self {
         let iic_config = IicChannelConfig {
+            controller: 0,
             channel: 3,
             isq_base: IO_GSRAM_BASE + ISQ_OFFSET,
             // IIC DMAs into IO_SQ so the firmware reads the SQE in-place.
@@ -411,17 +560,85 @@ impl Default for UnoHsmPal {
             icq_base: IO_GSRAM_BASE + ICQ_OFFSET,
             icq_tail_shadow: IO_GSRAM_BASE + ICQ_TAIL_SHADOW_OFFSET,
             io_meta_base: IO_GSRAM_BASE + IO_META_OFFSET,
+            io_first: 0,
+            io_count: IO_QUEUE_DEPTH as u16,
             interrupt: true,
+            grant_credit: true,
         };
 
         let oic_config = OicChannelConfig {
+            controller: 0,
             channel: 3,
             osq_base: IO_GSRAM_BASE + OSQ_OFFSET,
             ocq_base: IO_GSRAM_BASE + OCQ_OFFSET,
             ocq_tail_shadow: IO_GSRAM_BASE + OCQ_TAIL_SHADOW_OFFSET,
             io_cq_base: IO_GSRAM_BASE + IO_CQ_OFFSET,
+            io_cq_size: IO_CQ_STRIDE,
             io_meta_base: IO_GSRAM_BASE + IO_META_OFFSET,
             interrupt: true,
+            return_credit: false,
+        };
+
+        // Bulk queues: fast-path controller, FP1 and FP2 channels. The HSM
+        // owns the channels as it does the command channel on controller 0;
+        // Admin owns the controller-common and IRQ routing setup. Both
+        // channels receive into the one set of bulk slots, each posting its
+        // own range, so a bulk IO's slot index is the same whichever channel
+        // it arrived on.
+        #[cfg(not(feature = "bulk_crypto"))]
+        let bulk_iic_config = IicChannelConfig {
+            controller: 1,
+            channel: 0,
+            isq_base: IO_GSRAM_BASE + BULK_ISQ_OFFSET,
+            io_pool_base: IO_GSRAM_BASE + BULK_IO_SQ_OFFSET,
+            io_size: BULK_IO_SQ_STRIDE,
+            io_first: 0,
+            io_count: BULK_FP1_SLOTS,
+            icq_base: IO_GSRAM_BASE + BULK_ICQ_OFFSET,
+            icq_tail_shadow: IO_GSRAM_BASE + BULK_ICQ_TAIL_SHADOW_OFFSET,
+            io_meta_base: IO_GSRAM_BASE + BULK_IO_META_OFFSET,
+            interrupt: true,
+            // Credits return with completions (`return_credit` below), as
+            // the FP firmware returned them; see `ChannelConfig::grant_credit`.
+            grant_credit: false,
+        };
+
+        #[cfg(not(feature = "bulk_crypto"))]
+        let bulk_oic_config = OicChannelConfig {
+            controller: 1,
+            channel: 0,
+            osq_base: IO_GSRAM_BASE + BULK_OSQ_OFFSET,
+            ocq_base: IO_GSRAM_BASE + BULK_OCQ_OFFSET,
+            ocq_tail_shadow: IO_GSRAM_BASE + BULK_OCQ_TAIL_SHADOW_OFFSET,
+            io_cq_base: IO_GSRAM_BASE + BULK_IO_CQ_OFFSET,
+            io_cq_size: BULK_IO_CQ_STRIDE,
+            io_meta_base: IO_GSRAM_BASE + BULK_IO_META_OFFSET,
+            interrupt: true,
+            // A bulk SQ has several credits, so a firmware read-modify-write
+            // of its credit register can race the hardware's decrement on
+            // fetch and leave the count off for good, which hangs Admin's
+            // SQ drain. Return each IO's credit with its completion instead.
+            return_credit: true,
+        };
+
+        #[cfg(not(feature = "bulk_crypto"))]
+        let bulk_fp2_iic_config = IicChannelConfig {
+            channel: 1,
+            isq_base: IO_GSRAM_BASE + BULK_FP2_ISQ_OFFSET,
+            io_first: BULK_FP1_SLOTS,
+            io_count: BULK_FP2_SLOTS,
+            icq_base: IO_GSRAM_BASE + BULK_FP2_ICQ_OFFSET,
+            icq_tail_shadow: IO_GSRAM_BASE + BULK_FP2_ICQ_TAIL_SHADOW_OFFSET,
+            ..bulk_iic_config
+        };
+
+        #[cfg(not(feature = "bulk_crypto"))]
+        let bulk_fp2_oic_config = OicChannelConfig {
+            channel: 1,
+            osq_base: IO_GSRAM_BASE + BULK_FP2_OSQ_OFFSET,
+            ocq_base: IO_GSRAM_BASE + BULK_FP2_OCQ_OFFSET,
+            ocq_tail_shadow: IO_GSRAM_BASE + BULK_FP2_OCQ_TAIL_SHADOW_OFFSET,
+            ..bulk_oic_config
         };
 
         let gdma_config = GdmaChannelConfig {
@@ -518,10 +735,26 @@ impl Default for UnoHsmPal {
         };
         // SAFETY: As above.
         #[cfg(not(feature = "bulk_crypto"))]
-        let bcp = unsafe { static_init!(BcpDriver, BcpDriver::new()) };
+        let (bulk_iic, bulk_oic, bulk_fp2_iic, bulk_fp2_oic, bcp) = unsafe {
+            (
+                static_init!(BulkIic, BulkIic::new(bulk_iic_config)),
+                static_init!(BulkOic, BulkOic::new(bulk_oic_config)),
+                static_init!(BulkIic, BulkIic::new(bulk_fp2_iic_config)),
+                static_init!(BulkOic, BulkOic::new(bulk_fp2_oic_config)),
+                static_init!(BcpDriver, BcpDriver::new()),
+            )
+        };
         Self {
             iic,
             oic,
+            #[cfg(not(feature = "bulk_crypto"))]
+            bulk_iic,
+            #[cfg(not(feature = "bulk_crypto"))]
+            bulk_oic,
+            #[cfg(not(feature = "bulk_crypto"))]
+            bulk_fp2_iic,
+            #[cfg(not(feature = "bulk_crypto"))]
+            bulk_fp2_oic,
             gdma,
             aes,
             sha,
@@ -532,13 +765,22 @@ impl Default for UnoHsmPal {
             #[cfg(not(feature = "bulk_crypto"))]
             bcp,
             boot_phase: Cell::new(BootPhase::WaitNormalBoot),
+            #[cfg(not(feature = "bulk_crypto"))]
+            poll_turn: Cell::new(0),
             io_alloc: IO_ALLOC_INIT,
             io_peak: IO_ALLOC_INIT,
             fp_bulk_lock: Mutex::new(()),
             io_in_flight: Cell::new(0),
-            detached: [const { Cell::new(crate::io::DetachedIo::NONE) }; IO_SQ_COUNT as usize],
-            detached_post_pending: Cell::new(0),
+            bulk_io_in_flight: Cell::new(0),
+            stages: [const { Cell::new(crate::io::Stage::Idle) }; IO_SQ_COUNT as usize],
+            bindings: [const { Cell::new(None) }; IO_SQ_COUNT as usize],
+            detached_retry: Cell::new(0),
+            #[cfg(feature = "tsra_test_hooks")]
+            negative_cast: Channel::new(),
+            #[cfg(feature = "tsra_test_hooks")]
+            negative_cast_pending: Cell::new(false),
             io_paused: Cell::new(false),
+            io_dispatch: Cell::new(None),
             unwrap_pct_busy: [const { Cell::new(false) }; NUM_PARTITIONS],
         }
     }
@@ -565,6 +807,13 @@ fn is_pcie_reset_event(value: u32) -> bool {
 /// well inside Admin's smallest IDFU drain budget (500 ms).
 const SHUTDOWN_PKA_DRAIN_MS: u64 = 100;
 
+/// Longest the IDFU shutdown handler waits for host IO to finish before
+/// failing closed. Admin sends the shutdown once every host credit is
+/// restored, but a detached IO grants its credit back with its completion
+/// post (see `OicDriver::send_detached`), a moment before the run loop
+/// scrubs and frees its slot: a tail of microseconds.
+const SHUTDOWN_IO_DRAIN_MS: u64 = 10;
+
 impl UnoHsmPal {
     /// Returns the current boot phase.
     ///
@@ -585,18 +834,33 @@ impl UnoHsmPal {
     /// Called by [`accept_io`](Self::accept_io) for every IO received from
     /// the IIC driver. Saturating so it can never panic across the host
     /// trust boundary.
-    pub(crate) fn io_in_flight_inc(&self) {
+    pub(crate) fn io_in_flight_inc(&self, kind: HsmIoKind) {
         self.io_in_flight
             .set(self.io_in_flight.get().saturating_add(1));
+        if kind == HsmIoKind::Bulk {
+            self.bulk_io_in_flight
+                .set(self.bulk_io_in_flight.get().saturating_add(1));
+        }
     }
 
     /// Decrement the in-flight IO count.
     ///
     /// Called by `drop_io` right after the IO slot is returned to the ISQ.
     /// Saturating so it can never panic.
-    pub(crate) fn io_in_flight_dec(&self) {
+    pub(crate) fn io_in_flight_dec(&self, kind: HsmIoKind) {
         self.io_in_flight
             .set(self.io_in_flight.get().saturating_sub(1));
+        if kind == HsmIoKind::Bulk {
+            self.bulk_io_in_flight
+                .set(self.bulk_io_in_flight.get().saturating_sub(1));
+        }
+    }
+
+    /// Current number of host command (not bulk) IOs in flight.
+    pub(crate) fn cmd_io_in_flight(&self) -> u32 {
+        self.io_in_flight
+            .get()
+            .saturating_sub(self.bulk_io_in_flight.get())
     }
 
     /// Current number of host IOs in flight.
@@ -642,11 +906,16 @@ impl UnoHsmPal {
         .await;
         match result {
             Either::First(_) => {
-                self.handle_ipc_message(IpcChannel::AdminMessage, &mut recv_msg)
-                    .await;
+                let msg = core::pin::pin!(
+                    self.handle_ipc_message(IpcChannel::AdminMessage, &mut recv_msg)
+                );
+                poll_cold(msg).await;
             }
             Either::Second(value) => {
-                self.handle_ipc_event(IpcChannel::AdminEvent, value).await;
+                poll_cold(core::pin::pin!(
+                    self.handle_ipc_event(IpcChannel::AdminEvent, value)
+                ))
+                .await;
             }
         }
     }
@@ -720,6 +989,8 @@ impl UnoHsmPal {
     /// - Moves boot phase to [`BootPhase::Running`].
     /// - Publishes `Run` to shared boot-status memory.
     /// - Optionally emits semihosting `SYS_READY` when feature-enabled.
+    #[inline(never)]
+    #[unsafe(link_section = ".gsram_text.boot")]
     fn on_boot_complete(&self) {
         // On an impactless (fw-update) warm reset the IIC/OIC queues were
         // programmed and enabled by the previous firmware and must survive the
@@ -730,6 +1001,13 @@ impl UnoHsmPal {
         // unconditional `GdmaController::new_with_enable`.
         self.iic.init();
         self.oic.init();
+        #[cfg(not(feature = "bulk_crypto"))]
+        {
+            self.bulk_iic.init();
+            self.bulk_oic.init();
+            self.bulk_fp2_iic.init();
+            self.bulk_fp2_oic.init();
+        }
         self.gdma.init();
         self.boot_phase.set(BootPhase::Running);
         boot_status::set(BootStatus::Run);
@@ -748,44 +1026,12 @@ impl UnoHsmPal {
         info!("boot", "phase -> Running, status=Run");
     }
 
-    /// Handle every PKA engine that has finished a command or a wipe, as
-    /// [`poll_once`](Self::poll_once) does for their IRQs.
-    ///
-    /// Called also where a request awaits the BCP or the PKA -- steps of
-    /// keyed requests only, so that requests that never use them pay
-    /// nothing -- since the run loop's next pass waits behind every task
-    /// ready ahead of it, and an engine whose command has finished sits
-    /// idle until it comes: twice per command, once for the command and
-    /// once for the wipe that follows. Under a stream of ECDSA P-256
-    /// signatures, which keeps all sixteen engines busy, that wait was
-    /// about a fortieth of each engine's time. With no engine in use this
-    /// is a load and a compare, inlined; the rest is out of line, to keep
-    /// the request path's code as it was.
-    #[inline(always)]
-    pub fn service_pka(&self) {
-        if self.pka.any_engine_busy() {
-            self.service_busy_pka();
-        }
-    }
-
-    #[inline(never)]
-    fn service_busy_pka(&self) {
-        let mut done = ((Nvic::pending_bits(PKA_DONE_IRQ / 32) >> (PKA_DONE_IRQ % 32))
-            | (Nvic::pending_bits(PKA_ERROR_IRQ / 32) >> (PKA_ERROR_IRQ % 32)))
-            & 0xFFFF;
-        while done != 0 {
-            let id = done.trailing_zeros() as u8;
-            done &= done - 1;
-            self.pka.wake_engine(id);
-        }
-    }
-
     /// Poll the NVIC once and wake any PAL driver with a pending IRQ.
     ///
     /// NVIC pending bits are **not** cleared here. For level-triggered
     /// peripherals (IIC, OIC, GDMA, IPC) the source de-asserts after the
     /// driver reads the hardware status. For edge-triggered peripherals
-    /// (AES, SHA, PKA) the pending bit remains until the next
+    /// (AES, SHA) the pending bit remains until the next
     /// `poll_once` call — the driver's `wake()` reads and clears the
     /// hardware status register, so the subsequent call finds nothing
     /// to do and returns early.
@@ -799,11 +1045,15 @@ impl UnoHsmPal {
     /// # Side Effects
     /// Invokes zero or more driver wake functions from [`WAKE_TABLE`].
     ///
-    /// This is also the entry point used by the synchronous firmware test
-    /// harness, which drives test futures to completion outside the Embassy
-    /// executor and must wake NVIC-gated drivers between polls. Production
-    /// code uses [`HsmPal::run`] instead.
+    /// The firmware's executor loop calls this after each executor pass.
+    /// So does the synchronous firmware test harness, which drives test
+    /// futures to completion outside the Embassy executor and must wake
+    /// NVIC-gated drivers between polls.
     pub fn poll_once(&self) {
+        // Start the copies and posts the tasks submitted in the executor
+        // pass.
+        self.ring_doorbells();
+
         for (reg, &mask) in ISPR_MASKS.iter().enumerate() {
             let pend = Nvic::pending_bits(reg) & mask;
             let mut bits = pend;
@@ -820,6 +1070,23 @@ impl UnoHsmPal {
         self.bcp.wake();
 
         self.finish_detached();
+
+        // Start the copies and posts this pass submitted.
+        self.ring_doorbells();
+    }
+
+    /// Rings the GDMA's and every OIC's doorbell for the copies and posts
+    /// submitted since the last call: their submissions only write the
+    /// queue entries.
+    #[inline(always)]
+    fn ring_doorbells(&self) {
+        self.gdma.ring();
+        self.oic.ring();
+        #[cfg(not(feature = "bulk_crypto"))]
+        {
+            self.bulk_oic.ring();
+            self.bulk_fp2_oic.ring();
+        }
     }
 
     /// Handle an incoming IPC message.
@@ -914,9 +1181,10 @@ impl UnoHsmPal {
         // Map the IPC action onto a partition-lifecycle primitive. `Migrate`
         // drives an NSSR reset (handled by `part_migrate` below); only an
         // unknown action is rejected as unsupported. No partition lock: a
-        // partition cannot be disabled/freed while host IOs are in flight,
-        // and admin-IPC is strictly serial, so this cannot race a host
-        // command (see lock.rs).
+        // partition cannot be disabled/freed while host IOs are in flight
+        // (bar a detached IO's slot scrub, which touches no partition
+        // state), and admin-IPC is strictly serial, so this cannot race a
+        // host command (see lock.rs).
         let result = match PfnEnableDisableAction(msg.info.action) {
             PfnEnableDisableAction::Enable => self.part_enable(pid, is_pf).await,
             PfnEnableDisableAction::Disable => self.part_disable(pid).await,
@@ -982,7 +1250,8 @@ impl UnoHsmPal {
         // The ACK's owned-table count is a pure function of the mask — an
         // IPC-reply concern, computed here rather than in the partition layer.
         // No partition lock: a partition cannot be freed/allocated while host
-        // IOs are in flight, and admin-IPC is strictly serial (see lock.rs).
+        // IOs are in flight (bar a detached IO's slot scrub, which touches no
+        // partition state), and admin-IPC is strictly serial (see lock.rs).
         let result = if mask == 0 {
             self.part_free(pid).await
         } else {
@@ -1008,8 +1277,11 @@ impl UnoHsmPal {
     /// replies — mirroring the reference firmware's fail-closed
     /// `scheduler.occupancy_list() != 0` guard:
     ///
-    /// - non-zero in-flight IO -> reply `OperationFailed`, so Admin aborts
-    ///   (rolls back) the IDFU instead of resetting with resident work;
+    /// - host IO still in flight after [`SHUTDOWN_IO_DRAIN_MS`] -> reply
+    ///   `OperationFailed`, so Admin aborts (rolls back) the IDFU instead of
+    ///   resetting with resident work. The wait covers a detached IO, whose
+    ///   credit returns with its completion post, just before its slot is
+    ///   scrubbed and freed;
     /// - PKA engines still out of the pool after [`SHUTDOWN_PKA_DRAIN_MS`]
     ///   -> reply `OperationFailed` likewise. A request can finish while the
     ///   wipe that follows its PKA command (or the retry of a failed wipe)
@@ -1049,19 +1321,19 @@ impl UnoHsmPal {
         }
 
         // Admin owns the drain (see the docstring): fail closed while any host
-        // IO is still in flight, otherwise acknowledge readiness once the PKA
-        // has finished the cleanup host IO leaves behind. This relies
-        // on every received IO eventually reaching `drop_io` (each
+        // IO is still in flight after a short wait for the detached tail,
+        // otherwise acknowledge readiness once the PKA has finished the
+        // cleanup host IO leaves behind. This relies on every received IO
+        // eventually reaching `drop_io` or its detached free (each
         // `handle_io` task runs to completion, or the core faults into a
         // reset); a task that hung on an `.await` would keep the count
         // non-zero and block IDFU.
-        let in_flight = self.io_in_flight();
-        let status = if in_flight != 0 {
+        let status = if !self.drain_io().await {
             error!(
                 "idfu",
                 HsmError::IoDrainInProgress,
                 "shutdown requested with {} IO in flight; failing closed",
-                in_flight
+                self.io_in_flight()
             );
             IpcMessageStatusCode::OperationFailed
         } else if !self.drain_pka().await {
@@ -1080,14 +1352,30 @@ impl UnoHsmPal {
         true
     }
 
+    /// Wait up to [`SHUTDOWN_IO_DRAIN_MS`] for every host IO to finish: the
+    /// run loop, which this task yields to, frees a detached IO's slot once
+    /// its completion post is done.
+    async fn drain_io(&self) -> bool {
+        let deadline = Instant::now() + Duration::from_millis(SHUTDOWN_IO_DRAIN_MS);
+        loop {
+            if self.io_in_flight() == 0 {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            embassy_futures::yield_now().await;
+        }
+    }
+
     /// Wait up to [`SHUTDOWN_PKA_DRAIN_MS`] for every PKA engine to return to
-    /// the pool, handling finished commands and wipes as it goes.
+    /// the pool, as the engines' interrupt handler finishes their commands
+    /// and wipes.
     ///
     /// Returns whether the PKA is idle.
     async fn drain_pka(&self) -> bool {
         let deadline = Instant::now() + Duration::from_millis(SHUTDOWN_PKA_DRAIN_MS);
         loop {
-            self.service_pka();
             if !self.pka.any_engine_busy() {
                 return true;
             }
@@ -1167,13 +1455,21 @@ impl UnoHsmPal {
                 }
             }
             // Recycle IO still queued in the ICQ. `poll_io` only takes entries
-            // it has been woken for, so an entry left in the ICQ would be
-            // dispatched once the flag clears and could reach a partition
-            // re-enabled after the acknowledgement. Nothing awaits between
-            // finding the ICQ empty and clearing the flag.
+            // it has been woken for, and the run loop takes none while the
+            // flag is set, so an entry left in the ICQ would be dispatched
+            // once the flag clears and could reach a partition re-enabled
+            // after the acknowledgement. Nothing awaits between finding the
+            // ICQ empty and clearing the flag.
             while let Some(rx) = self.iic.try_recv() {
-                let io = self.accept_io(rx);
+                let io = self.accept_io(rx, HsmIoKind::Cmd);
                 self.recycle_reset_io(io).await;
+            }
+            #[cfg(not(feature = "bulk_crypto"))]
+            for bulk_iic in [self.bulk_iic, self.bulk_fp2_iic] {
+                while let Some(rx) = bulk_iic.try_recv() {
+                    let io = self.accept_io(rx, HsmIoKind::Bulk);
+                    self.recycle_reset_io(io).await;
+                }
             }
             // Resume normal IO dispatch.
             self.io_paused.set(false);
@@ -1201,19 +1497,13 @@ impl UnoHsmPal {
 
 /// Platform hook for test-only commands.
 ///
-/// With either validation feature this routes its MBOR commands to
-/// `crate::test_hooks`; without both, and for TBOR in all cases, uno
-/// claims nothing.
+/// Routes MBOR commands to `crate::test_hooks`, which answers
+/// `TestCapabilities` in every build and the test actions with their
+/// features. For TBOR, uno claims nothing.
 impl HsmCustomDispatch for UnoHsmPal {
-    #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
     async fn mbor_dispatch(&self, io: &UnoHsmIo, req: &mut HsmDmaBuf) -> HsmResult<&HsmDmaBuf> {
         let future = core::pin::pin!(crate::test_hooks::mbor_dispatch(self, io, req));
         crate::test_hooks::Outlined(future).await
-    }
-
-    #[cfg(not(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks")))]
-    async fn mbor_dispatch(&self, _io: &UnoHsmIo, _req: &mut HsmDmaBuf) -> HsmResult<&HsmDmaBuf> {
-        Err(HsmError::UnsupportedCmd)
     }
 
     async fn tbor_dispatch(
@@ -1224,6 +1514,19 @@ impl HsmCustomDispatch for UnoHsmPal {
     ) -> HsmResult<usize> {
         Err(HsmError::UnsupportedCmd)
     }
+}
+
+/// Uno: API revision 1.x, Uno IO protocol.
+impl HsmPalFeatures for UnoHsmPal {
+    type IoProtocol = UnoIo;
+    const API_REV_MIN: HsmApiRevision = HsmApiRevision::new(1, 0);
+    const API_REV_MAX: HsmApiRevision = HsmApiRevision::new(1, 1);
+}
+
+/// Uno PKA operands are little-endian (word-padded P-521 slots).
+impl HsmCryptoOrder for UnoHsmPal {
+    const BYTE_ORDER: HsmByteOrder = HsmByteOrder::Le;
+    const ECC_COORD_PAD: usize = 4;
 }
 
 impl HsmPal for UnoHsmPal {
@@ -1252,8 +1555,17 @@ impl HsmPal for UnoHsmPal {
     /// - Initializes SysTick timing and RNG.
     /// - Initializes IPC and enables message/event channels.
     /// - Publishes boot status `Done` for host-side polling.
+    #[inline(never)]
+    #[unsafe(link_section = ".gsram_text.boot")]
     fn init(&self) {
         systick_driver::init();
+        // Let the PKA engines' interrupt handler see to their completions.
+        // No engine has been used yet.
+        PKA_IRQ_DRIVER.store(core::ptr::from_ref(self.pka).cast_mut(), Ordering::Relaxed);
+        for engine in 0..16 {
+            Nvic::enable_raw(PKA_DONE_IRQ + engine);
+            Nvic::enable_raw(PKA_ERROR_IRQ + engine);
+        }
         // The PQC operand slots are read back with an engine reserved, so how
         // fast CP1 can read them is throughput. The default memory map makes
         // that window Device, which serialises reads; remap it Normal. The
@@ -1331,7 +1643,8 @@ impl HsmPal for UnoHsmPal {
             SocResetType::WarmReset | SocResetType::FwUpdateWarmReset => {
                 // The SP decides impactless vs impactful updates; an impactful
                 // update resets the SoC (POR path above). Here the store is
-                // preserved as-is and only Gate 1 is re-armed.
+                // preserved as-is; only Gate 1 and the session transport
+                // epochs are advanced.
                 info!(
                     "boot",
                     "init: reset=warm/fwupdate -> keep store, rearm gate1"
@@ -1364,6 +1677,9 @@ impl HsmPal for UnoHsmPal {
                         }
                     }
                 }
+                // Surviving sessions keep their keys but their DTCM message
+                // counters restarted: move to a fresh sequence-number epoch.
+                tsra_fw_uno_drivers_part_store::PartStore::bump_transport_epochs();
             }
         }
         boot_status::set(BootStatus::Done);
