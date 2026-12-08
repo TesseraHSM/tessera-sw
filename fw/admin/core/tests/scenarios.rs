@@ -1072,6 +1072,32 @@ fn rng_guard_expiry_comes_before_ready_requests() {
     });
 }
 
+/// Nor do requests the core takes up to the expiry: the guard is checked
+/// before each wait, since a timer that has expired still yields once.
+#[test]
+#[should_panic(expected = "FIPS error state, paused (true, false), HSM replies 2")]
+fn rng_guard_is_checked_before_each_wait() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    let request = |kind, header| {
+        let request = HsmRequest { kind, header };
+        fake.hsm_requests.borrow_mut().push_back(request);
+    };
+    run(&admin, async {
+        enable(fake, PF).await;
+        request(HsmRequestKind::RngPrepare, 1);
+        until(|| !fake.hsm_replies.borrow().is_empty()).await;
+        // Taken 1 ms before the expiry, each reply takes 1 ms.
+        idle(fake, 998).await;
+        fake.hsm_reply_ms.set(1);
+        for header in 2..5 {
+            request(HsmRequestKind::Unsupported, header);
+        }
+        idle(fake, 10).await;
+        unreachable!("still running: replies {:?}", fake.hsm_replies.borrow());
+    });
+}
+
 #[test]
 fn doe_exchanges() {
     let admin = start(Fake::link_up());
@@ -1850,6 +1876,31 @@ fn pf_first_request_after_a_restart_waits_for_no_io_queues() {
         assert_eq!(cqe.status, 0);
         assert_eq!(set(0xB).await.status, 0);
         assert_eq!(fake.hsm_calls.borrow()[2..], sent);
+    });
+}
+
+/// The host clears `CC.EN` while the HSM enables the partition: the
+/// controller does not become ready (the host is tearing its admin queues
+/// down), and the enable is undone.
+#[test]
+fn enable_cleared_while_the_hsm_enables_is_undone() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        set_res(fake, vf(0), 1).await;
+        fake.hsm_delay.set(100);
+        let calls = fake.hsm_calls.borrow().len();
+        fake.host_enable(vf(0));
+        idle(fake, 50).await;
+        fake.host_disable(vf(0));
+        until(|| fake.hsm_calls.borrow().len() == calls + 2).await;
+        idle(fake, 200).await;
+        let sent = [HsmCall::Pfn(0, 1), HsmCall::Pfn(0, 0)];
+        assert_eq!(fake.hsm_calls.borrow()[calls..], sent);
+        assert!(!fake.ctrl(vf(0)).rdy);
+        // Never ready, so never torn down.
+        assert!(!fake.has_log("ctrl: disable"));
     });
 }
 

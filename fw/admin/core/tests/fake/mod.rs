@@ -170,6 +170,8 @@ pub struct Fake {
     pub hsm_policy: RefCell<Box<dyn Fn(HsmCall) -> Option<u8>>>,
     /// How long the HSM takes to answer a request (ms).
     pub hsm_delay: Cell<u64>,
+    /// How long a reply to the HSM's request takes this core (ms).
+    pub hsm_reply_ms: Cell<u64>,
     /// VM launch GUIDs of the Set Resource requests, in order.
     pub guids: RefCell<Vec<[u8; 16]>>,
     /// The queue controller refuses to restore the IO queues with this id.
@@ -236,6 +238,7 @@ impl Fake {
             hsm_calls: RefCell::new(Vec::new()),
             hsm_policy: RefCell::new(Box::new(|_| Some(0))),
             hsm_delay: Cell::new(0),
+            hsm_reply_ms: Cell::new(0),
             guids: RefCell::new(Vec::new()),
             restore_fail_qid: Cell::new(None),
             hsm_requests: RefCell::new(VecDeque::new()),
@@ -547,8 +550,16 @@ impl AdminPlatform for Fake {
     }
 
     async fn sleep_ms(&self, ms: u32) {
+        // As embassy-time's timer, a wait yields once even with no time
+        // left.
         let deadline = self.now.get() + u64::from(ms);
-        until(|| self.now.get() >= deadline).await;
+        let mut yielded = false;
+        until(|| {
+            let done = yielded && self.now.get() >= deadline;
+            yielded = true;
+            done
+        })
+        .await;
     }
 
     fn log(&self, level: LogLevel, msg: &'static str, args: &[u32]) {
@@ -1055,6 +1066,7 @@ impl AdminHsm for Fake {
         self.hsm_replies
             .borrow_mut()
             .push((request.header, status.0));
+        self.now.set(self.now.get() + self.hsm_reply_ms.get());
     }
 }
 

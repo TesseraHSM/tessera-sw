@@ -52,14 +52,15 @@ impl<P: AdminPal> Admin<P> {
             let request = match self.rng.deadline.get() {
                 Some(deadline) => {
                     let left = deadline.saturating_sub(self.pal.now_ms());
+                    // Checked before each wait: a timer that has expired
+                    // still yields once, which a ready request would win.
+                    if left == 0 {
+                        self.rng_guard_expired()
+                    }
                     // The guard first: requests ready meanwhile do not put
                     // off its expiry.
                     match select(self.pal.sleep_ms(left as u32), self.pal.hsm_request()).await {
-                        Either::First(()) => {
-                            // The test did not finish: IO stays paused.
-                            error!(self, "rng: self-test done not received");
-                            self.pal.fips_error()
-                        }
+                        Either::First(()) => self.rng_guard_expired(),
                         Either::Second(request) => request,
                     }
                 }
@@ -84,6 +85,13 @@ impl<P: AdminPal> Admin<P> {
                 HsmRequestKind::Invalid => self.pal.hsm_reply(&request, IpcStatus::INVALID_FIELD),
             }
         }
+    }
+
+    /// The RNG self-test did not report Done in time: host IO stays paused,
+    /// and this core enters the FIPS error state.
+    fn rng_guard_expired(&self) -> ! {
+        error!(self, "rng: self-test done not received");
+        self.pal.fips_error()
     }
 
     /// Quiesces the control path for the HSM's RNG self-test.

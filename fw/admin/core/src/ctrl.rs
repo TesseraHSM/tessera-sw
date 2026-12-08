@@ -124,7 +124,8 @@ impl<P: AdminPal> Admin<P> {
     /// ready, and the host times out. It retries by toggling `CC.EN`. So it
     /// does when the HSM does not confirm the disable of a partition it may
     /// have left enabled: the HSM's enable accepts an enabled partition. If
-    /// the admin queues cannot be created, the HSM's enable is undone.
+    /// the host cleared `CC.EN` while the HSM enabled the partition, or the
+    /// admin queues cannot be created, the HSM's enable is undone.
     async fn ctrl_enable(&self, f: Pfn) {
         info!(self, "ctrl: enable", f.cntrl_id());
         let deadline = self.ctrl_deadline();
@@ -144,6 +145,14 @@ impl<P: AdminPal> Admin<P> {
                 self.funcs.borrow_mut().set_disable_due(f, true);
                 return;
             }
+        }
+        if !self.pal.ctrl_state(f).enabled {
+            // Cleared meanwhile: the host is tearing its admin queues down.
+            // Undone within the change's deadline; past it, the disable
+            // stays due. The change that follows finds the controller not
+            // ready.
+            self.hsm_disable(f, deadline).await;
+            return;
         }
         if self.create_admin_queues(f).is_err() {
             error!(self, "ctrl: admin queue creation failed", f.cntrl_id());
