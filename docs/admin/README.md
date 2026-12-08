@@ -386,16 +386,18 @@ HSM's RNG self-test does not report Done in time
 The admin core writes a text log to the UART it shares with the HSM core.
 Lines look like `[0:WARN] [1234] message 0x1f 0x0`: the core number (0),
 the level (`ERROR`, `WARN` or `INFO`), milliseconds since boot, the message
-and its arguments in hexadecimal. Warnings and errors are always logged;
-info messages (start-up, controller and PCIe events, commands) only in a
-build with the `info_log` feature (see [Building](#building)): with every
-function busy, the controller events alone would fill the UART. Messages
-queue in a RAM ring (32 entries) with their timestamps; the run loop sends
-them a byte at a time whenever the UART can take one, so logging never
-waits. When the ring is full, a warning or an error takes the place of the
-oldest queued info message, and any other message is dropped; a
-`log: messages dropped` warning counts them. The fault handlers flush the
-ring and write synchronously. The two cores' output is not serialized with
+and its arguments in hexadecimal. Warnings and errors are logged, info
+messages (start-up, controller and PCIe events, commands) are not: with
+every function busy, the controller events alone would fill the UART.
+`MAX_LEVEL` in `fw/admin/plat/uno/drivers/log/src/lib.rs` selects the
+messages logged: `Some(Level::Info)` logs info messages too, and `None`
+nothing at all, not even on the fault paths. Messages queue in a RAM ring
+(32 entries) with their timestamps; the run loop sends them a byte at a
+time whenever the UART can take one, so logging never waits. When the
+ring is full, a warning or an error takes the place of the oldest queued
+info message, and any other message is dropped; a `log: messages dropped`
+warning counts them. The fault handlers flush the ring and write
+synchronously. The two cores' output is not serialized with
 each other.
 
 ## Building
@@ -413,9 +415,8 @@ admin build:
 
 | Feature | Effect |
 |---|---|
-| `tsra_fw_uno_admin_app/info_log` | Logs info messages too |
 | `tsra_fw_uno_admin_app/fips_validation_hooks` | Validation builds only, with the HSM's feature of the same name (`--features tsra_fw_uno_pal/fips_validation_hooks`) |
-| `tsra_fw_uno_admin_app/bulk_crypto` | Added by the build whenever the HSM firmware is built with `tsra_fw_uno_app/bulk_crypto`: the validation self-test selection follows the self-tests that HSM build runs |
+| `tsra_fw_uno_admin_app/bulk_crypto` | Follows the HSM firmware's `bulk_crypto` (`tsra_fw_uno_app/bulk_crypto` or `tsra_fw_uno_pal/bulk_crypto` in `--features`): the build adds it, and refuses it without the HSM's, so the validation self-test selection follows the self-tests that HSM build runs |
 
 `cargo xtask precheck --build` also builds the validation flavor (with the
 HSM's test hooks too), before the default flavor that stays in `target/`.
@@ -457,12 +458,14 @@ The scenarios cover PF bring-up and the admin commands, IO queue commands
 does not drain), an HSM refusing a function, VF resources and commands,
 resource counts sent to the HSM (unconfirmed requests, a new VM's GUID, a
 shrink the HSM refuses, a VF whose disable the HSM does not confirm, a
-ready PF's partition enabled again), concurrent commands of different
+ready PF's partition enabled again, no new submission queues until the
+HSM confirms, a ready PF's first request after a restart), concurrent commands of different
 functions, stale completions and commands of a disabled controller, host
 copies and completions that outlast a disable, controller disable (within
 the host's time limit, and IO that does not drain) and NVM subsystem reset,
 a failed admin queue creation (also undone within the enable's time limit),
-partitions the HSM may have left enabled, PERST# (also with a late HSM
+partitions the HSM may have left enabled (also not enabled before the HSM
+confirms their disable), PERST# (also with a late HSM
 acknowledgement, and after a warm reset with the link still training), PF
 and VF FLRs (also with IO to drain or that does not drain, a flow in
 progress, and on a link that came up without PERST#), TDISP notifications
@@ -472,10 +475,11 @@ functions that fail in time, and IO that does not drain), firmware update
 in progress, an inbound engine still fetching, a late SP reply to a DOE
 request, a PCIe reset during the HSM's shutdown, a new DOE exchange
 refused, failure and drain timeout), the RNG self-test quiesce (also
-without Done), DOE exchanges (also outlived by an abort or an SP timeout),
-a live-migration round trip, a VF Stop whose IO does not drain, a failed VF
-Save and a VF Restore that fails its checks or its programming, and warm
-and firmware-update resets. A new scenario looks like this:
+without Done, or with a late one), DOE exchanges (also outlived by an abort
+or an SP timeout), a live-migration round trip, a VF Stop whose IO does not
+drain, a failed VF Save and a VF Restore that fails its checks, its
+programming or the disable of a partition left enabled, and warm and
+firmware-update resets. A new scenario looks like this:
 
 ```rust
 #[test]

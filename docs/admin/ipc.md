@@ -197,17 +197,21 @@ Opcode `0x05`, payload length 2.
 
 | Action | Sent for |
 |---|---|
-| Enable | A controller enable; a VF Restore; a Set Resource Count of a ready PF (its partition provisioned again) |
+| Enable | A controller enable; a VF Restore; a Set Resource Count of a ready PF with resources (a partition provisioned again is left allocated) |
 | Disable | A controller disable; a Set Resource Count or VF Save of a ready VF; a VF FLR of a ready VF; each function of a Stop Interface; undoing an enable whose admin queues could not be created, or a VF Restore that failed; again, at the function's next change, for a partition [left enabled](flows.md#partitions-left-enabled) |
 | Migrate | An NVM subsystem reset |
 
 Status 0 accepts. For an enable, any other status keeps the controller not
 ready. The HSM refuses to enable a VF that has no resources yet; it accepts
 the PF's enable before its Set Resource, and an enable of an enabled
-partition. A disable of a partition that is not enabled succeeds and
-changes nothing, so a retry of a disable whose reply was lost succeeds. The
-admin core sends a disable or a migrate only with none of the function's
-host IO in flight: the HSM changes the partition without a lock.
+partition, also one the host provisioned further, which it leaves as it is
+(as in the reference firmware). So the admin core enables a controller only
+once the HSM confirmed the disable of a partition [left
+enabled](flows.md#partitions-left-enabled). A disable of a partition that
+is not enabled succeeds and changes nothing, so a retry of a disable whose
+reply was lost succeeds. The admin core sends a disable or a migrate only
+with none of the function's host IO in flight: the HSM changes the
+partition without a lock.
 
 ### Set Resource
 

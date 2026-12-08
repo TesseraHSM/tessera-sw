@@ -120,6 +120,7 @@ completion queue with the same id. See
 | CQID is 0 | Completion Queue Invalid |
 | QID is 0 | Invalid Queue Identifier |
 | CQID is not QID | Completion Queue Invalid |
+| The HSM has not confirmed the function's resources (see [Set Resource Count](#set-resource-count-0xc3)) | Internal error |
 | QID names no queue of the function | Invalid Queue Identifier or internal error |
 | Completion queue QID does not exist | Internal error |
 | The submission queue exists | Internal error |
@@ -230,7 +231,7 @@ PF only; from a VF it gets *Invalid Command Opcode*.
 | Count above 65 | Invalid Field in Command |
 | Target controller id above 64 | Invalid Field in Command |
 | The HSM does not confirm the disable of the VF's partition (step 1) | Internal error |
-| A ready PF with a nonzero count has an IO submission queue, and the count changes (step 3) | Internal error |
+| A ready PF with a nonzero count has an IO submission queue, and the count changes, or the HSM has confirmed no request of the PF since the admin core started (step 3) | Internal error |
 | Not enough free resources (see step 3) | Internal error |
 | The HSM refuses the new resources, or does not reply within 25 s | Internal error |
 | The HSM refuses to enable a ready PF's partition again, or does not reply within 10 s (step 4) | Internal error |
@@ -271,18 +272,26 @@ Under the target's lock:
    resources the function keeps and the GUID. DW0 is 0. For a changed
    bitmap the HSM provisions the partition again (its keys included,
    without a lock), so a ready PF with a nonzero count must have no IO
-   submission queue: its host IO must not be in flight.
+   submission queue: its host IO must not be in flight. Nor may it for its
+   first request after the admin core restarts, also with the count
+   unchanged (step 2): a change may have been pending at the restart, and
+   the HSM keeps its partitions across one.
 4. The HSM leaves a partition it provisions again allocated, not enabled.
    A ready PF keeps working through the change, as in the reference
-   firmware: the admin core has the HSM enable its partition again (an
-   enable of an enabled partition does nothing).
+   firmware: the admin core has the HSM enable its partition again. An
+   enable of an enabled partition, also one the host provisioned further,
+   changes nothing (as in the reference firmware), so the HSM gets it after
+   an unchanged count too.
 
 If the HSM refuses or does not reply, a larger count stays assigned, and a
 smaller one does not take effect: the function keeps its count and all its
 resources, though the queues on the resources it was to give up are gone.
 Either way, and if the HSM does not enable a ready PF's partition again,
 the function's next Set Resource Count is sent to the HSM, even with the
-same count and GUID.
+same count and GUID. Until the HSM confirms, the function gets no new IO
+submission queue (Create I/O Submission Queue and VF Restore fail): with
+the count unchanged, that retry may still have the HSM provision the
+partition again.
 
 ## Get Resource Count (0xC4)
 
@@ -320,6 +329,7 @@ failed VF Save leaves the VF as it was. VF Restore also checks:
 
 | Check | Status |
 |---|---|
+| The HSM has not confirmed the VF's resources (see [Set Resource Count](#set-resource-count-0xc3)) | Internal error |
 | The image CRC is wrong | Internal error |
 | The image's resource count differs from the VF's | Internal error |
 | The image holds more than 195 IO submission or completion queues | Internal error |
@@ -327,6 +337,7 @@ failed VF Save leaves the VF as it was. VF Restore also checks:
 | An IO queue of the image has size 0 or above 1023, a base address that is not dword aligned or a head or tail beyond its size, or a submission queue's completion queue id is not its own id | Internal error |
 | A queue id of the image names no queue of the VF | Invalid Queue Identifier or internal error |
 | An IO queue of the image exists already or appears twice, or a submission queue's completion queue is not in the image | Internal error |
+| The HSM does not confirm the disable of a partition [left enabled](flows.md#partitions-left-enabled), within 10 s | Internal error |
 | The HSM refuses to enable the VF, or does not reply within 10 s | Internal error |
 | The queue controller refuses a queue | Internal error |
 
