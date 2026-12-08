@@ -500,3 +500,311 @@ fn mlkem_encapsulate_repeated_encapsulation_768() {
 fn mlkem_encapsulate_repeated_encapsulation_1024() {
     repeated_encapsulation_case(&ML_KEM_1024);
 }
+
+// Additional public-key validation and command sequencing coverage.
+
+/// Validates the complete encapsulation response and returns its ciphertext.
+fn checked_encapsulation(ctx: &TestCtx, req: &TborMlKemEncapsulateReq, p: &MlKemParams) -> Vec<u8> {
+    let resp = ctx
+        .tbor(req)
+        .unwrap_or_else(|e| panic!("MlKemEncapsulate({}, scope={}): {e:?}", p.name, req.scope));
+
+    assert_eq!(resp.ciphertext.len(), p.ciphertext_len, "{}", p.name);
+    assert_eq!(
+        resp.masked_shared_secret.len(),
+        MASKED_MLKEM_SHARED_SECRET_MAX_LEN,
+        "{} masked shared secret length",
+        p.name
+    );
+    assert!(resp.ciphertext.iter().any(|&b| b != 0), "{}", p.name);
+    assert!(
+        resp.masked_shared_secret.iter().any(|&b| b != 0),
+        "{} masked shared secret is all zeroes",
+        p.name
+    );
+    assert_not_truncated_at_page(&resp.ciphertext, p.name);
+    assert_not_truncated_at_page(&resp.masked_shared_secret, p.name);
+    assert_derive_only_secret(&resp.masked_shared_secret, req.scope);
+    resp.ciphertext.clone()
+}
+
+/// The final 32 bytes are the public seed rho, not polynomial coefficients.
+fn encapsulation_coefficient_count(pub_key: &[u8]) -> usize {
+    let packed_len = pub_key.len().checked_sub(32).expect("public key seed");
+    assert!(packed_len > 0 && packed_len.is_multiple_of(3));
+    packed_len / 3 * 2
+}
+
+/// Replaces one 12-bit coefficient without changing its packed neighbor or rho.
+fn set_encapsulation_coefficient(pub_key: &mut [u8], index: usize, value: u16) {
+    assert!(value <= 0x0FFF);
+    assert!(index < encapsulation_coefficient_count(pub_key));
+    let offset = index / 2 * 3;
+
+    if index.is_multiple_of(2) {
+        pub_key[offset] = value as u8;
+        pub_key[offset + 1] = (pub_key[offset + 1] & 0xF0) | ((value >> 8) as u8);
+    } else {
+        pub_key[offset + 1] = (pub_key[offset + 1] & 0x0F) | (((value & 0x0F) as u8) << 4);
+        pub_key[offset + 2] = (value >> 4) as u8;
+    }
+}
+
+/// Exercises both halves of a packed coefficient pair at the start, middle,
+/// and end of the polynomial portion of the public key.
+fn encapsulation_boundary_indices(pub_key: &[u8]) -> [usize; 6] {
+    let count = encapsulation_coefficient_count(pub_key);
+    [0, 1, count / 2 - 1, count / 2, count - 2, count - 1]
+}
+
+/// FIPS 203: 0 and q - 1 (3328) are valid coefficient encodings.
+/// These are encoding tests, not key-pair consistency or decapsulation tests.
+fn accept_coefficient_boundaries_case(p: &MlKemParams) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let req = TborMlKemEncapsulateReq {
+        session_id: session.session_id,
+        scope: SCOPE_LOCAL,
+        pub_key: generate_encapsulation_public_key(&ctx, session.session_id, p),
+    };
+    let indices = encapsulation_boundary_indices(&req.pub_key);
+    let _ = checked_encapsulation(&ctx, &req, p);
+
+    for value in [0, 3328] {
+        let mut mutated = req.clone();
+        for index in indices {
+            set_encapsulation_coefficient(&mut mutated.pub_key, index, value);
+        }
+        let _ = checked_encapsulation(&ctx, &mutated, p);
+    }
+}
+
+#[test]
+fn mlkem_encapsulate_accepts_coefficient_boundaries_512() {
+    accept_coefficient_boundaries_case(&ML_KEM_512);
+}
+
+#[test]
+fn mlkem_encapsulate_accepts_coefficient_boundaries_768() {
+    accept_coefficient_boundaries_case(&ML_KEM_768);
+}
+
+#[test]
+fn mlkem_encapsulate_accepts_coefficient_boundaries_1024() {
+    accept_coefficient_boundaries_case(&ML_KEM_1024);
+}
+
+/// A single coefficient equal to q or the maximum 12-bit value is invalid,
+/// even when every other coefficient and the public-key length are valid.
+fn reject_coefficient_boundaries_case(p: &MlKemParams) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let req = TborMlKemEncapsulateReq {
+        session_id: session.session_id,
+        scope: SCOPE_LOCAL,
+        pub_key: generate_encapsulation_public_key(&ctx, session.session_id, p),
+    };
+    let indices = encapsulation_boundary_indices(&req.pub_key);
+    let _ = checked_encapsulation(&ctx, &req, p);
+
+    for value in [3329, 4095] {
+        for index in indices {
+            let mut mutated = req.clone();
+            set_encapsulation_coefficient(&mut mutated.pub_key, index, value);
+            let result = ctx.tbor(&mutated);
+            assert!(
+                result.is_err(),
+                "{} accepted noncanonical coefficient {} at index {}",
+                p.name,
+                value,
+                index
+            );
+        }
+    }
+
+    // Rejected requests must not prevent a subsequent valid encapsulation.
+    let _ = checked_encapsulation(&ctx, &req, p);
+}
+
+#[test]
+fn mlkem_encapsulate_rejects_coefficient_boundaries_512() {
+    reject_coefficient_boundaries_case(&ML_KEM_512);
+}
+
+#[test]
+fn mlkem_encapsulate_rejects_coefficient_boundaries_768() {
+    reject_coefficient_boundaries_case(&ML_KEM_768);
+}
+
+#[test]
+fn mlkem_encapsulate_rejects_coefficient_boundaries_1024() {
+    reject_coefficient_boundaries_case(&ML_KEM_1024);
+}
+
+/// The modulus check must not mistakenly interpret rho as coefficients.
+fn accept_public_seed_boundaries_case(p: &MlKemParams) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let req = TborMlKemEncapsulateReq {
+        session_id: session.session_id,
+        scope: SCOPE_LOCAL,
+        pub_key: generate_encapsulation_public_key(&ctx, session.session_id, p),
+    };
+    let seed_offset = req.pub_key.len() - 32;
+    let _ = checked_encapsulation(&ctx, &req, p);
+
+    for seed_byte in [0x00, 0xFF] {
+        let mut mutated = req.clone();
+        mutated.pub_key[seed_offset..].fill(seed_byte);
+        let _ = checked_encapsulation(&ctx, &mutated, p);
+    }
+}
+
+#[test]
+fn mlkem_encapsulate_accepts_public_seed_boundaries_512() {
+    accept_public_seed_boundaries_case(&ML_KEM_512);
+}
+
+#[test]
+fn mlkem_encapsulate_accepts_public_seed_boundaries_768() {
+    accept_public_seed_boundaries_case(&ML_KEM_768);
+}
+
+#[test]
+fn mlkem_encapsulate_accepts_public_seed_boundaries_1024() {
+    accept_public_seed_boundaries_case(&ML_KEM_1024);
+}
+
+/// Adds +/-2 and +/-32 byte cases to the existing +/-1 byte tests.
+/// None of these mutated lengths may match another valid parameter set.
+fn reject_additional_public_key_lengths_case(p: &MlKemParams, expected_len: usize) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let req = TborMlKemEncapsulateReq {
+        session_id: session.session_id,
+        scope: SCOPE_LOCAL,
+        pub_key: generate_encapsulation_public_key(&ctx, session.session_id, p),
+    };
+    assert_eq!(req.pub_key.len(), expected_len, "{}", p.name);
+    let _ = checked_encapsulation(&ctx, &req, p);
+
+    for len in [
+        expected_len - 32,
+        expected_len - 2,
+        expected_len + 2,
+        expected_len + 32,
+    ] {
+        assert!(![800, 1184, 1568].contains(&len));
+        let mut mutated = req.clone();
+        mutated.pub_key.resize(len, 0);
+        let result = ctx.tbor(&mutated);
+        assert!(
+            result.is_err(),
+            "{} accepted invalid public-key length {}",
+            p.name,
+            len
+        );
+    }
+
+    let _ = checked_encapsulation(&ctx, &req, p);
+}
+
+#[test]
+fn mlkem_encapsulate_rejects_additional_public_key_lengths_512() {
+    reject_additional_public_key_lengths_case(&ML_KEM_512, 800);
+}
+
+#[test]
+fn mlkem_encapsulate_rejects_additional_public_key_lengths_768() {
+    reject_additional_public_key_lengths_case(&ML_KEM_768, 1184);
+}
+
+#[test]
+fn mlkem_encapsulate_rejects_additional_public_key_lengths_1024() {
+    reject_additional_public_key_lengths_case(&ML_KEM_1024, 1568);
+}
+
+/// Extends the existing ML-KEM-512 payload-gap test to larger requests.
+fn reject_additional_encapsulation_payload_gap_case(p: &MlKemParams) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let req = TborMlKemEncapsulateReq {
+        session_id: session.session_id,
+        scope: SCOPE_LOCAL,
+        pub_key: generate_encapsulation_public_key(&ctx, session.session_id, p),
+    };
+    let _ = checked_encapsulation(&ctx, &req, p);
+    ctx.expect_fw_reject(
+        &PayloadGapReq(req.clone()),
+        TborStatus::TborNonCanonicalLayout,
+    );
+    let _ = checked_encapsulation(&ctx, &req, p);
+}
+
+#[test]
+fn mlkem_encapsulate_rejects_payload_gap_768() {
+    reject_additional_encapsulation_payload_gap_case(&ML_KEM_768);
+}
+
+#[test]
+fn mlkem_encapsulate_rejects_payload_gap_1024() {
+    reject_additional_encapsulation_payload_gap_case(&ML_KEM_1024);
+}
+
+/// Interleaving parameter sets and switching output scopes in one session
+/// must preserve response sizes, output metadata and ciphertext freshness.
+#[test]
+fn mlkem_encapsulate_interleaved_parameter_sets_and_scopes() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let params = [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024];
+    let keys: Vec<_> = params
+        .iter()
+        .map(|p| generate_encapsulation_public_key(&ctx, session.session_id, p))
+        .collect();
+    let mut previous_ciphertexts: [Vec<Vec<u8>>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+
+    for scope in [SCOPE_LOCAL, SCOPE_SESSION, SCOPE_EPHEMERAL, SCOPE_LOCAL] {
+        for index in [0, 2, 1] {
+            let p = params[index];
+            let req = TborMlKemEncapsulateReq {
+                session_id: session.session_id,
+                scope,
+                pub_key: keys[index].clone(),
+            };
+            let ciphertext = checked_encapsulation(&ctx, &req, p);
+            assert!(
+                !previous_ciphertexts[index].contains(&ciphertext),
+                "{} repeated ciphertext at scope {}",
+                p.name,
+                scope
+            );
+            previous_ciphertexts[index].push(ciphertext);
+        }
+    }
+}
+
+/// Host-only: verifies request encoding at all supported public-key lengths
+/// and with a nonzero session ID.
+#[test]
+fn mlkem_encapsulate_request_wire_shape_all_parameter_sets() {
+    for public_key_len in [800, 1184, 1568] {
+        let req = TborMlKemEncapsulateReq {
+            session_id: 0x1234,
+            scope: SCOPE_SESSION,
+            pub_key: vec![0; public_key_len],
+        };
+        assert_eq!(TborMlKemEncapsulateReq::OPCODE, TBOR_OP_MLKEM_ENCAPSULATE);
+        assert_eq!(req.get_session_id(), Some(0x1234));
+        assert_eq!(req.session_ctrl(), SessionControlKind::InSession);
+
+        let mut buf = [0u8; 4096];
+        let bytes = req
+            .encode_request(&mut buf, (1, 1))
+            .expect("encode request");
+        assert!(bytes.len() > public_key_len);
+        let view = RequestView::parse(bytes).expect("parse request");
+        assert_eq!(view.opcode(), TBOR_OP_MLKEM_ENCAPSULATE);
+        assert_eq!(view.toc_count(), 3);
+    }
+}

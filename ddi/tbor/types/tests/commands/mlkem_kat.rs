@@ -942,8 +942,7 @@ fn mlkem_rejects_cross_parameter_ciphertexts() {
 ///
 /// Session IDs may be reused. Isolation must depend on the
 /// session-specific masking key, not the numeric session ID.
-#[test]
-fn mlkem_session_key_rejects_other_session() {
+fn kem_session_key_rejects_other_session(p: &MlKemParams) {
     use tsra_ddi_tbor_test_harness::fixture::CO_PSK_ID;
     use tsra_ddi_tbor_test_harness::fixture::ROTATED_CO_PSK;
     use tsra_ddi_tbor_test_harness::session::SessionOpenInitOptions;
@@ -961,11 +960,11 @@ fn mlkem_session_key_rejects_other_session() {
         .tbor(&TborMlKemGenerateKeyReq {
             session_id: session_a.session_id,
             scope: SCOPE_SESSION,
-            key_kind: ML_KEM_512.key_kind,
+            key_kind: p.key_kind,
         })
         .expect("generate Session-scope key in session A");
 
-    let ct_a = kem_interop_host_encaps(&ML_KEM_512, &key_a.pub_key);
+    let ct_a = kem_interop_host_encaps(p, &key_a.pub_key);
 
     // Positive control: key A works in its owning session.
     let rsp_a = ctx
@@ -1001,11 +1000,11 @@ fn mlkem_session_key_rejects_other_session() {
         .tbor(&TborMlKemGenerateKeyReq {
             session_id: session_b.session_id,
             scope: SCOPE_SESSION,
-            key_kind: ML_KEM_512.key_kind,
+            key_kind: p.key_kind,
         })
         .expect("generate Session-scope key in session B");
 
-    let ct_b = kem_interop_host_encaps(&ML_KEM_512, &key_b.pub_key);
+    let ct_b = kem_interop_host_encaps(p, &key_b.pub_key);
 
     // Positive control: session B is operational.
     let rsp_b = ctx
@@ -1029,13 +1028,15 @@ fn mlkem_session_key_rejects_other_session() {
     });
 
     println!(
-        "cross-session ML-KEM decapsulation result: {:?}",
+        "{} cross-session ML-KEM decapsulation result: {:?}",
+        p.name,
         result.as_ref().err(),
     );
 
     assert!(
         result.is_err(),
-        "Session-scope key from session A was accepted in session B",
+        "{}: Session-scope key from session A was accepted in session B",
+        p.name,
     );
 
     // Recovery check: the rejected request must not invalidate
@@ -1053,4 +1054,313 @@ fn mlkem_session_key_rejects_other_session() {
 
     ctx.session_close(session_b.session_id)
         .expect("close session B");
+}
+
+#[test]
+fn mlkem_session_key_rejects_other_session() {
+    kem_session_key_rejects_other_session(&ML_KEM_512);
+}
+
+#[test]
+fn mlkem_session_key_rejects_other_session_768() {
+    kem_session_key_rejects_other_session(&ML_KEM_768);
+}
+
+#[test]
+fn mlkem_session_key_rejects_other_session_1024() {
+    kem_session_key_rejects_other_session(&ML_KEM_1024);
+}
+
+// -----------------------------------------------------------------------------
+// Cross-scope interoperability.
+// -----------------------------------------------------------------------------
+
+/// The input key's authenticated scope determines how it is unmasked.
+/// The request scope independently determines how the shared secret is masked.
+/// Both Local and Session masking keys are available in a finalized CO session.
+fn kem_cross_scope_interop(p: &MlKemParams) {
+    const SCOPE_SESSION: u8 = 0b001;
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    for (input_scope, other_scope) in [(SCOPE_LOCAL, SCOPE_SESSION), (SCOPE_SESSION, SCOPE_LOCAL)] {
+        let key = ctx
+            .tbor(&TborMlKemGenerateKeyReq {
+                session_id: session.session_id,
+                scope: input_scope,
+                key_kind: p.key_kind,
+            })
+            .expect("generate ML-KEM key");
+        let ct = kem_interop_host_encaps(p, &key.pub_key);
+
+        // Check the original output scope, switch to the other scope,
+        // then switch back to verify that the input key remains usable.
+        for output_scope in [input_scope, other_scope, input_scope] {
+            let rsp = ctx
+                .tbor(&TborMlKemDecapsulateReq {
+                    session_id: session.session_id,
+                    scope: output_scope,
+                    masked_key: key.masked_key.clone(),
+                    ciphertext: ct.clone(),
+                })
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "{}: decapsulation failed with input scope {input_scope:#04x} \
+                         and output scope {output_scope:#04x}: {e:?}",
+                        p.name,
+                    )
+                });
+            assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+        }
+    }
+}
+
+#[test]
+fn mlkem_cross_scope_interop_512() {
+    kem_cross_scope_interop(&ML_KEM_512);
+}
+
+#[test]
+fn mlkem_cross_scope_interop_768() {
+    kem_cross_scope_interop(&ML_KEM_768);
+}
+
+#[test]
+fn mlkem_cross_scope_interop_1024() {
+    kem_cross_scope_interop(&ML_KEM_1024);
+}
+
+// -----------------------------------------------------------------------------
+// Masked object type confusion.
+// -----------------------------------------------------------------------------
+
+/// A genuine masked ECC private key or masked ML-KEM shared secret
+/// must not be accepted as an ML-KEM decapsulation key, even when
+/// generated in the same session and scope.
+fn kem_rejects_wrong_masked_object(p: &MlKemParams) {
+    const SCOPE_SESSION: u8 = 0b001;
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    for scope in [SCOPE_LOCAL, SCOPE_SESSION] {
+        let kem = ctx
+            .tbor(&TborMlKemGenerateKeyReq {
+                session_id: session.session_id,
+                scope,
+                key_kind: p.key_kind,
+            })
+            .expect("generate ML-KEM key");
+        let ecc = ctx
+            .tbor(&TborEccGenerateKeyReq {
+                session_id: session.session_id,
+                scope,
+                curve: ECC_CURVE_P256,
+                key_usage: KEY_USAGE_SIGN,
+                key_label: Vec::new(),
+            })
+            .expect("generate ECC key");
+        assert!(ecc.masked_key.starts_with(b"AEAD"));
+
+        let ct = kem_interop_host_encaps(p, &kem.pub_key);
+        let rsp = ctx
+            .tbor(&TborMlKemDecapsulateReq {
+                session_id: session.session_id,
+                scope,
+                masked_key: kem.masked_key.clone(),
+                ciphertext: ct.clone(),
+            })
+            .expect("valid ML-KEM decapsulation");
+        assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+
+        for (what, blob) in [
+            ("ECC private key", ecc.masked_key),
+            ("ML-KEM shared secret", rsp.masked_shared_secret),
+        ] {
+            let result = ctx.tbor(&TborMlKemDecapsulateReq {
+                session_id: session.session_id,
+                scope,
+                masked_key: blob,
+                ciphertext: ct.clone(),
+            });
+            assert!(
+                result.is_err(),
+                "{}: accepted {what} as decapsulation key at scope {scope:#04x}",
+                p.name,
+            );
+
+            let rsp = ctx
+                .tbor(&TborMlKemDecapsulateReq {
+                    session_id: session.session_id,
+                    scope,
+                    masked_key: kem.masked_key.clone(),
+                    ciphertext: ct.clone(),
+                })
+                .expect("valid ML-KEM key remains usable after rejection");
+            assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+        }
+    }
+}
+
+#[test]
+fn mlkem_rejects_wrong_masked_object_512() {
+    kem_rejects_wrong_masked_object(&ML_KEM_512);
+}
+
+#[test]
+fn mlkem_rejects_wrong_masked_object_768() {
+    kem_rejects_wrong_masked_object(&ML_KEM_768);
+}
+
+#[test]
+fn mlkem_rejects_wrong_masked_object_1024() {
+    kem_rejects_wrong_masked_object(&ML_KEM_1024);
+}
+
+// -----------------------------------------------------------------------------
+// Oversized masked private-key envelopes.
+// -----------------------------------------------------------------------------
+
+/// The complete masked-key envelope must be validated. A valid envelope
+/// with trailing bytes must not be accepted as a canonical key blob.
+fn kem_rejects_extended_masked_key(p: &MlKemParams) {
+    const SCOPE_SESSION: u8 = 0b001;
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    for scope in [SCOPE_LOCAL, SCOPE_SESSION] {
+        let key = ctx
+            .tbor(&TborMlKemGenerateKeyReq {
+                session_id: session.session_id,
+                scope,
+                key_kind: p.key_kind,
+            })
+            .expect("generate ML-KEM key");
+        let ct = kem_interop_host_encaps(p, &key.pub_key);
+
+        let rsp = ctx
+            .tbor(&TborMlKemDecapsulateReq {
+                session_id: session.session_id,
+                scope,
+                masked_key: key.masked_key.clone(),
+                ciphertext: ct.clone(),
+            })
+            .expect("valid decapsulation before extension tests");
+        assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+
+        for extra in [1usize, 2, 32] {
+            for byte in [0x00u8, 0xFF] {
+                let mut extended = key.masked_key.clone();
+                extended.resize(extended.len() + extra, byte);
+
+                let result = ctx.tbor(&TborMlKemDecapsulateReq {
+                    session_id: session.session_id,
+                    scope,
+                    masked_key: extended,
+                    ciphertext: ct.clone(),
+                });
+                assert!(
+                    result.is_err(),
+                    "{}: accepted {extra} trailing bytes ({byte:#04x}) at scope {scope:#04x}",
+                    p.name,
+                );
+            }
+        }
+
+        let rsp = ctx
+            .tbor(&TborMlKemDecapsulateReq {
+                session_id: session.session_id,
+                scope,
+                masked_key: key.masked_key,
+                ciphertext: ct,
+            })
+            .expect("original envelope remains usable after rejection");
+        assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+    }
+}
+
+#[test]
+fn mlkem_rejects_extended_masked_key_512() {
+    kem_rejects_extended_masked_key(&ML_KEM_512);
+}
+
+#[test]
+fn mlkem_rejects_extended_masked_key_768() {
+    kem_rejects_extended_masked_key(&ML_KEM_768);
+}
+
+#[test]
+fn mlkem_rejects_extended_masked_key_1024() {
+    kem_rejects_extended_masked_key(&ML_KEM_1024);
+}
+
+// -----------------------------------------------------------------------------
+// Mixed parameter-set interleaving.
+// -----------------------------------------------------------------------------
+
+/// Keep keys for all three parameter sets alive in a single session.
+/// Switch parameter sets repeatedly and interleave valid ciphertexts,
+/// correct-length tampered ciphertexts and malformed lengths.
+fn kem_mixed_parameter_interleaving(scope: u8) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let mut keys = Vec::new();
+
+    for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
+        let key = ctx
+            .tbor(&TborMlKemGenerateKeyReq {
+                session_id: session.session_id,
+                scope,
+                key_kind: p.key_kind,
+            })
+            .expect("generate interleaved ML-KEM key");
+        let ct = kem_interop_host_encaps(p, &key.pub_key);
+        assert!(key.masked_key.starts_with(b"AEAD"));
+        keys.push((p, key.masked_key, ct));
+    }
+
+    // Exercise each key in two orders while retaining the same blobs.
+    for order in [[0usize, 1, 2], [2, 0, 1]] {
+        for index in order {
+            let (p, masked_key, ct) = &keys[index];
+            let mut malformed = ct.clone();
+            malformed.truncate(p.ciphertext_len - 1);
+
+            let result = ctx.tbor(&TborMlKemDecapsulateReq {
+                session_id: session.session_id,
+                scope,
+                masked_key: masked_key.clone(),
+                ciphertext: malformed,
+            });
+            assert!(result.is_err(), "{}: accepted truncated ciphertext", p.name);
+
+            let mut tampered = ct.clone();
+            tampered[p.ciphertext_len / 2] ^= 0x80;
+
+            // A correct-length tampered ciphertext must still succeed
+            // at the command level through implicit rejection.
+            for ciphertext in [ct.clone(), tampered, ct.clone()] {
+                let rsp = ctx
+                    .tbor(&TborMlKemDecapsulateReq {
+                        session_id: session.session_id,
+                        scope,
+                        masked_key: masked_key.clone(),
+                        ciphertext,
+                    })
+                    .unwrap_or_else(|e| {
+                        panic!("{}: interleaved decapsulation failed: {e:?}", p.name)
+                    });
+                assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn mlkem_mixed_parameter_interleaving_local() {
+    kem_mixed_parameter_interleaving(SCOPE_LOCAL);
+}
+
+#[test]
+fn mlkem_mixed_parameter_interleaving_session() {
+    kem_mixed_parameter_interleaving(0b001);
 }

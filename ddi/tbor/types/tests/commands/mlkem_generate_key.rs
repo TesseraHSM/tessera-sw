@@ -554,7 +554,7 @@ fn mlkem_generate_key_unique_across_sessions() {
 
         assert_eq!(resp.pub_key.len(), ML_KEM_768.pub_key_len);
 
-        resp.pub_key.to_vec()
+        resp.pub_key.clone()
     };
 
     let second_public_key = {
@@ -571,11 +571,357 @@ fn mlkem_generate_key_unique_across_sessions() {
 
         assert_eq!(resp.pub_key.len(), ML_KEM_768.pub_key_len);
 
-        resp.pub_key.to_vec()
+        resp.pub_key.clone()
     };
 
     assert_ne!(
         first_public_key, second_public_key,
         "independent sessions generated identical public keys"
     );
+}
+
+/// Verifies that an exactly sized output buffer is sufficient for encoding.
+#[test]
+fn mlkem_generate_key_wire_exact_size_all_parameter_sets() {
+    for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
+        let req = TborMlKemGenerateKeyReq {
+            session_id: 42,
+            scope: SCOPE_LOCAL,
+            key_kind: p.key_kind,
+        };
+
+        let mut large = [0u8; 256];
+        let expected = req
+            .encode_request(&mut large, (1, 1))
+            .expect("ML-KEM request encoding failed")
+            .to_vec();
+        let mut exact = vec![0u8; expected.len()];
+        let bytes = req
+            .encode_request(&mut exact, (1, 1))
+            .expect("ML-KEM request encoding failed");
+
+        assert_eq!(bytes, expected.as_slice(), "{} exact buffer", p.name);
+        let view = RequestView::parse(bytes).expect("parse exact-sized request");
+        assert_eq!(view.opcode(), TBOR_OP_MLKEM_GENERATE_KEY);
+        assert_eq!(view.toc_count(), 3);
+    }
+}
+
+/// Verifies that a buffer one byte below the encoded size is rejected.
+#[test]
+fn mlkem_generate_key_wire_one_byte_short_all_parameter_sets() {
+    for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
+        let req = TborMlKemGenerateKeyReq {
+            session_id: 42,
+            scope: SCOPE_LOCAL,
+            key_kind: p.key_kind,
+        };
+
+        let mut large = [0u8; 256];
+        let len = req
+            .encode_request(&mut large, (1, 1))
+            .expect("ML-KEM request encoding failed")
+            .len();
+        assert!(len > 0);
+        let mut short = vec![0u8; len - 1];
+
+        assert!(
+            req.encode_request(&mut short, (1, 1)).is_err(),
+            "{} accepted a one-byte-short buffer",
+            p.name
+        );
+    }
+}
+
+/// Changing only the session ID must change the encoded request.
+#[test]
+fn mlkem_generate_key_wire_session_field_changes() {
+    let mut req = TborMlKemGenerateKeyReq {
+        session_id: 0x0102,
+        scope: SCOPE_LOCAL,
+        key_kind: ML_KEM_768.key_kind,
+    };
+    let mut first_buf = [0u8; 256];
+    let first = req
+        .encode_request(&mut first_buf, (1, 1))
+        .expect("ML-KEM request encoding failed")
+        .to_vec();
+
+    req.session_id = 0x0201;
+    let mut second_buf = [0u8; 256];
+    let second = req
+        .encode_request(&mut second_buf, (1, 1))
+        .expect("ML-KEM request encoding failed");
+
+    assert_ne!(first.as_slice(), second, "session ID missing from wire");
+    assert_eq!(req.get_session_id(), Some(0x0201));
+}
+
+/// Each parameter set must have a distinct wire representation.
+#[test]
+fn mlkem_generate_key_wire_key_kind_field_changes() {
+    let mut requests = Vec::new();
+    for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
+        let req = TborMlKemGenerateKeyReq {
+            session_id: 42,
+            scope: SCOPE_LOCAL,
+            key_kind: p.key_kind,
+        };
+        let mut buf = [0u8; 256];
+        let bytes = req
+            .encode_request(&mut buf, (1, 1))
+            .expect("ML-KEM request encoding failed")
+            .to_vec();
+
+        assert!(
+            !requests.contains(&bytes),
+            "{} has a duplicate wire representation",
+            p.name
+        );
+        requests.push(bytes);
+    }
+}
+
+/// Encoding into a reused buffer must not retain the previous request fields.
+#[test]
+fn mlkem_generate_key_wire_reused_buffer() {
+    let mut reused = [0u8; 256];
+    let mut req = TborMlKemGenerateKeyReq {
+        session_id: 0x1234,
+        scope: SCOPE_LOCAL,
+        key_kind: ML_KEM_1024.key_kind,
+    };
+    req.encode_request(&mut reused, (1, 1))
+        .expect("first encode");
+
+    req.session_id = 1;
+    req.key_kind = ML_KEM_512.key_kind;
+    let actual = req
+        .encode_request(&mut reused, (1, 1))
+        .expect("ML-KEM request encoding failed")
+        .to_vec();
+
+    let mut fresh = [0u8; 256];
+    let expected = req
+        .encode_request(&mut fresh, (1, 1))
+        .expect("ML-KEM request encoding failed");
+    assert_eq!(actual.as_slice(), expected, "stale request bytes");
+}
+
+/// Repeated generation must return distinct, complete keypairs.
+fn generate_key_extended_repeated_case(p: &MlKemParams) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let req = TborMlKemGenerateKeyReq {
+        session_id: session.session_id,
+        scope: SCOPE_LOCAL,
+        key_kind: p.key_kind,
+    };
+
+    let mut public_keys = Vec::new();
+    let mut masked_keys = Vec::new();
+    for i in 0..8 {
+        let resp = ctx
+            .tbor(&req)
+            .unwrap_or_else(|e| panic!("{} iteration {i}: {e:?}", p.name));
+
+        assert_eq!(resp.pub_key.len(), p.pub_key_len);
+        assert_eq!(resp.masked_key.len(), p.masked_key_len);
+        assert!(resp.pub_key.iter().any(|&b| b != 0));
+        assert!(resp.masked_key.iter().any(|&b| b != 0));
+        assert_not_truncated_at_page(&resp.pub_key, p.name);
+        assert_not_truncated_at_page(&resp.masked_key, p.name);
+
+        assert!(
+            !public_keys.contains(&resp.pub_key),
+            "{} duplicate public key at {i}",
+            p.name
+        );
+        assert!(
+            !masked_keys.contains(&resp.masked_key),
+            "{} duplicate masked key at {i}",
+            p.name
+        );
+        public_keys.push(resp.pub_key);
+        masked_keys.push(resp.masked_key);
+    }
+}
+
+#[test]
+fn mlkem_generate_key_repeated_same_session_512() {
+    generate_key_extended_repeated_case(&ML_KEM_512);
+}
+
+#[test]
+fn mlkem_generate_key_repeated_same_session_1024() {
+    generate_key_extended_repeated_case(&ML_KEM_1024);
+}
+
+/// Checks that interleaved generation does not reuse the public matrix seed rho.
+#[test]
+fn mlkem_generate_key_interleaved_public_seed_uniqueness() {
+    const SEED_LEN: usize = 32;
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let mut seeds = Vec::new();
+
+    for _ in 0..3 {
+        for p in [&ML_KEM_512, &ML_KEM_1024, &ML_KEM_768] {
+            let resp = ctx
+                .tbor(&TborMlKemGenerateKeyReq {
+                    session_id: session.session_id,
+                    scope: SCOPE_LOCAL,
+                    key_kind: p.key_kind,
+                })
+                .unwrap_or_else(|e| panic!("{}: {e:?}", p.name));
+
+            assert_eq!(resp.pub_key.len(), p.pub_key_len);
+            assert_eq!(resp.masked_key.len(), p.masked_key_len);
+            let rho = resp.pub_key[resp.pub_key.len() - SEED_LEN..].to_vec();
+            assert!(!seeds.contains(&rho), "{} reused public seed rho", p.name);
+            seeds.push(rho);
+        }
+    }
+}
+
+/// Generates public keys in two sequentially created finalized CO sessions.
+fn generate_key_extended_across_sessions_case(p: &MlKemParams) {
+    let mut public_keys = Vec::new();
+    for _ in 0..2 {
+        let ctx = TestCtx::new();
+        let session = finalized_co_session(&ctx);
+        let resp = ctx
+            .tbor(&TborMlKemGenerateKeyReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                key_kind: p.key_kind,
+            })
+            .unwrap_or_else(|e| panic!("{}: {e:?}", p.name));
+
+        assert_eq!(resp.pub_key.len(), p.pub_key_len);
+        assert_eq!(resp.masked_key.len(), p.masked_key_len);
+        assert!(resp.pub_key.iter().any(|&b| b != 0));
+        assert_not_truncated_at_page(&resp.pub_key, p.name);
+        assert!(
+            !public_keys.contains(&resp.pub_key),
+            "{} duplicate public key across sessions",
+            p.name
+        );
+        public_keys.push(resp.pub_key.clone());
+    }
+}
+
+#[test]
+fn mlkem_generate_key_unique_across_sessions_512() {
+    generate_key_extended_across_sessions_case(&ML_KEM_512);
+}
+
+#[test]
+fn mlkem_generate_key_unique_across_sessions_1024() {
+    generate_key_extended_across_sessions_case(&ML_KEM_1024);
+}
+
+/// Rejects scopes that would become Local if invalid high bits were ignored.
+#[test]
+fn mlkem_generate_key_rejects_local_scope_with_high_bits() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
+        for high_bit in [0x08u8, 0x10, 0x20, 0x40, 0x80] {
+            let scope = SCOPE_LOCAL | high_bit;
+            let result = ctx.tbor(&TborMlKemGenerateKeyReq {
+                session_id: session.session_id,
+                scope,
+                key_kind: p.key_kind,
+            });
+            assert!(result.is_err(), "{} accepted scope {scope:#04x}", p.name);
+        }
+    }
+}
+
+/// Valid generation must continue after mixed invalid requests in one session.
+#[test]
+fn mlkem_generate_key_recovers_after_mixed_invalid_requests() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
+        let valid = TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            key_kind: p.key_kind,
+        };
+        let mut previous = ctx.tbor(&valid).expect("generate baseline keypair");
+        let invalid_fields = [
+            (session.session_id, SCOPE_LOCAL, 0xFF),
+            (session.session_id, 0xFF, p.key_kind),
+            (u16::MAX, SCOPE_LOCAL, p.key_kind),
+        ];
+
+        for (session_id, scope, key_kind) in invalid_fields {
+            let result = ctx.tbor(&TborMlKemGenerateKeyReq {
+                session_id,
+                scope,
+                key_kind,
+            });
+            assert!(
+                result.is_err(),
+                "{} accepted invalid request: session={session_id:#06x}, scope={scope:#04x}, kind={key_kind:#04x}",
+                p.name
+            );
+
+            let resp = ctx.tbor(&valid).expect("generate after rejected request");
+            assert_eq!(resp.pub_key.len(), p.pub_key_len);
+            assert_eq!(resp.masked_key.len(), p.masked_key_len);
+            assert!(resp.pub_key.iter().any(|&b| b != 0));
+            assert!(resp.masked_key.iter().any(|&b| b != 0));
+            assert!(
+                previous.pub_key != resp.pub_key,
+                "{} reused public key",
+                p.name
+            );
+            assert!(
+                previous.masked_key != resp.masked_key,
+                "{} reused masked key",
+                p.name
+            );
+            assert_not_truncated_at_page(&resp.pub_key, p.name);
+            assert_not_truncated_at_page(&resp.masked_key, p.name);
+            previous = resp;
+        }
+    }
+}
+
+/// Independently checks the FIPS 203 public key layout: 384*k + 32 bytes.
+#[test]
+fn mlkem_generate_key_public_key_fips203_layout() {
+    const SEED_LEN: usize = 32;
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+
+    for (p, k, expected_len) in [
+        (&ML_KEM_512, 2usize, 800usize),
+        (&ML_KEM_768, 3, 1184),
+        (&ML_KEM_1024, 4, 1568),
+    ] {
+        let resp = ctx
+            .tbor(&TborMlKemGenerateKeyReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                key_kind: p.key_kind,
+            })
+            .unwrap_or_else(|e| panic!("{}: {e:?}", p.name));
+
+        assert_eq!(p.pub_key_len, expected_len, "{} parameter table", p.name);
+        assert_eq!(
+            resp.pub_key.len(),
+            expected_len,
+            "{} FIPS 203 length",
+            p.name
+        );
+        let (encoded, rho) = resp.pub_key.split_at(k * 384);
+        assert_eq!(encoded.len() * 2 / 3, k * 256);
+        assert_eq!(rho.len(), SEED_LEN);
+    }
 }
