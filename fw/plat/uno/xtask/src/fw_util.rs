@@ -30,14 +30,55 @@ pub const VALIDATION_FEATURES: &str =
 pub const ADMIN_VALIDATION_FEATURES: &str = "tsra_fw_uno_admin_app/fips_validation_hooks";
 
 /// The admin core's `bulk_crypto` feature. The build adds it whenever the
-/// firmware is built with [`BULK_CRYPTO_FEATURE`], which changes the
+/// firmware is built with the HSM's `bulk_crypto`, which changes the
 /// self-tests the HSM runs.
 pub const ADMIN_BULK_CRYPTO_FEATURE: &str = "tsra_fw_uno_admin_app/bulk_crypto";
 
-/// Whether the comma-separated firmware `features` include
-/// [`BULK_CRYPTO_FEATURE`].
-pub fn has_bulk_crypto(features: Option<&str>) -> bool {
-    features.is_some_and(|list| list.split(',').any(|f| f.trim() == BULK_CRYPTO_FEATURE))
+/// The features that select the HSM's `bulk_crypto`: the app's and the
+/// PAL's, which it enables and which decides the HSM's self-tests.
+const HSM_BULK_CRYPTO_FEATURES: [&str; 2] = [BULK_CRYPTO_FEATURE, "tsra_fw_uno_pal/bulk_crypto"];
+
+/// The features that select the admin core's `bulk_crypto`: the app's and
+/// the PAL's, which it enables.
+const ADMIN_BULK_CRYPTO_FEATURES: [&str; 2] = [
+    ADMIN_BULK_CRYPTO_FEATURE,
+    "tsra_fw_uno_admin_pal/bulk_crypto",
+];
+
+/// The features of a Cargo feature list, separated by commas or whitespace
+/// as Cargo takes them.
+fn feature_list(features: Option<&str>) -> impl Iterator<Item = &str> {
+    features
+        .into_iter()
+        .flat_map(|list| list.split(|c: char| c == ',' || c.is_whitespace()))
+        .filter(|f| !f.is_empty())
+}
+
+/// Whether the firmware `features` select the HSM's `bulk_crypto`.
+fn has_bulk_crypto(features: Option<&str>) -> bool {
+    feature_list(features).any(|f| HSM_BULK_CRYPTO_FEATURES.contains(&f))
+}
+
+/// The comma-separated admin core features for a build with the firmware
+/// `features` and the requested `admin_features`. The admin core's
+/// `bulk_crypto` follows the HSM's: it is added when the HSM has it, and
+/// requesting it without the HSM's is an error, since the images would
+/// then disagree on the self-tests the HSM runs.
+pub fn admin_features(
+    features: Option<&str>,
+    admin_features: Option<&str>,
+) -> anyhow::Result<String> {
+    let mut list: Vec<&str> = feature_list(admin_features).collect();
+    let hsm = has_bulk_crypto(features);
+    let admin = list.iter().any(|f| ADMIN_BULK_CRYPTO_FEATURES.contains(f));
+    anyhow::ensure!(
+        hsm || !admin,
+        "the admin core's bulk_crypto follows the firmware's: build with --features {BULK_CRYPTO_FEATURE} instead"
+    );
+    if hsm && !admin {
+        list.push(ADMIN_BULK_CRYPTO_FEATURE);
+    }
+    Ok(list.join(","))
 }
 
 /// Resolved firmware workspace paths.
@@ -144,4 +185,32 @@ fn read_bin_name(app_toml: &std::path::Path) -> anyhow::Result<String> {
         "missing [[bin]] name and package name in {}",
         app_toml.display()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hsm_bulk_crypto_in_any_spelling() {
+        assert!(has_bulk_crypto(Some("tsra_fw_uno_pal/bulk_crypto")));
+        assert!(has_bulk_crypto(Some("a/b tsra_fw_uno_app/bulk_crypto")));
+        assert!(has_bulk_crypto(Some("a/b,\ttsra_fw_uno_pal/bulk_crypto ")));
+        assert!(!has_bulk_crypto(Some(VALIDATION_FEATURES)));
+        assert!(!has_bulk_crypto(None));
+    }
+
+    #[test]
+    fn admin_bulk_crypto_follows_the_hsm() {
+        let hooks = ADMIN_VALIDATION_FEATURES;
+        let both = format!("{hooks},{ADMIN_BULK_CRYPTO_FEATURE}");
+        let pal = "tsra_fw_uno_pal/bulk_crypto";
+        assert_eq!(admin_features(Some(pal), Some(hooks)).unwrap(), both);
+        assert_eq!(admin_features(Some(pal), Some(&both)).unwrap(), both);
+        assert_eq!(admin_features(None, Some(hooks)).unwrap(), hooks);
+        assert_eq!(admin_features(None, None).unwrap(), "");
+        let admin_pal = "tsra_fw_uno_admin_pal/bulk_crypto";
+        assert!(admin_features(None, Some(admin_pal)).is_err());
+        assert!(admin_features(Some(VALIDATION_FEATURES), Some(&both)).is_err());
+    }
 }

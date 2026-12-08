@@ -10,9 +10,8 @@ use clap::Parser;
 use xshell::cmd;
 use xshell::Shell;
 
-use crate::fw_util::has_bulk_crypto;
+use crate::fw_util::admin_features;
 use crate::fw_util::FwPaths;
-use crate::fw_util::ADMIN_BULK_CRYPTO_FEATURE;
 use crate::fw_util::NIGHTLY_TOOLCHAIN;
 use crate::Xtask;
 use crate::XtaskCtx;
@@ -73,21 +72,8 @@ impl Xtask for Build {
         {
             let _dir = sh.push_dir(&fw.admin_dir);
 
-            // The admin core matches the firmware's bulk_crypto setting.
-            let mut admin_features: Vec<&str> = self
-                .admin_features
-                .as_deref()
-                .into_iter()
-                .flat_map(|list| list.split(','))
-                .map(str::trim)
-                .filter(|f| !f.is_empty())
-                .collect();
-            if has_bulk_crypto(self.features.as_deref())
-                && !admin_features.contains(&ADMIN_BULK_CRYPTO_FEATURE)
-            {
-                admin_features.push(ADMIN_BULK_CRYPTO_FEATURE);
-            }
-            let admin_features = admin_features.join(",");
+            let admin_features =
+                admin_features(self.features.as_deref(), self.admin_features.as_deref())?;
             let mut args = vec![toolchain.as_str(), "build", "--release"];
             if !admin_features.is_empty() {
                 args.push("--features");
