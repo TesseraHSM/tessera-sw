@@ -23,7 +23,16 @@
 //! keeps working through that, as in the reference firmware: a change of
 //! its nonzero count is refused while it has an IO submission queue (the
 //! HSM must not change a partition with its host IO in flight), and its
-//! partition is enabled again afterwards.
+//! partition is enabled again afterwards (the HSM's enable of an enabled
+//! partition, also one the host provisioned further, changes nothing).
+//!
+//! The function gets no new IO submission queue until the HSM confirms its
+//! resources (see the queue commands): the retry of a change the HSM did
+//! not confirm has the count unchanged, but the HSM may still provision the
+//! partition again then. That state does not survive a restart of this
+//! core, though the HSM keeps its partitions across one: a ready PF's first
+//! request after a restart is refused, too, while the PF has an IO
+//! submission queue.
 
 use tsra_fw_admin_pal_traits::*;
 
@@ -89,9 +98,12 @@ impl<P: AdminPal> Admin<P> {
         }
         // The HSM provisions a partition again for a changed allocation, its
         // keys included, without a lock: a ready PF's host IO must not be in
-        // flight, so it may have no IO submission queue then.
+        // flight, so it may have no IO submission queue then. The HSM's
+        // bitmap is not known to be the PF's before it confirmed a request
+        // since this core started (only a confirmed one with resources
+        // binds a GUID).
         let pf_ready = target.is_pf() && self.pal.ctrl_state(target).ready;
-        if pf_ready && !unchanged && func.res_cnt != 0 {
+        if pf_ready && func.res_cnt != 0 && (!unchanged || func.guid.is_none()) {
             let mut has_sq = false;
             self.funcs.borrow().for_each_sq(target, |_| has_sq = true);
             if has_sq {

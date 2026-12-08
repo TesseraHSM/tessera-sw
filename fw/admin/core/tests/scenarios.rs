@@ -1025,6 +1025,30 @@ fn rng_self_test_without_done_is_fatal() {
     });
 }
 
+/// A Done that comes once the guard expired is a failure all the same, also
+/// if the core sees it before the expiry.
+#[test]
+#[should_panic(expected = "FIPS error state, paused (true, false)")]
+fn late_rng_done_is_fatal() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    let request = |kind, header| {
+        let request = HsmRequest { kind, header };
+        fake.hsm_requests.borrow_mut().push_back(request);
+    };
+    run(&admin, async {
+        enable(fake, PF).await;
+        request(HsmRequestKind::RngPrepare, 1);
+        until(|| !fake.hsm_replies.borrow().is_empty()).await;
+        assert_eq!(fake.hsm_replies.borrow()[0], (1, 0));
+        // Done comes as the guard expires, before the core runs again.
+        fake.now.set(fake.now.get() + 1_000);
+        request(HsmRequestKind::RngDone, 2);
+        idle(fake, 10).await;
+        unreachable!("IO resumed: paused {:?}", fake.paused.get());
+    });
+}
+
 #[test]
 fn doe_exchanges() {
     let admin = start(Fake::link_up());
@@ -1200,13 +1224,27 @@ fn vf_restore_checks_the_image_first() {
     let fake = dst.pal();
     run(&dst, async {
         enable(fake, PF).await;
-        set_res(fake, vf(0), 2).await;
+        // The HSM refuses the VF's resources.
+        fake.on_hsm(|call| match call {
+            HsmCall::SetResource(..) => Some(IpcStatus::FAILED.0),
+            _ => Some(0),
+        });
+        let status = set_res(fake, vf(0), 2).await.status;
+        assert_eq!(status, AdminStatus::INTERNAL_ERROR.0);
         fake.write_host(0x50_0000, &image);
         let restore = |prp1: u64| exec(fake, PF, VF_RESTORE, prp1, [1, 0, 0, 0, 0, 0]);
         let vf0_queues = || {
             fake.sqs.borrow().values().filter(|q| q.pfn == 0).count()
                 + fake.cqs.borrow().values().filter(|q| q.pfn == 0).count()
         };
+
+        // Not before the HSM confirms them.
+        let cqe = restore(0x50_0000).await;
+        assert_eq!(cqe.status, AdminStatus::INTERNAL_ERROR.0);
+        assert!(!fake.hsm_called(HsmCall::Pfn(0, 1)));
+        assert_eq!(vf0_queues(), 0);
+        fake.on_hsm(|_| Some(0));
+        assert_eq!(set_res(fake, vf(0), 2).await.status, 0);
 
         // A bad entry: nothing changes, not even the HSM's partition.
         for (i, bad) in bad_images.iter().enumerate() {
@@ -1232,6 +1270,42 @@ fn vf_restore_checks_the_image_first() {
         assert_eq!(restore(0x50_0000).await.status, 0);
         assert!(fake.ctrl(vf(0)).rdy);
         assert_eq!(vf0_queues(), 6);
+    });
+}
+
+/// VF Restore enables the VF only once the HSM confirmed the disable of a
+/// partition it may have left enabled, as a controller enable does.
+#[test]
+fn vf_restore_waits_for_the_disable_of_a_partition_left_enabled() {
+    let image = saved_vf0_image();
+    let dst = start(Fake::new());
+    let fake = dst.pal();
+    run(&dst, async {
+        enable(fake, PF).await;
+        set_res(fake, vf(0), 2).await;
+        // The HSM does not answer VF0's enable, then refuses its disable.
+        fake.on_hsm(|call| match call {
+            HsmCall::Pfn(0, 1) => None,
+            HsmCall::Pfn(0, 0) => Some(IpcStatus::FAILED.0),
+            _ => Some(0),
+        });
+        fake.host_enable(vf(0));
+        idle(fake, 10_100).await;
+        fake.host_disable(vf(0));
+        idle(fake, 10).await;
+        fake.write_host(0x50_0000, &image);
+        let restore = || exec(fake, PF, VF_RESTORE, 0x50_0000, [1, 0, 0, 0, 0, 0]);
+        let calls = fake.hsm_calls.borrow().len();
+        assert_eq!(restore().await.status, AdminStatus::INTERNAL_ERROR.0);
+        assert_eq!(fake.hsm_calls.borrow()[calls..], [HsmCall::Pfn(0, 0)]);
+        assert!(!fake.ctrl(vf(0)).rdy);
+
+        fake.on_hsm(|_| Some(0));
+        let calls = fake.hsm_calls.borrow().len();
+        assert_eq!(restore().await.status, 0);
+        let sent = [HsmCall::Pfn(0, 0), HsmCall::Pfn(0, 1)];
+        assert_eq!(fake.hsm_calls.borrow()[calls..], sent);
+        assert!(fake.ctrl(vf(0)).rdy);
     });
 }
 
@@ -1710,6 +1784,123 @@ fn pf_partition_is_enabled_again_after_a_change() {
         assert_eq!((cqe.status, cqe.dw0), (0, 3));
         let expected = [HsmCall::SetResource(64, 0b111), HsmCall::Pfn(64, 1)];
         assert_eq!(fake.hsm_calls.borrow()[calls..], expected);
+    });
+}
+
+/// A ready PF's first Set Resource Count after this core restarts may meet a
+/// change the HSM did not confirm before: with the count unchanged, the HSM
+/// may still provision the partition again, so the request waits until the
+/// PF has no IO submission queue. Once the HSM confirmed one, a new VM's
+/// GUID is bound with the queues in place.
+#[test]
+fn pf_first_request_after_a_restart_waits_for_no_io_queues() {
+    // A firmware update keeps the PF's queues: an HSM pair on its resource.
+    let fake = Fake::new();
+    fake.reset.set(ResetType::FwUpdate);
+    let mut table = [ResEntry::default(); NUM_RESOURCES];
+    table[0] = ResEntry {
+        owner: Some(PF),
+        alloc: 0b1001,
+    };
+    *fake.table.borrow_mut() = Some(table);
+    fake.ctrl.borrow_mut()[PF.index()].en = true;
+    fake.ctrl.borrow_mut()[PF.index()].rdy = true;
+    let admin = start(fake);
+    let fake = admin.pal();
+    // The PF's count, for a VM whose launch GUID repeats `g` in each dword.
+    let set = |g: u32| {
+        let cntlid = u32::from(PF.cntrl_id());
+        exec(fake, PF, SET_RES_CNT, 0, [cntlid, 1, g, g, g, g])
+    };
+    run(&admin, async {
+        assert_eq!(set(0xA).await.status, AdminStatus::INTERNAL_ERROR.0);
+        assert!(fake.hsm_calls.borrow().is_empty());
+        let cqe = exec(fake, PF, DELETE_SQ, 0, [1, 0, 0, 0, 0, 0]).await;
+        assert_eq!(cqe.status, 0);
+        let cqe = set(0xA).await;
+        assert_eq!((cqe.status, cqe.dw0), (0, 1));
+        let sent = [HsmCall::SetResource(64, 0b1), HsmCall::Pfn(64, 1)];
+        assert_eq!(fake.hsm_calls.borrow()[..], sent);
+
+        let sq = [1 | 15 << 16, 1 | 1 << 16, 0, 0, 0, 0];
+        let cqe = exec(fake, PF, CREATE_SQ, queue_base(PF, 1, true), sq).await;
+        assert_eq!(cqe.status, 0);
+        assert_eq!(set(0xB).await.status, 0);
+        assert_eq!(fake.hsm_calls.borrow()[2..], sent);
+    });
+}
+
+/// A controller is enabled only once the HSM confirmed the disable of a
+/// partition it may have left enabled: the HSM's enable accepts an enabled
+/// partition.
+#[test]
+fn enable_waits_for_the_disable_of_a_partition_left_enabled() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        set_res(fake, vf(0), 1).await;
+        // The HSM does not answer VF0's enable, then refuses its disable.
+        fake.on_hsm(|call| match call {
+            HsmCall::Pfn(0, 1) => None,
+            HsmCall::Pfn(0, 0) => Some(IpcStatus::FAILED.0),
+            _ => Some(0),
+        });
+        fake.host_enable(vf(0));
+        idle(fake, 10_100).await;
+        fake.host_disable(vf(0));
+        idle(fake, 10).await;
+        let calls = fake.hsm_calls.borrow().len();
+        fake.host_enable(vf(0));
+        idle(fake, 100).await;
+        assert_eq!(fake.hsm_calls.borrow()[calls..], [HsmCall::Pfn(0, 0)]);
+        assert!(!fake.ctrl(vf(0)).rdy);
+
+        fake.on_hsm(|_| Some(0));
+        let calls = fake.hsm_calls.borrow().len();
+        fake.host_disable(vf(0));
+        idle(fake, 10).await;
+        enable(fake, vf(0)).await;
+        let sent = [HsmCall::Pfn(0, 0), HsmCall::Pfn(0, 1)];
+        assert_eq!(fake.hsm_calls.borrow()[calls..], sent);
+    });
+}
+
+/// No IO submission queue is created while the HSM has not confirmed the
+/// function's resources: the retry of the change has the count unchanged,
+/// and the HSM may provision the partition again then.
+#[test]
+fn submission_queues_wait_for_confirmed_resources() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    let sz = 15 << 16;
+    let create_sq = |qid: u16| {
+        let sq = [u32::from(qid) | sz, 1 | u32::from(qid) << 16, 0, 0, 0, 0];
+        exec(fake, PF, CREATE_SQ, queue_base(PF, qid, true), sq)
+    };
+    run(&admin, async {
+        enable(fake, PF).await;
+        assert_eq!(set_res(fake, PF, 1).await.status, 0);
+        // The HSM does not answer the change.
+        fake.on_hsm(|call| match call {
+            HsmCall::SetResource(..) => None,
+            _ => Some(0),
+        });
+        let status = set_res(fake, PF, 2).await.status;
+        assert_eq!(status, AdminStatus::INTERNAL_ERROR.0);
+        for qid in [1, 2] {
+            let cq = [u32::from(qid) | sz, 3 | 1 << 16, 0, 0, 0, 0];
+            let cqe = exec(fake, PF, CREATE_CQ, queue_base(PF, qid, false), cq).await;
+            assert_eq!(cqe.status, 0, "CQ {qid}");
+            let status = create_sq(qid).await.status;
+            assert_eq!(status, AdminStatus::INTERNAL_ERROR.0, "SQ {qid}");
+        }
+
+        fake.on_hsm(|_| Some(0));
+        assert_eq!(set_res(fake, PF, 2).await.status, 0);
+        for qid in [1, 2] {
+            assert_eq!(create_sq(qid).await.status, 0, "SQ {qid}");
+        }
     });
 }
 

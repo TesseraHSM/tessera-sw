@@ -9,7 +9,8 @@
 //! when the HSM reports the test done. A Prepare that cannot be served in
 //! time is deferred and the HSM retries. The HSM stops without reporting
 //! Done when its test fails: if Done does not come in time, host IO stays
-//! paused and this core enters the FIPS error state.
+//! paused and this core enters the FIPS error state. A late Done does the
+//! same, as in the reference firmware.
 
 use core::cell::Cell;
 
@@ -111,14 +112,21 @@ impl<P: AdminPal> Admin<P> {
         }
     }
 
-    /// Ends the quiesce after the HSM's RNG self-test.
+    /// Ends the quiesce after the HSM's RNG self-test. A Done that comes
+    /// once the guard expired (before this task saw the expiry) is a
+    /// failure all the same.
     fn rng_done(&self, request: &HsmRequest) {
-        if self.rng.deadline.get().is_some() {
-            self.rng_release();
-            info!(self, "rng: self-test done, IO resumed");
-            self.pal.hsm_reply(request, IpcStatus::SUCCESS);
-        } else {
-            self.pal.hsm_reply(request, IpcStatus::INVALID_FIELD);
+        match self.rng.deadline.get() {
+            Some(deadline) if self.pal.now_ms() >= deadline => {
+                error!(self, "rng: self-test done too late");
+                self.pal.fips_error()
+            }
+            Some(_) => {
+                self.rng_release();
+                info!(self, "rng: self-test done, IO resumed");
+                self.pal.hsm_reply(request, IpcStatus::SUCCESS);
+            }
+            None => self.pal.hsm_reply(request, IpcStatus::INVALID_FIELD),
         }
     }
 

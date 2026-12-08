@@ -6,6 +6,8 @@
 //! IO queue ids name queue pairs on the resources the function owns (see
 //! [`crate::func`]). A submission queue's completions go to the completion
 //! queue with the same id, so Create I/O Submission Queue requires that id.
+//! Submission queues are created only while the HSM has confirmed the
+//! function's resources (see [`super::resource`]).
 
 use tsra_fw_admin_pal_traits::*;
 
@@ -123,6 +125,9 @@ impl<P: AdminPal> Admin<P> {
             return Err(AdminStatus::INVALID_CQ);
         }
         let _guard = self.lock_for(f, issuer).await?;
+        if self.funcs.borrow().func(f).res_unacked {
+            return Err(AdminStatus::INTERNAL_ERROR);
+        }
         let queue = self.funcs.borrow().lookup(f, sq.qid)?;
         if !self.funcs.borrow().cq_allocated(queue) {
             return Err(AdminStatus::INTERNAL_ERROR);

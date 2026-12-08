@@ -121,14 +121,16 @@ impl<P: AdminPal> Admin<P> {
     ///
     /// If the HSM does not accept the function (a VF has no resources yet,
     /// for example), nothing is programmed: the controller does not become
-    /// ready, and the host times out. It retries by toggling `CC.EN`. If the
-    /// admin queues cannot be created, the HSM's enable is undone.
+    /// ready, and the host times out. It retries by toggling `CC.EN`. So it
+    /// does when the HSM does not confirm the disable of a partition it may
+    /// have left enabled: the HSM's enable accepts an enabled partition. If
+    /// the admin queues cannot be created, the HSM's enable is undone.
     async fn ctrl_enable(&self, f: Pfn) {
         info!(self, "ctrl: enable", f.cntrl_id());
         let deadline = self.ctrl_deadline();
-        if self.funcs.borrow().func(f).disable_due {
-            // The disable the HSM missed comes first.
-            self.hsm_disable(f, deadline).await;
+        // The disable the HSM missed comes first.
+        if self.funcs.borrow().func(f).disable_due && !self.hsm_disable(f, deadline).await {
+            return;
         }
         match self.hsm_pfn_until(f, PfnAction::Enable, deadline).await {
             Some(status) if status.is_success() => {}
