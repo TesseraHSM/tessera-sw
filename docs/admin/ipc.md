@@ -62,9 +62,10 @@ carries the event value itself.
   the request's opcode and the request's tag; other messages are
   discarded. Its status is the result. No reply within the timeout is a
   timeout ([Timeouts](#timeouts)).
-- A [DOE](#doe) request that got no reply in time is remembered until its
-  late reply turns up among the discarded messages: the SP works in the DOE
-  buffer until it replies.
+- A [DOE](#doe) request is remembered from the moment it is sent until its
+  reply turns up, also a late one among the discarded messages, and also if
+  the wait for it was given up: the SP works in the DOE buffer until it
+  replies.
 
 ### Requests the admin core serves
 

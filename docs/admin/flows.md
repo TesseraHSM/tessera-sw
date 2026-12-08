@@ -327,8 +327,8 @@ within 1 s of the *success* (as in the reference firmware), the admin core
 leaves fetching stopped and enters the FIPS error state: it raises the
 Mailbox0 error interrupt to the SP and halts (see
 [Faults](README.md#faults)). A Done that comes later does the same, as in
-the reference firmware. A Done with no quiesce active gets *invalid
-field*.
+the reference firmware, and other HSM requests do not put the expiry off. A
+Done with no quiesce active gets *invalid field*.
 
 The HSM retries a deferred test every 6 s, up to 9 times, then treats the
 test as failed. It allows 30 s for each reply. With one test a minute, the
