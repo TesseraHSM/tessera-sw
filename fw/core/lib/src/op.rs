@@ -53,7 +53,8 @@ pub(crate) fn sess_ctrl_from_mbor_op(op: tsra_fw_ddi_mbor_types::DdiOp) -> HsmSe
         | DdiOp::GetSealedBk3
         | DdiOp::InitBk3
         | DdiOp::SetSealedBk3
-        | DdiOp::EstablishCredential => HsmSessCtrl::NoSession,
+        | DdiOp::EstablishCredential
+        | DdiOp::TestCapabilities => HsmSessCtrl::NoSession,
         DdiOp::OpenSession => HsmSessCtrl::Open,
         DdiOp::CloseSession => HsmSessCtrl::Close,
         _ => HsmSessCtrl::InSession,
@@ -135,5 +136,29 @@ pub(crate) fn sess_ctrl_from_tbor_opcode(opcode: u8) -> HsmSessCtrl {
         | opcode::VERIFY_KEY => HsmSessCtrl::InSession,
         opcode::SESSION_CLOSE => HsmSessCtrl::Close,
         _ => HsmSessCtrl::NoSession,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tsra_fw_ddi_mbor_types::DdiOp;
+
+    use super::*;
+
+    /// `TestCapabilities` is the one test-hook opcode a host sends before
+    /// opening a session; its wire value is shared with the host.
+    #[test]
+    fn mbor_test_capabilities_is_sessionless() {
+        assert_eq!(DdiOp::TestCapabilities, DdiOp(2009));
+        assert_eq!(
+            sess_ctrl_from_mbor_op(DdiOp::TestCapabilities),
+            HsmSessCtrl::NoSession
+        );
+    }
+
+    /// Other test-hook opcodes (`TestAction`) stay in-session.
+    #[test]
+    fn mbor_test_action_stays_in_session() {
+        assert_eq!(sess_ctrl_from_mbor_op(DdiOp(2004)), HsmSessCtrl::InSession);
     }
 }

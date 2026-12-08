@@ -46,13 +46,13 @@
 //! the detail most likely to cost an implementer an afternoon.
 //!
 //! **MBOR** — an opcode the core does not know is classified
-//! `DdiSessionKind::User` (the `_` arm of `From<DdiOp> for
-//! DdiSessionKind`), and `validate_session` / `validate_session_live`
-//! run before dispatch. A custom MBOR command is therefore **an
-//! in-session command whether or not it wants to be**: sent without a
-//! live session it fails validation and surfaces as that error, never
-//! reaching the hook. `TestAction` callers already open a
-//! session first.
+//! `InSession` (the `_` arm of `sess_ctrl_from_mbor_op`), and
+//! `validate_session` / `validate_session_live` run before dispatch. A
+//! custom MBOR command is therefore **an in-session command unless the
+//! core's session table lists it**: sent without a live session it fails
+//! validation and surfaces as that error, never reaching the hook.
+//! `TestAction` callers already open a session first. `TestCapabilities`
+//! is listed as `NoSession`, so it is sent without one.
 //!
 //! **TBOR** — an unknown opcode is classified `SessionCtrl::NoSession`
 //! (the `_` arm of `SessionCtrl::from_tbor_opcode`), and
@@ -76,9 +76,11 @@
 //! So the hook is deliberately **opaque**. The core hands over the
 //! untouched request buffer and gets back an encoded response; it never
 //! learns the opcode, the request shape, or whether the platform even
-//! claimed it. The opcode is not in any core table, the wire types are
-//! not in any core crate, and the feature flag that turns the command on
-//! lives in the uno PAL alone.
+//! claimed it. The wire types are not in any core crate, and the feature
+//! flag that turns the command on lives in the uno PAL alone. The one
+//! exception is session classification: an MBOR command sent without a
+//! session must be listed in the core's session table, as
+//! `TestCapabilities` is.
 //!
 //! The cost is that an implementer decodes the envelope and header for
 //! itself, duplicating work the core already did for MBOR. That is the

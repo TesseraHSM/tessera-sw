@@ -13,8 +13,9 @@
 //! what keeps it from shadowing a real command. This is where uno adds
 //! commands that exist purely to drive testing.
 //!
-//! Nothing above the PAL knows any of this exists: the opcode is in no
-//! core table and the wire types are in no core crate. Test actions are
+//! Nothing above the PAL handles any of this: the wire types are in no
+//! core crate, and the only core reference is `DdiOp::TestCapabilities`,
+//! which the core's session table lists (see below). Test actions are
 //! enabled independently by `tsra_test_hooks` and
 //! `fips_validation_hooks`. `TestCapabilities` is answered in every build,
 //! so a host can tell which of them an image has; with neither feature it
@@ -32,15 +33,16 @@
 //! - [`force_pka_instance`] — the `ForcePkaInstance` FIPS-validation action
 //!   handler.
 //!
-//! # Test hooks are in-session commands
+//! # Session rules
 //!
-//! The core classifies any opcode it does not know as
-//! `DdiSessionKind::User`, and the IO layer runs session validation
-//! before dispatch. So a request sent without a live session fails that
-//! check and never reaches this module — it surfaces as a session error
-//! rather than anything from here. Host-side callers already
-//! open a session first, so this is a constraint to know about rather
-//! than one to work around.
+//! The core classifies any opcode it does not know as in-session, and the
+//! IO layer runs session validation before dispatch. So `TestAction` sent
+//! without a live session fails that check and never reaches this module —
+//! it surfaces as a session error rather than anything from here.
+//!
+//! `TestCapabilities` is the exception: the core's MBOR session table
+//! (`sess_ctrl_from_mbor_op`) lists it as `NoSession`, so a host can query
+//! it before opening any session, under the same rules as `GetApiRev`.
 //!
 //! # Wire compatibility
 //!
@@ -112,8 +114,10 @@ impl<F: Future> Future for Outlined<&mut F> {
 #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 const DDI_OP_TEST_ACTION: u32 = 2004;
 
-/// `TestCapabilities`, answered in every build, production included.
-const DDI_OP_TEST_CAPABILITIES: u32 = 2009;
+/// `TestCapabilities`, answered in every build, production included. Taken
+/// from the core `DdiOp` so it can't drift from the core session table,
+/// which lists it as sessionless.
+const DDI_OP_TEST_CAPABILITIES: u32 = tsra_fw_ddi_mbor_types::DdiOp::TestCapabilities.0;
 
 fn handles_opcode(opcode: u32) -> bool {
     match opcode {

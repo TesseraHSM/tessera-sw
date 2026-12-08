@@ -7,7 +7,9 @@
 //! open session and asserts the platform handler reports success. The
 //! action needs no request-specific payload.
 //!
-//! Requires a device whose firmware is built with `tsra_test_hooks`.
+//! Requires a device whose firmware is built with `tsra_test_hooks`;
+//! [`common::has_test_capabilities`] checks it before any setup and skips the
+//! case otherwise.
 
 #![allow(clippy::unwrap_used)]
 
@@ -16,6 +18,7 @@ mod common;
 use common::common_cleanup;
 use common::common_setup;
 use common::ddi_dev_test;
+use common::has_test_capabilities;
 use common::helper_common_establish_credential_no_unwrap;
 use common::TEST_CRED_ID;
 use common::TEST_CRED_PIN;
@@ -23,6 +26,7 @@ use test_with_tracing::test;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::DdiAesKeySize;
 use tsra_ddi_mbor_types::DdiApiRev;
 use tsra_ddi_mbor_types::DdiKeyAvailability;
@@ -31,6 +35,10 @@ use tsra_ddi_mbor_types::DdiStatus;
 
 #[test]
 fn test_part_prov_only_once() {
+    if !has_test_capabilities(TEST_CAP_TSRA_TEST_HOOKS) {
+        return;
+    }
+
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -48,11 +56,6 @@ fn test_part_prov_only_once() {
 
             let resp =
                 helper_test_action_cmd(dev, session_id, TestActionRequest::ClearUserCredentials);
-
-            if matches!(&resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))) {
-                println!("Firmware is not built with tsra_test_hooks.");
-                return;
-            }
 
             let resp = resp.unwrap();
             assert_eq!(resp.hdr.sess_id, Some(session_id));
