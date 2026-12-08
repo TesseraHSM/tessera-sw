@@ -144,6 +144,10 @@ static void test_params(void)
             tsra_pkcs11_ec_coord_len(CURVES[i].curve) == CURVES[i].coord,
             "its coordinate (and r and s) length"
         );
+        CHECK(
+            tsra_pkcs11_ec_point_len(CURVES[i].curve) == (1 + (2 * CURVES[i].coord)),
+            "its uncompressed point length"
+        );
     }
     CHECK(
         (tsra_pkcs11_ec_params_curve(OID_SECP256K1, sizeof(OID_SECP256K1), &curve) ==
@@ -229,6 +233,7 @@ static void test_params(void)
         "a NULL output -> refused"
     );
     CHECK(tsra_pkcs11_ec_coord_len(TSRA_PKCS11_CURVE_NONE) == 0, "no curve: no coordinate");
+    CHECK(tsra_pkcs11_ec_point_len(TSRA_PKCS11_CURVE_NONE) == 0, "no curve: no point");
 }
 
 static void test_point(void)
