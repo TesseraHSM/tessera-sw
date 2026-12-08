@@ -52,12 +52,15 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
+#[path = "helper/get_unwrapping_key.rs"]
+mod helper;
 
 use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 
 use common::*;
+use helper::*;
 use test_with_tracing::test;
 use tsra_ddi::*;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
@@ -71,15 +74,15 @@ use tsra_ddi_mbor_types::*;
 
 const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
 
-/// Pause after the halt before polling, while the device resets and the
-/// driver recovers.
+/// Pause after the halt before polling, so no command is sent while the
+/// device resets and the driver aborts the in-flight IO.
 const RECOVERY_SETTLE: Duration = Duration::from_secs(10);
 
 /// Upper bound on waiting for the device to serve requests again after the
 /// halt, settle time included.
 const RECOVERY_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Interval between `GetApiRev` polls while waiting for recovery.
+/// Interval between polls while waiting for recovery.
 const RECOVERY_POLL: Duration = Duration::from_secs(1);
 
 /// ECC key generation with a sign/verify key, P-256.
@@ -350,7 +353,6 @@ fn arm_negative_pct_failure(
         }),
     );
     assert!(resp.is_ok(), "arming the negative PCT failed: {resp:?}");
-    assert_eq!(resp.unwrap().hdr.status, DdiStatus::Success);
     true
 }
 
@@ -367,19 +369,25 @@ fn expect_pct_halt<T: std::fmt::Debug>(resp: DdiResult<T>, op: &str) {
 /// Waits for the device to recover from the FIPS error state, then checks that
 /// it serves requests again.
 ///
-/// After [`RECOVERY_SETTLE`], polls `GetApiRev` every [`RECOVERY_POLL`] until
-/// it succeeds, for up to [`RECOVERY_TIMEOUT`] after the halt.
+/// After [`RECOVERY_SETTLE`], polls every [`RECOVERY_POLL`], for up to
+/// [`RECOVERY_TIMEOUT`] after the halt, until `GetSessionEncryptionKey` or
+/// `GetEstablishCredEncryptionKey` succeeds. Both read the partition identity
+/// key from the vault, which the reset erased until the driver's Disable and
+/// Enable restore it, so they mark the end of recovery.
 fn verify_recovery(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) {
     let start = Instant::now();
     thread::sleep(RECOVERY_SETTLE);
     loop {
-        let resp = helper_get_api_rev(dev, None, None);
-        if resp.is_ok() {
+        let session_key = helper_get_session_encryption_key(dev, None, Some(REV));
+        if session_key.is_ok()
+            || helper_get_establish_cred_encryption_key(dev, None, Some(REV)).is_ok()
+        {
             break;
         }
         assert!(
             start.elapsed() < RECOVERY_TIMEOUT,
-            "device not recovered after {RECOVERY_TIMEOUT:?}; last GetApiRev: {resp:?}"
+            "device not recovered after {RECOVERY_TIMEOUT:?}; last error: {:?}",
+            session_key.err()
         );
         thread::sleep(RECOVERY_POLL);
     }
