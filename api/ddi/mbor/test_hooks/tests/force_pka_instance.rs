@@ -46,6 +46,10 @@ use tsra_ddi_mbor_types::DdiStatus;
 /// Number of UPKA engines on the device.
 const PKA_ENGINES: u8 = 16;
 
+/// Arbitrary SHA-256-sized digest to sign; the tests check that signing
+/// succeeds, not the digest value.
+const TEST_DIGEST: [u8; 32] = [0xA5; 32];
+
 const API_REV: Option<DdiApiRev> = Some(DdiApiRev { major: 1, minor: 0 });
 
 type Dev = <DdiTest as Ddi>::Dev;
@@ -105,7 +109,7 @@ fn ecc_keygen_sign(dev: &Dev, session_id: u16, curve: DdiEccCurve) {
         .unwrap_or_else(|err| panic!("{curve:?} key generation failed: {err:?}"));
     let key_id = key.data.private_key_id;
 
-    let digest = MborByteArray::from_slice(&[0xA5; 32]).unwrap();
+    let digest = MborByteArray::from_slice(&TEST_DIGEST).unwrap();
     let sign = helper_ecc_sign(
         dev,
         Some(session_id),
