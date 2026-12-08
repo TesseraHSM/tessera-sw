@@ -37,6 +37,9 @@ OVERWRITE_SECTIONS
     {
         . = ALIGN(4);
         __sdata = .;
+        /* DEFAULT_DATA (app/src/main.rs, in the plain .data section) keeps
+           .data from being empty: the boot stage needs a .data image. */
+        KEEP(*(.data));
         *(.data .data.*);
         /* The boot stage copies sections in 16-byte units. */
         . = ALIGN(16);
@@ -44,6 +47,7 @@ OVERWRITE_SECTIONS
 }
 ASSERT(LOADADDR(.data) == ADDR(.data), ".data must load at its run address: the previous boot stage writes it there, and the reset handler doesn't copy it");
 ASSERT(ADDR(.data) == ORIGIN(RAM), "the previous boot stage writes the .data image at the DTCM base");
+ASSERT(SIZEOF(.data) >= 16, "the previous boot stage needs at least 16 bytes of .data");
 ASSERT(ADDR(.vector_table) == ORIGIN(FLASH), "the HSM start-up trampoline jumps to the vector table at 0x2002_0000");
 ASSERT(__euninit <= __stack_guard__, "statics overlap the stack guard");
 ASSERT(__stack_guard__ % STACK_GUARD_SIZE == 0, "the stack guard must be aligned to its size");
