@@ -178,6 +178,8 @@ pub fn helper_test_action_cmd(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use tsra_ddi_mbor_codec::MborDecode;
     use tsra_ddi_mbor_codec::MborDecoder;
     use tsra_ddi_mbor_codec::MborMap;
@@ -232,13 +234,15 @@ mod tests {
                 neg_pct_skip_cnt: 2,
                 pct_kind: DdiTestActionNegativePctKind::SessionEncKey,
             },
-        ))
-        .expect("payload must encode");
+        ));
+        assert!(wire.is_ok(), "payload must encode: {wire:?}");
+        let wire = wire.unwrap();
         assert_eq!(wire.action, DdiTestAction::TriggerNegativePctFailure);
 
         let mut decoder = MborDecoder::new(wire.payload.as_slice(), false);
-        let info = DdiTestActionNegativePctFailureReqInfo::mbor_decode(&mut decoder)
-            .expect("payload must decode");
+        let info = DdiTestActionNegativePctFailureReqInfo::mbor_decode(&mut decoder);
+        assert!(info.is_ok(), "payload must decode: {info:?}");
+        let info = info.unwrap();
         assert_eq!(info.pct_kind, DdiTestActionNegativePctKind::SessionEncKey);
         assert_eq!(info.neg_pct_skip_cnt, 2);
         assert_eq!(decoder.position(), wire.payload.as_slice().len());

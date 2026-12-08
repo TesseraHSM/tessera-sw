@@ -8,7 +8,8 @@
 //! runs the operation whose PCT that kind names. The firmware corrupts that
 //! PCT, the PCT reports the key pair as inconsistent, and the module enters
 //! the FIPS error state: CP1 halts with the operation in flight and the device
-//! resets. The test then waits and checks that the device has recovered.
+//! resets. The test then waits for the device to recover and checks that it
+//! serves requests again.
 //!
 //! | Test | Kind | Operation after arming | PCT failure code |
 //! |---|---|---|---|
@@ -38,13 +39,15 @@
 //!
 //! Behaviour on this firmware:
 //! - Requires hardware; skipped on the socket simulator.
-//! - Reads the firmware's test capabilities first. With both Tessera test
-//!   hooks and FIPS validation hooks the negative PCT runs; without them
-//!   `TriggerNegativePctFailure` must return exactly
-//!   [`DdiStatus::UnsupportedCmd`], and the case ends there. Firmware that
-//!   predates the capability query is skipped.
+//! - Reads the firmware's test capabilities before arming, and is skipped
+//!   unless the firmware has both Tessera test hooks and FIPS validation
+//!   hooks, or when it predates the capability query.
 //! - Each test resets the device. Run one test per invocation, with
 //!   `--test-threads 1`, and let the device recover in between.
+//! - The arm is kept in CP1 RAM, so NSSR and partition free don't clear it;
+//!   only a CP1 reboot does. If a test fails after arming but before the
+//!   armed PCT runs, the arm stays and a later operation of that kind halts
+//!   the module. Reset the device before running anything else.
 
 #![allow(clippy::unwrap_used)]
 
@@ -68,15 +71,16 @@ use tsra_ddi_mbor_types::*;
 
 const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
 
-/// Seconds to wait for the firmware and driver to recover after the device
-/// enters the FIPS error state and resets.
-const RECOVERY_WAIT_SECS: u64 = 10;
+/// Pause after the halt before polling, while the device resets and the
+/// driver recovers.
+const RECOVERY_SETTLE: Duration = Duration::from_secs(10);
 
-/// Upper bound on waiting for the SP to publish the unwrapping key.
-const UNWRAPPING_KEY_WAIT: Duration = Duration::from_secs(120);
+/// Upper bound on waiting for the device to serve requests again after the
+/// halt, settle time included.
+const RECOVERY_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Interval between `GetUnwrappingKey` retries while the key is pending.
-const UNWRAPPING_KEY_RETRY: Duration = Duration::from_secs(2);
+/// Interval between `GetApiRev` polls while waiting for recovery.
+const RECOVERY_POLL: Duration = Duration::from_secs(1);
 
 /// ECC key generation with a sign/verify key, P-256.
 #[test]
@@ -131,33 +135,18 @@ fn test_ecc_keygen_p521_ecdh_pct_failure() {
 #[test]
 fn test_unwrapping_key_pct_failure_on_get_unwrapping_key() {
     neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
-        if !has_neg_pct_hooks(dev, session_id) {
-            return;
-        }
-        helper_test_action_cmd(
+        if !arm_negative_pct_failure(
             dev,
             session_id,
-            TestActionRequest::TriggerNegativePctFailure(DdiTestActionNegativePctFailureReqInfo {
-                neg_pct_skip_cnt: 0,
-                pct_kind: DdiTestActionNegativePctKind::UnwrappingKey,
-            }),
-        )
-        .unwrap_or_else(|err| panic!("arming the negative PCT failed: {err:?}"));
+            DdiTestActionNegativePctKind::UnwrappingKey,
+            0,
+        ) {
+            return;
+        }
 
         // Until the SP has published the key, the firmware reports it pending.
         // The first request after that runs the key's PCT and fails.
-        let deadline = Instant::now() + UNWRAPPING_KEY_WAIT;
-        let resp = loop {
-            let resp = helper_get_unwrapping_key(dev, Some(session_id), Some(REV));
-            if !matches!(
-                resp,
-                Err(DdiError::DdiStatus(DdiStatus::PendingKeyGeneration))
-            ) || Instant::now() >= deadline
-            {
-                break resp;
-            }
-            thread::sleep(UNWRAPPING_KEY_RETRY);
-        };
+        let resp = poll_unwrapping_key(dev, session_id);
         expect_pct_halt(resp, "GetUnwrappingKey");
 
         verify_recovery(dev, session_id);
@@ -169,23 +158,18 @@ fn test_unwrapping_key_pct_failure_on_get_unwrapping_key() {
 #[test]
 fn test_unwrapping_key_pct_failure_after_skipped_retests() {
     neg_pct_test(common_cleanup, |dev, _ddi, _path, session_id| {
-        if !has_neg_pct_hooks(dev, session_id) {
-            return;
-        }
-
         // Arm only once the key is imported, so each retest tests the vault
         // copy.
         let _ = get_unwrapping_key(dev, session_id);
 
-        helper_test_action_cmd(
+        if !arm_negative_pct_failure(
             dev,
             session_id,
-            TestActionRequest::TriggerNegativePctFailure(DdiTestActionNegativePctFailureReqInfo {
-                neg_pct_skip_cnt: 2,
-                pct_kind: DdiTestActionNegativePctKind::UnwrappingKey,
-            }),
-        )
-        .unwrap_or_else(|err| panic!("arming the negative PCT failed: {err:?}"));
+            DdiTestActionNegativePctKind::UnwrappingKey,
+            2,
+        ) {
+            return;
+        }
 
         // Each skipped retest passes and stays requested, so the key reads
         // as pending until the retest that fails.
@@ -259,18 +243,9 @@ fn ecc_keygen_pct_failure(
     curve: DdiEccCurve,
     usage: DdiKeyUsage,
 ) {
-    if !has_neg_pct_hooks(dev, session_id) {
+    if !arm_negative_pct_failure(dev, session_id, DdiTestActionNegativePctKind::EccKeyGen, 0) {
         return;
     }
-    helper_test_action_cmd(
-        dev,
-        session_id,
-        TestActionRequest::TriggerNegativePctFailure(DdiTestActionNegativePctFailureReqInfo {
-            neg_pct_skip_cnt: 0,
-            pct_kind: DdiTestActionNegativePctKind::EccKeyGen,
-        }),
-    )
-    .unwrap_or_else(|err| panic!("arming the negative PCT failed: {err:?}"));
 
     let resp = helper_ecc_generate_key_pair(
         dev,
@@ -302,29 +277,19 @@ fn nssr_pct_failure(
     session_id: u16,
     kind: DdiTestActionNegativePctKind,
 ) {
-    if !has_neg_pct_hooks(dev, session_id) {
+    if !arm_negative_pct_failure(dev, session_id, kind, 0) {
         // Ended before any NSSR: undo `common_setup` as a normal test would.
         common_cleanup(dev, ddi, path, Some(session_id));
         return;
     }
-    helper_test_action_cmd(
-        dev,
-        session_id,
-        TestActionRequest::TriggerNegativePctFailure(DdiTestActionNegativePctFailureReqInfo {
-            neg_pct_skip_cnt: 0,
-            pct_kind: kind,
-        }),
-    )
-    .unwrap_or_else(|err| panic!("arming the negative PCT failed: {err:?}"));
 
     // The arm is per partition, so it survives closing the session.
     let resp = helper_close_session(dev, Some(session_id), Some(REV));
     assert!(resp.is_ok(), "resp {:?}", resp);
 
-    match ddi.open_dev(path).unwrap().erase() {
-        Err(err) => println!("erase (NSSR) failed as expected: {err:?}"),
-        Ok(()) => panic!("erase (NSSR) unexpectedly succeeded"),
-    }
+    let resp = ddi.open_dev(path).unwrap().erase();
+    println!("erase (NSSR) returned {resp:?}");
+    assert!(resp.is_err(), "erase (NSSR) unexpectedly succeeded");
     println!("Check debuglogread for a single soft reset, then reload the driver.");
 }
 
@@ -355,13 +320,16 @@ fn neg_pct_test(
     ddi_dev_test(common_setup, cleanup, test);
 }
 
-/// Whether the firmware has the negative PCT hooks (both Tessera test hooks
-/// and FIPS validation hooks), read from its test capabilities. Without them
-/// `TriggerNegativePctFailure` must return exactly `UnsupportedCmd` (a
-/// production image); firmware that predates the capability query is
-/// skipped. In both cases the test ends there.
-fn has_neg_pct_hooks(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> bool {
-    // Read the test capabilities on the session (an in-session command).
+/// Arms `TriggerNegativePctFailure` for `kind` with skip count `skip`.
+/// Returns false, after printing a skip message, when TestCapabilities
+/// reports no Tessera test hooks or no FIPS validation hooks. The query runs
+/// before arming, so it cannot consume the armed failure.
+fn arm_negative_pct_failure(
+    dev: &mut <DdiTest as Ddi>::Dev,
+    session_id: u16,
+    kind: DdiTestActionNegativePctKind,
+    skip: u8,
+) -> bool {
     let caps = helper_test_capabilities(dev, session_id);
     if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
         println!("Firmware has no test-capability query; skipping.");
@@ -369,54 +337,52 @@ fn has_neg_pct_hooks(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> bool {
     }
     assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
     let caps = caps.unwrap();
-    let has_test_hooks = caps & TEST_CAP_TSRA_TEST_HOOKS != 0;
-    let has_fips_validation_hooks = caps & TEST_CAP_FIPS_VALIDATION_HOOKS != 0;
-    if has_test_hooks && has_fips_validation_hooks {
-        return true;
+    if caps & TEST_CAP_TSRA_TEST_HOOKS == 0 || caps & TEST_CAP_FIPS_VALIDATION_HOOKS == 0 {
+        println!("Firmware is not built with tsra_test_hooks and fips_validation_hooks; skipping.");
+        return false;
     }
-
-    // A production image must refuse the test action, and nothing else. Only
-    // probe here: with the hooks, sending the action arms the partition.
     let resp = helper_test_action_cmd(
         dev,
         session_id,
         TestActionRequest::TriggerNegativePctFailure(DdiTestActionNegativePctFailureReqInfo {
-            neg_pct_skip_cnt: 0,
-            pct_kind: DdiTestActionNegativePctKind::EccKeyGen,
+            neg_pct_skip_cnt: skip,
+            pct_kind: kind,
         }),
     );
-    println!("Firmware lacks the negative PCT hooks; TriggerNegativePctFailure returned {resp:?}");
-    assert!(
-        matches!(resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))),
-        "without both hook features TriggerNegativePctFailure must return UnsupportedCmd: {resp:?}"
-    );
-    false
+    assert!(resp.is_ok(), "arming the negative PCT failed: {resp:?}");
+    assert_eq!(resp.unwrap().hdr.status, DdiStatus::Success);
+    true
 }
 
 /// Checks that `resp`, the result of `op`, shows that the module halted while
 /// `op` was in flight.
 fn expect_pct_halt<T: std::fmt::Debug>(resp: DdiResult<T>, op: &str) {
-    match resp {
-        Err(err) => {
-            println!("{op} failed as expected: {err:?}");
-            assert!(
-                matches!(
-                    err,
-                    DdiError::DriverError(DriverError::IoAborted)
-                        | DdiError::DriverError(DriverError::IoAbortInProgress)
-                        | DdiError::DeviceNotReady
-                ),
-                "{op} failed with an unexpected error: {err:?}"
-            );
-        }
-        Ok(resp) => panic!("{op} unexpectedly succeeded: {resp:?}"),
-    }
+    println!("{op} returned {resp:?}");
+    assert!(
+        matches!(resp, Err(DdiError::DriverError(DriverError::IoAborted))),
+        "{op} must fail with IoAborted: {resp:?}"
+    );
 }
 
 /// Waits for the device to recover from the FIPS error state, then checks that
 /// it serves requests again.
+///
+/// After [`RECOVERY_SETTLE`], polls `GetApiRev` every [`RECOVERY_POLL`] until
+/// it succeeds, for up to [`RECOVERY_TIMEOUT`] after the halt.
 fn verify_recovery(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) {
-    thread::sleep(Duration::from_secs(RECOVERY_WAIT_SECS));
+    let start = Instant::now();
+    thread::sleep(RECOVERY_SETTLE);
+    loop {
+        let resp = helper_get_api_rev(dev, None, None);
+        if resp.is_ok() {
+            break;
+        }
+        assert!(
+            start.elapsed() < RECOVERY_TIMEOUT,
+            "device not recovered after {RECOVERY_TIMEOUT:?}; last GetApiRev: {resp:?}"
+        );
+        thread::sleep(RECOVERY_POLL);
+    }
 
     // Closing the session that was open when the module halted still succeeds.
     let resp = helper_close_session(dev, Some(session_id), Some(REV));

@@ -17,6 +17,9 @@
 // Links the in-process socket server started before `main`.
 use std::fs;
 use std::panic::AssertUnwindSafe;
+use std::thread;
+use std::time::Duration;
+use std::time::Instant;
 
 use ddi_sock_server as _;
 use fs2::FileExt;
@@ -308,6 +311,35 @@ pub fn is_unsupported_cmd(err: &DdiError) -> bool {
     }
 }
 
+/// Upper bound on waiting for the unwrapping key to stop being pending, as in
+/// the DDI test suite.
+pub const UNWRAPPING_KEY_WAIT: Duration = Duration::from_secs(30 * 60);
+
+/// Interval between `GetUnwrappingKey` retries while the key is pending.
+pub const UNWRAPPING_KEY_RETRY: Duration = Duration::from_secs(5);
+
+/// Send `GetUnwrappingKey` until the firmware stops reporting the key pending,
+/// or until [`UNWRAPPING_KEY_WAIT`] has passed, and return the last response.
+pub fn poll_unwrapping_key(
+    dev: &mut <DdiTest as Ddi>::Dev,
+    sess_id: u16,
+) -> DdiResult<DdiGetUnwrappingKeyCmdResp> {
+    let deadline = Instant::now() + UNWRAPPING_KEY_WAIT;
+    loop {
+        let resp =
+            helper_get_unwrapping_key(dev, Some(sess_id), Some(DdiApiRev { major: 1, minor: 0 }));
+        if !matches!(
+            resp,
+            Err(DdiError::DdiStatus(DdiStatus::PendingKeyGeneration))
+        ) || Instant::now() >= deadline
+        {
+            return resp;
+        }
+        println!("Unwrapping key pending, retrying after {UNWRAPPING_KEY_RETRY:?}");
+        thread::sleep(UNWRAPPING_KEY_RETRY);
+    }
+}
+
 /// Get the partition's unwrapping key, waiting while the firmware reports it
 /// pending. Fails on any other error, or if the key isn't ready in time.
 ///
@@ -316,37 +348,14 @@ pub fn get_unwrapping_key(
     dev: &mut <DdiTest as Ddi>::Dev,
     sess_id: u16,
 ) -> (u16, Vec<u8>, MborByteArray<1024>) {
-    // If key is not found, re-check for key once every 5 seconds for up to 30 minutes.
-    let mut timeout_s = 30 * 60;
-    let interval_s = 5;
-    loop {
-        assert!(timeout_s > 0, "Unwrapping key generation took too long");
+    let resp = poll_unwrapping_key(dev, sess_id);
+    assert!(resp.is_ok(), "GetUnwrappingKey failed: {resp:?}");
+    let resp = resp.unwrap();
+    assert!(!resp.data.masked_key.is_empty());
 
-        let resp =
-            helper_get_unwrapping_key(dev, Some(sess_id), Some(DdiApiRev { major: 1, minor: 0 }));
-
-        if let Err(err) = resp {
-            assert!(
-                matches!(err, DdiError::DdiStatus(DdiStatus::PendingKeyGeneration)),
-                "{:?}",
-                err
-            );
-
-            std::thread::sleep(std::time::Duration::from_secs(interval_s));
-            timeout_s -= interval_s;
-            println!(
-                "Awaiting unwrapping key generation, will retry after {} seconds",
-                interval_s
-            );
-            continue;
-        }
-        let resp = resp.unwrap();
-        assert!(!resp.data.masked_key.is_empty());
-
-        return (
-            resp.data.key_id,
-            resp.data.pub_key.der.as_slice().to_vec(),
-            resp.data.masked_key,
-        );
-    }
+    (
+        resp.data.key_id,
+        resp.data.pub_key.der.as_slice().to_vec(),
+        resp.data.masked_key,
+    )
 }
