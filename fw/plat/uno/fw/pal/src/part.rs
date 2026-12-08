@@ -630,7 +630,8 @@ impl UnoHsmPal {
     ///   runs when `SetResource` arrives.
     ///
     /// Re-enabling an already-`Enabled` partition preserves its keys, PSKs,
-    /// and nonce.
+    /// and nonce, as does enabling one the host provisioned further
+    /// (`Initializing | Initialized`).
     /// Certificates and BK_BOOT are out of scope.
     ///
     /// A PF left `Faulted` by a failed PCIe-reset free is freed again first,
@@ -663,8 +664,12 @@ impl UnoHsmPal {
                 part.set_state(HsmPartState::Enabled);
                 Ok(())
             }
-            // Idempotent re-enable (e.g. an Admin/driver retry).
-            HsmPartState::Enabled => Ok(()),
+            // Idempotent re-enable (e.g. an Admin/driver retry), also of a
+            // partition the host provisioned further, as in the reference
+            // firmware, whose enable only marks the partition enabled.
+            HsmPartState::Enabled | HsmPartState::Initializing | HsmPartState::Initialized => {
+                Ok(())
+            }
             _ => Err(HsmError::InvalidArg),
         }
     }

@@ -830,7 +830,8 @@ impl StdHsmPal {
     /// Transitions `Allocated | Disabled → Enabled`. BK3's one-shot
     /// initialization is left as it is, as on the Uno PAL: a fresh or
     /// disabled partition has it unset, and a failed migration keeps it with
-    /// the sealed BK3.
+    /// the sealed BK3. An enabled partition, also one the host provisioned
+    /// further, stays as it is, as on the Uno PAL.
     pub async fn part_enable_internal(&self, pid: u8) -> HsmResult<()> {
         let table = self.table_mut();
         let idx = pid as usize;
@@ -838,6 +839,12 @@ impl StdHsmPal {
             return Err(HsmError::InvalidArg);
         }
         let state = table.entries[idx].state;
+        if matches!(
+            state,
+            HsmPartState::Enabled | HsmPartState::Initializing | HsmPartState::Initialized
+        ) {
+            return Ok(());
+        }
         if state != HsmPartState::Allocated && state != HsmPartState::Disabled {
             return Err(HsmError::InvalidArg);
         }
@@ -2320,6 +2327,34 @@ mod tests {
         pal.part_disable_internal(0).unwrap();
         assert_eq!(pal.table().entries[0].state, HsmPartState::Disabled);
         assert!(pal.part_disable_internal(NUM_PARTITIONS as u8).is_err());
+    }
+
+    #[tokio::test]
+    async fn enable_is_idempotent() {
+        let (_tx, rx) = async_channel::bounded(1);
+        let mut pal = StdHsmPal::new(rx, tokio::runtime::Handle::current());
+        let entry = &mut pal.part_table.get_mut().entries[0];
+        entry.state = HsmPartState::Allocated;
+        entry.res_mask = 1;
+        entry.vault = KeyVault::new(1);
+        pal.part_enable_internal(0).await.unwrap();
+        // An enabled partition, also one the host provisioned further, stays
+        // as it is.
+        for state in [
+            HsmPartState::Enabled,
+            HsmPartState::Initializing,
+            HsmPartState::Initialized,
+        ] {
+            let entry = &mut pal.table_mut().entries[0];
+            entry.state = state;
+            entry.sd_initialized = true;
+            pal.part_enable_internal(0).await.unwrap();
+            assert_eq!(pal.table().entries[0].state, state);
+            assert!(pal.table().entries[0].sd_initialized);
+        }
+        // A partition with no resources is not enabled.
+        assert!(pal.part_enable_internal(1).await.is_err());
+        assert_eq!(pal.table().entries[1].state, HsmPartState::Unallocated);
     }
 
     #[tokio::test]
