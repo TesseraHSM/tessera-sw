@@ -70,7 +70,7 @@ pub mod interrupt {
         /// RNG hardware health-test error (IRQ26, ISPR0 bit 26). Raised by
         /// the TRBG/DRBG continuous health tests (RCT, APT, chi-square,
         /// DRBG fault). NVIC-vectored to the fatal handler in
-        /// `tsra_fw_uno_fault` so it preempts any running code.
+        /// `tsra_fw_uno_fault` so it preempts the RNG read loop.
         #[allow(non_camel_case_types)]
         RNG_ERROR = 26,
 

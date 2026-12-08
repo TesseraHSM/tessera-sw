@@ -502,8 +502,8 @@ extern "C" fn collect_crash_dump_tcon_irq(ef: &ExceptionFrame) -> ! {
 /// adaptive proportion, chi-square) or the DRBG detect a fault. It masks
 /// this line and the wakeup1 receiver, logs the fault code, records a
 /// [`FailureCode::RngSelfTestFailure`] dump, signals the SP through Mailbox0,
-/// and halts. It does not fire wakeup1 at the peer; the SP drives
-/// device-wide recovery from its error state.
+/// and halts. It does not fire wakeup1 at the peer; the SP enters and holds
+/// the device-wide error state, and only a power-on reset restores service.
 ///
 /// Being NVIC-vectored, it preempts the synchronous RNG read loop, whose
 /// reset/retry policy would otherwise mask the fault.

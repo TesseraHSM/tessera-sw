@@ -235,12 +235,21 @@ pub struct DdiTestActionNegativeSelfTestReqInfo {
     pub neg_test_id: u32,
 }
 
+/// [`DdiTestAction::TriggerRngHwFailure`] selector for the adaptive
+/// proportion test (APT).
+pub const RNG_HW_FAILURE_APT: u32 = 0;
+
+/// [`DdiTestAction::TriggerRngHwFailure`] selector for the repetition count
+/// test (RCT).
+pub const RNG_HW_FAILURE_RCT: u32 = 1;
+
 /// Payload for [`DdiTestAction::TriggerRngHwFailure`].
 #[cfg_attr(feature = "fuzzing", derive(arbitrary::Arbitrary))]
 #[derive(Debug, Ddi)]
 #[ddi(map)]
 pub struct DdiTestActionRngHwFailureReqInfo {
-    /// RNG continuous health test to fail: `0` = APT, `1` = RCT.
+    /// RNG continuous health test to fail: [`RNG_HW_FAILURE_APT`] or
+    /// [`RNG_HW_FAILURE_RCT`].
     #[ddi(id = 1)]
     pub neg_test_id: u32,
 }

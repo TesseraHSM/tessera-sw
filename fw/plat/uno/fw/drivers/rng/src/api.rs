@@ -235,8 +235,8 @@ impl RngHealthTest {
     /// Not the boot negative-kind encoding (1 = RCT, 2 = APT).
     pub fn from_runtime_selector(selector: u32) -> HsmResult<Self> {
         match selector {
-            0 => Ok(Self::Apt),
-            1 => Ok(Self::Rct),
+            RUNTIME_SELECTOR_APT => Ok(Self::Apt),
+            RUNTIME_SELECTOR_RCT => Ok(Self::Rct),
             _ => Err(HsmError::InvalidArg),
         }
     }
@@ -265,6 +265,14 @@ impl RngHealthTest {
     }
 }
 
+/// Runtime `TriggerRngHwFailure` selector requesting an APT failure.
+#[cfg(feature = "fips_validation_hooks")]
+const RUNTIME_SELECTOR_APT: u32 = 0;
+
+/// Runtime `TriggerRngHwFailure` selector requesting an RCT failure.
+#[cfg(feature = "fips_validation_hooks")]
+const RUNTIME_SELECTOR_RCT: u32 = 1;
+
 /// Boot negative-kind value requesting an RCT failure.
 #[cfg(feature = "fips_validation_hooks")]
 const BOOT_KIND_RCT: u8 = 1;
@@ -278,8 +286,8 @@ const BOOT_KIND_APT: u8 = 2;
 /// Admin clears the DTCM `NEGATIVE_KIND` word at boot and writes the kind
 /// from the SP pre-operational request at global `0x6063_F87C`, which is the
 /// HSM's local `0x2003_F87C`. Only byte 0 is meaningful. The byte is cleared
-/// only when it selects an RNG health test, leaving other kinds for their
-/// owners, and the next boot calibrates normally.
+/// only when it selects an RNG health test, so the next boot calibrates
+/// normally; any other value is ignored and left in place.
 #[cfg(feature = "fips_validation_hooks")]
 fn take_boot_negative_health_test() -> Option<RngHealthTest> {
     use core::sync::atomic::fence;
