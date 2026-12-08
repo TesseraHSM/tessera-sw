@@ -16,7 +16,7 @@ tsra_fw_core_crypto_key_masking = { optional = true, workspace = true }
 tsra_fw_core_crypto_x509_builder = { workspace = true }
 tsra_fw_ddi_mbor = { workspace = true }
 tsra_fw_ddi_mbor_derive = { workspace = true }
-tsra_fw_ddi_mbor_types = { optional = true, workspace = true }
+tsra_fw_ddi_mbor_types = { workspace = true }
 tsra_fw_hsm_bulk = { workspace = true }
 tsra_fw_hsm_io = { workspace = true }
 tsra_fw_hsm_pal_traits = { workspace = true }
@@ -82,7 +82,6 @@ semihosting = [
 # production build.
 fips_validation_hooks = [
   "dep:tsra_fw_core_crypto_key_masking",
-  "dep:tsra_fw_ddi_mbor_types",
   "tsra_fw_uno_drivers_rng/fips_validation_hooks",
 ]
 tsra_test_hooks = []

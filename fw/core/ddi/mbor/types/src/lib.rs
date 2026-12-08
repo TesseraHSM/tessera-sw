@@ -96,6 +96,9 @@ pub enum DdiOp {
     GetSealedBk3 = 1112,
     SetSealedBk3 = 1113,
     ShaDigest = 2006,
+    /// Answered by the platform test-hook dispatch, not a core handler;
+    /// named here only so the session table can list it.
+    TestCapabilities = 2009,
 }
 
 // ── Key and crypto enums ───────────────────────────────────────────────
@@ -241,34 +244,6 @@ pub enum DdiAesKeySize {
     AesXtsBulk256 = 4,
     AesGcmBulk256 = 5,
     AesGcmBulk256Unapproved = 6,
-}
-
-// ── Session kind ───────────────────────────────────────────────────────
-
-pub enum DdiSessionKind {
-    None,
-    User,
-}
-
-impl From<DdiOp> for DdiSessionKind {
-    fn from(value: DdiOp) -> Self {
-        match value {
-            DdiOp::Invalid
-            | DdiOp::GetApiRev
-            | DdiOp::GetDeviceInfo
-            | DdiOp::GetCertChainInfo
-            | DdiOp::GetCertificate
-            | DdiOp::ShaDigest
-            | DdiOp::GetEstablishCredEncryptionKey
-            | DdiOp::EstablishCredential
-            | DdiOp::GetSessionEncryptionKey
-            | DdiOp::OpenSession
-            | DdiOp::InitBk3
-            | DdiOp::GetSealedBk3
-            | DdiOp::SetSealedBk3 => DdiSessionKind::None,
-            _ => DdiSessionKind::User,
-        }
-    }
 }
 
 // ── Shared structs ─────────────────────────────────────────────────────

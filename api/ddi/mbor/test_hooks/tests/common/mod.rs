@@ -25,6 +25,7 @@ use tsra_crypto::*;
 use tsra_ddi::*;
 use tsra_ddi_mbor_codec::MborByteArray;
 pub use tsra_ddi_mbor_test_helpers::*;
+use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_types::*;
 use x509::X509CertificateOp;
 use x509::*;
@@ -113,6 +114,38 @@ impl Drop for HardwareTestLock {
     fn drop(&mut self) {
         let _ = FileExt::unlock(&self.file);
     }
+}
+
+/// Entry gate for every test-hook test: call it first and return when it
+/// returns `false`.
+///
+/// Returns `false`, after printing why, on the socket simulator and when the
+/// firmware lacks any `TEST_CAP_*` bit in `required` (wrong test hooks
+/// compiled). Panics if the capability query fails: every image answers it,
+/// without a session. When it returns `true`, the test can treat its
+/// test-hook commands as supported.
+pub fn has_test_capabilities(required: u32) -> bool {
+    if sock_selected() {
+        println!("Skipped: test hooks need a device, not the socket simulator.");
+        return false;
+    }
+    let caps = {
+        let _hardware_test_lock = HardwareTestLock::acquire();
+        let ddi = DdiTest::default();
+        let dev_infos = ddi.dev_info_list();
+        let dev_info = dev_infos.first().expect("No devices found");
+        let dev = ddi.open_dev(&dev_info.path).unwrap();
+        helper_test_capabilities(&dev)
+    };
+    assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
+    let caps = caps.unwrap();
+    if caps & required != required {
+        println!(
+            "Skipped: wrong test hooks compiled (firmware caps {caps:#x}, test needs {required:#x})."
+        );
+        return false;
+    }
+    true
 }
 
 /// Run `test` against every discovered device, wrapping it in the shared
@@ -288,22 +321,4 @@ pub fn encrypt_userid_pin_for_open_session(
         .unwrap();
 
     (ddi_encrypted_credential, ddi_public_key)
-}
-
-/// Query the device kind (Virtual vs Physical). The FIPS-validation
-/// hooks only run on physical hardware.
-pub fn get_device_kind(dev: &mut <DdiTest as Ddi>::Dev) -> DdiDeviceKind {
-    let resp = helper_get_device_info(dev, None, Some(DdiApiRev { major: 1, minor: 0 })).unwrap();
-    resp.data.kind
-}
-
-/// True when the error is `UnsupportedCmd` — i.e. the firmware was not
-/// built with `fips_validation_hooks`, so the test should skip.
-pub fn is_unsupported_cmd(err: &DdiError) -> bool {
-    if let DdiError::DdiStatus(DdiStatus::UnsupportedCmd) = err {
-        println!("Firmware is not built with fips_validation_hooks.");
-        true
-    } else {
-        false
-    }
 }

@@ -5,9 +5,10 @@
 //!
 //! Compiled into every image, production included, so a host can tell a
 //! production image (no bits set) from a test image without relying on
-//! another command failing with `UnsupportedCmd`. The bits match the host
-//! test-hooks crate's `TEST_CAP_*` constants; unassigned bits are reserved
-//! and zero.
+//! another command failing with `UnsupportedCmd`. Sessionless (the core's
+//! MBOR session table lists it as `NoSession`), so it can be the first
+//! command a test sends. The bits match the host test-hooks crate's
+//! `TEST_CAP_*` constants; unassigned bits are reserved and zero.
 
 use tsra_fw_ddi_mbor::MborDecode;
 use tsra_fw_ddi_mbor::MborDecoder;

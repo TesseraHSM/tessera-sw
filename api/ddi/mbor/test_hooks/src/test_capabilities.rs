@@ -5,8 +5,9 @@
 //!
 //! Every firmware image answers this opcode, production images included (with
 //! no bits set), so a test can tell a production image from a test image
-//! without relying on another command failing with `UnsupportedCmd`. Like
-//! `TestAction`, it is an in-session command.
+//! without relying on another command failing with `UnsupportedCmd`. Unlike
+//! `TestAction`, it is sessionless, so a test can query it before opening any
+//! session.
 
 use pastey::paste;
 use tsra_ddi_mbor_codec::*;
@@ -14,7 +15,7 @@ use tsra_ddi_mbor_derive::Ddi;
 use tsra_ddi_mbor_types::*;
 
 /// Opcode for [`DdiTestCapabilitiesCmdReq`], claimed by platform dispatch.
-pub const DDI_OP_TEST_CAPABILITIES: DdiOp = DdiOp(2009);
+pub const DDI_OP_TEST_CAPABILITIES: DdiOp = DdiOp::TestCapabilities;
 
 /// Firmware built with Tessera test hooks (`tsra_test_hooks`): `TestAction`
 /// crash, ECC, GDMA and credential actions.
@@ -43,24 +44,27 @@ pub struct DdiTestCapabilitiesResp {
 
 ddi_op_req_resp!(DdiTestCapabilities);
 
-/// Query the test capabilities of the firmware on `dev`, on the open
-/// session `session_id`. Returns the `TEST_CAP_*` bitmap.
-pub fn helper_test_capabilities(
-    dev: &<tsra_ddi::TsraDdi as tsra_ddi::Ddi>::Dev,
-    session_id: u16,
-) -> tsra_ddi::DdiResult<u32> {
-    use tsra_ddi::DdiDev;
-
-    let req = DdiTestCapabilitiesCmdReq {
+fn test_capabilities_req() -> DdiTestCapabilitiesCmdReq {
+    DdiTestCapabilitiesCmdReq {
         hdr: DdiReqHdr {
             op: DDI_OP_TEST_CAPABILITIES,
-            sess_id: Some(session_id),
+            sess_id: None,
             rev: Some(DdiApiRev { major: 1, minor: 0 }),
         },
         data: DdiTestCapabilitiesReq {},
         ext: None,
-    };
-    dev.exec_op_mbor(&req, &mut None).map(|resp| resp.data.caps)
+    }
+}
+
+/// Query the test capabilities of the firmware on `dev`. Needs no session.
+/// Returns the `TEST_CAP_*` bitmap.
+pub fn helper_test_capabilities(
+    dev: &<tsra_ddi::TsraDdi as tsra_ddi::Ddi>::Dev,
+) -> tsra_ddi::DdiResult<u32> {
+    use tsra_ddi::DdiDev;
+
+    dev.exec_op_mbor(&test_capabilities_req(), &mut None)
+        .map(|resp| resp.data.caps)
 }
 
 #[cfg(test)]
@@ -68,16 +72,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn request_uses_capabilities_opcode() {
-        let req = DdiTestCapabilitiesCmdReq {
-            hdr: DdiReqHdr {
-                op: DDI_OP_TEST_CAPABILITIES,
-                sess_id: Some(1),
-                rev: Some(DdiApiRev { major: 1, minor: 0 }),
-            },
-            data: DdiTestCapabilitiesReq {},
-            ext: None,
-        };
+    fn request_is_sessionless_capabilities_opcode() {
+        let req = test_capabilities_req();
         assert_eq!(req.get_opcode(), DdiOp(2009));
+        assert_eq!(req.get_session_id(), None);
+        assert_eq!(
+            SessionControlKind::from(req.get_opcode()),
+            SessionControlKind::NoSession
+        );
     }
 }
