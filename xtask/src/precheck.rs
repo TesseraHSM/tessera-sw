@@ -19,6 +19,7 @@ use crate::copyright::Copyright;
 use crate::coverage::Coverage;
 use crate::coverage_report::CoverageReport;
 use crate::fmt::Fmt;
+#[cfg(not(target_os = "windows"))]
 use crate::fuzz_smoke::FuzzSmoke;
 use crate::fw_precheck::FwPrecheck;
 use crate::nextest::Nextest;
@@ -426,20 +427,23 @@ impl Xtask for Precheck {
             .run(ctx.clone())?;
         }
 
-        if stage.fuzz_smoke_uno {
-            FuzzSmoke {
-                transport: Some("sock".to_string()),
-                api_rev: Some("1_0".to_string()),
+        #[cfg(not(target_os = "windows"))]
+        {
+            if stage.fuzz_smoke_uno {
+                FuzzSmoke {
+                    transport: Some("sock".to_string()),
+                    api_rev: Some("1_0".to_string()),
+                }
+                .run(ctx.clone())?;
             }
-            .run(ctx.clone())?;
-        }
 
-        if stage.fuzz_smoke_duo {
-            FuzzSmoke {
-                transport: Some("sock".to_string()),
-                api_rev: Some("2_0".to_string()),
+            if stage.fuzz_smoke_duo {
+                FuzzSmoke {
+                    transport: Some("sock".to_string()),
+                    api_rev: Some("2_0".to_string()),
+                }
+                .run(ctx.clone())?;
             }
-            .run(ctx.clone())?;
         }
 
         if stage.fw_precheck {
