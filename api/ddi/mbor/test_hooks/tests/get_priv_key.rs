@@ -6,7 +6,7 @@
 //! These generate a key on the device and read its private material back
 //! with `GetPrivKey`. They only run on a device whose firmware is built
 //! with `fips_validation_hooks`; [`common::has_test_capabilities`] checks
-//! both before any setup and skips the case otherwise.
+//! it first, on the setup session, and skips the case otherwise.
 //!
 #![allow(clippy::unwrap_used)]
 
@@ -29,14 +29,14 @@ use tsra_ddi_mbor_types::DdiStatus;
 
 #[test]
 fn test_aes_get_and_validate_key() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             let key_id = create_aes_key(dev, session_id);
             let (key_type, raw_key) = retrieve_private_key(dev, session_id, key_id);
             assert_eq!(key_type, DdiKeyType::Aes128);
@@ -51,14 +51,14 @@ fn test_aes_get_and_validate_key() {
 
 #[test]
 fn test_aes_bulk_get_and_validate_key() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             let resp =
                 generate_aes_bulk_256_key(dev, session_id, DdiAesKeySize::AesGcmBulk256Unapproved);
             if matches!(
@@ -87,14 +87,14 @@ fn test_aes_bulk_get_and_validate_key() {
 
 #[test]
 fn test_secret_get_and_validate_key() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             let (secret_key_id1, secret_key_id2) =
                 create_ecdh_secrets(session_id, dev, DdiKeyType::Secret256);
             let (key_type1, secret1) = retrieve_private_key(dev, session_id, secret_key_id1);
@@ -109,14 +109,14 @@ fn test_secret_get_and_validate_key() {
 
 #[test]
 fn test_ecc_get_privkey() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             let (private_key_id, public_key) = generate_ecc_key(dev, session_id);
             let (key_type, mut private_key) = retrieve_private_key(dev, session_id, private_key_id);
             assert_eq!(key_type, DdiKeyType::Ecc256Private);
@@ -131,14 +131,14 @@ fn test_ecc_get_privkey() {
 
 #[test]
 fn test_ecc_get_privkey_key_not_found() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             let probe_key = generate_ecc_key(dev, session_id).0;
             helper_get_priv_key(dev, Some(session_id), probe_key).unwrap();
 
@@ -153,14 +153,14 @@ fn test_ecc_get_privkey_key_not_found() {
 
 #[test]
 fn test_ecc_get_privkey_deleted_key() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             let private_key_id = generate_ecc_key(dev, session_id).0;
             helper_get_priv_key(dev, Some(session_id), private_key_id).unwrap();
 
@@ -182,14 +182,14 @@ fn test_ecc_get_privkey_deleted_key() {
 
 #[test]
 fn test_ecc_get_privkey_no_session() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             let private_key_id = generate_ecc_key(dev, session_id).0;
             helper_get_priv_key(dev, Some(session_id), private_key_id).unwrap();
 
@@ -210,14 +210,14 @@ fn test_ecc_get_privkey_no_session() {
 
 #[test]
 fn test_ecc_get_privkey_incorrect_session() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             let private_key_id = generate_ecc_key(dev, session_id).0;
             helper_get_priv_key(dev, Some(session_id), private_key_id).unwrap();
 
@@ -234,14 +234,14 @@ fn test_ecc_get_privkey_incorrect_session() {
 
 #[test]
 fn test_var_hmac_sha256() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             validate_variable_hmac_key(
                 dev,
                 session_id,
@@ -256,14 +256,14 @@ fn test_var_hmac_sha256() {
 
 #[test]
 fn test_var_hmac_sha384() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             validate_variable_hmac_key(
                 dev,
                 session_id,
@@ -278,14 +278,14 @@ fn test_var_hmac_sha384() {
 
 #[test]
 fn test_var_hmac_sha512() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             validate_variable_hmac_key(
                 dev,
                 session_id,

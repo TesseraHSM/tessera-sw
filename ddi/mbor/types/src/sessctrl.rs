@@ -56,8 +56,7 @@ impl From<DdiOp> for SessionControlKind {
             | DdiOp::GetSealedBk3
             | DdiOp::SetSealedBk3
             | DdiOp::SetInitBk3Pin
-            | DdiOp::SecureInitBk3
-            | DdiOp::TestCapabilities => SessionControlKind::NoSession,
+            | DdiOp::SecureInitBk3 => SessionControlKind::NoSession,
 
             DdiOp::OpenSession => SessionControlKind::Open,
 

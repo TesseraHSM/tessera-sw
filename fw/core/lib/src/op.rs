@@ -53,8 +53,7 @@ pub(crate) fn sess_ctrl_from_mbor_op(op: tsra_fw_ddi_mbor_types::DdiOp) -> HsmSe
         | DdiOp::GetSealedBk3
         | DdiOp::InitBk3
         | DdiOp::SetSealedBk3
-        | DdiOp::EstablishCredential
-        | DdiOp::TestCapabilities => HsmSessCtrl::NoSession,
+        | DdiOp::EstablishCredential => HsmSessCtrl::NoSession,
         DdiOp::OpenSession => HsmSessCtrl::Open,
         DdiOp::CloseSession => HsmSessCtrl::Close,
         _ => HsmSessCtrl::InSession,

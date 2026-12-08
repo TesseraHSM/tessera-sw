@@ -95,10 +95,6 @@ pub enum DdiOp {
     InitBk3 = 1111,
     GetSealedBk3 = 1112,
     SetSealedBk3 = 1113,
-    /// Answered in every image, production included, by the platform
-    /// dispatch rather than a core handler; named here so the session table
-    /// can list it.
-    TestCapabilities = 1116,
     ShaDigest = 2006,
 }
 

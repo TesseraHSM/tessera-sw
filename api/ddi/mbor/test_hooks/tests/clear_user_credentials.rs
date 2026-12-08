@@ -7,9 +7,9 @@
 //! open session and asserts the platform handler reports success. The
 //! action needs no request-specific payload.
 //!
-//! Requires a device whose firmware is built with `tsra_test_hooks`;
-//! [`common::has_test_capabilities`] checks it before any setup and skips the
-//! case otherwise.
+//! Requires firmware built with `tsra_test_hooks`;
+//! [`common::has_test_capabilities`] checks it first, on the setup session,
+//! and skips the case otherwise.
 
 #![allow(clippy::unwrap_used)]
 
@@ -35,14 +35,14 @@ use tsra_ddi_mbor_types::DdiStatus;
 
 #[test]
 fn test_part_prov_only_once() {
-    if !has_test_capabilities(TEST_CAP_TSRA_TEST_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             let key_properties =
                 common::helper_key_properties(DdiKeyUsage::EncryptDecrypt, DdiKeyAvailability::App);
             let resp = common::helper_aes_generate(

@@ -11,9 +11,10 @@
 //! `bulk_crypto` and on the HSM otherwise. All other IDs run on the HSM.
 //!
 //! Behaviour on this firmware:
-//! - Requires a **hardware** device and firmware built with
-//!   `tsra_test_hooks`; [`common::has_test_capabilities`] checks both before
-//!   any setup and skips the case otherwise.
+//! - Requires firmware built with `tsra_test_hooks`;
+//!   [`common::has_test_capabilities`] checks it first, on the setup
+//!   session, and skips the case otherwise (production images and the
+//!   socket simulator have no test hooks).
 //! - With `fips_validation_hooks` (on both CP cores) the selected self-test
 //!   fails and the device enters the FIPS error state.
 
@@ -48,14 +49,15 @@ fn trigger_negative_periodic_cast() {
         println!("TSRA_NEGATIVE_TEST_ID not set or invalid; skipping.");
         return;
     }
-    if !has_test_capabilities(TEST_CAP_TSRA_TEST_HOOKS) {
-        return;
-    }
 
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             let test_id = read_neg_self_test_env_variable("TSRA_NEGATIVE_TEST_ID")
                 .expect("TSRA_NEGATIVE_TEST_ID validated before setup");
 

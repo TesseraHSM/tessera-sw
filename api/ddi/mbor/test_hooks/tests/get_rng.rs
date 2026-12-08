@@ -3,9 +3,9 @@
 
 //! Integration tests for the `TestAction::GetRng` FIPS-validation hook.
 //!
-//! These require a device whose firmware is built with
-//! `fips_validation_hooks`; [`common::has_test_capabilities`] checks both
-//! before any setup and skips the case otherwise.
+//! These require firmware built with `fips_validation_hooks`;
+//! [`common::has_test_capabilities`] checks it first, on the setup session,
+//! and skips the case otherwise.
 //! Random payloads are never printed.
 
 #![allow(clippy::unwrap_used)]
@@ -24,14 +24,14 @@ use tsra_ddi_mbor_types::DdiStatus;
 
 #[test]
 fn test_get_rng_invalid_session() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             let resp = helper_get_rng(dev, Some(session_id ^ 1), 32);
             assert!(matches!(
                 resp,
@@ -45,14 +45,14 @@ fn test_get_rng_invalid_session() {
 
 #[test]
 fn test_get_rng_no_session() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, _path, _session_id| {
+        |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             let resp = helper_get_rng(dev, None, 32);
             assert!(matches!(
                 resp,
@@ -66,14 +66,14 @@ fn test_get_rng_no_session() {
 
 #[test]
 fn test_get_rng_smaller_than_max() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             validate_random_output(dev, session_id, 32);
         },
     );
@@ -81,14 +81,14 @@ fn test_get_rng_smaller_than_max() {
 
 #[test]
 fn test_get_rng_equal_to_max() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             validate_random_output(dev, session_id, 64);
         },
     );
@@ -96,14 +96,14 @@ fn test_get_rng_equal_to_max() {
 
 #[test]
 fn test_get_rng_greater_than_max() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             let resp = helper_get_rng(dev, Some(session_id), 65);
             assert!(matches!(
                 resp,
@@ -115,14 +115,14 @@ fn test_get_rng_greater_than_max() {
 
 #[test]
 fn test_get_rng_boundary_lengths() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             for rng_len in [0, 1, 3, 63] {
                 retrieve_random(dev, session_id, rng_len);
             }
@@ -132,14 +132,14 @@ fn test_get_rng_boundary_lengths() {
 
 #[test]
 fn test_get_rng_max_u8_rejected() {
-    if !has_test_capabilities(TEST_CAP_FIPS_VALIDATION_HOOKS) {
-        return;
-    }
-
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             let resp = helper_get_rng(dev, Some(session_id), u8::MAX);
             assert!(matches!(
                 resp,
