@@ -52,13 +52,15 @@ impl<P: AdminPal> Admin<P> {
             let request = match self.rng.deadline.get() {
                 Some(deadline) => {
                     let left = deadline.saturating_sub(self.pal.now_ms());
-                    match select(self.pal.hsm_request(), self.pal.sleep_ms(left as u32)).await {
-                        Either::First(request) => request,
-                        Either::Second(()) => {
+                    // The guard first: requests ready meanwhile do not put
+                    // off its expiry.
+                    match select(self.pal.sleep_ms(left as u32), self.pal.hsm_request()).await {
+                        Either::First(()) => {
                             // The test did not finish: IO stays paused.
                             error!(self, "rng: self-test done not received");
                             self.pal.fips_error()
                         }
+                        Either::Second(request) => request,
                     }
                 }
                 None => self.pal.hsm_request().await,

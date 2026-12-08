@@ -607,7 +607,11 @@ impl AdminPlatform for Fake {
     }
 
     fn fips_error(&self) -> ! {
-        panic!("FIPS error state, paused {:?}", self.paused.get());
+        let replies = self.hsm_replies.borrow().len();
+        panic!(
+            "FIPS error state, paused {:?}, HSM replies {replies}",
+            self.paused.get()
+        );
     }
 
     fn fatal(&self, reason: &'static str) -> ! {
@@ -1086,8 +1090,9 @@ impl AdminSp for Fake {
     async fn sp_doe(&self, timeout_ms: u32) -> AdminResult<IpcStatus> {
         self.doe_calls.borrow_mut().push("sp");
         if self.sp_doe_silent.get() {
-            self.sleep_ms(timeout_ms).await;
+            // Sent: the SP owns the buffer until it replies.
             self.sp_doe_late.set(true);
+            self.sleep_ms(timeout_ms).await;
             return Err(AdminError::Timeout);
         }
         self.sleep_ms(self.sp_doe_delay.get()).await;

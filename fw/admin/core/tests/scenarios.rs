@@ -1049,6 +1049,29 @@ fn late_rng_done_is_fatal() {
     });
 }
 
+/// Requests ready as the guard expires do not put off the FIPS error state.
+#[test]
+#[should_panic(expected = "FIPS error state, paused (true, false), HSM replies 1")]
+fn rng_guard_expiry_comes_before_ready_requests() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    let request = |kind, header| {
+        let request = HsmRequest { kind, header };
+        fake.hsm_requests.borrow_mut().push_back(request);
+    };
+    run(&admin, async {
+        enable(fake, PF).await;
+        request(HsmRequestKind::RngPrepare, 1);
+        until(|| !fake.hsm_replies.borrow().is_empty()).await;
+        fake.now.set(fake.now.get() + 1_000);
+        for header in 2..5 {
+            request(HsmRequestKind::Unsupported, header);
+        }
+        idle(fake, 10).await;
+        unreachable!("still running: replies {:?}", fake.hsm_replies.borrow());
+    });
+}
+
 #[test]
 fn doe_exchanges() {
     let admin = start(Fake::link_up());
