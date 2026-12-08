@@ -9,10 +9,10 @@
 //! so logging never waits for the UART. The fault handlers flush the ring
 //! and then write synchronously.
 //!
-//! Warnings and errors are always logged; info messages only with the
-//! `info` feature. When the ring is full, a warning or an error takes the
-//! place of the oldest queued info message, and any other message is
-//! dropped; dropped messages are counted and reported.
+//! [`MAX_LEVEL`] selects the messages logged. When the ring is full, a
+//! warning or an error takes the place of the oldest queued info message,
+//! and any other message is dropped; dropped messages are counted and
+//! reported.
 //!
 //! Lines look like `[0:INFO] [1234] message 0x1f 0x0`: the core number,
 //! the level, milliseconds since boot, the message and its arguments in
@@ -34,7 +34,7 @@ use tsra_fw_uno_reg_soc::uart::regs::UartRegs;
 // SAFETY: UART_BASE is the fixed MMIO address of the UART, always mapped.
 const UART: StaticRef<UartRegs> = unsafe { StaticRef::new(UART_BASE as *const UartRegs) };
 
-/// Message severity.
+/// Message severity, most severe first.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Level {
     /// Something failed.
@@ -43,6 +43,20 @@ pub enum Level {
     Warn,
     /// A notable event.
     Info,
+}
+
+/// The least severe messages logged: warnings and errors.
+/// `Some(Level::Info)` logs info messages too, which, with every function
+/// busy, the controller events alone would make more than the UART takes.
+/// `None` logs nothing, not even on the fault paths.
+pub const MAX_LEVEL: Option<Level> = Some(Level::Warn);
+
+/// Whether messages of `level` are logged.
+const fn enabled(level: Level) -> bool {
+    match MAX_LEVEL {
+        Some(max) => level as u8 <= max as u8,
+        None => false,
+    }
 }
 
 /// Most arguments a message carries.
@@ -185,7 +199,12 @@ impl Ring {
         }
         if self.dropped != 0 {
             let entry = Entry {
-                level: Level::Warn,
+                // Only messages logged are counted: errors at least.
+                level: if enabled(Level::Warn) {
+                    Level::Warn
+                } else {
+                    Level::Error
+                },
                 nargs: 1,
                 time_ms: 0,
                 msg: "log: messages dropped",
@@ -237,11 +256,11 @@ impl Logger {
         }
     }
 
-    /// Queues a message. Arguments past [`MAX_ARGS`] are dropped. Info
-    /// messages are dropped without the `info` feature; when the ring is
-    /// full, see the module documentation.
+    /// Queues a message. Arguments past [`MAX_ARGS`] are dropped. Messages
+    /// [`MAX_LEVEL`] leaves out are not queued; when the ring is full, see
+    /// the module documentation.
     pub fn log(&self, level: Level, time_ms: u32, msg: &'static str, args: &[u32]) {
-        if level == Level::Info && !cfg!(feature = "info") {
+        if !enabled(level) {
             return;
         }
         let mut entry = Entry {
@@ -294,9 +313,13 @@ impl Logger {
         });
     }
 
-    /// Flushes the queue and writes a message synchronously (fault paths).
+    /// Flushes the queue and writes a message synchronously (fault paths),
+    /// if [`MAX_LEVEL`] logs it.
     pub fn write_now(&self, level: Level, msg: &'static str, args: &[u32]) {
         self.flush();
+        if !enabled(level) {
+            return;
+        }
         let mut entry = Entry {
             level,
             nargs: args.len().min(MAX_ARGS) as u8,
@@ -315,9 +338,13 @@ impl Logger {
         }
     }
 
-    /// Writes text synchronously, after whatever is queued (fault paths).
+    /// Writes error text synchronously, after whatever is queued (fault
+    /// paths), if [`MAX_LEVEL`] logs errors.
     pub fn write_str_now(&self, s: &str) {
         self.flush();
+        if !enabled(Level::Error) {
+            return;
+        }
         for byte in s.bytes() {
             while !tx_ready() {}
             tx(match byte {

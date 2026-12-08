@@ -31,8 +31,6 @@ tsra_fw_uno_admin_pal = { workspace = true }
 fips_validation_hooks = ["tsra_fw_uno_admin_pal/fips_validation_hooks"]
 # Matches the HSM's bulk_crypto; see the PAL's feature.
 bulk_crypto = ["tsra_fw_uno_admin_pal/bulk_crypto"]
-# Log info messages on the UART too; see the PAL's feature.
-info_log = ["tsra_fw_uno_admin_pal/info_log"]
 
 [lints]
 workspace = true
