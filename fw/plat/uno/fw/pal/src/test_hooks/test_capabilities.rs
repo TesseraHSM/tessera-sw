@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! `TestCapabilities` (`DdiOp` 2009): report the test-only features built in.
+//! `TestCapabilities` (`DdiOp` 1116): report the test-only features built in.
 //!
 //! Compiled into every image, production included, so a host can tell a
 //! production image (no bits set) from a test image without relying on

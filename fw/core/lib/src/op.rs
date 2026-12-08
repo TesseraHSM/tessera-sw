@@ -149,7 +149,7 @@ mod tests {
     /// opening a session; its wire value is shared with the host.
     #[test]
     fn mbor_test_capabilities_is_sessionless() {
-        assert_eq!(DdiOp::TestCapabilities, DdiOp(2009));
+        assert_eq!(DdiOp::TestCapabilities, DdiOp(1116));
         assert_eq!(
             sess_ctrl_from_mbor_op(DdiOp::TestCapabilities),
             HsmSessCtrl::NoSession

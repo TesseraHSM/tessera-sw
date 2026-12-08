@@ -27,7 +27,7 @@
 //! - [`mbor_dispatch`] — the router: it decodes the envelope once, checks
 //!   the opcode, and hands the request data to the matching handler.
 //! - [`test_action`] — the `TestAction` (`DdiOp` 2004) handler.
-//! - [`test_capabilities`] — the `TestCapabilities` (`DdiOp` 2009) handler.
+//! - [`test_capabilities`] — the `TestCapabilities` (`DdiOp` 1116) handler.
 //! - [`get_priv_key`] / [`raw_key_import`] — FIPS-validation action handlers.
 //! - [`get_rng`] — the `GetRng` FIPS-validation action handler.
 //!
