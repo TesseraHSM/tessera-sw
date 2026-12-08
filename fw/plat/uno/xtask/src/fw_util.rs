@@ -34,15 +34,36 @@ pub const ADMIN_VALIDATION_FEATURES: &str = "tsra_fw_uno_admin_app/fips_validati
 /// self-tests the HSM runs.
 pub const ADMIN_BULK_CRYPTO_FEATURE: &str = "tsra_fw_uno_admin_app/bulk_crypto";
 
-/// The features that select the HSM's `bulk_crypto`: the app's and the
-/// PAL's, which it enables and which decides the HSM's self-tests.
-const HSM_BULK_CRYPTO_FEATURES: [&str; 2] = [BULK_CRYPTO_FEATURE, "tsra_fw_uno_pal/bulk_crypto"];
+/// The features that select the HSM's `bulk_crypto`: the app's, the PAL's,
+/// which it enables and which decides the HSM's self-tests, and the bare
+/// name, which Cargo enables in every workspace member that has it.
+const HSM_BULK_CRYPTO_FEATURES: [&str; 3] = [
+    BULK_CRYPTO_FEATURE,
+    "tsra_fw_uno_pal/bulk_crypto",
+    "bulk_crypto",
+];
 
-/// The features that select the admin core's `bulk_crypto`: the app's and
-/// the PAL's, which it enables.
-const ADMIN_BULK_CRYPTO_FEATURES: [&str; 2] = [
+/// The features that select the admin core's `bulk_crypto`: the app's, the
+/// PAL's, which it enables, and the bare name.
+const ADMIN_BULK_CRYPTO_FEATURES: [&str; 3] = [
     ADMIN_BULK_CRYPTO_FEATURE,
     "tsra_fw_uno_admin_pal/bulk_crypto",
+    "bulk_crypto",
+];
+
+/// The features that select the HSM's `fips_validation_hooks`: the PAL's
+/// and the bare name.
+const HSM_FIPS_HOOKS_FEATURES: [&str; 2] = [
+    "tsra_fw_uno_pal/fips_validation_hooks",
+    "fips_validation_hooks",
+];
+
+/// The features that select the admin core's `fips_validation_hooks`: the
+/// app's, the PAL's, which it enables, and the bare name.
+const ADMIN_FIPS_HOOKS_FEATURES: [&str; 3] = [
+    ADMIN_VALIDATION_FEATURES,
+    "tsra_fw_uno_admin_pal/fips_validation_hooks",
+    "fips_validation_hooks",
 ];
 
 /// The features of a Cargo feature list, separated by commas or whitespace
@@ -54,23 +75,27 @@ fn feature_list(features: Option<&str>) -> impl Iterator<Item = &str> {
         .filter(|f| !f.is_empty())
 }
 
-/// Whether the firmware `features` select the HSM's `bulk_crypto`.
-fn has_bulk_crypto(features: Option<&str>) -> bool {
-    feature_list(features).any(|f| HSM_BULK_CRYPTO_FEATURES.contains(&f))
+/// Whether the feature list `features` has one of `names`.
+fn has_any(features: Option<&str>, names: &[&str]) -> bool {
+    feature_list(features).any(|f| names.contains(&f))
 }
 
 /// The comma-separated admin core features for a build with the firmware
-/// `features` and the requested `admin_features`. The admin core's
-/// `bulk_crypto` follows the HSM's: it is added when the HSM has it, and
-/// requesting it without the HSM's is an error, since the images would
-/// then disagree on the self-tests the HSM runs.
+/// `features` and the requested `admin_features`, checked before anything
+/// is built. The admin core's `bulk_crypto` follows the HSM's: it is added
+/// when the HSM has it, and requesting it without the HSM's is an error,
+/// since the images would then disagree on the self-tests the HSM runs. The
+/// admin core's `fips_validation_hooks` needs the HSM's: the admin core
+/// takes the security processor's negative self-test request and passes it
+/// to the HSM, which ignores it without its own (the HSM's alone serves its
+/// periodic self-tests).
 pub fn admin_features(
     features: Option<&str>,
     admin_features: Option<&str>,
 ) -> anyhow::Result<String> {
     let mut list: Vec<&str> = feature_list(admin_features).collect();
-    let hsm = has_bulk_crypto(features);
-    let admin = list.iter().any(|f| ADMIN_BULK_CRYPTO_FEATURES.contains(f));
+    let hsm = has_any(features, &HSM_BULK_CRYPTO_FEATURES);
+    let admin = has_any(admin_features, &ADMIN_BULK_CRYPTO_FEATURES);
     anyhow::ensure!(
         hsm || !admin,
         "the admin core's bulk_crypto follows the firmware's: build with --features {BULK_CRYPTO_FEATURE} instead"
@@ -78,6 +103,12 @@ pub fn admin_features(
     if hsm && !admin {
         list.push(ADMIN_BULK_CRYPTO_FEATURE);
     }
+    anyhow::ensure!(
+        has_any(features, &HSM_FIPS_HOOKS_FEATURES)
+            || !has_any(admin_features, &ADMIN_FIPS_HOOKS_FEATURES),
+        "the admin core's fips_validation_hooks need the firmware's: add --features {}",
+        HSM_FIPS_HOOKS_FEATURES[0]
+    );
     Ok(list.join(","))
 }
 
@@ -193,11 +224,13 @@ mod tests {
 
     #[test]
     fn hsm_bulk_crypto_in_any_spelling() {
-        assert!(has_bulk_crypto(Some("tsra_fw_uno_pal/bulk_crypto")));
-        assert!(has_bulk_crypto(Some("a/b tsra_fw_uno_app/bulk_crypto")));
-        assert!(has_bulk_crypto(Some("a/b,\ttsra_fw_uno_pal/bulk_crypto ")));
-        assert!(!has_bulk_crypto(Some(VALIDATION_FEATURES)));
-        assert!(!has_bulk_crypto(None));
+        let has = |f| has_any(Some(f), &HSM_BULK_CRYPTO_FEATURES);
+        assert!(has("tsra_fw_uno_pal/bulk_crypto"));
+        assert!(has("a/b tsra_fw_uno_app/bulk_crypto"));
+        assert!(has("a/b,\ttsra_fw_uno_pal/bulk_crypto "));
+        assert!(has("bulk_crypto"));
+        assert!(!has(VALIDATION_FEATURES));
+        assert!(!has_any(None, &HSM_BULK_CRYPTO_FEATURES));
     }
 
     #[test]
@@ -205,12 +238,33 @@ mod tests {
         let hooks = ADMIN_VALIDATION_FEATURES;
         let both = format!("{hooks},{ADMIN_BULK_CRYPTO_FEATURE}");
         let pal = "tsra_fw_uno_pal/bulk_crypto";
-        assert_eq!(admin_features(Some(pal), Some(hooks)).unwrap(), both);
-        assert_eq!(admin_features(Some(pal), Some(&both)).unwrap(), both);
-        assert_eq!(admin_features(None, Some(hooks)).unwrap(), hooks);
+        let fw = format!("{VALIDATION_FEATURES},{pal}");
+        assert_eq!(admin_features(Some(&fw), Some(hooks)).unwrap(), both);
+        assert_eq!(admin_features(Some(&fw), Some(&both)).unwrap(), both);
+        assert_eq!(
+            admin_features(Some("bulk_crypto"), None).unwrap(),
+            ADMIN_BULK_CRYPTO_FEATURE
+        );
         assert_eq!(admin_features(None, None).unwrap(), "");
-        let admin_pal = "tsra_fw_uno_admin_pal/bulk_crypto";
-        assert!(admin_features(None, Some(admin_pal)).is_err());
+        assert!(admin_features(None, Some("tsra_fw_uno_admin_pal/bulk_crypto")).is_err());
+        assert!(admin_features(None, Some("bulk_crypto")).is_err());
         assert!(admin_features(Some(VALIDATION_FEATURES), Some(&both)).is_err());
+    }
+
+    #[test]
+    fn admin_validation_hooks_need_the_hsm_ones() {
+        let hooks = ADMIN_VALIDATION_FEATURES;
+        assert_eq!(
+            admin_features(Some(VALIDATION_FEATURES), Some(hooks)).unwrap(),
+            hooks
+        );
+        assert_eq!(
+            admin_features(Some("fips_validation_hooks"), Some("fips_validation_hooks")).unwrap(),
+            "fips_validation_hooks"
+        );
+        // The HSM's alone serve its periodic self-tests.
+        assert_eq!(admin_features(Some(VALIDATION_FEATURES), None).unwrap(), "");
+        assert!(admin_features(None, Some(hooks)).is_err());
+        assert!(admin_features(Some(BULK_CRYPTO_FEATURE), Some("fips_validation_hooks")).is_err());
     }
 }
