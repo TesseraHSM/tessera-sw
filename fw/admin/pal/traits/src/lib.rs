@@ -35,7 +35,8 @@
 //! - Wire formats (IPC messages, queue entries, register layouts) stay in
 //!   the platform. The core works with the decoded types in [`types`].
 //! - Every `async` method is cancel-safe: dropping its future leaves the
-//!   platform able to serve the next call.
+//!   platform able to serve the next call. The exception is
+//!   [`AdminIo::post_cqe`], which the caller awaits to the end.
 
 #![no_std]
 #![allow(async_fn_in_trait)]

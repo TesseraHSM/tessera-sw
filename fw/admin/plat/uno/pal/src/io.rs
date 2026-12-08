@@ -298,6 +298,9 @@ impl QueueIo {
         }
     }
 
+    /// Posts `cmd`'s completion and waits until the queue controller reports
+    /// it written. Not cancel-safe (see `AdminIo::post_cqe`): a dropped call
+    /// keeps its completion slot.
     pub async fn post(&self, cmd: &AdminCmd, completion: AdminCompletion) -> AdminResult<()> {
         let id = u32::from(cmd.pfn.cntrl_id());
         // The hardware fills in the submission queue head and id, and the

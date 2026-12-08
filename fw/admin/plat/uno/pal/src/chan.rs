@@ -107,7 +107,7 @@ pub struct Channels {
     sp_srv: Responder,
     stop_if: Responder,
     reset_lock: Mutex<NoopRawMutex, ()>,
-    /// Header of a DOE request to the SP that got no reply in time.
+    /// Header of a DOE request to the SP whose reply has not arrived.
     sp_doe_late: Cell<Option<u32>>,
 }
 
@@ -202,14 +202,32 @@ impl Channels {
     /// Sends `request` on `client`, whose lock the caller holds, and waits
     /// until `deadline` for its reply. Errors as for [`Self::request`].
     async fn exchange(&self, client: &Client, request: Msg, deadline: Instant) -> AdminResult<Msg> {
-        let header = request[0];
+        self.send(client, &request, deadline).await?;
+        self.reply(client, request[0], deadline).await
+    }
+
+    /// Sends `request` on `client`, whose lock the caller holds, waiting
+    /// until `deadline` for room ([`AdminError::NoResource`] if there is
+    /// none). Replies left from earlier requests are discarded, a DOE
+    /// request's late reply noted.
+    async fn send(&self, client: &Client, request: &Msg, deadline: Instant) -> AdminResult<()> {
         // The peer may still hold an earlier request that timed out.
-        while !client.chan.send(&self.ipc, &request) {
+        while !client
+            .chan
+            .send(&self.ipc, request, |reply| self.note_reply(reply))
+        {
             if Instant::now() >= deadline {
                 return Err(AdminError::NoResource);
             }
             self.doorbell(client.chan.rx_desc).await;
         }
+        Ok(())
+    }
+
+    /// Waits until `deadline` for the reply to the request with `header`
+    /// sent on `client`, whose lock the caller holds
+    /// ([`AdminError::Timeout`] if it does not come).
+    async fn reply(&self, client: &Client, header: u32, deadline: Instant) -> AdminResult<Msg> {
         loop {
             if let Some(reply) = client.chan.poll_reply(|m| {
                 self.note_reply(m);
@@ -251,8 +269,10 @@ impl Channels {
     /// Sends a DOE request to the SP (built with a fresh tag) and returns
     /// the reply. The time limit also covers the wait for the channel, which
     /// a TDISP notification may hold for long: if the channel stays busy,
-    /// the request is not sent ([`AdminError::NoResource`]). A request the
-    /// SP did not answer is remembered (see [`Self::sp_doe_pending`]).
+    /// the request is not sent ([`AdminError::NoResource`]). A request is
+    /// remembered from the moment it is sent until its reply arrives, also
+    /// if the reply comes too late or this call is dropped meanwhile (see
+    /// [`Self::sp_doe_pending`]).
     pub async fn sp_doe(&self, build: impl FnOnce(u8) -> Msg, timeout_ms: u32) -> AdminResult<Msg> {
         let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms));
         let Either::First(_guard) = select(self.sp.lock.lock(), Timer::at(deadline)).await else {
@@ -262,14 +282,14 @@ impl Channels {
             return Err(AdminError::NoResource);
         }
         let request = build(self.sp.next_tag());
-        let result = self.exchange(&self.sp, request, deadline).await;
-        if let Err(AdminError::Timeout) = result {
-            self.sp_doe_late.set(Some(request[0]));
-        }
-        result
+        self.send(&self.sp, &request, deadline).await?;
+        // Until the reply that matches clears it (see `note_reply`).
+        self.sp_doe_late.set(Some(request[0]));
+        self.reply(&self.sp, request[0], deadline).await
     }
 
-    /// Whether the SP has not yet answered a DOE request that timed out.
+    /// Whether the SP has not yet answered a DOE request sent earlier (see
+    /// [`Self::sp_doe`]).
     pub fn sp_doe_pending(&self) -> bool {
         if self.sp_doe_late.get().is_none() {
             return false;
@@ -284,8 +304,8 @@ impl Channels {
         self.sp_doe_late.get().is_some()
     }
 
-    /// Notes a reply taken from a ring: the late reply to a DOE request
-    /// frees the DOE buffer.
+    /// Notes a reply taken from a ring: the reply to a DOE request, also a
+    /// late one, frees the DOE buffer.
     fn note_reply(&self, reply: &Msg) {
         if self
             .sp_doe_late

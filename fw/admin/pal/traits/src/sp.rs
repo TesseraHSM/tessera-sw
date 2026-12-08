@@ -79,11 +79,14 @@ pub trait AdminSp {
     fn sp_stop_if_reply(&self, request: &StopIfRequest, status: IpcStatus);
 
     /// Asks the SP to process the DOE request in the mailbox buffer and
-    /// waits for its reply.
+    /// waits for its reply. Once the request is sent, the SP owns the buffer
+    /// until its reply arrives, also if this future is dropped meanwhile
+    /// (see [`Self::sp_doe_pending`]).
     async fn sp_doe(&self, timeout_ms: u32) -> AdminResult<IpcStatus>;
 
-    /// Whether the SP may still be processing a DOE request whose reply
-    /// timed out: the mailbox buffer is not free until its reply arrives.
+    /// Whether the SP may still own the mailbox buffer: a DOE request was
+    /// sent and its reply has not arrived (it timed out, or the call was
+    /// dropped). The buffer is not free until it does.
     fn sp_doe_pending(&self) -> bool;
 
     /// Sends a TDISP notification to the SP and waits for its reply.
