@@ -74,7 +74,7 @@ mod tests {
     #[test]
     fn request_is_sessionless_capabilities_opcode() {
         let req = test_capabilities_req();
-        assert_eq!(req.get_opcode(), DdiOp(2009));
+        assert_eq!(req.get_opcode(), DdiOp(1116));
         assert_eq!(req.get_session_id(), None);
         assert_eq!(
             SessionControlKind::from(req.get_opcode()),

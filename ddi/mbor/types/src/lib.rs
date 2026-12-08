@@ -185,13 +185,14 @@ pub enum DdiOp {
     /// Secure Init BK3 (FIPS BK3 secure provisioning, Phase 4)
     SecureInitBk3 = 1115,
 
+    /// Test capabilities: which test-only features the firmware image has.
+    /// Answered by every image, production included (no bits set), through
+    /// the platform dispatch. Host wire types live in
+    /// `tsra_ddi_mbor_test_hooks`.
+    TestCapabilities = 1116,
+
     /// SHA Digest
     ShaDigest = 2006,
-
-    /// Test capabilities, answered by the platform test-hook dispatch in
-    /// every firmware image. Host wire types live in
-    /// `tsra_ddi_mbor_test_hooks`.
-    TestCapabilities = 2009,
 }
 
 /// DDI status code enumeration
