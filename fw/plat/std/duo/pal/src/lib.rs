@@ -99,6 +99,7 @@ mod transport;
 mod vault;
 
 use tsra_fw_hsm_std_common::buf_pool;
+pub use tsra_fw_hsm_std_common::seed::StdUds;
 use tsra_fw_hsm_std_common::worker;
 
 /// Command-queue wire format of this platform: Duo's 32-dword SQE and

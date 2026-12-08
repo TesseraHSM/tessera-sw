@@ -34,13 +34,21 @@ impl Device {
         handle: tokio::runtime::Handle,
     ) -> Result<Self, String> {
         match api_rev {
-            None => Ok(Self::Uno(UnoHsm::with_tokio(handle))),
-            Some((major, minor)) if UnoHsm::supports_api_rev(major, minor) => {
-                Ok(Self::Uno(UnoHsm::with_tokio(handle)))
-            }
-            Some((major, minor)) if DuoHsm::supports_api_rev(major, minor) => {
-                Ok(Self::Duo(DuoHsm::with_tokio(handle)))
-            }
+            None => UnoHsm::builder()
+                .tokio_handle(handle)
+                .try_build()
+                .map(Self::Uno)
+                .map_err(|error| error.to_string()),
+            Some((major, minor)) if UnoHsm::supports_api_rev(major, minor) => UnoHsm::builder()
+                .tokio_handle(handle)
+                .try_build()
+                .map(Self::Uno)
+                .map_err(|error| error.to_string()),
+            Some((major, minor)) if DuoHsm::supports_api_rev(major, minor) => DuoHsm::builder()
+                .tokio_handle(handle)
+                .try_build()
+                .map(Self::Duo)
+                .map_err(|error| error.to_string()),
             Some((major, minor)) => Err(format!(
                 "no emulated device supports API revision {major}.{minor}"
             )),

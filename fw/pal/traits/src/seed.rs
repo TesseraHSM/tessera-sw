@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! Device-global root-of-trust seed material (the BKS table).
+//! Device-global root-of-trust seed material.
 //!
 //! [`HsmSeedStore`] exposes the device-wide backup-key seeds and their
 //! selectors used as KBKDF context for partition boot-key / masking-key
@@ -15,6 +15,8 @@
 //! - **device-owner seed (BKS2)** — provisioned per device-owner lineage; the
 //!   *current* row is selected by [`dev_owner_svn`](HsmSeedStore::dev_owner_svn).
 //!   Only one lineage (selector `0`) is supported today.
+//! - **UDS** — a device-specific root for deterministic partition identities,
+//!   independent of firmware measurements and partition resets.
 //!
 //! ## Why this is its own trait (not per-partition properties)
 //!
@@ -30,7 +32,10 @@ use crate::HsmResult;
 /// Length of a single BKS seed row (BKS1 / BKS2), in bytes.
 pub const BK_SEED_LEN: usize = 32;
 
-/// Device-global root-of-trust seed material (the BKS table).
+/// Length of the device-rooted UDS seed, in bytes.
+pub const UDS_SEED_LEN: usize = 48;
+
+/// Device-global root-of-trust seed material.
 ///
 /// See the [module documentation](crate::seed) for the storage model
 /// and the rationale for exposing these as a dedicated trait rather than
@@ -71,6 +76,8 @@ pub trait HsmSeedStore {
     /// Unique Device Secret — the device-global root secret used as the
     /// KBKDF key when deriving per-partition material (e.g. UMS), with
     /// the partition-distinguishing inputs supplied as KBKDF context.
-    /// Sensitive; always present.
-    fn uds(&self) -> &[u8];
+    /// Sensitive; must remain stable for the device across firmware updates
+    /// and partition resets. Returns [`HsmError::SeedNotFound`](crate::HsmError::SeedNotFound)
+    /// when the platform has not supplied the seed; never substitutes a default.
+    fn uds(&self) -> HsmResult<&[u8]>;
 }

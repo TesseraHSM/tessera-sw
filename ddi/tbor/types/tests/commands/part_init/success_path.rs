@@ -353,19 +353,15 @@ fn part_init_pta_pub_differs_when_include_fmc_cdi_flag_toggled() {
     );
 }
 
-/// Cold-start determinism: derive the PTA keypair twice with the
-/// same `(UDS, MachineSeed, Policy)` inputs (UDS
-/// being deterministic per `pid` under the std/emu PAL) and assert
-/// the two PTA pubkeys are byte-identical.
+/// Derive the PTA keypair twice with the same `(UDS, MachineSeed, Policy)`
+/// inputs and assert the two PTA pubkeys are byte-identical.
 ///
 /// The emu device's `erase()` performs `part_disable` + `part_enable`,
 /// matching what real hardware does on NSSR: it wipes the rotated
 /// PSKs, the prior PTA key material, the partition policy, and the
-/// partition policy, and re-derives a fresh-but-deterministic UDS via
-/// `derive_sim_uds(pid)`.  Each run therefore starts from a pristine
-/// `Enabled` partition with the canonical default PSKs and the
-/// same UDS, which means PTA = f(UDS, MachineSeed,
-/// Policy) must collapse to the same bytes both times.
+/// partition-local state, but retains the device UDS. Each run starts from
+/// a pristine `Enabled` partition with the canonical default PSKs and the
+/// same UDS, so PTA = f(UDS, MachineSeed, Policy) must match both times.
 ///
 /// We compare the X.509 SubjectPublicKeyInfo carried in the CSR
 /// rather than the CSR bytes themselves: the CSR's ECDSA signature
@@ -381,9 +377,7 @@ fn part_init_determinism() {
 
     let pta_pub_run1 = run_part_init_capture_pta_pub(&ctx, &seed, &policy);
 
-    // Cold restart: wipe partition state (including PTA key material
-    // and rotated PSKs) and re-provision a fresh-but-deterministic
-    // UDS via `part_enable_internal` → `derive_sim_uds(pid)`.
+    // Reset partition state without changing the device UDS.
     ctx.erase().expect("erase between runs");
 
     let pta_pub_run2 = run_part_init_capture_pta_pub(&ctx, &seed, &policy);
@@ -393,6 +387,88 @@ fn part_init_determinism() {
         "PTA pubkey must be byte-identical across cold restarts with the \
          same (UDS, MachineSeed, Policy) inputs",
     );
+}
+
+#[test]
+fn part_init_device_uds() {
+    if !ddi_sock_server::autostarted() {
+        eprintln!("requires an in-process emulator");
+        return;
+    }
+
+    const CHILD: &str = "TSRA_TEST_UDS_PTA_CHILD";
+    const PUBLIC_KEY_PREFIX: &str = "UDS_PTA=";
+    if std::env::var_os(CHILD).is_some() {
+        let ctx = TestCtx::new();
+        let public = run_part_init_capture_pta_pub(&ctx, &mach_seed(), &known_good_part_policy());
+        let hex: String = public.iter().map(|b| format!("{b:02x}")).collect();
+        println!("{PUBLIC_KEY_PREFIX}{hex}");
+        return;
+    }
+
+    let path = std::env::temp_dir().join(format!("tsra-pta-uds-{}.bin", std::process::id()));
+    let mut file = std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .expect("create seed file");
+    let _cleanup = CleanupGuard::new(|| std::fs::remove_file(&path).expect("remove seed file"));
+    let mut seed = [0x69u8; 48];
+    std::io::Write::write_all(&mut file, &seed).expect("write seed");
+    drop(file);
+
+    let public_key = |configured: bool, api_rev: &str| {
+        let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"));
+        child
+            .args([
+                "--exact",
+                "commands::part_init::success_path::part_init_device_uds",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env(
+                ddi_sock_server::TEST_ARGS_ENV,
+                format!("transport=sock;api_rev={api_rev}"),
+            )
+            .env_remove(tsra_ddi::DDI_ARGS_ENV)
+            .env_remove("TSRA_EMU_ARGS");
+        if configured {
+            child.env("TSRA_EMU_ARGS", format!("uds_file={}", path.display()));
+        }
+        let output = child.output().expect("run emulator child");
+        assert!(
+            output.status.success(),
+            "child failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout)
+            .expect("child stdout")
+            .lines()
+            .find_map(|line| line.strip_prefix(PUBLIC_KEY_PREFIX))
+            .expect("child public key")
+            .to_owned()
+    };
+
+    for api_rev in ["1_1", "2_0"] {
+        let first = public_key(true, api_rev);
+        assert_eq!(
+            first,
+            public_key(true, api_rev),
+            "same seed must survive process restart"
+        );
+        seed[47] ^= 1;
+        std::fs::write(&path, seed).expect("change device seed");
+        assert_ne!(
+            first,
+            public_key(true, api_rev),
+            "all 48 bytes must bind the PTA"
+        );
+        assert_ne!(
+            public_key(false, api_rev),
+            public_key(false, api_rev),
+            "ephemeral devices must have distinct PTA keys"
+        );
+    }
 }
 
 /// Input binding: changing only the machine seed must produce a different

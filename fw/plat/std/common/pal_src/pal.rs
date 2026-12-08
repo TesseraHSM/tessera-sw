@@ -64,6 +64,7 @@ use crate::part::PartitionTable;
 use crate::part::NUM_PARTITIONS;
 use crate::worker::WorkerPool;
 use crate::StdHsmIo;
+use crate::StdUds;
 
 /// Type alias for the per-partition async mutex.
 ///
@@ -86,6 +87,8 @@ pub(crate) type PartMutex = EmbassyMutex<NoopRawMutex, ()>;
 /// - **[`WorkerPool`]** — Tokio-backed thread pool for offloading async work
 ///   (e.g., simulated delays for crypto operations).
 pub struct StdHsmPal {
+    pub(crate) uds: StdUds,
+
     /// Inbound IO controller — receives requests and manages buffer pool.
     pub(crate) iic: StdIic,
 
@@ -186,7 +189,7 @@ unsafe impl Sync for StdHsmPal {}
 
 impl StdHsmPal {
     /// Create a new StdHsmPal with caller-provided channel endpoints and
-    /// tokio handle.
+    /// tokio handle and a fresh ephemeral UDS.
     ///
     /// # Parameters
     /// - `submit_rx` — Receive end of the IO submission channel. The host
@@ -195,7 +198,17 @@ impl StdHsmPal {
     ///   worker pool. The caller is responsible for keeping this runtime
     ///   alive.
     pub fn new(submit_rx: Receiver<HsmIoRequest>, tokio_handle: Handle) -> Self {
+        let uds = StdUds::generate().expect("failed to initialize emulator UDS");
+        Self::with_uds(submit_rx, tokio_handle, uds)
+    }
+
+    /// Create a PAL with an already initialized device UDS.
+    ///
+    /// Loading the seed before starting the executor lets configuration
+    /// failures reach the caller without leaving a background thread running.
+    pub fn with_uds(submit_rx: Receiver<HsmIoRequest>, tokio_handle: Handle, uds: StdUds) -> Self {
         Self {
+            uds,
             iic: StdIic::new(submit_rx),
             oic: StdOic::new(),
             gdma: StdGdma::new(),
@@ -238,6 +251,7 @@ impl Default for StdHsmPal {
             .unwrap();
         let handle = rt.handle().clone();
         Self {
+            uds: StdUds::generate().expect("failed to initialize emulator UDS"),
             iic: StdIic::new(rx),
             oic: StdOic::new(),
             gdma: StdGdma::new(),
