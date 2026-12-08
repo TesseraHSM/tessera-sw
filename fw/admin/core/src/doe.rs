@@ -13,7 +13,9 @@
 //! the buffer, so the mailbox reports busy (and refuses requests) and leaves
 //! the buffer alone until its answer comes. A firmware update holds the
 //! mailbox: it reports busy and refuses new exchanges, and an exchange in
-//! progress runs to its end.
+//! progress runs to its end. After a warm or firmware-update reset, a link
+//! still training from the bring-up before comes up without a PERST#
+//! deassertion: the mailbox is served once it is up.
 
 use core::cell::Cell;
 
@@ -115,8 +117,14 @@ impl<P: AdminPal> Admin<P> {
         } else {
             DoeState::Standby
         };
+        // After a warm or firmware-update reset, a link that is not up yet
+        // may still be training from the bring-up of the image before: no
+        // PERST# deassertion reports it, so the link is watched until it is
+        // up or PERST# resets it.
+        let mut link_unknown =
+            state == DoeState::Standby && self.pal.reset_type() != ResetType::Por;
         loop {
-            let event = if self.doe.sp_owns.get() {
+            let event = if self.doe.sp_owns.get() || link_unknown {
                 match select3(
                     self.pal.doe_event(),
                     self.doe.kick.wait(),
@@ -133,6 +141,15 @@ impl<P: AdminPal> Admin<P> {
                     Either::Second(()) => None,
                 }
             };
+            if link_unknown && self.pal.link_status().is_some() {
+                // Up without a PERST# deassertion: serve the mailbox, the
+                // event that woke this task included.
+                link_unknown = false;
+                if state == DoeState::Standby {
+                    self.doe_idle(false);
+                    state = DoeState::Idle;
+                }
+            }
             if self.doe.sp_owns.get() && !self.pal.sp_doe_pending() {
                 self.doe.sp_owns.set(false);
                 info!(self, "doe: SP released the buffer");
@@ -150,6 +167,7 @@ impl<P: AdminPal> Admin<P> {
                 }
                 state = DoeState::Standby;
                 self.doe.busy.set(false);
+                link_unknown = false;
                 reset = true;
             }
             if notices & DoeNotice::PerstUp as u8 != 0 && state == DoeState::Standby {
@@ -158,6 +176,7 @@ impl<P: AdminPal> Admin<P> {
                 self.pal.doe_discard_events();
                 self.doe_idle(false);
                 state = DoeState::Idle;
+                link_unknown = false;
                 reset = true;
             }
             if notices & DoeNotice::Flr as u8 != 0 && state != DoeState::Standby {

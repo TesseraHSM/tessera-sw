@@ -112,6 +112,9 @@ pub(crate) struct Func {
     /// confirm a disable (or the undoing of an enable). The function's next
     /// controller change, VF FLR or VF Set Resource Count asks it again first.
     pub disable_due: bool,
+    /// The HSM did not confirm the migrate of an NVM subsystem reset: the
+    /// function's controller is enabled or restored only once it does.
+    pub migrate_due: bool,
 }
 
 /// The function manager: the resource table and per-function state.
@@ -135,6 +138,7 @@ impl FuncMgr {
                 res_unacked: false,
                 guid: None,
                 disable_due: false,
+                migrate_due: false,
             }; NUM_FUNCTIONS],
         }
     }
@@ -148,6 +152,7 @@ impl FuncMgr {
             func.res_unacked = false;
             func.guid = None;
             func.disable_due = false;
+            func.migrate_due = false;
         }
         for entry in self.res.iter() {
             if let Some(owner) = entry.owner {
@@ -188,6 +193,12 @@ impl FuncMgr {
     /// although its controller is not ready.
     pub fn set_disable_due(&mut self, f: Pfn, due: bool) {
         self.funcs[f.index()].disable_due = due;
+    }
+
+    /// Records whether the HSM has yet to confirm the migrate of `f`'s
+    /// partition.
+    pub fn set_migrate_due(&mut self, f: Pfn, due: bool) {
+        self.funcs[f.index()].migrate_due = due;
     }
 
     /// Whether a command fetched from `f` at `epoch` may still complete.
@@ -404,6 +415,7 @@ impl FuncMgr {
             func.res_unacked = false;
             func.guid = None;
             func.disable_due = false;
+            func.migrate_due = false;
         }
     }
 

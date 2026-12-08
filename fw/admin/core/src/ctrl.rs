@@ -14,7 +14,9 @@
 //! takes at most [`CTRL_CHANGE_TIMEOUT_MS`], the waits for the HSM channel
 //! included. A partition the HSM may have left enabled for a controller
 //! that is not ready is disabled at the function's next change (see
-//! [`crate::func::Func::disable_due`]).
+//! [`crate::func::Func::disable_due`]), and a partition the HSM did not
+//! confirm migrated at a subsystem reset is migrated again before the
+//! controller is enabled (see [`crate::func::Func::migrate_due`]).
 //!
 //! The HSM changes a partition without a lock, on the promise that none of
 //! its host IO is in flight. So a disable first stops the function's IO
@@ -60,8 +62,8 @@ impl<P: AdminPal> Admin<P> {
                 match (state.ready, state.enabled) {
                     (false, true) => self.ctrl_enable(f).await,
                     (true, false) => self.ctrl_disable(f, PfnAction::Disable).await,
-                    (false, false) if self.funcs.borrow().func(f).disable_due => {
-                        self.hsm_disable(f, self.ctrl_deadline()).await;
+                    (false, false) => {
+                        self.settle_due(f, self.ctrl_deadline()).await;
                     }
                     _ => {}
                 }
@@ -116,6 +118,40 @@ impl<P: AdminPal> Admin<P> {
         confirmed
     }
 
+    /// Has the HSM migrate `f`'s partition (an NVM subsystem reset) by
+    /// `deadline`, with `f`'s controller torn down or not ready. The HSM
+    /// leaves a migrated partition enabled, with its migrated state, for the
+    /// function's next enable. Until the HSM confirms, the function has a
+    /// migrate due. Returns whether the HSM confirmed.
+    pub(crate) async fn hsm_migrate(&self, f: Pfn, deadline: u64) -> bool {
+        let confirmed = match self.hsm_pfn_until(f, PfnAction::Migrate, deadline).await {
+            Some(status) if status.is_success() => true,
+            Some(status) => {
+                warn!(self, "ctrl: HSM migrate status", f.cntrl_id(), status.0);
+                false
+            }
+            None => {
+                warn!(self, "ctrl: HSM migrate no reply", f.cntrl_id());
+                false
+            }
+        };
+        self.funcs.borrow_mut().set_migrate_due(f, !confirmed);
+        confirmed
+    }
+
+    /// Sends the HSM what it missed for `f`'s partition, before `f`'s
+    /// controller is enabled or restored: the migrate of a subsystem reset,
+    /// then a disable. Returns whether the HSM confirmed them.
+    pub(crate) async fn settle_due(&self, f: Pfn, deadline: u64) -> bool {
+        if self.funcs.borrow().func(f).migrate_due && !self.hsm_migrate(f, deadline).await {
+            return false;
+        }
+        if self.funcs.borrow().func(f).disable_due {
+            return self.hsm_disable(f, deadline).await;
+        }
+        true
+    }
+
     /// Enables `f`'s controller: tells the HSM, creates the admin queues
     /// and sets `CSTS.RDY`. The caller holds `f`'s lock.
     ///
@@ -129,8 +165,8 @@ impl<P: AdminPal> Admin<P> {
     async fn ctrl_enable(&self, f: Pfn) {
         info!(self, "ctrl: enable", f.cntrl_id());
         let deadline = self.ctrl_deadline();
-        // The disable the HSM missed comes first.
-        if self.funcs.borrow().func(f).disable_due && !self.hsm_disable(f, deadline).await {
+        // What the HSM missed comes first.
+        if !self.settle_due(f, deadline).await {
             return;
         }
         match self.hsm_pfn_until(f, PfnAction::Enable, deadline).await {
@@ -200,13 +236,7 @@ impl<P: AdminPal> Admin<P> {
         if action == PfnAction::Disable {
             self.hsm_disable(f, deadline).await;
         } else {
-            match self.hsm_pfn_until(f, action, deadline).await {
-                Some(status) if !status.is_success() => {
-                    warn!(self, "ctrl: HSM disable status", f.cntrl_id(), status.0)
-                }
-                None => warn!(self, "ctrl: HSM disable no reply", f.cntrl_id()),
-                Some(_) => {}
-            }
+            self.hsm_migrate(f, deadline).await;
         }
         self.teardown_fn(f);
     }

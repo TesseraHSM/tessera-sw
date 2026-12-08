@@ -77,9 +77,14 @@ impl<P: AdminPal> Admin<P> {
             if state.enabled {
                 self.pal.set_enable(target, false);
             }
+            let func = self.funcs.borrow().func(target);
             if state.ready {
                 self.ctrl_disable(target, PfnAction::Disable).await;
-            } else if self.funcs.borrow().func(target).disable_due {
+            } else if func.disable_due || !self.res_assigned(&func, count, &guid) {
+                // The HSM may have the partition enabled all the same: left
+                // enabled, or migrated by a subsystem reset (which keeps it
+                // enabled, with the VM's state). Only a repeat of the
+                // assignment it confirmed (the same VM) keeps it.
                 self.hsm_disable(target, self.ctrl_deadline()).await;
             }
             // The VF does not change hands while the HSM may still have its
@@ -91,9 +96,7 @@ impl<P: AdminPal> Admin<P> {
         }
         let func = self.funcs.borrow().func(target);
         let unchanged = count == func.res_cnt;
-        // The HSM holds this assignment already (without resources there is
-        // no partition to bind a GUID to).
-        if unchanged && !func.res_unacked && (count == 0 || func.guid == Some(guid)) {
+        if self.res_assigned(&func, count, &guid) {
             return Ok(AdminCompletion::ok(u32::from(count)));
         }
         // The HSM provisions a partition again for a changed allocation, its
@@ -188,6 +191,13 @@ impl<P: AdminPal> Admin<P> {
                 Err(AdminStatus::INTERNAL_ERROR)
             }
         }
+    }
+
+    /// Whether the HSM holds the assignment of `count` resources, for the
+    /// VM with `guid`, already: it confirmed it (without resources there is
+    /// no partition to bind a GUID to).
+    fn res_assigned(&self, func: &crate::func::Func, count: u8, guid: &[u8; 16]) -> bool {
+        count == func.res_cnt && !func.res_unacked && (count == 0 || func.guid == Some(*guid))
     }
 
     /// Has the HSM enable the ready PF's partition again. Returns whether

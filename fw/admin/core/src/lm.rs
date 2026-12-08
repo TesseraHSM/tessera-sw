@@ -273,8 +273,8 @@ impl<P: AdminPal> Admin<P> {
     /// VF Restore: recreates a saved VF's controller and queues. IO
     /// submission queues stay stopped until VF Start. The whole image is
     /// checked before anything changes; if the queue controller then refuses
-    /// a queue, the restore is undone. A partition the HSM may have left
-    /// enabled must be disabled first, as for a controller enable.
+    /// a queue, the restore is undone. What the HSM missed for the partition
+    /// (a migrate or a disable) is sent first, as for a controller enable.
     async fn lm_restore(&self, issuer: Issuer, target: Pfn, prp1: u64) -> CmdResult {
         let _guard = self.lock_for(target, issuer).await?;
         // As for Create I/O Submission Queue.
@@ -306,10 +306,9 @@ impl<P: AdminPal> Admin<P> {
             return Err(AdminStatus::INTERNAL_ERROR);
         }
         self.lm_check_queues(target, &buf, cq_cnt, sq_cnt)?;
-        // As for a controller enable: the disable the HSM missed comes first.
+        // As for a controller enable: what the HSM missed comes first.
         let deadline = self.pal.now_ms() + u64::from(LM_HSM_TIMEOUT_MS);
-        if self.funcs.borrow().func(target).disable_due && !self.hsm_disable(target, deadline).await
-        {
+        if !self.settle_due(target, deadline).await {
             return Err(AdminStatus::INTERNAL_ERROR);
         }
         match self

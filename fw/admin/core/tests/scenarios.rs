@@ -305,31 +305,29 @@ fn resource_counts_reach_the_hsm() {
         let cqe = set(2, 0xA).await;
         assert_eq!(cqe.status, AdminStatus::INTERNAL_ERROR.0);
 
-        // The retry with the same count reaches the HSM too.
+        // The retry with the same count reaches the HSM too, after the
+        // disable of the partition a new assignment gets.
         refuse(false);
         let calls = fake.hsm_calls.borrow().len();
         let cqe = set(2, 0xA).await;
         assert_eq!((cqe.status, cqe.dw0), (0, 2));
-        assert_eq!(
-            fake.hsm_calls.borrow()[calls..],
-            [HsmCall::SetResource(0, 0b11)]
-        );
+        let sent = [HsmCall::Pfn(0, 0), HsmCall::SetResource(0, 0b11)];
+        assert_eq!(fake.hsm_calls.borrow()[calls..], sent);
 
         // Once confirmed, a replay with the same GUID does not.
         let cqe = set(2, 0xA).await;
         assert_eq!((cqe.status, cqe.dw0), (0, 2));
-        assert_eq!(fake.hsm_calls.borrow().len(), calls + 1);
+        assert_eq!(fake.hsm_calls.borrow().len(), calls + 2);
 
         // The same count for a new VM does: the HSM binds its GUID.
         let cqe = set(2, 0xB).await;
         assert_eq!((cqe.status, cqe.dw0), (0, 2));
-        assert_eq!(fake.hsm_calls.borrow().len(), calls + 2);
-        assert_eq!(fake.last_hsm_call(), Some(HsmCall::SetResource(0, 0b11)));
+        assert_eq!(fake.hsm_calls.borrow()[calls + 2..], sent);
         let guid: Vec<u8> = (0..4).flat_map(|_| [0xB, 0, 0, 0]).collect();
         assert_eq!(fake.guids.borrow().last().unwrap()[..], guid[..]);
         let cqe = set(2, 0xB).await;
         assert_eq!((cqe.status, cqe.dw0), (0, 2));
-        assert_eq!(fake.hsm_calls.borrow().len(), calls + 2);
+        assert_eq!(fake.hsm_calls.borrow().len(), calls + 4);
 
         // Without resources, an unchanged count changes nothing, unless the
         // HSM did not confirm the change to 0.
@@ -340,13 +338,11 @@ fn resource_counts_reach_the_hsm() {
         let calls = fake.hsm_calls.borrow().len();
         let cqe = set(0, 0).await;
         assert_eq!((cqe.status, cqe.dw0), (0, 0));
-        assert_eq!(
-            fake.hsm_calls.borrow()[calls..],
-            [HsmCall::SetResource(0, 0)]
-        );
+        let sent = [HsmCall::Pfn(0, 0), HsmCall::SetResource(0, 0)];
+        assert_eq!(fake.hsm_calls.borrow()[calls..], sent);
         let cqe = set(0, 0).await;
         assert_eq!((cqe.status, cqe.dw0), (0, 0));
-        assert_eq!(fake.hsm_calls.borrow().len(), calls + 1);
+        assert_eq!(fake.hsm_calls.borrow().len(), calls + 2);
     });
 }
 
@@ -505,6 +501,103 @@ fn nssr_migrates_the_partition() {
     });
 }
 
+/// A subsystem reset whose migrate the HSM does not confirm leaves the
+/// migrate due: the controller is enabled only once the HSM confirms it
+/// (its enable accepts a partition it did not reset).
+#[test]
+fn unconfirmed_nssr_migrate_comes_before_the_next_enable() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        set_res(fake, PF, 1).await;
+        fake.on_hsm(|call| match call {
+            HsmCall::Pfn(64, 2) => None,
+            _ => Some(0),
+        });
+        fake.host_nssr(PF);
+        until(|| !fake.ctrl(PF).rdy).await;
+        assert!(fake.has_log("HSM migrate no reply"));
+
+        // Refused again: the controller stays not ready.
+        fake.on_hsm(|call| match call {
+            HsmCall::Pfn(64, 2) => Some(IpcStatus::FAILED.0),
+            _ => Some(0),
+        });
+        fake.host_disable(PF);
+        idle(fake, 10).await;
+        let calls = fake.hsm_calls.borrow().len();
+        fake.host_enable(PF);
+        idle(fake, 100).await;
+        assert_eq!(fake.hsm_calls.borrow()[calls..], [HsmCall::Pfn(64, 2)]);
+        assert!(!fake.ctrl(PF).rdy);
+
+        fake.on_hsm(|_| Some(0));
+        let calls = fake.hsm_calls.borrow().len();
+        fake.host_disable(PF);
+        idle(fake, 10).await;
+        enable(fake, PF).await;
+        let sent = [HsmCall::Pfn(64, 2), HsmCall::Pfn(64, 1)];
+        assert_eq!(fake.hsm_calls.borrow()[calls..], sent);
+    });
+}
+
+/// A subsystem reset leaves a VF's migrated partition enabled, with the VM's
+/// migrated state: a replay of the VM's assignment keeps it, and another
+/// VM's assignment has the HSM disable it before the resources are bound.
+#[test]
+fn migrated_vf_partition_is_disabled_before_it_changes_hands() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    // VF0's count, for a VM whose launch GUID repeats `g` in each dword.
+    let set = |count: u32, g: u32| exec(fake, PF, SET_RES_CNT, 0, [1, count, g, g, g, g]);
+    run(&admin, async {
+        enable(fake, PF).await;
+        assert_eq!(set(2, 0xA).await.status, 0);
+        enable(fake, vf(0)).await;
+        fake.host_nssr(vf(0));
+        until(|| !fake.ctrl(vf(0)).rdy).await;
+        assert_eq!(fake.last_hsm_call(), Some(HsmCall::Pfn(0, 2)));
+
+        let calls = fake.hsm_calls.borrow().len();
+        assert_eq!(set(2, 0xA).await.status, 0);
+        assert_eq!(fake.hsm_calls.borrow().len(), calls);
+
+        assert_eq!(set(2, 0xB).await.status, 0);
+        let sent = [HsmCall::Pfn(0, 0), HsmCall::SetResource(0, 0b11)];
+        assert_eq!(fake.hsm_calls.borrow()[calls..], sent);
+    });
+}
+
+/// A disable the HSM did not confirm stays due across a subsystem reset,
+/// whose migrate leaves the partition enabled: the next enable has the HSM
+/// disable it first.
+#[test]
+fn disable_due_outlasts_a_subsystem_reset() {
+    let admin = start(Fake::new());
+    let fake = admin.pal();
+    run(&admin, async {
+        enable(fake, PF).await;
+        set_res(fake, vf(0), 1).await;
+        enable(fake, vf(0)).await;
+        fake.on_hsm(|call| match call {
+            HsmCall::Pfn(0, 0) => None,
+            _ => Some(0),
+        });
+        fake.host_disable(vf(0));
+        until(|| !fake.ctrl(vf(0)).rdy).await;
+        assert!(fake.has_log("HSM disable no reply"));
+
+        fake.on_hsm(|_| Some(0));
+        fake.host_nssr(vf(0));
+        until(|| fake.last_hsm_call() == Some(HsmCall::Pfn(0, 2))).await;
+        let calls = fake.hsm_calls.borrow().len();
+        enable(fake, vf(0)).await;
+        let sent = [HsmCall::Pfn(0, 0), HsmCall::Pfn(0, 1)];
+        assert_eq!(fake.hsm_calls.borrow()[calls..], sent);
+    });
+}
+
 #[test]
 fn perst_resets_every_function() {
     let admin = start(Fake::link_up());
@@ -618,9 +711,10 @@ fn vf_flr_stops_the_core_on_io_that_does_not_drain() {
         enable(fake, vf(0)).await;
         create_pair(fake, vf(0), 1, 1).await;
         fake.update_sq(vf(0), 1, |q| q.in_flight = 1);
+        let calls = fake.hsm_calls.borrow().len();
         fake.pcie(|e| e.vflr = 1);
         idle(fake, 1_200).await;
-        assert!(!fake.hsm_called(HsmCall::Pfn(0, 0)));
+        assert!(!fake.hsm_calls.borrow()[calls..].contains(&HsmCall::Pfn(0, 0)));
         idle(fake, 100).await;
         unreachable!("still running after the drain timeout");
     });
@@ -759,6 +853,7 @@ fn stop_interface_keeps_partitions_with_io_in_flight() {
         enable(fake, vf(0)).await;
         create_pair(fake, vf(0), 1, 1).await;
         fake.update_sq(vf(0), 1, |q| q.in_flight = 1);
+        let calls = fake.hsm_calls.borrow().len();
         let mut fns = FnSet::EMPTY;
         fns.insert(vf(0));
         let request = StopIfRequest {
@@ -768,7 +863,7 @@ fn stop_interface_keeps_partitions_with_io_in_flight() {
         fake.stop_if_requests.borrow_mut().push_back(request);
         until(|| !fake.stop_if_replies.borrow().is_empty()).await;
         assert_eq!(fake.stop_if_replies.borrow()[0], (5, IpcStatus::FAILED.0));
-        assert!(!fake.hsm_called(HsmCall::Pfn(0, 0)));
+        assert!(!fake.hsm_calls.borrow()[calls..].contains(&HsmCall::Pfn(0, 0)));
         assert!(!fake.find_sq(vf(0), 1).unwrap().1.enabled);
         assert!(fake.has_log("stopif: IO drain timed out"));
     });
@@ -1098,6 +1193,33 @@ fn rng_guard_is_checked_before_each_wait() {
     });
 }
 
+/// After a warm reset, a link still training from the bring-up before comes
+/// up without a PERST# deassertion: the mailbox reports ready once it is up,
+/// and is served.
+#[test]
+fn doe_serves_a_link_that_comes_up_after_a_warm_reset() {
+    let fake = Fake::new();
+    fake.reset.set(ResetType::Warm);
+    let admin = start(fake);
+    let fake = admin.pal();
+    let event = |e| fake.doe_events.borrow_mut().push_back(e);
+    run(&admin, async {
+        // Down: events are dropped.
+        event(DoeEvent::Go);
+        idle(fake, 150).await;
+        assert!(fake.take_doe_calls().is_empty());
+
+        fake.link.set(Some(LinkStatus { speed: 3, width: 4 }));
+        idle(fake, 150).await;
+        assert_eq!(fake.take_doe_calls(), ["ready"]);
+        event(DoeEvent::RxReady);
+        event(DoeEvent::Go);
+        idle(fake, 5).await;
+        let served = ["recv", "recv", "end_recv", "sp", "send"];
+        assert_eq!(fake.take_doe_calls(), served);
+    });
+}
+
 #[test]
 fn doe_exchanges() {
     let admin = start(Fake::link_up());
@@ -1353,6 +1475,41 @@ fn vf_restore_waits_for_the_disable_of_a_partition_left_enabled() {
         let calls = fake.hsm_calls.borrow().len();
         assert_eq!(restore().await.status, 0);
         let sent = [HsmCall::Pfn(0, 0), HsmCall::Pfn(0, 1)];
+        assert_eq!(fake.hsm_calls.borrow()[calls..], sent);
+        assert!(fake.ctrl(vf(0)).rdy);
+    });
+}
+
+/// VF Restore enables the VF only once the HSM confirmed the migrate of a
+/// subsystem reset, as a controller enable does.
+#[test]
+fn vf_restore_waits_for_an_unconfirmed_migrate() {
+    let image = saved_vf0_image();
+    let dst = start(Fake::new());
+    let fake = dst.pal();
+    run(&dst, async {
+        enable(fake, PF).await;
+        set_res(fake, vf(0), 2).await;
+        enable(fake, vf(0)).await;
+        fake.on_hsm(|call| match call {
+            HsmCall::Pfn(0, 2) => Some(IpcStatus::FAILED.0),
+            _ => Some(0),
+        });
+        fake.host_nssr(vf(0));
+        until(|| !fake.ctrl(vf(0)).rdy).await;
+        fake.host_disable(vf(0));
+        idle(fake, 10).await;
+        fake.write_host(0x50_0000, &image);
+        let restore = || exec(fake, PF, VF_RESTORE, 0x50_0000, [1, 0, 0, 0, 0, 0]);
+        let calls = fake.hsm_calls.borrow().len();
+        assert_eq!(restore().await.status, AdminStatus::INTERNAL_ERROR.0);
+        assert_eq!(fake.hsm_calls.borrow()[calls..], [HsmCall::Pfn(0, 2)]);
+        assert!(!fake.ctrl(vf(0)).rdy);
+
+        fake.on_hsm(|_| Some(0));
+        let calls = fake.hsm_calls.borrow().len();
+        assert_eq!(restore().await.status, 0);
+        let sent = [HsmCall::Pfn(0, 2), HsmCall::Pfn(0, 1)];
         assert_eq!(fake.hsm_calls.borrow()[calls..], sent);
         assert!(fake.ctrl(vf(0)).rdy);
     });
@@ -1767,12 +1924,12 @@ fn unconfirmed_guid_binding_is_sent_again() {
         fake.on_hsm(|_| Some(0));
         let calls = fake.hsm_calls.borrow().len();
         assert_eq!(set(0xA).await.status, 0);
-        let sent = [HsmCall::SetResource(0, 0b11)];
+        let sent = [HsmCall::Pfn(0, 0), HsmCall::SetResource(0, 0b11)];
         assert_eq!(fake.hsm_calls.borrow()[calls..], sent);
         let guid: Vec<u8> = (0..4).flat_map(|_| [0xA, 0, 0, 0]).collect();
         assert_eq!(fake.guids.borrow().last().unwrap()[..], guid[..]);
         assert_eq!(set(0xA).await.status, 0);
-        assert_eq!(fake.hsm_calls.borrow().len(), calls + 1);
+        assert_eq!(fake.hsm_calls.borrow().len(), calls + 2);
     });
 }
 
