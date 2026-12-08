@@ -531,6 +531,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn xts_rejects_keys_with_mixed_availability() {
+        let pal = setup().await;
+        let session_blob = HsmKeyId::from(0x1234u16);
+        let session = pal
+            .active_part_mut(HsmPartId::from(PID))
+            .unwrap()
+            .session_table
+            .create(session_blob)
+            .unwrap();
+        assert!(session == HsmSessId::from(0u16), "test SQEs use session 0");
+        let key = |base: u8| -> [u8; 32] { std::array::from_fn(|i| base.wrapping_add(i as u8)) };
+        let kind = HsmVaultKeyKind::AesXtsBulk256;
+        let app = add_key(&pal, &key(0x10), kind, None);
+        let bound1 = add_key(&pal, &key(0x50), kind, Some(session_blob));
+        let bound2 = add_key(&pal, &key(0x90), kind, Some(session_blob));
+        let src: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let mut dst = [0u8; 32];
+
+        for (k1, k2, expected) in [
+            (app, bound1, Err(HsmError::SessionNotExpected)),
+            (bound1, app, Err(HsmError::SessionNotExpected)),
+            (bound1, bound2, Ok(())),
+        ] {
+            let mut io = bulk_io(xts_entry(
+                BulkDir::Encrypt,
+                &src,
+                &mut dst,
+                k1,
+                k2,
+                XtsDul::Full,
+                0,
+            ));
+            assert_eq!(pal.bulk_crypt(&mut io).await, expected, "{k1} {k2}");
+        }
+    }
+
+    #[tokio::test]
     async fn rejects_null_buffer() {
         let pal = setup().await;
         let id1 = add_key(&pal, &[1; 32], HsmVaultKeyKind::AesXtsBulk256, None);

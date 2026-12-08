@@ -276,7 +276,7 @@ fn xts_mixed_key_scopes_report_ephemeral_flag_mismatch() {
         let cqe = BulkCqe::decode(&entry.0);
         assert_eq!(
             (cqe.status.sts, cqe.status.err),
-            (sts::INVALID_FIELD_XTS, 0x4)
+            (sts::INVALID_FIELD_XTS, xts_err::DIFFERENT_EPHEMERAL_FLAGS)
         );
         assert_eq!(cqe.data_len, 0);
     }

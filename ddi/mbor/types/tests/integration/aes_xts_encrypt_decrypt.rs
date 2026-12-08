@@ -140,14 +140,31 @@ fn test_aes_xts_rejects_mixed_key_availability() {
                     data_unit_len: 512,
                     session_id,
                     short_app_id,
-                    tweak: [4; 16],
+                    tweak: std::array::from_fn(|i| i as u8),
                 };
                 for op in [DdiAesOp::Encrypt, DdiAesOp::Decrypt] {
-                    let result = dev.exec_op_fp_xts(op, params.clone(), vec![1; 512]);
+                    let src: Vec<u8> = (0..512u32).map(|i| i as u8).collect();
+                    // Pre-filled with bytes the operation cannot produce from `src`,
+                    // so any device write into the destination is detected.
+                    let untouched: Vec<u8> = src.iter().map(|b| !b).collect();
+                    let mut dst = untouched.clone();
+                    let mut fips_approved = false;
+                    let result = dev.exec_op_fp_xts_slice(
+                        op,
+                        params.clone(),
+                        &src,
+                        &mut dst,
+                        &mut fips_approved,
+                    );
+                    // The DDI error carries only the completion status; the bulk
+                    // crate tests pin its `DIFFERENT_EPHEMERAL_FLAGS` detail.
+                    let invalid_field = u32::from(tsra_fw_hsm_bulk::sts::INVALID_FIELD_XTS);
                     assert!(
-                        matches!(result, Err(DdiError::FpError(0x1))),
+                        matches!(result, Err(DdiError::FpError(sts)) if sts == invalid_field),
                         "expected invalid XTS field for keys {key_id1}/{key_id2}, got {result:?}"
                     );
+                    assert_eq!(dst, untouched, "rejected XTS IO must transfer no bytes");
+                    assert!(!fips_approved);
                 }
             }
             close_app_session(dev, session_id);
