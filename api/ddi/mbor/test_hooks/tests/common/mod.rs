@@ -346,3 +346,19 @@ pub fn wait_for_recovery(dev: &<DdiTest as Ddi>::Dev) {
         thread::sleep(Duration::from_secs(1));
     }
 }
+
+/// Whether the partition has an established credential.
+///
+/// `EstablishCredential` consumes the establish-credential key, so
+/// `GetEstablishCredEncryptionKey` answers `KeyNotFound` while a credential
+/// exists. A device reset erases the credential and the key is offered again,
+/// so a test can tell whether an injected fault really reset the device.
+pub fn credential_established(dev: &<DdiTest as Ddi>::Dev) -> bool {
+    let resp =
+        helper_get_establish_cred_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+    match resp {
+        Ok(_) => false,
+        Err(DdiError::DdiStatus(DdiStatus::KeyNotFound)) => true,
+        Err(err) => panic!("GetEstablishCredEncryptionKey failed: {err:?}"),
+    }
+}

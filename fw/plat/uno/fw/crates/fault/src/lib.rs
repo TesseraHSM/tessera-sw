@@ -106,6 +106,9 @@ use tsra_fw_uno_reg_soc::sys_mbx::S2H_MBX_INSTS;
 #[cfg(not(feature = "semihosting"))]
 use tsra_fw_uno_reg_soc::sys_mbx::SYS_MBX_BASE;
 
+/// Double-bit interrupt enable (bit 1) in a TCM `*_ERR_EN` field.
+const TCM_ERR_EN_DOUBLE_BIT: u32 = 0x2;
+
 /// Enable CP1's cross-core CP0 DTCM and local ITCM double-bit error IRQs.
 ///
 /// Call once during PAL initialization. Preserves ECC controls for other
@@ -118,13 +121,20 @@ pub fn init_tcm_error_handling() {
     // register types, and CP1 calls this only during initialization.
     let regs = unsafe { &*(DUAL_CP_M7_BASE as *const DualCpM7Regs) };
     // CP0 DTCM is interleaved across D0TCM and D1TCM; enable both banks.
-    regs.cp0_ctl_ecc
-        .modify(CP0_CTL_ECC::D0TCM_ERR_EN.val(0x2) + CP0_CTL_ECC::D1TCM_ERR_EN.val(0x2));
+    // Set only the double-bit interrupt bit, keeping the field's other bits.
+    let d0 = regs.cp0_ctl_ecc.read(CP0_CTL_ECC::D0TCM_ERR_EN);
+    let d1 = regs.cp0_ctl_ecc.read(CP0_CTL_ECC::D1TCM_ERR_EN);
+    regs.cp0_ctl_ecc.modify(
+        CP0_CTL_ECC::D0TCM_ERR_EN.val(d0 | TCM_ERR_EN_DOUBLE_BIT)
+            + CP0_CTL_ECC::D1TCM_ERR_EN.val(d1 | TCM_ERR_EN_DOUBLE_BIT),
+    );
     regs.cp1_sts_tcm_err
         .write(CP1_STS_TCM_ERR::ITCM_ERR.val(0x2));
     regs.cp1_ctl_itcm_uncorrectable
         .write(CP1_CTL_ITCM_UNCORRECTABLE::ERROR_COUNT.val(0));
-    regs.cp1_ctl_ecc.modify(CP1_CTL_ECC::ITCM_ERR_EN.val(0x2));
+    let itcm = regs.cp1_ctl_ecc.read(CP1_CTL_ECC::ITCM_ERR_EN);
+    regs.cp1_ctl_ecc
+        .modify(CP1_CTL_ECC::ITCM_ERR_EN.val(itcm | TCM_ERR_EN_DOUBLE_BIT));
 
     Nvic::unpend(Interrupt::CP0_DTCM_ERROR);
     Nvic::enable(Interrupt::CP0_DTCM_ERROR);

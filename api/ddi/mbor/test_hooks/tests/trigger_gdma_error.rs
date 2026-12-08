@@ -103,6 +103,11 @@ fn trigger_gdma_error(device_path: String, gdma_error_type: DdiTestActionGDMAErr
         return;
     };
 
+    assert!(
+        credential_established(&dev),
+        "before injection: credential must be established"
+    );
+
     let resp = helper_test_action_cmd(
         &dev,
         session_id,
@@ -141,12 +146,28 @@ fn trigger_gdma_error(device_path: String, gdma_error_type: DdiTestActionGDMAErr
     // Wait for the firmware and driver to recover.
     wait_for_recovery(&dev);
 
+    // A fatal error resets the device, which erases the credential; the
+    // non-fatal data-structure error leaves it in place.
+    let reset_expected = gdma_error_type != DdiTestActionGDMAErrorType::GdmaDataStructureErrorBit;
+    assert_eq!(
+        credential_established(&dev),
+        !reset_expected,
+        "after {gdma_error_type:?}: device reset expected = {reset_expected}"
+    );
+
     // Closing the session should still succeed (same as crash recovery).
     let resp = helper_close_session(&dev, Some(session_id), Some(REV));
     assert!(resp.is_ok(), "resp {:?}", resp);
 
     // Re-provision and re-open a session to prove the device is back.
-    let _ = helper_common_establish_credential_no_unwrap(&mut dev, TEST_CRED_ID, TEST_CRED_PIN);
+    if reset_expected {
+        let resp =
+            helper_common_establish_credential_no_unwrap(&mut dev, TEST_CRED_ID, TEST_CRED_PIN);
+        assert!(
+            resp.is_ok(),
+            "after recovery: establish credential failed: {resp:?}"
+        );
+    }
     let (encrypted_credential, pub_key) =
         encrypt_userid_pin_for_open_session(&dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
     let resp = helper_open_session(&dev, None, Some(REV), encrypted_credential, pub_key);
