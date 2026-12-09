@@ -444,7 +444,7 @@ fn part_init_device_uds() {
         String::from_utf8(output.stdout)
             .expect("child stdout")
             .lines()
-            .find_map(|line| line.strip_prefix(PUBLIC_KEY_PREFIX))
+            .find_map(|line| line.split_once(PUBLIC_KEY_PREFIX).map(|(_, key)| key))
             .expect("child public key")
             .to_owned()
     };
