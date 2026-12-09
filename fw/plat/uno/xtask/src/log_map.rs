@@ -1359,6 +1359,20 @@ mod tests {
         repo.write(above, &format!("{ENV}EXTRA = \"1\"\n"));
         let error = failure();
         assert!(!error.contains(image) && error.contains(above), "{error}");
+        // A variable that the fixture's table lacks.
+        repo.write(
+            above,
+            "[env]\nTSRA_LOG_MAX_VALUES = { value = \"2\", force = true }\n",
+        );
+        let error = failure();
+        assert!(!error.contains(image) && error.contains(above), "{error}");
+        // A variable without `force`, which Cargo doesn't force.
+        repo.write(
+            above,
+            &ENV.replacen("{ value = \"2\", force = true }", "\"2\"", 1),
+        );
+        let error = failure();
+        assert!(!error.contains(image) && error.contains(above), "{error}");
     }
 
     #[test]
