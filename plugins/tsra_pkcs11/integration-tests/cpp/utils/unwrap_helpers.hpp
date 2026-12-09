@@ -13,6 +13,7 @@
 /// reaches a key object, and so the way known-answer tests reach the token.
 
 #include <gtest/gtest.h>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,11 @@
 constexpr CK_ULONG kUnwrapKeyBits = 2048;
 /// The OAEP block that starts every CKM_RSA_AES_KEY_WRAP blob.
 constexpr size_t kOaepBlock = kUnwrapKeyBits / 8;
+
+/// An AES key wrap semiblock (RFC 3394), and the shortest key wrap with
+/// padding (RFC 5649): two of them.
+constexpr size_t kSemiblock = 8;
+constexpr size_t kKwpMinLen = 2 * kSemiblock;
 
 /// C_GenerateKeyPair with the one template the token accepts: the
 /// partition's unwrapping key as a public and a private object.
@@ -49,17 +55,22 @@ inline CK_RV gen_unwrapping_pair(
     return p11()->C_GenerateKeyPair(s, &mech, pub_tmpl, 3, priv_tmpl, 2, pub, priv);
 }
 
-/// The OpenSSL name of an OAEP hash mechanism.
+/// The OpenSSL name of a hash mechanism. Any other mechanism throws, which
+/// fails the test, so no test runs with a hash it did not ask for.
 inline const char *md_name(CK_MECHANISM_TYPE hash)
 {
     switch (hash)
     {
+    case CKM_SHA_1:
+        return "SHA1";
+    case CKM_SHA256:
+        return "SHA256";
     case CKM_SHA384:
         return "SHA384";
     case CKM_SHA512:
         return "SHA512";
     default:
-        return "SHA256";
+        throw std::invalid_argument("md_name: not a hash mechanism: " + std::to_string(hash));
     }
 }
 

@@ -200,7 +200,8 @@ jobs:
             "$p/src/tsra_pkcs11_attr_types.c" "$p/src/tsra_pkcs11_attr_policy.c" \
             "$p/src/tsra_pkcs11_template.c" "$p/src/tsra_pkcs11_unwrap_params.c" \
             "$p/src/tsra_pkcs11_digest.c" "$p/src/tsra_pkcs11_ec_template.c" \
-            "$p/src/tsra_pkcs11_derive_params.c" -o "$RUNNER_TEMP/template_fuzz"
+            "$p/src/tsra_pkcs11_derive_params.c" "$p/src/tsra_pkcs11_unwrap_private.c" \
+            "$p/src/tsra_pkcs11_rsa_params.c" -o "$RUNNER_TEMP/template_fuzz"
           mkdir -p "$RUNNER_TEMP/fuzz-corpus"
           cd "$RUNNER_TEMP"
           ./template_fuzz -max_total_time=60 -print_final_stats=1 fuzz-corpus
@@ -226,8 +227,11 @@ jobs:
         if: ${{ !cancelled() && steps.asan-module.outcome == 'success' }}
         run: plugins/tsra_pkcs11/tests/start_sock_server.sh "$RUNNER_TEMP/target"
 
+      # lsan.supp lists the SDK's leaks that the module cannot avoid.
       - name: Functional tests under ASan
         if: ${{ !cancelled() && steps.asan-server.outcome == 'success' }}
+        env:
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/plugins/tsra_pkcs11/tests/lsan.supp
         run: |
           set -euo pipefail
           cmake -S plugins/tsra_pkcs11/integration-tests/cpp \

@@ -234,6 +234,22 @@ static void test_params(void)
     );
     CHECK(tsra_pkcs11_ec_coord_len(TSRA_PKCS11_CURVE_NONE) == 0, "no curve: no coordinate");
     CHECK(tsra_pkcs11_ec_point_len(TSRA_PKCS11_CURVE_NONE) == 0, "no curve: no point");
+    /* A tag byte, then one length byte below DER_LONG_FORM, else a count byte
+     * and as many bytes as the length takes. */
+    CHECK(tsra_pkcs11_der_size(0) == 2, "an empty DER element is its tag and length");
+    CHECK(
+        tsra_pkcs11_der_size(DER_LONG_FORM - 1) == (2 + (DER_LONG_FORM - 1)),
+        "the longest short-form length takes one byte"
+    );
+    CHECK(
+        tsra_pkcs11_der_size(DER_LONG_FORM) == (3 + DER_LONG_FORM),
+        "the shortest long-form length takes a count byte and one byte"
+    );
+    CHECK(tsra_pkcs11_der_size(UINT8_MAX + 1) == (4 + UINT8_MAX + 1), "256 takes two length bytes");
+    CHECK(
+        tsra_pkcs11_der_size(UINT16_MAX + 1) == (5 + UINT16_MAX + 1),
+        "65536 takes three length bytes"
+    );
 }
 
 static void test_point(void)

@@ -533,10 +533,7 @@ static CK_RV secret_check(
             }
             break;
         case CKA_ALLOWED_MECHANISMS:
-            /* tsra_pkcs11_derive_base_check reads a stored list back into a
-             * buffer of this size. */
-            if ((a->ulValueLen == 0) ||
-                ((a->ulValueLen / sizeof(CK_MECHANISM_TYPE)) > KEYGEN_MAX_ALLOWED_MECHS))
+            if (!tsra_pkcs11_allowed_mechs_ok(a))
             {
                 return CKR_ATTRIBUTE_VALUE_INVALID;
             }

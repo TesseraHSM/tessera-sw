@@ -12,6 +12,7 @@
 #include "tsra_pkcs11_internal.h"
 #include "tsra_pkcs11_status.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -232,16 +233,20 @@ CK_RV tsra_pkcs11_key_aes_generate(
     /* Read back the masked blob, then drop the transient device handle: the
      * blob is the durable form of the key. */
     CK_RV rv = get_prop_alloc(key, TSRA_KEY_PROP_ID_MASKED_KEY, out_blob, out_blob_len);
-    (void)tsra_key_delete(key);
+    tsra_pkcs11_key_release(key);
     return rv;
 }
 
-/* The SDK's ids for an OAEP hash tsra_pkcs11_unwrap_params_check accepted;
- * false for any other. */
-static bool oaep_hash_ids(CK_MECHANISM_TYPE hash, uint32_t *out_hash, uint32_t *out_mgf1)
+/* The SDK's hash and MGF1 ids of a hash a parameter check accepted; false
+ * for any other. */
+static bool hash_ids(CK_MECHANISM_TYPE hash, uint32_t *out_hash, uint32_t *out_mgf1)
 {
     switch (hash)
     {
+    case CKM_SHA_1:
+        *out_hash = TSRA_ALGO_ID_SHA1;
+        *out_mgf1 = TSRA_MGF1_ID_SHA1;
+        return true;
     case CKM_SHA256:
         *out_hash = TSRA_ALGO_ID_SHA256;
         *out_mgf1 = TSRA_MGF1_ID_SHA256;
@@ -257,6 +262,12 @@ static bool oaep_hash_ids(CK_MECHANISM_TYPE hash, uint32_t *out_hash, uint32_t *
     default:
         return false;
     }
+}
+
+/* hash_ids for OAEP, which the SDK runs with SHA-2 only. */
+static bool oaep_hash_ids(CK_MECHANISM_TYPE hash, uint32_t *out_hash, uint32_t *out_mgf1)
+{
+    return (hash != CKM_SHA_1) && hash_ids(hash, out_hash, out_mgf1);
 }
 
 CK_RV tsra_pkcs11_key_unwrapping_pair(
@@ -308,14 +319,14 @@ CK_RV tsra_pkcs11_key_unwrapping_pair(
         return tsra_pkcs11_ckr_from_tsra_hint((int)st, CKR_USER_NOT_LOGGED_IN);
     }
     CK_RV rv = get_prop_alloc(pub, TSRA_KEY_PROP_ID_PUB_KEY_INFO, out_spki, out_spki_len);
-    (void)tsra_key_delete(pub);
+    tsra_pkcs11_key_release(pub);
     if ((rv == CKR_OK) && (out_priv != NULL))
     {
         *out_priv = priv;
     }
     else
     {
-        (void)tsra_key_delete(priv);
+        tsra_pkcs11_key_release(priv);
     }
     return rv;
 }
@@ -365,7 +376,133 @@ CK_RV tsra_pkcs11_key_aes_unwrap(
         return CKR_WRAPPED_KEY_INVALID;
     }
     CK_RV rv = get_prop_alloc(key, TSRA_KEY_PROP_ID_MASKED_KEY, out_blob, out_blob_len);
-    (void)tsra_key_delete(key);
+    tsra_pkcs11_key_release(key);
+    return rv;
+}
+
+/* The SDK's flag of a usage attribute, for the private key and for its public
+ * counterpart; false for a usage no key pair of `key_type` has. */
+static bool pair_usage(CK_KEY_TYPE key_type, CK_ATTRIBUTE_TYPE usage, uint32_t *priv, uint32_t *pub)
+{
+    if (usage == CKA_SIGN)
+    {
+        *priv = TSRA_KEY_PROP_ID_SIGN;
+        *pub = TSRA_KEY_PROP_ID_VERIFY;
+        return true;
+    }
+    if ((key_type == CKK_RSA) && (usage == CKA_DECRYPT))
+    {
+        *priv = TSRA_KEY_PROP_ID_DECRYPT;
+        *pub = TSRA_KEY_PROP_ID_ENCRYPT;
+        return true;
+    }
+    if ((key_type == CKK_EC) && (usage == CKA_DERIVE))
+    {
+        *priv = TSRA_KEY_PROP_ID_DERIVE;
+        *pub = TSRA_KEY_PROP_ID_DERIVE;
+        return true;
+    }
+    return false;
+}
+
+CK_RV tsra_pkcs11_key_pair_unwrap(
+    uint32_t unwrapping_key,
+    CK_MECHANISM_TYPE oaep_hash,
+    CK_ULONG aes_key_bits,
+    CK_KEY_TYPE key_type,
+    CK_ULONG rsa_bits,
+    tsra_pkcs11_ec_curve_t curve,
+    CK_ATTRIBUTE_TYPE usage,
+    tsra_pkcs11_key_scope_t scope,
+    const CK_BYTE *wrapped,
+    CK_ULONG wrapped_len,
+    CK_BYTE **out_blob,
+    CK_ULONG *out_blob_len,
+    CK_BYTE **out_spki,
+    CK_ULONG *out_spki_len
+)
+{
+    uint32_t hash = 0;
+    uint32_t mgf1 = 0;
+    uint32_t priv_use = 0;
+    uint32_t pub_use = 0;
+    bool rsa = (key_type == CKK_RSA);
+    if ((out_blob == NULL) || (out_blob_len == NULL) || (out_spki == NULL) ||
+        (out_spki_len == NULL) || (wrapped == NULL) || (wrapped_len == 0) ||
+        (wrapped_len > (CK_ULONG)UINT32_MAX) || (aes_key_bits > (CK_ULONG)UINT32_MAX) ||
+        (rsa_bits > (CK_ULONG)UINT32_MAX) || !scope_ok(scope) ||
+        !oaep_hash_ids(oaep_hash, &hash, &mgf1) ||
+        !pair_usage(key_type, usage, &priv_use, &pub_use) ||
+        ((key_type != CKK_RSA) && (key_type != CKK_EC)) ||
+        (!rsa && (tsra_pkcs11_ec_coord_len(curve) == 0)))
+    {
+        return CKR_ARGUMENTS_BAD;
+    }
+    *out_blob = NULL;
+    *out_blob_len = 0;
+    *out_spki = NULL;
+    *out_spki_len = 0;
+
+    /* The size or curve goes into both halves, which the SDK checks against
+     * what the device unwraps (api/lib op/key_props.rs validate_dev_props).
+     * An RSA private key is the CRT kind, as the OpenSSL provider imports it;
+     * its public half is a plain RSA key. */
+    uint32_t class_priv = TSRA_KEY_CLASS_PRIVATE;
+    uint32_t class_pub = TSRA_KEY_CLASS_PUBLIC;
+    uint32_t kind_priv = rsa ? TSRA_KEY_KIND_RSA_CRT : TSRA_KEY_KIND_ECC;
+    uint32_t kind_pub = rsa ? TSRA_KEY_KIND_RSA : TSRA_KEY_KIND_ECC;
+    uint32_t size_id = rsa ? TSRA_KEY_PROP_ID_BIT_LEN : TSRA_KEY_PROP_ID_EC_CURVE;
+    uint32_t size = rsa ? (uint32_t)rsa_bits : (uint32_t)curve;
+    uint8_t yes = 1;
+    uint8_t session = (scope == TSRA_PKCS11_SCOPE_SESSION) ? 1 : 0;
+    struct tsra_key_prop priv_props[] = {
+        { TSRA_KEY_PROP_ID_CLASS, &class_priv, sizeof(class_priv) },
+        { TSRA_KEY_PROP_ID_KIND, &kind_priv, sizeof(kind_priv) },
+        { size_id, &size, sizeof(size) },
+        { TSRA_KEY_PROP_ID_SESSION, &session, sizeof(session) },
+        { priv_use, &yes, sizeof(yes) },
+    };
+    struct tsra_key_prop pub_props[] = {
+        { TSRA_KEY_PROP_ID_CLASS, &class_pub, sizeof(class_pub) },
+        { TSRA_KEY_PROP_ID_KIND, &kind_pub, sizeof(kind_pub) },
+        { size_id, &size, sizeof(size) },
+        { TSRA_KEY_PROP_ID_SESSION, &session, sizeof(session) },
+        { pub_use, &yes, sizeof(yes) },
+    };
+    struct tsra_key_prop_list priv_list = { priv_props,
+                                            sizeof(priv_props) / sizeof(priv_props[0]) };
+    struct tsra_key_prop_list pub_list = { pub_props, sizeof(pub_props) / sizeof(pub_props[0]) };
+    /* No OAEP label: the SDK's unwrap does not pass one to the device. */
+    struct tsra_algo_rsa_pkcs_oaep_params oaep = { hash, mgf1, NULL };
+    struct tsra_algo_rsa_aes_key_wrap_params params = { (uint32_t)aes_key_bits, &oaep };
+    struct tsra_algo algo = { TSRA_ALGO_ID_RSA_AES_KEY_WRAP, &params, sizeof(params) };
+    struct tsra_buffer blob = { (void *)wrapped, (uint32_t)wrapped_len };
+
+    tsra_handle priv = 0;
+    tsra_handle pub = 0;
+    tsra_status st =
+        tsra_key_unwrap_pair(&algo, unwrapping_key, &blob, &priv_list, &pub_list, &priv, &pub);
+    if (st != TSRA_STATUS_SUCCESS)
+    {
+        TSRA_PKCS11_LOG("key_unwrap_pair(kind %u, size %u) failed: %d", kind_priv, size, (int)st);
+        /* One code for every status, as in tsra_pkcs11_key_aes_unwrap: no
+         * decryption oracle. */
+        return CKR_WRAPPED_KEY_INVALID;
+    }
+    CK_RV rv = get_prop_alloc(priv, TSRA_KEY_PROP_ID_MASKED_KEY, out_blob, out_blob_len);
+    if (rv == CKR_OK)
+    {
+        rv = get_prop_alloc(pub, TSRA_KEY_PROP_ID_PUB_KEY_INFO, out_spki, out_spki_len);
+    }
+    if ((rv != CKR_OK) && (*out_blob != NULL))
+    {
+        tsra_pkcs11_wipe(*out_blob, *out_blob_len);
+        free(*out_blob);
+        *out_blob = NULL;
+        *out_blob_len = 0;
+    }
+    tsra_pkcs11_key_release(priv);
+    tsra_pkcs11_key_release(pub);
     return rv;
 }
 
@@ -403,6 +540,8 @@ void tsra_pkcs11_key_release(uint32_t key_handle)
 {
     if (key_handle != 0)
     {
+        /* A failed delete leaves nothing to undo: the handle dies with the
+         * device session anyway, and the caller's result stands. */
         (void)tsra_key_delete(key_handle);
     }
 }
@@ -860,8 +999,8 @@ CK_RV tsra_pkcs11_key_ec_generate(
         *out_blob = NULL;
         *out_blob_len = 0;
     }
-    (void)tsra_key_delete(priv);
-    (void)tsra_key_delete(pub);
+    tsra_pkcs11_key_release(priv);
+    tsra_pkcs11_key_release(pub);
     return rv;
 }
 
@@ -895,13 +1034,55 @@ CK_RV tsra_pkcs11_key_ec_unmask(
     if ((st != TSRA_STATUS_SUCCESS) || (tsra_pkcs11_ec_coord_len(curve) == 0))
     {
         TSRA_PKCS11_LOG("EC curve readback failed: %d (curve %u)", (int)st, curve);
-        (void)tsra_key_delete(priv);
-        (void)tsra_key_delete(pub);
+        tsra_pkcs11_key_release(priv);
+        tsra_pkcs11_key_release(pub);
         return CKR_KEY_HANDLE_INVALID;
     }
     *out_priv = priv;
     *out_pub = pub;
     *out_curve = (tsra_pkcs11_ec_curve_t)curve;
+    return CKR_OK;
+}
+
+CK_RV tsra_pkcs11_key_rsa_unmask(
+    uint32_t hsm_session,
+    const CK_BYTE *blob,
+    CK_ULONG blob_len,
+    uint32_t *out_priv,
+    uint32_t *out_pub,
+    CK_ULONG *out_bits
+)
+{
+    if ((blob == NULL) || (blob_len == 0) || (blob_len > (CK_ULONG)UINT32_MAX) ||
+        (out_priv == NULL) || (out_pub == NULL) || (out_bits == NULL))
+    {
+        return CKR_ARGUMENTS_BAD;
+    }
+    struct tsra_buffer masked = { (void *)blob, (uint32_t)blob_len };
+    tsra_handle priv = 0;
+    tsra_handle pub = 0;
+    /* The SDK unmasks an RSA and an RSA-CRT pair alike; the blob says which. */
+    tsra_status st = tsra_key_unmask_pair(hsm_session, TSRA_KEY_KIND_RSA, &masked, &priv, &pub);
+    if (st != TSRA_STATUS_SUCCESS)
+    {
+        TSRA_PKCS11_LOG("key_unmask_pair(RSA) failed: %d", (int)st);
+        /* As for AES: the only handle passed is the device session. */
+        return tsra_pkcs11_ckr_from_tsra_hint((int)st, CKR_USER_NOT_LOGGED_IN);
+    }
+    uint32_t bits = 0;
+    struct tsra_key_prop prop = { TSRA_KEY_PROP_ID_BIT_LEN, &bits, sizeof(bits) };
+    st = tsra_key_get_prop(pub, &prop);
+    if ((st != TSRA_STATUS_SUCCESS) ||
+        ((bits != RSA_MIN_KEY_BITS) && (bits != RSA_MID_KEY_BITS) && (bits != RSA_MAX_KEY_BITS)))
+    {
+        TSRA_PKCS11_LOG("RSA size readback failed: %d (%u bits)", (int)st, bits);
+        tsra_pkcs11_key_release(priv);
+        tsra_pkcs11_key_release(pub);
+        return CKR_KEY_HANDLE_INVALID;
+    }
+    *out_priv = priv;
+    *out_pub = pub;
+    *out_bits = bits;
     return CKR_OK;
 }
 
@@ -925,13 +1106,77 @@ static bool sign_algo(CK_MECHANISM_TYPE mech, uint32_t *out)
     case CKM_ECDSA_SHA512:
         *out = TSRA_ALGO_ID_ECDSA_SHA512;
         return true;
+    case CKM_SHA1_RSA_PKCS:
+        *out = TSRA_ALGO_ID_RSA_PKCS_SHA1;
+        return true;
+    case CKM_SHA256_RSA_PKCS:
+        *out = TSRA_ALGO_ID_RSA_PKCS_SHA256;
+        return true;
+    case CKM_SHA384_RSA_PKCS:
+        *out = TSRA_ALGO_ID_RSA_PKCS_SHA384;
+        return true;
+    case CKM_SHA512_RSA_PKCS:
+        *out = TSRA_ALGO_ID_RSA_PKCS_SHA512;
+        return true;
+    case CKM_RSA_PKCS_PSS:
+        *out = TSRA_ALGO_ID_RSA_PKCS_PSS;
+        return true;
+    case CKM_SHA1_RSA_PKCS_PSS:
+        *out = TSRA_ALGO_ID_RSA_PKCS_PSS_SHA1;
+        return true;
+    case CKM_SHA256_RSA_PKCS_PSS:
+        *out = TSRA_ALGO_ID_RSA_PKCS_PSS_SHA256;
+        return true;
+    case CKM_SHA384_RSA_PKCS_PSS:
+        *out = TSRA_ALGO_ID_RSA_PKCS_PSS_SHA384;
+        return true;
+    case CKM_SHA512_RSA_PKCS_PSS:
+        *out = TSRA_ALGO_ID_RSA_PKCS_PSS_SHA512;
+        return true;
     default:
         return false;
     }
 }
 
+/*
+ * The SDK algorithm of the sign mechanism `mech` into *algo, with the PSS
+ * parameters `pss` (NULL for a mechanism without them) translated into
+ * *params, which *algo then points at. The SDK runs MGF1 with the signature
+ * hash whatever the mgf id says; tsra_pkcs11_sign_params_check has made the
+ * caller's mgf that one. false for an unknown mechanism, hash or a salt
+ * beyond 32 bits.
+ */
+static bool sign_algo_params(
+    CK_MECHANISM_TYPE mech,
+    const CK_RSA_PKCS_PSS_PARAMS *pss,
+    struct tsra_algo_rsa_pkcs_pss_params *params,
+    struct tsra_algo *algo
+)
+{
+    uint32_t id = 0;
+    if (!sign_algo(mech, &id))
+    {
+        return false;
+    }
+    *algo = (struct tsra_algo){ id, NULL, 0 };
+    if (pss == NULL)
+    {
+        return true;
+    }
+    uint32_t hash = 0;
+    uint32_t mgf1 = 0;
+    if (!hash_ids(pss->hashAlg, &hash, &mgf1) || (pss->sLen > (CK_ULONG)UINT32_MAX))
+    {
+        return false;
+    }
+    *params = (struct tsra_algo_rsa_pkcs_pss_params){ hash, mgf1, (uint32_t)pss->sLen };
+    *algo = (struct tsra_algo){ id, params, sizeof(*params) };
+    return true;
+}
+
 CK_RV tsra_pkcs11_key_sign(
     CK_MECHANISM_TYPE mech,
+    const CK_RSA_PKCS_PSS_PARAMS *pss,
     uint32_t key_handle,
     const CK_BYTE *in,
     CK_ULONG in_len,
@@ -939,9 +1184,10 @@ CK_RV tsra_pkcs11_key_sign(
     CK_ULONG *sig_len
 )
 {
-    uint32_t id = 0;
+    struct tsra_algo_rsa_pkcs_pss_params params;
+    struct tsra_algo algo;
     if ((sig == NULL) || (sig_len == NULL) || ((in == NULL) && (in_len > 0)) ||
-        (in_len > (CK_ULONG)UINT32_MAX) || !sign_algo(mech, &id))
+        (in_len > (CK_ULONG)UINT32_MAX) || !sign_algo_params(mech, pss, &params, &algo))
     {
         return CKR_ARGUMENTS_BAD;
     }
@@ -952,7 +1198,6 @@ CK_RV tsra_pkcs11_key_sign(
     {
         return rv;
     }
-    struct tsra_algo algo = { id, NULL, 0 };
     struct tsra_buffer inbuf = { (staged != NULL) ? staged : (void *)in, (uint32_t)in_len };
     struct tsra_buffer sigbuf = { sig, cap };
     tsra_status st = tsra_crypt_sign(&algo, key_handle, &inbuf, &sigbuf);
@@ -964,7 +1209,7 @@ CK_RV tsra_pkcs11_key_sign(
     }
     if (st != TSRA_STATUS_SUCCESS)
     {
-        TSRA_PKCS11_LOG("crypt_sign(algo %u) failed: %d", id, (int)st);
+        TSRA_PKCS11_LOG("crypt_sign(algo %u) failed: %d", algo.id, (int)st);
         return tsra_pkcs11_ckr_from_tsra_hint((int)st, CKR_KEY_HANDLE_INVALID);
     }
     *sig_len = sigbuf.len;
@@ -989,6 +1234,7 @@ static CK_RV verify_status(tsra_status st, CK_RV invalid_handle)
 
 CK_RV tsra_pkcs11_key_verify(
     CK_MECHANISM_TYPE mech,
+    const CK_RSA_PKCS_PSS_PARAMS *pss,
     uint32_t key_handle,
     const CK_BYTE *in,
     CK_ULONG in_len,
@@ -996,20 +1242,20 @@ CK_RV tsra_pkcs11_key_verify(
     CK_ULONG sig_len
 )
 {
-    uint32_t id = 0;
+    struct tsra_algo_rsa_pkcs_pss_params params;
+    struct tsra_algo algo;
     if (((in == NULL) && (in_len > 0)) || ((sig == NULL) && (sig_len > 0)) ||
         (in_len > (CK_ULONG)UINT32_MAX) || (sig_len > (CK_ULONG)UINT32_MAX) ||
-        !sign_algo(mech, &id))
+        !sign_algo_params(mech, pss, &params, &algo))
     {
         return CKR_ARGUMENTS_BAD;
     }
-    struct tsra_algo algo = { id, NULL, 0 };
     struct tsra_buffer inbuf = { (void *)in, (uint32_t)in_len };
     struct tsra_buffer sigbuf = { (void *)sig, (uint32_t)sig_len };
     tsra_status st = tsra_crypt_verify(&algo, key_handle, &inbuf, &sigbuf);
     if (st != TSRA_STATUS_SUCCESS)
     {
-        TSRA_PKCS11_LOG("crypt_verify(algo %u): %d", id, (int)st);
+        TSRA_PKCS11_LOG("crypt_verify(algo %u): %d", algo.id, (int)st);
         return verify_status(st, CKR_KEY_HANDLE_INVALID);
     }
     return CKR_OK;
@@ -1018,23 +1264,29 @@ CK_RV tsra_pkcs11_key_verify(
 CK_RV tsra_pkcs11_key_sign_stream_new(
     bool sign,
     CK_MECHANISM_TYPE mech,
+    const CK_RSA_PKCS_PSS_PARAMS *pss,
     uint32_t key_handle,
     uint32_t *out_ctx
 )
 {
-    uint32_t id = 0;
-    if ((out_ctx == NULL) || !sign_algo(mech, &id))
+    struct tsra_algo_rsa_pkcs_pss_params params;
+    struct tsra_algo algo;
+    if ((out_ctx == NULL) || !sign_algo_params(mech, pss, &params, &algo))
     {
         return CKR_ARGUMENTS_BAD;
     }
     *out_ctx = 0;
-    struct tsra_algo algo = { id, NULL, 0 };
     tsra_handle ctx = 0;
     tsra_status st = sign ? tsra_crypt_sign_init(&algo, key_handle, &ctx)
                           : tsra_crypt_verify_init(&algo, key_handle, &ctx);
     if (st != TSRA_STATUS_SUCCESS)
     {
-        TSRA_PKCS11_LOG("crypt_%s_init(algo %u) failed: %d", sign ? "sign" : "verify", id, (int)st);
+        TSRA_PKCS11_LOG(
+            "crypt_%s_init(algo %u) failed: %d",
+            sign ? "sign" : "verify",
+            algo.id,
+            (int)st
+        );
         return tsra_pkcs11_ckr_from_tsra_hint((int)st, CKR_KEY_HANDLE_INVALID);
     }
     *out_ctx = ctx;
@@ -1112,6 +1364,56 @@ void tsra_pkcs11_key_sign_stream_free(uint32_t ctx)
     }
 }
 
+CK_RV tsra_pkcs11_key_rsa_oaep(
+    bool encrypt,
+    uint32_t key_handle,
+    CK_MECHANISM_TYPE hash,
+    const CK_BYTE *label,
+    CK_ULONG label_len,
+    const CK_BYTE *in,
+    CK_ULONG in_len,
+    CK_BYTE *out,
+    CK_ULONG *out_len
+)
+{
+    uint32_t hash_id = 0;
+    uint32_t mgf1 = 0;
+    if ((out == NULL) || (out_len == NULL) || ((in == NULL) && (in_len > 0)) ||
+        ((label == NULL) && (label_len > 0)) || (in_len > (CK_ULONG)UINT32_MAX) ||
+        (label_len > (CK_ULONG)UINT32_MAX) || !oaep_hash_ids(hash, &hash_id, &mgf1))
+    {
+        return CKR_ARGUMENTS_BAD;
+    }
+    uint32_t cap = (*out_len > (CK_ULONG)UINT32_MAX) ? UINT32_MAX : (uint32_t)*out_len;
+    CK_BYTE *staged = NULL;
+    CK_RV rv = stage_overlap(in, in_len, out, cap, &staged);
+    if (rv != CKR_OK)
+    {
+        return rv;
+    }
+    struct tsra_buffer label_buf = { (void *)label, (uint32_t)label_len };
+    struct tsra_algo_rsa_pkcs_oaep_params params = { hash_id,
+                                                     mgf1,
+                                                     (label_len > 0) ? &label_buf : NULL };
+    struct tsra_algo algo = { TSRA_ALGO_ID_RSA_PKCS_OAEP, &params, sizeof(params) };
+    struct tsra_buffer inbuf = { (staged != NULL) ? staged : (void *)in, (uint32_t)in_len };
+    struct tsra_buffer outbuf = { out, cap };
+    tsra_status st = encrypt ? tsra_crypt_encrypt(&algo, key_handle, &inbuf, &outbuf)
+                             : tsra_crypt_decrypt(&algo, key_handle, &inbuf, &outbuf);
+    stage_free(staged, in_len);
+    if (st != TSRA_STATUS_SUCCESS)
+    {
+        TSRA_PKCS11_LOG("crypt_%s(OAEP) failed: %d", encrypt ? "encrypt" : "decrypt", (int)st);
+        /* A decrypt answers one code for every status, not
+         * tsra_pkcs11_ckr_from_tsra_hint: a caller who can tell a bad
+         * padding from a bad label or block holds a padding oracle. */
+        return encrypt ? tsra_pkcs11_ckr_from_tsra_hint((int)st, CKR_KEY_HANDLE_INVALID)
+                       : CKR_ENCRYPTED_DATA_INVALID;
+    }
+    *out_len = outbuf.len;
+    return CKR_OK;
+}
+
 CK_RV tsra_pkcs11_key_ecdh(
     uint32_t hsm_session,
     const CK_BYTE *blob,
@@ -1184,7 +1486,7 @@ CK_RV tsra_pkcs11_key_ecdh(
         goto cleanup;
     }
     rv = get_prop_alloc(secret, TSRA_KEY_PROP_ID_MASKED_KEY, out_blob, out_blob_len);
-    (void)tsra_key_delete(secret);
+    tsra_pkcs11_key_release(secret);
 
 cleanup:
     tsra_pkcs11_key_release(priv);
@@ -1324,7 +1626,7 @@ CK_RV tsra_pkcs11_key_hkdf(
     else
     {
         rv = get_prop_alloc(key, TSRA_KEY_PROP_ID_MASKED_KEY, out_blob, out_blob_len);
-        (void)tsra_key_delete(key);
+        tsra_pkcs11_key_release(key);
     }
     tsra_pkcs11_key_release(base);
     return rv;
@@ -1573,6 +1875,7 @@ CK_RV tsra_pkcs11_key_ec_unmask(
 
 CK_RV tsra_pkcs11_key_sign(
     CK_MECHANISM_TYPE mech,
+    const CK_RSA_PKCS_PSS_PARAMS *pss,
     uint32_t key_handle,
     const CK_BYTE *in,
     CK_ULONG in_len,
@@ -1581,6 +1884,7 @@ CK_RV tsra_pkcs11_key_sign(
 )
 {
     (void)mech;
+    (void)pss;
     (void)key_handle;
     (void)in;
     (void)in_len;
@@ -1591,6 +1895,7 @@ CK_RV tsra_pkcs11_key_sign(
 
 CK_RV tsra_pkcs11_key_verify(
     CK_MECHANISM_TYPE mech,
+    const CK_RSA_PKCS_PSS_PARAMS *pss,
     uint32_t key_handle,
     const CK_BYTE *in,
     CK_ULONG in_len,
@@ -1599,6 +1904,7 @@ CK_RV tsra_pkcs11_key_verify(
 )
 {
     (void)mech;
+    (void)pss;
     (void)key_handle;
     (void)in;
     (void)in_len;
@@ -1610,12 +1916,14 @@ CK_RV tsra_pkcs11_key_verify(
 CK_RV tsra_pkcs11_key_sign_stream_new(
     bool sign,
     CK_MECHANISM_TYPE mech,
+    const CK_RSA_PKCS_PSS_PARAMS *pss,
     uint32_t key_handle,
     uint32_t *out_ctx
 )
 {
     (void)sign;
     (void)mech;
+    (void)pss;
     (void)key_handle;
     (void)out_ctx;
     return CKR_FUNCTION_NOT_SUPPORTED;
@@ -1709,6 +2017,82 @@ CK_RV tsra_pkcs11_key_hkdf(
     (void)scope;
     (void)out_blob;
     (void)out_blob_len;
+    return CKR_FUNCTION_NOT_SUPPORTED;
+}
+
+CK_RV tsra_pkcs11_key_pair_unwrap(
+    uint32_t unwrapping_key,
+    CK_MECHANISM_TYPE oaep_hash,
+    CK_ULONG aes_key_bits,
+    CK_KEY_TYPE key_type,
+    CK_ULONG rsa_bits,
+    tsra_pkcs11_ec_curve_t curve,
+    CK_ATTRIBUTE_TYPE usage,
+    tsra_pkcs11_key_scope_t scope,
+    const CK_BYTE *wrapped,
+    CK_ULONG wrapped_len,
+    CK_BYTE **out_blob,
+    CK_ULONG *out_blob_len,
+    CK_BYTE **out_spki,
+    CK_ULONG *out_spki_len
+)
+{
+    (void)unwrapping_key;
+    (void)oaep_hash;
+    (void)aes_key_bits;
+    (void)key_type;
+    (void)rsa_bits;
+    (void)curve;
+    (void)usage;
+    (void)scope;
+    (void)wrapped;
+    (void)wrapped_len;
+    (void)out_blob;
+    (void)out_blob_len;
+    (void)out_spki;
+    (void)out_spki_len;
+    return CKR_FUNCTION_NOT_SUPPORTED;
+}
+
+CK_RV tsra_pkcs11_key_rsa_unmask(
+    uint32_t hsm_session,
+    const CK_BYTE *blob,
+    CK_ULONG blob_len,
+    uint32_t *out_priv,
+    uint32_t *out_pub,
+    CK_ULONG *out_bits
+)
+{
+    (void)hsm_session;
+    (void)blob;
+    (void)blob_len;
+    (void)out_priv;
+    (void)out_pub;
+    (void)out_bits;
+    return CKR_FUNCTION_NOT_SUPPORTED;
+}
+
+CK_RV tsra_pkcs11_key_rsa_oaep(
+    bool encrypt,
+    uint32_t key_handle,
+    CK_MECHANISM_TYPE hash,
+    const CK_BYTE *label,
+    CK_ULONG label_len,
+    const CK_BYTE *in,
+    CK_ULONG in_len,
+    CK_BYTE *out,
+    CK_ULONG *out_len
+)
+{
+    (void)encrypt;
+    (void)key_handle;
+    (void)hash;
+    (void)label;
+    (void)label_len;
+    (void)in;
+    (void)in_len;
+    (void)out;
+    (void)out_len;
     return CKR_FUNCTION_NOT_SUPPORTED;
 }
 

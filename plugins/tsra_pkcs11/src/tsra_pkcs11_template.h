@@ -94,6 +94,11 @@ CK_RV tsra_pkcs11_tmpl_bool(const CK_ATTRIBUTE *a, CK_BBOOL *out);
  * otherwise, including for a NULL attribute, value or `out`. */
 CK_RV tsra_pkcs11_tmpl_ulong(const CK_ATTRIBUTE *a, CK_ULONG *out);
 
+/* Whether `a`, a CKA_ALLOWED_MECHANISMS entry tsra_pkcs11_attr_check accepted,
+ * lists one to KEYGEN_MAX_ALLOWED_MECHS mechanisms, so the stored list fits
+ * every buffer that reads it back. */
+bool tsra_pkcs11_allowed_mechs_ok(const CK_ATTRIBUTE *a);
+
 /* Append `a` to `full` at index *n (and advance *n) unless `tmpl`, the
  * caller's template of `count` entries, already carries its type. */
 void tsra_pkcs11_tmpl_append(

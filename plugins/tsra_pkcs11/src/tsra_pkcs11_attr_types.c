@@ -229,6 +229,22 @@ bool tsra_pkcs11_attr_is_key_material(CK_ATTRIBUTE_TYPE t)
     return (a != NULL) && ((a->flags & P11_ATTR_KEY_MATERIAL) != 0);
 }
 
+bool tsra_pkcs11_attr_is_usage(CK_ATTRIBUTE_TYPE t)
+{
+    static const CK_ATTRIBUTE_TYPE USAGES[] = {
+        CKA_ENCRYPT,      CKA_DECRYPT, CKA_WRAP,   CKA_UNWRAP,         CKA_SIGN,
+        CKA_SIGN_RECOVER, CKA_VERIFY,  CKA_DERIVE, CKA_VERIFY_RECOVER,
+    };
+    for (size_t i = 0; i < (sizeof(USAGES) / sizeof(USAGES[0])); i++)
+    {
+        if (USAGES[i] == t)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool tsra_pkcs11_attr_is_token_set(const CK_ATTRIBUTE *a)
 {
     const attr_type *t = find_type(a->type);
