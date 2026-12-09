@@ -329,7 +329,8 @@ pub const RECOVERY_SETTLE: Duration = Duration::from_secs(10);
 /// Upper bound on the whole recovery, generous for slow hosts and VMs.
 pub const RECOVERY_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Wait for the firmware and driver to recover from an injected fault.
+/// Wait for the firmware and driver to recover from an injected fault, then
+/// prove the device is usable again.
 ///
 /// The fault, the SP reset and the driver's abort and Disable/Enable finish
 /// at their own pace, so poll rather than sleep a fixed time. Both key
@@ -338,7 +339,16 @@ pub const RECOVERY_TIMEOUT: Duration = Duration::from_secs(120);
 /// credential state (`GetSessionEncryptionKey` once a credential exists,
 /// `GetEstablishCredEncryptionKey` before) succeeds once the device is back.
 /// A non-fatal fault passes on the first poll.
-pub fn wait_for_recovery(dev: &<DdiTest as Ddi>::Dev) {
+///
+/// Once recovered: when `expect_reset` is set, checks whether the credential
+/// was erased (proof the device did or did not reset), then closes the
+/// faulted `session_id`, re-provisions the test credential, opens a new
+/// session and checks `GetApiRev`.
+pub fn wait_and_verify_recovery(
+    dev: &mut <DdiTest as Ddi>::Dev,
+    session_id: u16,
+    expect_reset: Option<bool>,
+) {
     const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
     let start = Instant::now();
     thread::sleep(RECOVERY_SETTLE);
@@ -347,7 +357,7 @@ pub fn wait_for_recovery(dev: &<DdiTest as Ddi>::Dev) {
         if session_key.is_ok()
             || helper_get_establish_cred_encryption_key(dev, None, Some(REV)).is_ok()
         {
-            return;
+            break;
         }
         assert!(
             start.elapsed() < RECOVERY_TIMEOUT,
@@ -356,6 +366,49 @@ pub fn wait_for_recovery(dev: &<DdiTest as Ddi>::Dev) {
         );
         thread::sleep(Duration::from_secs(1));
     }
+
+    // A reset erases the credential, which proves it really happened.
+    if let Some(reset) = expect_reset {
+        assert_eq!(
+            credential_established(dev),
+            !reset,
+            "after recovery: device reset expected = {reset}"
+        );
+    }
+
+    // Closing the faulted session should still succeed (same as LM).
+    let resp = helper_close_session(dev, Some(session_id), Some(REV));
+    assert!(
+        resp.is_ok(),
+        "after recovery: close session failed: {resp:?}"
+    );
+
+    // Re-provision and re-open a session.
+    let resp = helper_common_establish_credential_no_unwrap(dev, TEST_CRED_ID, TEST_CRED_PIN);
+    if expect_reset == Some(true) {
+        assert!(
+            resp.is_ok(),
+            "after recovery: establish credential failed: {resp:?}"
+        );
+    }
+    let (encrypted_credential, pub_key) =
+        encrypt_userid_pin_for_open_session(dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
+    let resp = helper_open_session(dev, None, Some(REV), encrypted_credential, pub_key);
+    assert!(
+        resp.is_ok(),
+        "after recovery: open session failed: {resp:?}"
+    );
+
+    // Read the API revision to confirm the firmware is healthy again.
+    let resp = helper_get_api_rev(dev, None, None);
+    assert!(resp.is_ok(), "after recovery: GetApiRev failed: {resp:?}");
+    let resp = resp.unwrap();
+    assert_eq!(resp.hdr.op, DdiOp::GetApiRev);
+    assert!(resp.hdr.rev.is_none());
+    assert!(resp.hdr.sess_id.is_none());
+    assert_eq!(resp.hdr.status, DdiStatus::Success);
+    assert_eq!(resp.data.min, DdiApiRev { major: 1, minor: 0 });
+    assert_eq!(resp.data.max, DdiApiRev { major: 1, minor: 1 });
 }
 
 /// Whether the partition has an established credential.
