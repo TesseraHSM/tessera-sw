@@ -30,7 +30,6 @@
 mod crash;
 mod ipc;
 mod mailbox;
-#[allow(unsafe_code)]
 mod mem;
 mod shared_status;
 

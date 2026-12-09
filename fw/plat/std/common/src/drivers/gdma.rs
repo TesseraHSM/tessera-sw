@@ -7,8 +7,6 @@
 //! interprets the [`HsmDmaAddr`] PRP as a raw host pointer and copies
 //! directly from/to that address.
 
-#![allow(unsafe_code)]
-
 use tsra_fw_hsm_pal_traits::*;
 
 /// Std GDMA driver — memory copy via raw pointers.
@@ -43,6 +41,7 @@ impl StdGdma {
     ///
     /// The caller must ensure the PRP address points to a valid,
     /// readable buffer of at least `dst.len()` bytes that does not overlap `dst`.
+    #[allow(unsafe_code)]
     pub unsafe fn copy_mem_from_host(&self, src: HsmDmaAddr, dst: &mut [u8]) {
         // SAFETY: the caller guarantees a valid, readable source disjoint from `dst`;
         // the destination slice is valid for the copied length.
@@ -67,6 +66,7 @@ impl StdGdma {
     /// readable buffer of at least the descriptor's `length` bytes, and
     /// that `dst` is at least that long (the trait wrapper enforces
     /// `length == dst.len()`). The source must not overlap `dst`.
+    #[allow(unsafe_code)]
     pub unsafe fn copy_mem_from_host_raw(&self, desc: &[u8; 16], dst: &mut [u8]) {
         // SAFETY: the caller guarantees a readable source and a writable destination
         // of at least the descriptor length, with no overlap; zero length is skipped.
@@ -94,6 +94,7 @@ impl StdGdma {
     /// The caller must ensure the descriptor address points to a valid,
     /// writable buffer of at least `src.len()` bytes (validate with
     /// [`validate_raw_src`] first). The destination must not overlap `src`.
+    #[allow(unsafe_code)]
     pub unsafe fn copy_mem_to_host_raw(&self, src: &[u8], desc: &[u8; 16]) {
         // SAFETY: the caller guarantees a valid, writable destination disjoint from
         // `src`; the source slice is valid for the copied length, and empty copies skip.
@@ -115,6 +116,7 @@ impl StdGdma {
     ///
     /// The caller must ensure the PRP address points to a valid,
     /// writable buffer of at least `src.len()` bytes that does not overlap `src`.
+    #[allow(unsafe_code)]
     pub unsafe fn copy_mem_to_host(&self, src: &[u8], dst: HsmDmaAddr) {
         // SAFETY: the caller guarantees a valid, writable destination disjoint from
         // `src`; the source slice is valid for the copied length.
