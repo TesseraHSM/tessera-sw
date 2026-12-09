@@ -268,14 +268,14 @@ impl Default for StdHsmPal {
 
 /// Platform hook for commands the core does not implement.
 ///
-/// The std/emulator PAL adds none, so both entry points reject
-/// everything and every opcode is answered exactly as it was before the
-/// hook existed. Stated explicitly rather than inherited from a default,
-/// so that adding a protocol to the trait forces this platform to
-/// consider it.
+/// MBOR is offered to the emulator's test hooks (see [`crate::test_hooks`]),
+/// which claim only their own opcodes. TBOR adds none, so every opcode is
+/// answered exactly as it was before the hook existed. Stated explicitly
+/// rather than inherited from a default, so that adding a protocol to the
+/// trait forces this platform to consider it.
 impl HsmCustomDispatch for StdHsmPal {
-    async fn mbor_dispatch(&self, _io: &StdHsmIo, _req: &mut HsmDmaBuf) -> HsmResult<&HsmDmaBuf> {
-        Err(HsmError::UnsupportedCmd)
+    async fn mbor_dispatch(&self, io: &StdHsmIo, req: &mut HsmDmaBuf) -> HsmResult<&HsmDmaBuf> {
+        crate::test_hooks::mbor_dispatch(self, io, req).await
     }
 
     async fn tbor_dispatch(

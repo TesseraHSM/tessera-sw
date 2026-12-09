@@ -38,6 +38,7 @@ pub enum TestActionRequest {
     ClearBk3,
     TriggerStackValidation(DdiTestActionStackValidationReqInfo),
     TriggerUcdError(DdiTestActionUCDErrorType),
+    ClearMaskedBkBoot,
 }
 
 /// Restricts semantic TestAction conversion to the defined payload maps.
@@ -153,6 +154,7 @@ impl TryFrom<TestActionRequest> for DdiTestActionReq {
                     ucd_error_type: value,
                 })?),
             ),
+            TestActionRequest::ClearMaskedBkBoot => (DdiTestAction::ClearMaskedBkBoot, None),
         };
 
         match payload {
@@ -231,6 +233,7 @@ mod tests {
         let requests = [
             TestActionRequest::ClearUserCredentials,
             TestActionRequest::ForcePkaInstance(None),
+            TestActionRequest::ClearMaskedBkBoot,
         ];
 
         for request in requests {

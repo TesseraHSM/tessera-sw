@@ -98,7 +98,7 @@
 //!
 //! Both methods are required. A platform that adds no test commands says
 //! so explicitly by returning [`HsmError::UnsupportedCmd`](crate::HsmError::UnsupportedCmd) — see
-//! `StdHsmPal`, which does exactly that for both protocols.
+//! `StdHsmPal`, which does exactly that for TBOR.
 //!
 //! Defaults would be shorter, but they make "this platform claims
 //! nothing" the silent outcome of writing no code, which is the wrong
