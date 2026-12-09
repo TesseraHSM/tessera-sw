@@ -68,3 +68,5 @@
 54	uno	E+	tsra_fw_uno_fault	fault	#### HardFault ####
 55	uno	E+	tsra_fw_uno_fault	panic	#### PANIC ####
 56	uno	E+	tsra_fw_uno_fault	explicit_crash	#### EXPLICIT CRASH ####
+57	uno	W	tsra_fw_uno_drivers_iic	iic	recv dropped entry addr={:#x}:{:#x}
+58	uno	W	tsra_fw_uno_drivers_iic	iic	recv dropped entry outside the buffer pool ch={}

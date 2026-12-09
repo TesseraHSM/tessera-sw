@@ -84,6 +84,8 @@ static const char *const tsra_log_uno_messages[256] = {
     [54] = "[fault] #### HardFault #### [err:%08x]",
     [55] = "[panic] #### PANIC #### [err:%08x]",
     [56] = "[explicit_crash] #### EXPLICIT CRASH #### [err:%08x]",
+    [57] = "[iic] recv dropped entry addr=0x%x:0x%x",
+    [58] = "[iic] recv dropped entry outside the buffer pool ch=%u",
 };
 
 #endif /* TSRA_UNO_LOG_MESSAGES_H */

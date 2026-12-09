@@ -503,12 +503,14 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
             self.buf_size,
             u32::from(self.io_count()),
         ) {
+            // A record holds two values, so the address has its own line.
             warn!(
                 "iic",
-                "recv dropped entry outside the buffer pool ch={} addr={:#x}:{:#x}",
-                self.channel,
-                entry.addr_hi,
-                entry.addr_lo
+                "recv dropped entry outside the buffer pool ch={}", self.channel
+            );
+            warn!(
+                "iic",
+                "recv dropped entry addr={:#x}:{:#x}", entry.addr_hi, entry.addr_lo
             );
             return IcqPop::Recycled;
         }
