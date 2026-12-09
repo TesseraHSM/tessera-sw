@@ -264,9 +264,7 @@ fn pci_location(pci_info: &[u8]) -> DdiResult<(u32, u32, u32)> {
             .map_err(|_| DdiError::DeviceInfoIoctlInvalidData)
     };
     let location = (parse(bus)?, parse(device)?, parse(function)?);
-    // Remove the 255 bus-number limit to support Windows virtual PCI buses.
-    // Preserve the device (<= 31) and function (<= 7) range checks and the
-    // u32 parsing validation above.
+    // Windows bus-instance identifiers are 32-bit and can exceed 255 in VMs.
     if location.1 > 31 || location.2 > 7 {
         return Err(DdiError::DeviceInfoIoctlInvalidData);
     }
