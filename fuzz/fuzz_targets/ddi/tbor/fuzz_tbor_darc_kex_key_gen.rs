@@ -319,7 +319,7 @@ fuzz_target!(|input: FuzzInput| {
                 panic!("expected DarcKexKeyGen rejection {status:?}; {req:?}; {input:?}");
             }
             (Expected::Reject(status), Err(err)) => {
-                assert_session_rejects(&err, status);
+                assert_fw_rejects(&err, ctx.device_status(&req, status));
             }
         }
 

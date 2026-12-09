@@ -539,7 +539,7 @@ fn assert_success(
 fn assert_rejection(ctx: &TestCtx, req: &TborDarcKeyWrapReq, status: TborStatus) {
     let error = ctx.tbor(req).expect_err("invalid DarcKeyWrap must fail");
     let status = ctx.device_status(req, status);
-    assertions::assert_session_rejects(&error, status);
+    assertions::assert_fw_rejects(&error, status);
 }
 
 /// Execute one isolated scenario, avoiding provisioning when an early gate rejects.

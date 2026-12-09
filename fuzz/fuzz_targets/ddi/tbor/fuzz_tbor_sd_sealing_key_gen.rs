@@ -10,7 +10,7 @@ use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi_interface::DdiError;
-use tsra_ddi_tbor_test_harness::assertions::assert_session_rejects;
+use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -128,7 +128,9 @@ fuzz_target!(|input: FuzzInput| {
                 Expected::Success => {
                     panic!("valid SdSealingKeyGen request failed: {err:?}");
                 }
-                Expected::Reject(expected_status) => assert_session_rejects(&err, expected_status),
+                Expected::Reject(expected_status) => {
+                    assert_fw_rejects(&err, ctx.device_status(&req, expected_status));
+                }
             },
         }
 

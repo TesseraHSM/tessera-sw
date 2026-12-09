@@ -314,6 +314,11 @@ impl HsmHash for UnoHsmPal {
         };
 
         self.alloc_scoped_async(io, async |scope| -> HsmResult<usize> {
+            if let Some(desc) = root_desc {
+                let scratch = scope.dma_alloc(16)?;
+                self.copy_host_sgl_descriptors(io, scratch, &desc, expected_len)
+                    .await?;
+            }
             let message = scope.dma_alloc(expected_len)?;
             if let Some(desc) = root_desc {
                 self.copy_mem_from_host_raw(io, &desc, message, false)

@@ -14,7 +14,7 @@ use tsra_ddi_interface::*;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
-use tsra_ddi_tbor_test_harness::assertions::assert_session_rejects;
+use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::build_mac_fin;
 use tsra_ddi_tbor_types::*;
 
@@ -68,13 +68,18 @@ fn round_trip(ctx: &TestCtx, input: &FuzzInput) {
             .expect("SessionClose on a session opened this iteration must succeed");
     } else {
         let err = finish.expect_err("a tampered confirmation must be rejected");
-        assert_session_rejects(&err, TborStatus::SessionAuthFailure);
+        assert_fw_rejects(&err, TborStatus::SessionAuthFailure);
         // The failed finish destroyed the slot and the harness dropped its
         // transport keys, so the close travels unsealed.
         let err = ctx
             .session_close(session_id)
             .expect_err("SessionClose on a session that failed to open must fail");
-        ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+        let expected = if ctx.is_duo() {
+            TborStatus::InvalidPermissions
+        } else {
+            TborStatus::SessionTransportError
+        };
+        assert_fw_rejects(&err, expected);
     }
 }
 

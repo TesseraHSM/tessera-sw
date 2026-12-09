@@ -36,6 +36,7 @@
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_interface::DdiResult;
 use tsra_ddi_interface::TborOobItem;
+use tsra_ddi_tbor_types::SessionControlKind;
 use tsra_ddi_tbor_types::TborApiRevResp;
 use tsra_ddi_tbor_types::TborGetCertReq;
 use tsra_ddi_tbor_types::TborKeyReportReq;
@@ -49,7 +50,6 @@ use tsra_session_ex_crypto::SessionSuite;
 
 use crate::api_rev::helper_api_rev_tbor;
 use crate::assertions::assert_fw_rejects;
-use crate::assertions::assert_session_rejects;
 use crate::assertions::assert_tbor_decode_error;
 use crate::fixture::open_dev;
 use crate::fixture::open_dev_secondary;
@@ -250,12 +250,14 @@ impl TestCtx {
     /// The status the device reports for `req` when firmware would
     /// reject it with `expected`.
     ///
-    /// When the harness holds no transport keys for the session of an
-    /// in-session or close command, the command travels unsealed and the
-    /// transport rejects it before any session lookup (see
-    /// [`Self::unknown_session_status`]).
+    /// Without transport keys, Duo in-session commands travel on the
+    /// plaintext channel and fail its channel policy. Plaintext close
+    /// retains its stale-session policy; Uno retains its session-binding
+    /// and frame-validation errors on both hardware and socket transports.
     pub fn device_status<R: TborOpReq>(&self, req: &R, expected: TborStatus) -> TborStatus {
-        if self.dev.sends_unsealed_session_cmd(req) {
+        if req.session_ctrl() != SessionControlKind::Close
+            && self.dev.sends_unsealed_session_cmd(req)
+        {
             self.unknown_session_status(expected)
         } else {
             expected
@@ -265,31 +267,22 @@ impl TestCtx {
     /// The status the device reports for an in-session or close command
     /// addressed to a session this handle holds no transport keys for
     /// (unknown, closed, erased, or opened elsewhere), when firmware would
-    /// reject it with `expected`. The device receives such a command
-    /// unsealed and rejects it before any session lookup: Duo's channel
-    /// policy as `InvalidSessionControlOpcode`, Uno's frame check as
-    /// `SessionTransportError`.
-    pub fn unknown_session_status(&self, _expected: TborStatus) -> TborStatus {
+    /// reject it with `expected`. Duo's plaintext in-session channel
+    /// policy reports `InvalidSessionControlOpcode`; Uno preserves the
+    /// expected session-binding or frame-validation error.
+    pub fn unknown_session_status(&self, expected: TborStatus) -> TborStatus {
         if self.is_duo() {
             TborStatus::InvalidSessionControlOpcode
         } else {
-            TborStatus::SessionTransportError
+            expected
         }
     }
 
-    /// [`assert_session_rejects`] for a command addressed to a session this
-    /// handle holds no transport keys for (see
-    /// [`Self::unknown_session_status`]).
+    /// Assert the exact rejection of an unsealed in-session request.
+    /// Hardware and socket transports use the same expected status.
     #[track_caller]
     pub fn assert_unknown_session_rejects(&self, err: &DdiError, expected: TborStatus) {
-        // Plaintext close now reaches the stale-slot policy on Duo.
-        if self.is_duo()
-            && expected == TborStatus::SessionNotFound
-            && matches!(err, DdiError::TborStatus(TborStatus::SessionNotFound))
-        {
-            return;
-        }
-        assert_session_rejects(err, self.unknown_session_status(expected));
+        assert_fw_rejects(err, self.unknown_session_status(expected));
     }
 
     /// [`Self::expect_fw_reject`] for a request carrying in / out
@@ -338,7 +331,7 @@ impl TestCtx {
         }
     }
 
-    /// Expect a session rejection from firmware or the socket ownership gate.
+    /// Expect a session rejection from firmware or a driver/socket ownership gate.
     #[track_caller]
     pub fn expect_session_reject<R: TborOpReq>(&self, req: &R, expected: TborStatus) -> DdiError
     where
@@ -347,7 +340,7 @@ impl TestCtx {
         let err = self
             .tbor(req)
             .expect_err("session command must be rejected");
-        assert_session_rejects(&err, self.device_status(req, expected));
+        assert_fw_rejects(&err, self.device_status(req, expected));
         err
     }
 
