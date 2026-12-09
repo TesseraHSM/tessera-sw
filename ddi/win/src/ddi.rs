@@ -264,7 +264,7 @@ fn pci_location(pci_info: &[u8]) -> DdiResult<(u32, u32, u32)> {
             .map_err(|_| DdiError::DeviceInfoIoctlInvalidData)
     };
     let location = (parse(bus)?, parse(device)?, parse(function)?);
-    if location.0 > 255 || location.1 > 31 || location.2 > 7 {
+    if location.1 > 31 || location.2 > 7 {
         return Err(DdiError::DeviceInfoIoctlInvalidData);
     }
     Ok(location)
