@@ -211,10 +211,11 @@ pub trait HsmHash: HsmIoTypes + HsmCryptoOrder {
     /// written. The method validates algorithm and output capacity before
     /// reading message data.
     ///
-    /// The platform validates the root descriptor and its address range.
-    /// Uno submits it unchanged to GDMA, which traverses any SGL segments,
-    /// gathering exactly `expected_len` bytes into a scoped DMA allocation
-    /// of that size. Other platforms may stream the message in smaller chunks.
+    /// The platform validates the root descriptor, its address range and
+    /// the SGL's exact payload length before reading message data. Uno then
+    /// submits the captured root unchanged to GDMA, gathering `expected_len`
+    /// bytes into a scoped DMA allocation of that size. Other platforms may
+    /// stream the message in smaller chunks.
     async fn hash_oob(
         &self,
         io: &Self::Io,
