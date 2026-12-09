@@ -789,6 +789,20 @@ impl StdHsmPal {
         Ok(())
     }
 
+    /// Creates a `Masked_BK_BOOT` for a partition that has none, before it is
+    /// published `Enabled` by an enable or a migration, as the Uno PAL does.
+    ///
+    /// The security processor rebuilds a partition store after an update
+    /// from another firmware family with the resources and identity but
+    /// none of the HSM-derived key material, and either Enable or NSSR may
+    /// reach such a partition first.
+    async fn ensure_masked_bk_boot(&self, pid: u8) -> HsmResult<()> {
+        if self.table().entries[pid as usize].masked_bk_boot_len == 0 {
+            self.provision_masked_bk_boot(pid).await?;
+        }
+        Ok(())
+    }
+
     /// Creates the partition's `Masked_BK_BOOT` at allocation.
     ///
     /// Generates a fresh random `BK_BOOT`, envelopes it under the
@@ -830,7 +844,8 @@ impl StdHsmPal {
     /// Transitions `Allocated | Disabled → Enabled`. BK3's one-shot
     /// initialization is left as it is, as on the Uno PAL: a fresh or
     /// disabled partition has it unset, and a failed migration keeps it with
-    /// the sealed BK3.
+    /// the sealed BK3. A partition without a `Masked_BK_BOOT` gets one
+    /// first, as at allocation (see [`Self::ensure_masked_bk_boot`]).
     pub async fn part_enable_internal(&self, pid: u8) -> HsmResult<()> {
         let table = self.table_mut();
         let idx = pid as usize;
@@ -841,6 +856,7 @@ impl StdHsmPal {
         if state != HsmPartState::Allocated && state != HsmPartState::Disabled {
             return Err(HsmError::InvalidArg);
         }
+        self.ensure_masked_bk_boot(pid).await?;
         self.provision_enabled_keys(pid).await?;
 
         let entry = &mut self.table_mut().entries[idx];
@@ -1000,6 +1016,10 @@ impl StdHsmPal {
         // identity key below (the kept one is dropped so it is not restored).
         entry.id_priv = None;
         Rng::rand_bytes(&mut entry.id).map_err(|_| HsmError::InternalError)?;
+        // `Masked_BK_BOOT` is migrated state and normally survives, but a
+        // partition rebuilt without one can reach NSSR before its first
+        // Enable.
+        self.ensure_masked_bk_boot(pid).await?;
         self.provision_enabled_keys(pid).await?;
         self.table_mut().entries[idx].state = HsmPartState::Enabled;
         Ok(())
@@ -2296,6 +2316,44 @@ mod tests {
         assert_eq!(
             e.prop_get_bytes(HsmPartPropId::PSK_CU).unwrap(),
             DEFAULT_PSK_CU.as_slice()
+        );
+    }
+
+    #[tokio::test]
+    async fn enable_and_migration_create_missing_masked_bk_boot() {
+        let (_tx, rx) = async_channel::bounded(1);
+        let pal = StdHsmPal::new(rx, tokio::runtime::Handle::current());
+        pal.part_alloc_internal(1, 1)
+            .await
+            .expect("allocate partition");
+        let clear = |pal: &StdHsmPal| {
+            let entry = &mut pal.table_mut().entries[1];
+            entry.prop_clear(HsmPartPropId::MASKED_BK_BOOT).unwrap();
+            assert_eq!(entry.masked_bk_boot_len, 0);
+        };
+
+        // Allocated, as a rebuilt store presents it, then Disabled: Enable
+        // creates the missing key.
+        clear(&pal);
+        pal.part_enable_internal(1).await.expect("enable");
+        assert_ne!(pal.table().entries[1].masked_bk_boot_len, 0);
+        pal.part_disable_internal(1).expect("disable");
+        clear(&pal);
+        pal.part_enable_internal(1).await.expect("re-enable");
+        assert_ne!(pal.table().entries[1].masked_bk_boot_len, 0);
+
+        // NSSR creates it too, and otherwise keeps the existing one.
+        clear(&pal);
+        pal.part_migrate_internal(1).await.expect("migrate");
+        let entry = &pal.table().entries[1];
+        assert_eq!(entry.state, HsmPartState::Enabled);
+        let masked = entry.masked_bk_boot[..entry.masked_bk_boot_len as usize].to_vec();
+        assert!(!masked.is_empty());
+        pal.part_migrate_internal(1).await.expect("migrate again");
+        let entry = &pal.table().entries[1];
+        assert_eq!(
+            &entry.masked_bk_boot[..entry.masked_bk_boot_len as usize],
+            masked.as_slice()
         );
     }
 
