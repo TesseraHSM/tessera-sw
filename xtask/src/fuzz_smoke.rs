@@ -50,9 +50,15 @@ impl Xtask for FuzzSmoke {
 
         println!("Found fuzz targets:\n{targets}\n");
 
+        let args = sh.var(crate::common::TEST_ARGS_ENV).unwrap_or_default();
+        let api_rev = args.split(';').find_map(|pair| {
+            let (key, value) = pair.split_once('=')?;
+            (key.trim() == "api_rev").then(|| value.trim())
+        });
+
         for (index, target) in targets.split_whitespace().enumerate() {
-            // if running on duo firmware (api_rev == 2_0) & fuzz target is MBOR, skip it
-            if self.api_rev.as_deref() == Some("2_0") && target.starts_with("fuzz_mbor_") {
+            // Skip MBOR targets for the effective device revision.
+            if api_rev == Some("2_0") && target.starts_with("fuzz_mbor_") {
                 println!("Skipping {target} for API revision 2_0: MBOR targets are not supported on duo firmware");
                 continue;
             }
