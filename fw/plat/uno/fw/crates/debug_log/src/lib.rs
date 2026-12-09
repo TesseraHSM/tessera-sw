@@ -1,24 +1,26 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! Debug-log records for the Uno platform.
+//! Debug-log records for the Uno platform: Uno's log policy, and the macros
+//! for Uno code.
 //!
 //! With the tracing facade's `debug-log` feature and a bare-metal target
-//! (`target_os = "none"`), the facade passes each `error!`, `warn!`, and
-//! `info!` call to this crate's macro of the same name, whatever the
-//! `level-*` features. The macro records the call, or drops it:
+//! (`target_os = "none"`), the facade's debug-log frontend records or drops
+//! each `error!`, `warn!`, and `info!` call by a platform's log policy,
+//! whatever the `level-*` features. Uno's policy is [`UnoLogPolicy`]: Uno
+//! code's macros pass it, and it takes its limits from the build, as the
+//! facade's own macros do (see "The build's limits"):
 //!
 //! - **Record.** A call that fits a record (see "Calls that fit") passes one
 //!   record to the platform's `__hsm_log_record`.
-//! - **Drop.** Outside `fw/plat/uno/`, a call that doesn't fit leaves no
-//!   record. Where the compiler generates code for it, it leaves a drop note,
-//!   which the Uno xtask prints as a warning. Under `fw/plat/uno/`, a call
-//!   that doesn't fit is a compile error instead.
+//! - **Drop.** A call through the facade's own macros, such as core's, that
+//!   doesn't fit leaves no record. Where the compiler generates code for it,
+//!   it leaves a drop note, which the Uno xtask prints as a warning. A call
+//!   through this crate's macros, which Uno code uses, that doesn't fit is a
+//!   compile error instead.
 //!
-//! When text output also prints the call's level, the facade passes the call
-//! in the `@text` form, with its text hook and the level first. The macro
-//! then records or drops the call, and prints it; see "Text output".
-//! Otherwise, a call formats nothing.
+//! When text output also prints the call's level, the call is also printed;
+//! see "Text output". Otherwise, a call formats nothing.
 //!
 //! ## Records
 //!
@@ -68,25 +70,53 @@
 //! A value that a call doesn't pass is 0. A call that records evaluates each
 //! value once.
 //!
+//! ## The build's limits
+//!
+//! The Uno build selects the log policy's limits: `TSRA_LOG_MAX_VALUES`,
+//! `TSRA_LOG_VALUE_BITS`, and `TSRA_LOG_PLACEHOLDERS` in
+//! `fw/plat/uno/fw/.cargo/config.toml`. The facade's own macros take them
+//! through `HsmBuildLogPolicy`, and [`UnoLogPolicy`] takes them from there,
+//! so they're stated once. The build fails unless they equal Uno's
+//! encoding:
+//!
+//! - As many values as a record holds after its descriptor, the words that
+//!   `__hsm_log_record` takes.
+//! - A record word's width. Each of Uno's value types converts to a record
+//!   word, and none is wider.
+//! - The placeholders that Uno's decoder renders, in any order, which
+//!   `build.rs` reads from the decoder's table (`tsra_log_map::PLACEHOLDERS`).
+//!
+//! Every build of this crate needs the variables, its host tests included,
+//! or it fails. Cargo reads them from the `.cargo/config.toml` of the
+//! directory where it runs, so run it in `fw/plat/uno/fw`, or in a fixture
+//! whose config repeats the table.
+//!
 //! ## Uno code
 //!
-//! A crate is Uno code when its manifest directory is under `fw/plat/uno/` in
-//! the checkout that holds this crate. In Uno code, a call that doesn't fit
-//! fails to compile, so a line with more values than a record holds keeps
-//! only the values that fit. A line that no record may hold, such as the
-//! fault crate's development stack dump, prints with the Uno trace crate's
-//! `error_uart!`, which never records. Each call in Uno code also leaves a
-//! marker in the `.tsra_log_sites` section, which isn't loaded: the call's
-//! crate, target, message, file, and line. The Uno xtask reads the markers,
-//! and fails when one target and message comes from more than one line.
+//! Uno code calls this crate's `error!`, `warn!`, and `info!`, which the Uno
+//! trace crate's `tracing` module re-exports. They pass [`UnoLogPolicy`] to
+//! the facade's `__strict_*` macros, for the frontend's strict mode, where
+//! the policy's [`HsmLogValue`] implementations are the value types. A call
+//! that doesn't fit fails to compile, so a line with more values than a
+//! record holds keeps only the values that fit. A line that no record may
+//! hold, such as the fault crate's development stack dump, prints with the
+//! Uno trace crate's `error_uart!`, which never records. Each call also
+//! leaves a marker in the `.tsra_log_sites` section, which isn't loaded: the
+//! call's crate, target, message, file, and line. The Uno xtask reads the
+//! markers, and fails when one target and message comes from more than one
+//! line.
 //!
 //! ## Other code
 //!
-//! Outside `fw/plat/uno/`, such as in the core library, a call that fits
-//! records, and copies of one message share its number. A call that doesn't
-//! fit drops. Where the compiler generates code for it, it leaves a note in
-//! the `.tsra_log_drops` section, which isn't loaded: the crate, the file
-//! and line, and the reason, separated by tabs. The file comes from
+//! Code above the PAL, such as the core library, calls the facade's macros,
+//! from any function. They use the build's log policy (`HsmBuildLogPolicy`),
+//! with the same limits as [`UnoLogPolicy`], and the sink
+//! [`__hsm_log_words`], which stores each record through [`UnoLogPolicy`]. A
+//! call that fits records, and copies of one message share its number. A
+//! call that doesn't fit drops. Where the compiler generates code
+//! for it, it leaves a note in the `.tsra_log_drops` section, which isn't
+//! loaded: the crate, the file and line, and a reason id, separated by tabs.
+//! The Uno xtask prints each note's reason in words. The file comes from
 //! `file!()`, and a note can't hold `\`, so build debug-log images on Linux
 //! or WSL, where paths use `/`. Without text output, a call dropped for its
 //! shape, target, message, or placeholders evaluates none of its values, and
@@ -97,7 +127,7 @@
 //! fit. Two cases don't follow "record or drop":
 //!
 //! - A value whose type is a generic parameter always drops, even when the
-//!   code runs with a type that fits. The macro decides from the type while
+//!   code runs with a type that fits. The frontend decides from the type while
 //!   the compiler checks the generic function, before it knows the type.
 //! - A NUL character (`\0`) in a target or message stops the build, in every
 //!   crate. Each call names a symbol after its message, and the compiler
@@ -105,13 +135,13 @@
 //!
 //! ## Text output
 //!
-//! In the `@text` form, such as `info!(@text(hook, b'I'); "iic", "depth={}",
-//! depth)`, a call records or drops as above, and then prints: it passes the
-//! level, the target, and the formatted message to `hook`, as text output
-//! alone does. An `error!` call's message ends with ` [err:<code>]`, with the
-//! code as eight hex digits. The call evaluates each value, and then the
-//! error, once for both outputs, whether it records or drops. Uno code has
-//! the same checks as without text output.
+//! When text output prints a call's level, the call records or drops as
+//! above, and then prints: it passes the level, the target, and the
+//! formatted message to the text hook, as text output alone does. An
+//! `error!` call's message ends with ` [err:<code>]`, with the code as eight
+//! hex digits. The call evaluates each value, and then the error, once for
+//! both outputs, whether it records or drops. Uno code has the same checks
+//! as without text output.
 
 #![cfg_attr(not(test), no_std)]
 
@@ -121,6 +151,20 @@ mod tests {
     mod records;
 }
 
+use tsra_fw_hsm_core_tracing::__dl::Value;
+#[doc(hidden)]
+pub use tsra_fw_hsm_core_tracing::__strict_error;
+#[doc(hidden)]
+pub use tsra_fw_hsm_core_tracing::__strict_info;
+#[doc(hidden)]
+pub use tsra_fw_hsm_core_tracing::__strict_warn;
+use tsra_fw_hsm_pal_traits::HsmBuildLogPolicy;
+use tsra_fw_hsm_pal_traits::HsmLogPolicy;
+use tsra_fw_hsm_pal_traits::HsmLogValue;
+
+// `DECODER_PLACEHOLDERS`, from `build.rs`.
+include!(concat!(env!("OUT_DIR"), "/decoder.rs"));
+
 #[allow(unsafe_code)]
 unsafe extern "Rust" {
     /// Stores one debug-log record: the descriptor, then two values. See
@@ -128,784 +172,170 @@ unsafe extern "Rust" {
     pub fn __hsm_log_record(desc: u32, arg1: u32, arg2: u32);
 }
 
-/// `info!` with debug-log output: records the call, or drops it. In the
-/// `@text` form, it also prints the call. See the crate docs.
-#[macro_export]
-macro_rules! info {
-    (@text($emit:path, $level:literal); $tgt:literal, $msg:literal, $n:ident = $($rest:tt)*) => {{
-        $crate::__named!();
-        $crate::__print!($emit, $level, $tgt, ::core::format_args!($msg, $n = $($rest)*));
-    }};
-    (@text($emit:path, $level:literal); $tgt:literal, $msg:literal, $a:expr, $n:ident = $($rest:tt)*) => {{
-        $crate::__named!();
-        $crate::__print!($emit, $level, $tgt, ::core::format_args!($msg, $a, $n = $($rest)*));
-    }};
-    (@text($emit:path, $level:literal); $tgt:literal, $msg:literal $(,)?) => {{
-        $crate::__rec!(v0, "I", $tgt, $msg);
-        $crate::__print!($emit, $level, $tgt, ::core::format_args!($msg));
-    }};
-    (@text($emit:path, $level:literal); $tgt:literal, $msg:literal, $a:expr $(,)?) => {{
-        let __text_a = &$a;
-        $crate::__rec!(v1, "I", $tgt, $msg, *__text_a);
-        $crate::__print!($emit, $level, $tgt, ::core::format_args!($msg, *__text_a));
-    }};
-    (@text($emit:path, $level:literal); $tgt:literal, $msg:literal, $a:expr, $b:expr $(,)?) => {{
-        let __text_a = &$a;
-        let __text_b = &$b;
-        $crate::__rec!(v2, "I", $tgt, $msg, *__text_a, *__text_b);
-        $crate::__print!($emit, $level, $tgt, ::core::format_args!($msg, *__text_a, *__text_b));
-    }};
-    (@text($emit:path, $level:literal); $tgt:expr, $($t:tt)*) => {{
-        $crate::__drop!(
-            "with debug-log output, `info!` takes a literal target, a literal message, and at most two values",
-            "the call isn't a literal target, a literal message, and at most two values"
-        );
-        $crate::__print!($emit, $level, $tgt, ::core::format_args!($($t)*));
-    }};
-    ($tgt:literal, $msg:literal, $n:ident = $($rest:tt)*) => {
-        $crate::__named!()
-    };
-    ($tgt:literal, $msg:literal, $a:expr, $n:ident = $($rest:tt)*) => {
-        $crate::__named!()
-    };
-    ($tgt:literal, $msg:literal $(,)?) => {
-        $crate::__rec!(v0, "I", $tgt, $msg)
-    };
-    ($tgt:literal, $msg:literal, $a:expr $(,)?) => {
-        $crate::__rec!(v1, "I", $tgt, $msg, $a)
-    };
-    ($tgt:literal, $msg:literal, $a:expr, $b:expr $(,)?) => {
-        $crate::__rec!(v2, "I", $tgt, $msg, $a, $b)
-    };
-    ($($t:tt)*) => {
-        $crate::__drop!(
-            "with debug-log output, `info!` takes a literal target, a literal message, and at most two values",
-            "the call isn't a literal target, a literal message, and at most two values"
-        )
-    };
-}
+/// One word of a record: the descriptor, or a value.
+type Word = u32;
 
-/// `warn!` with debug-log output: records the call, or drops it. In the
-/// `@text` form, it also prints the call. See the crate docs.
-#[macro_export]
-macro_rules! warn {
-    (@text($emit:path, $level:literal); $tgt:literal, $msg:literal, $n:ident = $($rest:tt)*) => {{
-        $crate::__named!();
-        $crate::__print!($emit, $level, $tgt, ::core::format_args!($msg, $n = $($rest)*));
-    }};
-    (@text($emit:path, $level:literal); $tgt:literal, $msg:literal, $a:expr, $n:ident = $($rest:tt)*) => {{
-        $crate::__named!();
-        $crate::__print!($emit, $level, $tgt, ::core::format_args!($msg, $a, $n = $($rest)*));
-    }};
-    (@text($emit:path, $level:literal); $tgt:literal, $msg:literal $(,)?) => {{
-        $crate::__rec!(v0, "W", $tgt, $msg);
-        $crate::__print!($emit, $level, $tgt, ::core::format_args!($msg));
-    }};
-    (@text($emit:path, $level:literal); $tgt:literal, $msg:literal, $a:expr $(,)?) => {{
-        let __text_a = &$a;
-        $crate::__rec!(v1, "W", $tgt, $msg, *__text_a);
-        $crate::__print!($emit, $level, $tgt, ::core::format_args!($msg, *__text_a));
-    }};
-    (@text($emit:path, $level:literal); $tgt:literal, $msg:literal, $a:expr, $b:expr $(,)?) => {{
-        let __text_a = &$a;
-        let __text_b = &$b;
-        $crate::__rec!(v2, "W", $tgt, $msg, *__text_a, *__text_b);
-        $crate::__print!($emit, $level, $tgt, ::core::format_args!($msg, *__text_a, *__text_b));
-    }};
-    (@text($emit:path, $level:literal); $tgt:expr, $($t:tt)*) => {{
-        $crate::__drop!(
-            "with debug-log output, `warn!` takes a literal target, a literal message, and at most two values",
-            "the call isn't a literal target, a literal message, and at most two values"
-        );
-        $crate::__print!($emit, $level, $tgt, ::core::format_args!($($t)*));
-    }};
-    ($tgt:literal, $msg:literal, $n:ident = $($rest:tt)*) => {
-        $crate::__named!()
-    };
-    ($tgt:literal, $msg:literal, $a:expr, $n:ident = $($rest:tt)*) => {
-        $crate::__named!()
-    };
-    ($tgt:literal, $msg:literal $(,)?) => {
-        $crate::__rec!(v0, "W", $tgt, $msg)
-    };
-    ($tgt:literal, $msg:literal, $a:expr $(,)?) => {
-        $crate::__rec!(v1, "W", $tgt, $msg, $a)
-    };
-    ($tgt:literal, $msg:literal, $a:expr, $b:expr $(,)?) => {
-        $crate::__rec!(v2, "W", $tgt, $msg, $a, $b)
-    };
-    ($($t:tt)*) => {
-        $crate::__drop!(
-            "with debug-log output, `warn!` takes a literal target, a literal message, and at most two values",
-            "the call isn't a literal target, a literal message, and at most two values"
-        )
-    };
-}
+/// A record's words after its descriptor, as `__hsm_log_record` takes them.
+type RecordValues = [Word; 2];
 
-/// `error!` with debug-log output: records the call, or drops it. The code
-/// comes after the value: it's `arg1` when the call has no value, and `arg2`
-/// when it has one. In the `@text` form, it also prints the call. See the
-/// crate docs.
-#[macro_export]
-macro_rules! error {
-    (@text($emit:path, $level:literal); $tgt:literal, $err:expr, $msg:literal, $n:ident = $($rest:tt)*) => {{
-        $crate::__named!();
-        $crate::__print!(
-            $emit, $level, $tgt,
-            ::core::format_args!("{} [err:{:08x}]", ::core::format_args!($msg, $n = $($rest)*), $err.0)
-        );
-    }};
-    (@text($emit:path, $level:literal); $tgt:literal, $err:expr, $msg:literal $(,)?) => {{
-        let __text_err = &$err;
-        $crate::__rec!(e0, "E+", $tgt, $msg, *__text_err);
-        $crate::__print!(
-            $emit, $level, $tgt,
-            ::core::format_args!("{} [err:{:08x}]", ::core::format_args!($msg), __text_err.0)
-        );
-    }};
-    (@text($emit:path, $level:literal); $tgt:literal, $err:expr, $msg:literal, $a:expr $(,)?) => {{
-        let __text_a = &$a;
-        let __text_err = &$err;
-        $crate::__rec!(e1, "E+", $tgt, $msg, *__text_err, *__text_a);
-        $crate::__print!(
-            $emit, $level, $tgt,
-            ::core::format_args!("{} [err:{:08x}]", ::core::format_args!($msg, *__text_a), __text_err.0)
-        );
-    }};
-    (@text($emit:path, $level:literal); $tgt:expr, $err:expr, $($t:tt)*) => {{
-        $crate::__drop!(
-            "with debug-log output, `error!` takes a literal target, an error code, a literal message, and at most one value",
-            "the call isn't a literal target, an error code, a literal message, and at most one value"
-        );
-        $crate::__print!(
-            $emit, $level, $tgt,
-            ::core::format_args!("{} [err:{:08x}]", ::core::format_args!($($t)*), $err.0)
-        );
-    }};
-    (@text($emit:path, $level:literal); $tgt:expr, $($t:tt)*) => {{
-        $crate::__drop!(
-            "with debug-log output, `error!` takes a literal target, an error code, a literal message, and at most one value",
-            "the call isn't a literal target, an error code, a literal message, and at most one value"
-        );
-        $crate::__print!($emit, $level, $tgt, ::core::format_args!($($t)*));
-    }};
-    ($tgt:literal, $err:expr, $msg:literal, $n:ident = $($rest:tt)*) => {
-        $crate::__named!()
-    };
-    ($tgt:literal, $err:expr, $msg:literal $(,)?) => {
-        $crate::__rec!(e0, "E+", $tgt, $msg, $err)
-    };
-    ($tgt:literal, $err:expr, $msg:literal, $a:expr $(,)?) => {
-        $crate::__rec!(e1, "E+", $tgt, $msg, $err, $a)
-    };
-    ($($t:tt)*) => {
-        $crate::__drop!(
-            "with debug-log output, `error!` takes a literal target, an error code, a literal message, and at most one value",
-            "the call isn't a literal target, an error code, a literal message, and at most one value"
-        )
-    };
-}
+/// Uno's debug-log policy: the build's limits (see "The build's limits" in
+/// the crate docs), and the platform's `__hsm_log_record` sink.
+pub struct UnoLogPolicy;
 
-/// A call with a named argument, which no record holds.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __named {
-    () => {
-        $crate::__drop!(
-            "with debug-log output, a log message needs one placeholder per value, each one of the five forms in the Uno log crate's docs",
-            "a named argument isn't one of the five forms"
-        )
-    };
-}
-
-/// A call of the wrong shape: a compile error in Uno code, and a drop note
-/// elsewhere.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __drop {
-    ($uno:literal, $reason:literal) => {{
-        const _: () = ::core::assert!(
-            !$crate::__bin::in_uno(::core::env!("CARGO_MANIFEST_DIR")),
-            $uno
-        );
-        $crate::__drop_note!($reason);
-    }};
-}
-
-/// Prints a call in the `@text` form through `$emit`, the tracing facade's
-/// text hook.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __print {
-    ($emit:path, $level:literal, $tgt:expr, $args:expr) => {
-        #[allow(unsafe_code, unused_unsafe)]
-        // SAFETY: the facade passes its text hook, `__hsm_trace_emit`, which a
-        // platform with text output defines with this signature.
-        unsafe {
-            $emit($level, $tgt, $args)
-        }
-    };
-}
-
-/// Adds a drop note, `<crate>\t<file>:<line>\t<reason>`, to a section that
-/// isn't loaded. It emits no instructions. The file and the reason can't hold
-/// `{`, `}`, `"`, or `\`.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __drop_note {
-    ($reason:literal) => {
-        #[allow(unsafe_code)]
-        // SAFETY: the block only adds bytes to a section that isn't loaded.
-        unsafe {
-            ::core::arch::asm!(
-                ".pushsection .tsra_log_drops,\"\",%progbits",
-                ::core::concat!(
-                    ".asciz \"",
-                    ::core::env!("CARGO_PKG_NAME"),
-                    "\\t",
-                    ::core::file!(),
-                    ":",
-                    ::core::line!(),
-                    "\\t",
-                    $reason,
-                    "\""
-                ),
-                ".popsection",
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-    };
-}
-
-/// The constants, Uno checks, and marker of one call with a literal target
-/// and message. The marker is empty outside Uno code.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __head {
-    ($tgt:literal, $msg:literal, $count:literal) => {
-        const __IN: bool = $crate::__bin::in_uno(::core::env!("CARGO_MANIFEST_DIR"));
-        const _: () = ::core::assert!(
-            !__IN || $crate::__bin::target_ok($tgt),
-            "with debug-log output, a log target must match [a-z0-9_]+"
-        );
-        const _: () = ::core::assert!(
-            !__IN || $crate::__bin::message_ok($msg),
-            "with debug-log output, a log message can't be empty, end with a space, or hold a double quote, a backslash, or a control character"
-        );
-        const _: () = ::core::assert!(
-            !__IN || $crate::__bin::placeholders($msg) == $count,
-            "with debug-log output, a log message needs one placeholder per value, each one of the five forms in the Uno log crate's docs"
-        );
-        const __FITS: bool = $crate::__bin::target_ok($tgt)
-            && $crate::__bin::message_ok($msg)
-            && $crate::__bin::placeholders($msg) == $count;
-        const __SITE: &str = ::core::concat!(
-            ::core::env!("CARGO_PKG_NAME"),
-            "\t",
-            $tgt,
-            "\t",
-            $msg,
-            "\t",
-            ::core::file!(),
-            ":",
-            ::core::line!(),
-            "\0"
-        );
-        #[allow(unsafe_code)]
-        #[used]
-        #[unsafe(link_section = ".tsra_log_sites")]
-        static __SITE_MARK: [u8; if __IN { __SITE.len() } else { 0 }] =
-            $crate::__bin::site(__SITE);
-    };
-}
-
-/// One call with a literal target and message, by its number of values. A
-/// value's fit comes from its type alone. The call names each value once,
-/// borrowed as `format_args!` borrows it, and evaluates none when the
-/// message doesn't fit. Uno code converts its error code directly; other
-/// code decides the code's fit from its type, as for a value.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __rec {
-    (v0, $kind:literal, $tgt:literal, $msg:literal) => {
-        $crate::__rec!(@go $kind, $tgt, $msg, 0, { (true, true, 0, 0) })
-    };
-    (v1, $kind:literal, $tgt:literal, $msg:literal, $a:expr) => {
-        $crate::__rec!(@go $kind, $tgt, $msg, 1, {
-            #[allow(unused_imports)]
-            use $crate::__bin::{SelFallback as _, SelLogValue as _, ViaFallback as _, ViaLogValue as _};
-            let __a = &$a;
-            let __sel_a = $crate::__bin::sel_of(__a);
-            if false {
-                $crate::__bin::Strict::<{ $crate::__bin::in_uno(::core::env!("CARGO_MANIFEST_DIR")) }>::value(&__sel_a);
-            }
-            let __fits = (&__sel_a).__tsra_fits();
-            (__fits, true, if __fits { (&$crate::__bin::Probe(__a)).__tsra_value() } else { 0 }, 0)
-        })
-    };
-    (v2, $kind:literal, $tgt:literal, $msg:literal, $a:expr, $b:expr) => {
-        $crate::__rec!(@go $kind, $tgt, $msg, 2, {
-            #[allow(unused_imports)]
-            use $crate::__bin::{SelFallback as _, SelLogValue as _, ViaFallback as _, ViaLogValue as _};
-            let __a = &$a;
-            let __b = &$b;
-            let __sel_a = $crate::__bin::sel_of(__a);
-            if false {
-                $crate::__bin::Strict::<{ $crate::__bin::in_uno(::core::env!("CARGO_MANIFEST_DIR")) }>::value(&__sel_a);
-            }
-            let __sel_b = $crate::__bin::sel_of(__b);
-            if false {
-                $crate::__bin::Strict::<{ $crate::__bin::in_uno(::core::env!("CARGO_MANIFEST_DIR")) }>::value(&__sel_b);
-            }
-            let __fits = (&__sel_a).__tsra_fits() & (&__sel_b).__tsra_fits();
-            (
-                __fits,
-                true,
-                if __fits { (&$crate::__bin::Probe(__a)).__tsra_value() } else { 0 },
-                if __fits { (&$crate::__bin::Probe(__b)).__tsra_value() } else { 0 },
-            )
-        })
-    };
-    (e0, $kind:literal, $tgt:literal, $msg:literal, $err:expr) => {
-        $crate::__rec!(@go $kind, $tgt, $msg, 0, {
-            #[allow(unused_imports)]
-            use $crate::__bin::{SelFallback as _, SelLogValue as _, ViaFallback as _, ViaLogValue as _};
-            if __IN {
-                (true, true, $crate::__bin::Strict::<{ __IN }>::code(&$err.0), 0)
-            } else {
-                let __c = &$err.0;
-                let __sel_c = $crate::__bin::sel_of(__c);
-                if false {
-                    $crate::__bin::Strict::<{ $crate::__bin::in_uno(::core::env!("CARGO_MANIFEST_DIR")) }>::value(&__sel_c);
-                }
-                let __fits_c = (&__sel_c).__tsra_fits();
-                (true, __fits_c, if __fits_c { (&$crate::__bin::Probe(__c)).__tsra_value() } else { 0 }, 0)
-            }
-        })
-    };
-    (e1, $kind:literal, $tgt:literal, $msg:literal, $err:expr, $a:expr) => {
-        $crate::__rec!(@go $kind, $tgt, $msg, 1, {
-            #[allow(unused_imports)]
-            use $crate::__bin::{SelFallback as _, SelLogValue as _, ViaFallback as _, ViaLogValue as _};
-            let __a = &$a;
-            let __sel_a = $crate::__bin::sel_of(__a);
-            if false {
-                $crate::__bin::Strict::<{ $crate::__bin::in_uno(::core::env!("CARGO_MANIFEST_DIR")) }>::value(&__sel_a);
-            }
-            let __fits_a = (&__sel_a).__tsra_fits();
-            if __IN {
-                (
-                    __fits_a,
-                    true,
-                    if __fits_a { (&$crate::__bin::Probe(__a)).__tsra_value() } else { 0 },
-                    $crate::__bin::Strict::<{ __IN }>::code(&$err.0),
-                )
-            } else {
-                let __c = &$err.0;
-                let __sel_c = $crate::__bin::sel_of(__c);
-                if false {
-                    $crate::__bin::Strict::<{ $crate::__bin::in_uno(::core::env!("CARGO_MANIFEST_DIR")) }>::value(&__sel_c);
-                }
-                let __fits_c = (&__sel_c).__tsra_fits();
-                let __fits = __fits_a & __fits_c;
-                (
-                    __fits_a,
-                    __fits_c,
-                    if __fits { (&$crate::__bin::Probe(__a)).__tsra_value() } else { 0 },
-                    if __fits { (&$crate::__bin::Probe(__c)).__tsra_value() } else { 0 },
-                )
-            }
-        })
-    };
-    (@go $kind:literal, $tgt:literal, $msg:literal, $count:literal, $values:block) => {{
-        $crate::__head!($tgt, $msg, $count);
-        if __FITS {
-            let (__ok_values, __ok_code, __v1, __v2): (bool, bool, u32, u32) = $values;
-            if __ok_values & __ok_code {
-                $crate::__record!($kind, $tgt, $msg, __v1, __v2);
-            } else if !__ok_values {
-                $crate::__drop_note!("a value doesn't convert to u32");
-            } else {
-                $crate::__drop_note!("the error code doesn't convert to u32");
-            }
-        } else {
-            $crate::__drop_note!("the target, the message, or a placeholder doesn't fit");
-        }
-    }};
-}
-
-/// Takes the token's address, which is the descriptor, and records.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __record {
-    ($kind:literal, $tgt:literal, $msg:literal, $v1:expr, $v2:expr) => {{
-        #[allow(unsafe_code)]
-        unsafe extern "C" {
-            // Never read: the platform's linker script gives it the
-            // record's descriptor as its address.
-            #[link_name = $crate::__token!($kind, $tgt, $msg)]
-            static TOKEN: u8;
-        }
-        #[allow(unsafe_code, unused_unsafe)]
-        // SAFETY: only the address is taken; the static is never read.
-        let __token = unsafe { &raw const TOKEN };
-        $crate::__bin::record(__token, $v1, $v2);
-    }};
-}
-
-/// A call's token: `__tsra_log:<crate>:<kind>:<target>:<message>`.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __token {
-    ($kind:literal, $tgt:literal, $msg:literal) => {
-        ::core::concat!(
-            "__tsra_log:",
-            ::core::env!("CARGO_PKG_NAME"),
-            ":",
-            $kind,
-            ":",
-            $tgt,
-            ":",
-            $msg
-        )
-    };
-}
-
-/// Support for the macros.
-///
-/// The Uno platform's host tools check the message map against the same
-/// target, message, and placeholder rules (`Key::check` and the format
-/// conversion in `fw/plat/uno/crates/log_map`), so a rule that changes here
-/// must change there too.
-#[doc(hidden)]
-pub mod __bin {
-    /// A value that a record can carry: it converts to `u32` without loss.
-    #[diagnostic::on_unimplemented(
-        message = "`{Self}` can't be a log value with debug-log output",
-        note = "with debug-log output, a log value must convert to `u32` without loss: a `u32`, `u16`, `u8`, `bool`, or `usize`, or a reference to one"
-    )]
-    pub trait LogValue: Copy {
-        /// The value as a `u32`.
-        fn to_u32(self) -> u32;
-    }
-
-    impl LogValue for u32 {
-        #[inline(always)]
-        fn to_u32(self) -> u32 {
-            self
-        }
-    }
-
-    impl LogValue for u16 {
-        #[inline(always)]
-        fn to_u32(self) -> u32 {
-            u32::from(self)
-        }
-    }
-
-    impl LogValue for u8 {
-        #[inline(always)]
-        fn to_u32(self) -> u32 {
-            u32::from(self)
-        }
-    }
-
-    impl LogValue for bool {
-        #[inline(always)]
-        fn to_u32(self) -> u32 {
-            u32::from(self)
-        }
-    }
-
-    #[cfg(target_pointer_width = "32")]
-    impl LogValue for usize {
-        #[inline(always)]
-        fn to_u32(self) -> u32 {
-            self as u32
-        }
-    }
-
-    impl<T: LogValue> LogValue for &T {
-        #[inline(always)]
-        fn to_u32(self) -> u32 {
-            (*self).to_u32()
-        }
-    }
-
-    /// Converts a value that a call borrows, as `format_args!` does.
-    #[inline(always)]
-    pub fn value<T: LogValue>(value: &T) -> u32 {
-        (*value).to_u32()
-    }
-
-    /// A value's type, without the value.
-    pub struct Sel<T: ?Sized>(core::marker::PhantomData<T>);
-
-    /// The selector for a value's type.
-    #[inline(always)]
-    pub fn sel_of<T: ?Sized>(_: &T) -> Sel<T> {
-        Sel(core::marker::PhantomData)
-    }
-
-    /// Picked when the type is a [`LogValue`].
-    pub trait SelLogValue {
-        /// Whether the value fits: yes.
-        fn __tsra_fits(&self) -> bool;
-    }
-
-    impl<T: LogValue> SelLogValue for Sel<T> {
-        #[inline(always)]
-        fn __tsra_fits(&self) -> bool {
-            true
-        }
-    }
-
-    /// An untyped integer literal falls back to `i32`, which no record holds.
-    impl SelLogValue for Sel<i32> {
-        #[inline(always)]
-        fn __tsra_fits(&self) -> bool {
-            false
-        }
-    }
-
-    /// Picked, through one more reference, for any other type.
-    pub trait SelFallback {
-        /// Whether the value fits: no.
-        fn __tsra_fits(&self) -> bool;
-    }
-
-    impl<T: ?Sized> SelFallback for &Sel<T> {
-        #[inline(always)]
-        fn __tsra_fits(&self) -> bool {
-            false
-        }
-    }
-
-    /// Holds a value on the recording path.
-    pub struct Probe<'a, T: ?Sized>(pub &'a T);
-
-    /// Converts a [`LogValue`].
-    pub trait ViaLogValue {
-        /// The value as a `u32`.
-        fn __tsra_value(&self) -> u32;
-    }
-
-    impl<T: LogValue> ViaLogValue for Probe<'_, T> {
-        #[inline(always)]
-        fn __tsra_value(&self) -> u32 {
-            (*self.0).to_u32()
-        }
-    }
-
-    /// Type-checks the recording path for an untyped integer literal; never
-    /// runs.
-    impl ViaLogValue for Probe<'_, i32> {
-        #[inline(always)]
-        fn __tsra_value(&self) -> u32 {
-            0
-        }
-    }
-
-    /// Type-checks the recording path for any other type; never runs.
-    pub trait ViaFallback {
-        /// 0.
-        fn __tsra_value(&self) -> u32;
-    }
-
-    impl<T: ?Sized> ViaFallback for &Probe<'_, T> {
-        #[inline(always)]
-        fn __tsra_value(&self) -> u32 {
-            0
-        }
-    }
-
-    /// In Uno code (`true`), a value's type must be a [`LogValue`].
-    pub struct Strict<const IN_UNO: bool>;
-
-    impl Strict<true> {
-        /// Requires a [`LogValue`].
-        #[inline(always)]
-        pub fn value<T: LogValue>(_: &Sel<T>) {}
-
-        /// Converts a Uno call's error code, which must be a [`LogValue`].
-        #[inline(always)]
-        pub fn code<T: LogValue>(code: &T) -> u32 {
-            value(code)
-        }
-    }
-
-    impl Strict<false> {
-        /// Takes any type.
-        #[inline(always)]
-        pub fn value<T: ?Sized>(_: &Sel<T>) {}
-
-        /// Never runs: other code converts its error code through the probe.
-        #[inline(always)]
-        pub fn code<T: ?Sized>(_: &T) -> u32 {
-            0
-        }
-    }
-
-    /// This crate's manifest directory, `<checkout>/fw/plat/uno/fw/crates/debug_log`.
-    const SELF_DIR: &[u8] = env!("CARGO_MANIFEST_DIR").as_bytes();
-
-    /// This crate's place under `<checkout>`, with either path separator.
-    const SELF_SUFFIX: [&[u8]; 2] = [
-        b"/fw/plat/uno/fw/crates/debug_log",
-        b"\\fw\\plat\\uno\\fw\\crates\\debug_log",
-    ];
-
-    /// The length of `<checkout>/fw/plat/uno/`, with its last separator.
-    const UNO_ROOT_LEN: usize = SELF_DIR.len() - SELF_SUFFIX[0].len() + "/fw/plat/uno/".len();
-
-    const _: () = assert!(
-        ends_with(SELF_DIR, SELF_SUFFIX[0]) || ends_with(SELF_DIR, SELF_SUFFIX[1]),
-        "the Uno log crate must stay at fw/plat/uno/fw/crates/debug_log"
-    );
-
-    /// Whether `hay` ends with `tail`.
-    const fn ends_with(hay: &[u8], tail: &[u8]) -> bool {
-        if tail.len() > hay.len() {
-            return false;
-        }
-        let start = hay.len() - tail.len();
-        let mut i = 0;
-        while i < tail.len() {
-            if hay[start + i] != tail[i] {
-                return false;
-            }
-            i += 1;
-        }
-        true
-    }
-
-    /// Whether a manifest directory lies under `fw/plat/uno/` in the checkout
-    /// that holds this crate.
-    pub const fn in_uno(dir: &str) -> bool {
-        let dir = dir.as_bytes();
-        if dir.len() < UNO_ROOT_LEN {
-            return false;
-        }
-        let mut i = 0;
-        while i < UNO_ROOT_LEN {
-            if dir[i] != SELF_DIR[i] {
-                return false;
-            }
-            i += 1;
-        }
-        true
-    }
+impl HsmLogPolicy for UnoLogPolicy {
+    type Word = Word;
+    const RECORDS: bool = HsmBuildLogPolicy::RECORDS;
+    const MAX_VALUES: usize = HsmBuildLogPolicy::MAX_VALUES;
+    const VALUE_BITS: u32 = HsmBuildLogPolicy::VALUE_BITS;
+    const PLACEHOLDERS: &'static [&'static str] = HsmBuildLogPolicy::PLACEHOLDERS;
 
     /// Passes one record to the platform. The token's address is the
-    /// record's descriptor.
+    /// record's descriptor, and a value that the call doesn't pass is 0.
+    /// The build's checks and Uno's value conversions keep each value of a
+    /// log macro call within a record word. Code that replaces the macros'
+    /// hidden helpers can pass any word.
     #[inline(always)]
     #[allow(unsafe_code)]
-    pub fn record(token: *const u8, value1: u32, value2: u32) {
-        let desc = token.addr() as u32;
+    fn record(token: *const u8, values: &[u64]) {
+        let word = |index: usize| values.get(index).map_or(0, |value| *value as Word);
+        let [arg1, arg2]: RecordValues = [word(0), word(1)];
         // SAFETY: the platform that turns on debug-log output defines
         // `__hsm_log_record` with this signature.
-        unsafe { super::__hsm_log_record(desc, value1, value2) }
+        unsafe { __hsm_log_record(token.addr() as Word, arg1, arg2) }
     }
+}
 
-    /// Whether a target matches `[a-z0-9_]+`.
-    pub const fn target_ok(target: &str) -> bool {
-        let bytes = target.as_bytes();
-        if bytes.is_empty() {
+/// The sink of the build's log policy, which the facade's macros use: stores
+/// one record through [`UnoLogPolicy`]. See "Other code" in the crate docs.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub fn __hsm_log_words(token: usize, words: &[u64]) {
+    <UnoLogPolicy as HsmLogPolicy>::record(core::ptr::without_provenance(token), words);
+}
+
+const _: () = assert!(
+    HsmBuildLogPolicy::RECORDS,
+    "the Uno build must select its log policy: set TSRA_LOG_* in its .cargo/config.toml"
+);
+
+const _: () = assert!(
+    !HsmBuildLogPolicy::RECORDS
+        || HsmBuildLogPolicy::MAX_VALUES == size_of::<RecordValues>() / size_of::<Word>(),
+    "TSRA_LOG_MAX_VALUES isn't the number of values that a Uno record holds"
+);
+
+const _: () = assert!(
+    !HsmBuildLogPolicy::RECORDS || HsmBuildLogPolicy::VALUE_BITS == Word::BITS,
+    "TSRA_LOG_VALUE_BITS isn't the width of a Uno record word"
+);
+
+const _: () = assert!(
+    !HsmBuildLogPolicy::RECORDS
+        || (within(HsmBuildLogPolicy::PLACEHOLDERS, DECODER_PLACEHOLDERS)
+            && within(DECODER_PLACEHOLDERS, HsmBuildLogPolicy::PLACEHOLDERS)),
+    "TSRA_LOG_PLACEHOLDERS isn't the placeholders that Uno's decoder renders"
+);
+
+/// Whether each of `a` is in `b`.
+const fn within(a: &[&str], b: &[&str]) -> bool {
+    let mut i = 0;
+    while i < a.len() {
+        let mut found = false;
+        let mut j = 0;
+        while j < b.len() {
+            found |= same(a[i].as_bytes(), b[j].as_bytes());
+            j += 1;
+        }
+        if !found {
             return false;
         }
-        let mut i = 0;
-        while i < bytes.len() {
-            let byte = bytes[i];
-            if !(byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_') {
-                return false;
-            }
-            i += 1;
-        }
-        true
+        i += 1;
     }
+    true
+}
 
-    /// Whether a message can be part of a symbol name in a linker script and
-    /// be read back from a link error: it isn't empty, doesn't end with a
-    /// space, and holds no `"`, `\`, or control character.
-    pub const fn message_ok(message: &str) -> bool {
-        let bytes = message.as_bytes();
-        if bytes.is_empty() || bytes[bytes.len() - 1] == b' ' {
+/// Whether two byte strings are equal.
+const fn same(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
             return false;
         }
-        let mut i = 0;
-        while i < bytes.len() {
-            let byte = bytes[i];
-            if byte == b'"' || byte == b'\\' || byte.is_ascii_control() {
-                return false;
-            }
-            i += 1;
-        }
-        true
+        i += 1;
     }
+    true
+}
 
-    /// The forms a placeholder can take, without its braces.
-    const SPECS: [&[u8]; 5] = [b"", b":x", b":#x", b":08x", b":#010x"];
-
-    /// Whether `bytes[start..end]` is one of [`SPECS`].
-    const fn spec_ok(bytes: &[u8], start: usize, end: usize) -> bool {
-        let mut s = 0;
-        while s < SPECS.len() {
-            let spec = SPECS[s];
-            if spec.len() == end - start {
-                let mut j = 0;
-                while j < spec.len() && bytes[start + j] == spec[j] {
-                    j += 1;
-                }
-                if j == spec.len() {
-                    return true;
-                }
-            }
-            s += 1;
-        }
-        false
-    }
-
-    /// The number of placeholders in a message, or `usize::MAX` if a brace
-    /// isn't paired or a placeholder isn't `{}`, `{:x}`, `{:#x}`, `{:08x}`,
-    /// or `{:#010x}`. `{{` and `}}` are literal braces.
-    pub const fn placeholders(message: &str) -> usize {
-        let bytes = message.as_bytes();
-        let mut count = 0;
-        let mut i = 0;
-        while i < bytes.len() {
-            let byte = bytes[i];
-            let doubled = i + 1 < bytes.len() && bytes[i + 1] == byte;
-            if (byte == b'{' || byte == b'}') && doubled {
-                i += 2;
-            } else if byte == b'{' {
-                let start = i + 1;
-                let mut end = start;
-                while end < bytes.len() && bytes[end] != b'}' {
-                    end += 1;
-                }
-                if end == bytes.len() || !spec_ok(bytes, start, end) {
-                    return usize::MAX;
-                }
-                count += 1;
-                i = end + 1;
-            } else if byte == b'}' {
-                return usize::MAX;
-            } else {
-                i += 1;
+/// One of Uno's value types: its conversion to a record word, and the check
+/// that the type isn't wider than a record word.
+macro_rules! uno_value {
+    ($(#[$cfg:meta])* $ty:ty, $doc:literal, $value:ident => $word:expr) => {
+        $(#[$cfg])*
+        #[doc = $doc]
+        impl HsmLogValue<$ty> for UnoLogPolicy {
+            #[inline(always)]
+            fn word($value: &$ty) -> Word {
+                $word
             }
         }
-        count
-    }
 
-    /// Copies text into a byte array, for a marker.
-    pub const fn site<const N: usize>(text: &str) -> [u8; N] {
-        let bytes = text.as_bytes();
-        let mut out = [0; N];
-        let mut i = 0;
-        while i < N && i < bytes.len() {
-            out[i] = bytes[i];
-            i += 1;
-        }
-        out
+        $(#[$cfg])*
+        const _: () = assert!(
+            <$ty as Value>::BITS <= Word::BITS,
+            concat!("`", stringify!($ty), "` is wider than a Uno record word")
+        );
+    };
+}
+
+uno_value!(u32, "A `u32` value.", value => *value);
+uno_value!(u16, "A `u16` value.", value => Word::from(*value));
+uno_value!(u8, "A `u8` value.", value => Word::from(*value));
+uno_value!(bool, "A `bool` value: 1 or 0.", value => Word::from(*value));
+uno_value!(
+    #[cfg(target_pointer_width = "32")]
+    usize,
+    "A `usize` value, on a 32-bit target.",
+    value => *value as Word
+);
+
+/// A reference to a value.
+impl<T> HsmLogValue<&T> for UnoLogPolicy
+where
+    UnoLogPolicy: HsmLogValue<T>,
+{
+    #[inline(always)]
+    fn word(value: &&T) -> Word {
+        <UnoLogPolicy as HsmLogValue<T>>::word(*value)
     }
+}
+
+/// `info!` for Uno code: the facade's `info!`, held to [`UnoLogPolicy`] in
+/// the strict mode. See the crate docs.
+#[macro_export]
+macro_rules! info {
+    ($($t:tt)*) => {
+        $crate::__strict_info!($crate::UnoLogPolicy; $($t)*)
+    };
+}
+
+/// `warn!` for Uno code: the facade's `warn!`, held to [`UnoLogPolicy`] in
+/// the strict mode. See the crate docs.
+#[macro_export]
+macro_rules! warn {
+    ($($t:tt)*) => {
+        $crate::__strict_warn!($crate::UnoLogPolicy; $($t)*)
+    };
+}
+
+/// `error!` for Uno code: the facade's `error!`, held to [`UnoLogPolicy`] in
+/// the strict mode. The code comes after the value: it's `arg1` when the
+/// call has no value, and `arg2` when it has one. See the crate docs.
+#[macro_export]
+macro_rules! error {
+    ($($t:tt)*) => {
+        $crate::__strict_error!($crate::UnoLogPolicy; $($t)*)
+    };
 }

@@ -29,6 +29,8 @@ use std::path::Path;
 
 mod header;
 
+pub use header::PLACEHOLDERS;
+
 #[cfg(test)]
 mod tests;
 

@@ -12,4 +12,4 @@ bench = false
 test = false
 
 [dependencies]
-tsra_fw_hsm_core_tracing = { path = "../../../../../../core/tracing" }
+tsra_fw_uno_trace = { path = "../../../../fw/crates/trace" }

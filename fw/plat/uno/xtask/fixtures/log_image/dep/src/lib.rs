@@ -9,7 +9,7 @@
 // call to nothing.
 #![allow(unused_variables)]
 
-use tsra_fw_hsm_core_tracing::info;
+use tsra_fw_uno_trace::tracing::info;
 
 /// Logs one message from this crate.
 pub fn report(value: u32) {

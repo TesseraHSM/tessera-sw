@@ -30,6 +30,7 @@ use std::process::Stdio;
 use anyhow::Context;
 use clap::Parser;
 use toml_edit::DocumentMut;
+use toml_edit::Item;
 use tsra_log_map::Component;
 use tsra_log_map::Key;
 use tsra_log_map::Map;
@@ -421,16 +422,35 @@ fn parse_markers(markers: &[String]) -> anyhow::Result<BTreeMap<String, BTreeSet
     Ok(sites)
 }
 
-/// Reads drop notes, `<crate>\t<file>:<line>\t<reason>`. A note repeats for
-/// each copy of the code that holds it; the set keeps one.
+/// The reason, in words, for a drop note's reason id, by Uno's log policy.
+fn drop_reason(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "form" => "the target, the message, or a placeholder doesn't fit",
+        "named" => "a named argument isn't one of the five forms",
+        "shape" => "the call isn't a literal target, a literal message, and at most two values",
+        "error_shape" => {
+            "the call isn't a literal target, an error code, a literal message, and at most \
+             one value"
+        }
+        "value" => "a value doesn't convert to u32",
+        "code" => "the error code doesn't convert to u32",
+        _ => return None,
+    })
+}
+
+/// Reads drop notes, `<crate>\t<file>:<line>\t<reason id>`, with each
+/// reason in words. A note repeats for each copy of the code that holds it;
+/// the set keeps one.
 fn parse_drops(notes: &[String]) -> anyhow::Result<BTreeSet<DroppedCall>> {
     notes
         .iter()
         .map(|note| {
             let fields: Vec<&str> = note.split('\t').collect();
-            let [crate_name, site, reason] = fields[..] else {
+            let [crate_name, site, id] = fields[..] else {
                 anyhow::bail!("drop note {note:?} isn't a crate, a line, and a reason");
             };
+            let reason = drop_reason(id)
+                .with_context(|| format!("drop note {note:?} has an unknown reason"))?;
             Ok(DroppedCall {
                 crate_name: crate_name.to_string(),
                 site: site.to_string(),
@@ -1000,6 +1020,191 @@ fn base_map(
     }
 }
 
+/// The Uno crates that may depend on the tracing facade: the Uno log crate,
+/// whose macros pass the facade's `__strict_*` macros Uno's log policy, and
+/// the Uno trace crate, which re-exports those macros for Uno code. Neither
+/// re-exports a facade macro that drops a call that doesn't fit.
+const FACADE_USERS: [&str; 2] = ["tsra_fw_uno_debug_log", "tsra_fw_uno_trace"];
+
+/// The tracing facade's package name.
+const FACADE: &str = "tsra_fw_hsm_core_tracing";
+
+/// The Uno firmware's Cargo config, whose `[env]` table selects the build's
+/// log policy (`TSRA_LOG_*`).
+const FIRMWARE_CONFIG: &str = "fw/plat/uno/fw/.cargo/config.toml";
+
+/// The fixtures' Cargo configs, which repeat [`FIRMWARE_CONFIG`]'s `[env]`
+/// table.
+const FIXTURE_CONFIGS: [&str; 2] = [
+    "fw/plat/uno/xtask/fixtures/log_image/.cargo/config.toml",
+    "fw/plat/uno/xtask/fixtures/log_above_pal/.cargo/config.toml",
+];
+
+/// The `[env]` table of a Cargo config: each variable's value, and whether
+/// it's forced.
+fn env_table(path: &Path) -> anyhow::Result<BTreeMap<String, (String, bool)>> {
+    let text =
+        fs::read_to_string(path).with_context(|| format!("can't read {}", path.display()))?;
+    let doc: DocumentMut = text
+        .parse()
+        .with_context(|| format!("can't parse {}", path.display()))?;
+    let mut vars = BTreeMap::new();
+    if let Some(table) = doc.get("env").and_then(Item::as_table_like) {
+        for (name, item) in table.iter() {
+            let entry = item.as_table_like();
+            let value = item.as_str().or_else(|| {
+                entry
+                    .and_then(|entry| entry.get("value"))
+                    .and_then(Item::as_str)
+            });
+            let force = entry
+                .and_then(|entry| entry.get("force"))
+                .and_then(Item::as_bool)
+                .unwrap_or(false);
+            vars.insert(
+                name.to_owned(),
+                (value.unwrap_or_default().to_owned(), force),
+            );
+        }
+    }
+    Ok(vars)
+}
+
+/// Checks that each fixture selects the firmware's log policy: its Cargo
+/// config's `[env]` table is [`FIRMWARE_CONFIG`]'s.
+pub fn check_fixture_env(ctx: &XtaskCtx) -> anyhow::Result<()> {
+    let repo = repo_root(ctx)?;
+    let firmware = env_table(&repo.join(FIRMWARE_CONFIG))?;
+    anyhow::ensure!(
+        !firmware.is_empty(),
+        "{FIRMWARE_CONFIG} has no [env] table, which selects the build's log policy"
+    );
+    let mut differ = Vec::new();
+    for config in FIXTURE_CONFIGS {
+        if env_table(&repo.join(config))? != firmware {
+            differ.push(config);
+        }
+    }
+    anyhow::ensure!(
+        differ.is_empty(),
+        "these fixture configs don't repeat the [env] table of {FIRMWARE_CONFIG}, which \
+         selects the build's log policy: {}",
+        differ.join(", ")
+    );
+    log::info!("the fixtures select the firmware's log policy");
+    Ok(())
+}
+
+/// Checks that Uno code calls only the Uno log crate's macros, which hold
+/// each call to Uno's log policy: no manifest under `fw/plat/uno`, apart from
+/// those of [`FACADE_USERS`] and [`FIXTURES`], depends on the tracing facade,
+/// whose own macros drop a call that doesn't fit instead of failing to
+/// compile.
+pub fn check_uno_log_macros(ctx: &XtaskCtx) -> anyhow::Result<()> {
+    let repo = repo_root(ctx)?;
+    let mut problems = Vec::new();
+    let walk = WalkDir::new(repo.join("fw/plat/uno"))
+        .into_iter()
+        .filter_entry(|entry| entry.file_name() != "target");
+    for entry in walk {
+        let entry = entry?;
+        if entry.file_name() != "Cargo.toml" {
+            continue;
+        }
+        let relative = entry
+            .path()
+            .strip_prefix(&repo)?
+            .to_string_lossy()
+            .replace('\\', "/");
+        if relative.starts_with(FIXTURES) {
+            continue;
+        }
+        let text = fs::read_to_string(entry.path())?;
+        let doc: DocumentMut = text
+            .parse()
+            .with_context(|| format!("can't parse {relative}"))?;
+        let name = doc
+            .get("package")
+            .and_then(|package| package.get("name"))
+            .and_then(Item::as_str);
+        if name.is_some_and(|name| FACADE_USERS.contains(&name)) {
+            continue;
+        }
+        let workspace = workspace_root(entry.path(), &repo)?;
+        if depends_on_facade(&doc, workspace.as_ref()) {
+            problems.push(relative);
+        }
+    }
+    anyhow::ensure!(
+        problems.is_empty(),
+        "Uno code must call the log macros of the Uno trace crate's `tracing` module, which \
+         hold each call to Uno's log policy, but these manifests depend on the tracing facade \
+         ({FACADE}), whose own macros drop such a call instead: {}",
+        problems.join(", ")
+    );
+    log::info!("no Uno crate but the Uno log and trace crates depends on the tracing facade");
+    Ok(())
+}
+
+/// The manifest of the workspace root above `manifest`, or `manifest`'s own
+/// if it's one: the nearest `Cargo.toml` with a `[workspace]` table, up to
+/// `repo`.
+fn workspace_root(manifest: &Path, repo: &Path) -> anyhow::Result<Option<DocumentMut>> {
+    let mut dir = manifest.parent();
+    while let Some(here) = dir {
+        let candidate = here.join("Cargo.toml");
+        if candidate.is_file() {
+            let doc: DocumentMut = fs::read_to_string(&candidate)?
+                .parse()
+                .with_context(|| format!("can't parse {}", candidate.display()))?;
+            if doc.get("workspace").is_some() {
+                return Ok(Some(doc));
+            }
+        }
+        if here == repo {
+            break;
+        }
+        dir = here.parent();
+    }
+    Ok(None)
+}
+
+/// Whether a manifest's package depends on the tracing facade, in any
+/// dependency table, for any target, under its own name or another. An
+/// entry with `workspace = true` takes its package from `workspace`, the
+/// manifest of its workspace's root.
+fn depends_on_facade(doc: &DocumentMut, workspace: Option<&DocumentMut>) -> bool {
+    const TABLES: [&str; 3] = ["dependencies", "build-dependencies", "dev-dependencies"];
+    let inherited = workspace
+        .and_then(|root| root.get("workspace"))
+        .and_then(|root| root.get("dependencies"));
+    let is_facade = |name: &str, dep: &Item| {
+        let from_workspace = if dep.get("workspace").and_then(Item::as_bool) == Some(true) {
+            inherited.and_then(|deps| deps.get(name))
+        } else {
+            None
+        };
+        let package = dep
+            .get("package")
+            .or_else(|| from_workspace.and_then(|dep| dep.get("package")))
+            .and_then(Item::as_str)
+            .unwrap_or(name);
+        package == FACADE
+    };
+    let names_facade = |table: Option<&Item>| {
+        table
+            .and_then(Item::as_table_like)
+            .is_some_and(|deps| deps.iter().any(|(name, dep)| is_facade(name, dep)))
+    };
+    let mut targets = doc
+        .get("target")
+        .and_then(Item::as_table_like)
+        .into_iter()
+        .flat_map(|targets| targets.iter().map(|(_, target)| target));
+    TABLES.iter().any(|table| names_facade(doc.get(table)))
+        || targets.any(|target| TABLES.iter().any(|table| names_facade(target.get(table))))
+}
+
 /// Add message-map rows for debug-log output, and update the decoder headers.
 #[derive(Parser)]
 #[clap(
@@ -1102,11 +1307,35 @@ mod tests {
     }
 
     #[test]
+    fn a_manifest_that_names_the_facade_depends_on_it() {
+        let parse = |text: &str| text.parse::<DocumentMut>().expect("a manifest");
+        for text in [
+            "[dependencies]\ntsra_fw_hsm_core_tracing.workspace = true\n",
+            "[dependencies]\nlog = { package = \"tsra_fw_hsm_core_tracing\", path = \"x\" }\n",
+            "[target.'cfg(target_os = \"none\")'.dependencies]\ntsra_fw_hsm_core_tracing = \"1\"\n",
+            "[dev-dependencies]\ntsra_fw_hsm_core_tracing = { path = \"x\" }\n",
+        ] {
+            assert!(depends_on_facade(&parse(text), None), "{text}");
+        }
+        for text in [
+            "[dependencies]\ntsra_fw_uno_trace.workspace = true\n",
+            "[workspace.dependencies]\ntsra_fw_hsm_core_tracing = { path = \"x\" }\n",
+        ] {
+            assert!(!depends_on_facade(&parse(text), None), "{text}");
+        }
+        let root = parse(
+            "[workspace]\n[workspace.dependencies]\n\
+             soft = { package = \"tsra_fw_hsm_core_tracing\", path = \"x\" }\n",
+        );
+        let member = parse("[dependencies]\nsoft.workspace = true\n");
+        assert!(depends_on_facade(&member, Some(&root)));
+    }
+
+    #[test]
     fn drop_notes_keep_one_of_each_call() {
         let reason = "the target, the message, or a placeholder doesn't fit";
-        let note = format!("tsra_fw_hsm_core\t/repo/fw/core/lib/src/error.rs:18\t{reason}");
-        let other =
-            "tsra_fw_hsm_core\t/repo/fw/core/lib/src/io_uno.rs:135\ta value doesn't convert to u32";
+        let note = "tsra_fw_hsm_core\t/repo/fw/core/lib/src/error.rs:18\tform".to_string();
+        let other = "tsra_fw_hsm_core\t/repo/fw/core/lib/src/io_uno.rs:135\tvalue";
         let notes = [note.clone(), other.to_string(), note];
         let drops = parse_drops(&notes).expect("notes");
         assert_eq!(drops.len(), 2);
@@ -1114,7 +1343,11 @@ mod tests {
         assert_eq!(first.crate_name, "tsra_fw_hsm_core");
         assert_eq!(first.site, "/repo/fw/core/lib/src/error.rs:18");
         assert_eq!(first.reason, reason);
-        for bad in ["c\tf.rs:1", "c\tf.rs:1\tr\tx"] {
+        assert_eq!(
+            drops.last().expect("a dropped call").reason,
+            "a value doesn't convert to u32"
+        );
+        for bad in ["c\tf.rs:1", "c\tf.rs:1\tform\tx", "c\tf.rs:1\tunknown"] {
             assert!(parse_drops(&[bad.to_string()]).is_err(), "{bad:?}");
         }
     }

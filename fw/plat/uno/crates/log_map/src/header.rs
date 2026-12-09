@@ -21,9 +21,19 @@ pub(crate) fn format(message: &str) -> Result<String, Error> {
     convert(message).map(|(text, _)| text)
 }
 
-/// Converts a message as [`format`] does, and counts its placeholders. The
-/// placeholder forms are the Uno log crate's (`placeholders` in
-/// `fw/plat/uno/fw/crates/debug_log/src/lib.rs`); change both together.
+/// The placeholders that the decoder renders, each without its braces, with
+/// the C `printf` format that prints its value as Rust does. The Uno log
+/// crate checks at compile time that the build's `TSRA_LOG_PLACEHOLDERS`
+/// lists only these.
+pub const PLACEHOLDERS: [(&str, &str); 5] = [
+    ("", "%u"),
+    (":x", "%x"),
+    (":#x", "0x%x"),
+    (":08x", "%08x"),
+    (":#010x", "0x%08x"),
+];
+
+/// Converts a message as [`format`] does, and counts its placeholders.
 pub(crate) fn convert(message: &str) -> Result<(String, usize), Error> {
     let mut out = String::new();
     let mut count = 0;
@@ -51,18 +61,18 @@ pub(crate) fn convert(message: &str) -> Result<(String, usize), Error> {
                         }
                     }
                 }
-                out.push_str(match spec.as_str() {
-                    "" => "%u",
-                    ":x" => "%x",
-                    ":#x" => "0x%x",
-                    ":08x" => "%08x",
-                    ":#010x" => "0x%08x",
-                    other => {
-                        return Err(Error::new(format!(
-                            "the placeholder {{{other}}} in {message:?} isn't {{}}, {{:x}}, {{:#x}}, {{:08x}}, or {{:#010x}}"
-                        )));
-                    }
-                });
+                let Some((_, printf)) = PLACEHOLDERS.iter().find(|(form, _)| *form == spec) else {
+                    let forms: Vec<String> = PLACEHOLDERS
+                        .iter()
+                        .map(|(form, _)| format!("{{{form}}}"))
+                        .collect();
+                    let (last, others) = forms.split_last().expect("placeholders");
+                    return Err(Error::new(format!(
+                        "the placeholder {{{spec}}} in {message:?} isn't {}, or {last}",
+                        others.join(", ")
+                    )));
+                };
+                out.push_str(printf);
                 count += 1;
             }
             '}' => {

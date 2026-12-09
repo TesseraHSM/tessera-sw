@@ -32,10 +32,10 @@ backend-uart = [
   "tsra_fw_uno_drivers_profile/backend-uart",
 ]
 # Output pass-throughs to the tracing facade. `debug-log` makes `error!`,
-# `warn!`, and `info!` go to the Uno log crate on the bare-metal target,
-# whatever the `level-*` features. A `level-*` feature also prints text at
-# or above its level, `error_uart!` lines included; enable at most one.
-# With neither, every macro compiles to nothing.
+# `warn!`, and `info!` go to the facade's debug-log frontend on the
+# bare-metal target, whatever the `level-*` features. A `level-*` feature
+# also prints text at or above its level, `error_uart!` lines included;
+# enable at most one. With neither, every macro compiles to nothing.
 debug-log = ["tsra_fw_hsm_core_tracing/debug-log"]
 level-debug = ["tsra_fw_hsm_core_tracing/level-debug"]
 level-error = ["tsra_fw_hsm_core_tracing/level-error"]
@@ -47,6 +47,7 @@ level-warn = ["tsra_fw_hsm_core_tracing/level-warn"]
 cortex-m = { optional = true, workspace = true }
 embassy-time = { optional = true, workspace = true }
 tsra_fw_hsm_core_tracing.workspace = true
+tsra_fw_uno_debug_log.workspace = true
 tsra_fw_uno_drivers_profile = { optional = true, workspace = true }
 tsra_fw_uno_drivers_semihosting = { optional = true, workspace = true }
 tsra_fw_uno_drivers_uart = { optional = true, workspace = true }

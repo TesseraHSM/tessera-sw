@@ -10,5 +10,12 @@ version = "0.1.0"
 bench = false
 doctest = false
 
+[dependencies]
+tsra_fw_hsm_core_tracing.workspace = true
+tsra_fw_hsm_pal_traits.workspace = true
+
+[build-dependencies]
+tsra_log_map.workspace = true
+
 [lints]
 workspace = true

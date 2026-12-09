@@ -10,7 +10,7 @@
 //! checks on each image, the cross-image source check, the decoder headers'
 //! deprecation marks, the order of the values in an `error!` record, text
 //! output with `error_uart!`, the Uno log crate's compile-time checks, the
-//! drops outside `fw/plat/uno/`, and the build matrix.
+//! drops through the facade, and the build matrix.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -64,7 +64,7 @@ const PRINTED: &[(&str, &str)] = &[
 ];
 
 /// The feature that turns on text output for the text builds of the
-/// compile-time checks and of the copy outside `fw/plat/uno/`.
+/// compile-time checks and of the copy with `--cfg outside`.
 const TEXT_FEATURE: &str = "tsra_fw_uno_trace/level-info";
 
 const TARGET: &[&str] = &["with debug-log output, a log target must match [a-z0-9_]+"];
@@ -79,18 +79,26 @@ const MESSAGE_NUL: &[&str] = &[
 const PLACEHOLDERS: &[&str] =
     &["with debug-log output, a log message needs one placeholder per value"];
 const INFO_SHAPE: &[&str] =
-    &["with debug-log output, `info!` takes a literal target, a literal message, and at most two values"];
+    &["with debug-log output, `info!` takes a literal target and a literal message"];
 const WARN_SHAPE: &[&str] =
-    &["with debug-log output, `warn!` takes a literal target, a literal message, and at most two values"];
+    &["with debug-log output, `warn!` takes a literal target and a literal message"];
 const ERROR_SHAPE: &[&str] = &[
-    "with debug-log output, `error!` takes a literal target, an error code, a literal message, and at most one value",
+    "with debug-log output, `error!` takes a literal target, an error code, and a literal message",
 ];
+/// More values than Uno's records hold: two, an `error!` call's code included.
+const TOO_MANY: &[&str] =
+    &["with debug-log output, a log call passes more values than the platform's log policy takes"];
 const VALUE: &[&str] = &["can't be a log value with debug-log output"];
-/// A `&str` fails the `Sized` bound first; rustc then lists the `LogValue` types.
+/// A `&str` fails the `Sized` bound first, for the policy's value types.
 const VALUE_REF: &[&str] = &[
     "can't be a log value with debug-log output",
-    "__bin::LogValue",
+    "HsmLogValue<&str>",
 ];
+/// The facade's strict macros take a policy, not functions that check values.
+const CALLBACKS: &[&str] = &["expected `;` or `]`, found `,`"];
+/// A policy without records can't hold a call in the strict mode.
+const NO_RECORDS: &[&str] =
+    &["with debug-log output, a platform's own log call needs a log policy that keeps records"];
 
 /// Each `error!` call in the fixture's own crate, by message, with its error
 /// code and the record word that must carry the code. Each decoder header
@@ -121,19 +129,21 @@ const FAIL_CASES: &[(&str, &[&str])] = &[
     ("placeholder_missing", PLACEHOLDERS),
     ("placeholder_extra", PLACEHOLDERS),
     ("brace_unpaired", PLACEHOLDERS),
-    ("three_values", INFO_SHAPE),
-    ("warn_three_values", WARN_SHAPE),
+    ("three_values", TOO_MANY),
+    ("warn_three_values", TOO_MANY),
     ("message_not_literal", INFO_SHAPE),
     ("target_not_literal", INFO_SHAPE),
     ("target_runtime", WARN_SHAPE),
     ("error_message_not_literal", ERROR_SHAPE),
     ("error_without_code", ERROR_SHAPE),
-    ("error_two_values", ERROR_SHAPE),
+    ("error_two_values", TOO_MANY),
     ("code_u64", VALUE),
     ("value_u64", VALUE),
     ("value_i32", VALUE),
     ("value_literal", VALUE),
     ("value_str", VALUE_REF),
+    ("strict_callbacks", CALLBACKS),
+    ("strict_text_only", NO_RECORDS),
 ];
 
 /// Each `fail_case` in the fixture that repeats a message from another line,
@@ -197,31 +207,46 @@ fn fixture_output(args: &[&str]) -> Output {
     }
 }
 
-/// The two values that the call whose token is `symbol` passes to its record,
-/// in macro-expanded source, without whitespace or the path of the Uno log
-/// crate's helpers: the last two fields of the tuple that the call's Uno
-/// branch (`if __IN`) gives before the record.
-fn record_values(expanded: &str, symbol: &str) -> anyhow::Result<[String; 2]> {
+/// `text` without the generic arguments of each `strict_word::<...>` call,
+/// whose comma would split a word. The arguments, a policy's path and `_`,
+/// hold no `>`.
+fn without_turbofish(text: &str) -> String {
+    let call = "strict_word::<";
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(call) {
+        let Some(end) = rest[at + call.len()..].find('>') else {
+            break;
+        };
+        out.push_str(&rest[..at + "strict_word".len()]);
+        rest = &rest[at + call.len() + end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The words that the call whose token is `symbol` passes to its record, in
+/// order, in macro-expanded source, without whitespace, the paths of the
+/// debug-log frontend and the Uno log crate, or `strict_word`'s generic
+/// arguments: the elements of the frontend's `words` call that comes before
+/// the token.
+fn record_values(expanded: &str, symbol: &str) -> anyhow::Result<Vec<String>> {
     let token = format!("\"{symbol}\"");
     let at = expanded
         .find(&token)
         .with_context(|| format!("the expanded fixture has no token {token}"))?;
     let before = &expanded[..at];
-    let values = before
-        .rfind("let (__ok_values, __ok_code, __v1, __v2)")
-        .with_context(|| format!("no record values come before the token {token}"))?;
-    let branch = before[values..].find("if __IN {").with_context(|| {
-        format!("the record values before the token {token} have no Uno branch")
-    })?;
-    let open = before[values + branch..]
-        .find('(')
-        .with_context(|| format!("the Uno branch before the token {token} has no tuple"))?;
+    let call = "__dl::words([";
+    let start = before
+        .rfind(call)
+        .with_context(|| format!("no record words come before the token {token}"))?
+        + call.len();
     let mut fields = vec![String::new()];
     let mut depth = 0;
-    for c in before[values + branch + open + 1..].chars() {
+    for c in without_turbofish(&before[start..]).chars() {
         match c {
             '(' | '[' | '{' => depth += 1,
-            ')' if depth == 0 => break,
+            ']' if depth == 0 => break,
             ')' | ']' | '}' => depth -= 1,
             ',' if depth == 0 => {
                 fields.push(String::new());
@@ -235,14 +260,14 @@ fn record_values(expanded: &str, symbol: &str) -> anyhow::Result<[String; 2]> {
     if fields.last().is_some_and(String::is_empty) {
         fields.pop();
     }
-    let fields: Vec<String> = fields
+    Ok(fields
         .iter()
-        .map(|field| field.replace("::tsra_fw_uno_debug_log::__bin::", ""))
-        .collect();
-    match fields.as_slice() {
-        [_, _, value1, value2] => Ok([value1.clone(), value2.clone()]),
-        _ => anyhow::bail!("the Uno branch before the token {token} gives {fields:?}"),
-    }
+        .map(|field| {
+            field
+                .replace("::tsra_fw_hsm_core_tracing::__dl::", "")
+                .replace("::tsra_fw_uno_debug_log::", "")
+        })
+        .collect())
 }
 
 /// Points each path dependency in the manifest at `path`, which reaches
@@ -277,16 +302,16 @@ fn absolute_paths(path: &Path, from: &Path) -> anyhow::Result<()> {
 }
 
 /// Copies the log fixture's host crate for code above the PAL
-/// (`xtask/fixtures/log_above_pal`) to the repository's `target/`, outside
-/// `fw/plat/uno/`, where its calls follow the rules for code above the PAL,
-/// and returns the copy's directory.
+/// (`xtask/fixtures/log_above_pal`) to the repository's `target/`, and
+/// returns the copy's directory.
 pub fn copy_above_pal(ctx: &XtaskCtx) -> anyhow::Result<PathBuf> {
     let source = FwPaths::new(ctx)?.log_above_pal_dir;
     let copy = log_map::repo_root(ctx)?
         .join("target")
         .join("tsra_log_above_pal");
     fs::create_dir_all(copy.join("src"))?;
-    for file in ["Cargo.toml", "src/lib.rs"] {
+    fs::create_dir_all(copy.join(".cargo"))?;
+    for file in ["Cargo.toml", "src/lib.rs", ".cargo/config.toml"] {
         fs::copy(source.join(file), copy.join(file))
             .with_context(|| format!("can't copy {}", source.join(file).display()))?;
     }
@@ -361,9 +386,8 @@ impl Fixture {
         self.build_with(label, &args, mode)
     }
 
-    /// Copies the fixture outside `fw/plat/uno/`, to the repository's
-    /// `target/`, where its calls follow the rules for code above the PAL,
-    /// and returns the copy's directory.
+    /// Copies the fixture to the repository's `target/`, for the builds
+    /// with `--cfg outside`, and returns the copy's directory.
     fn copy_outside(&self) -> anyhow::Result<PathBuf> {
         let copy = self.repo.join("target").join("tsra_log_fixture_outside");
         let walk = WalkDir::new(&self.dir)
@@ -594,9 +618,13 @@ impl Xtask for LogFixture {
                 .map(|(_, code, word)| (*code, *word))
                 .with_context(|| format!("ERROR_CALLS lacks {:?}", row.key.message))?;
             let values = record_values(&expanded, &row.key.symbol())?;
-            let converted = format!("Strict::<{{__IN}}>::code(&{code}.0)");
+            let converted = format!("strict_word(&{code}.0)");
+            let elsewhere = values
+                .iter()
+                .enumerate()
+                .any(|(index, value)| index != word - 1 && value.contains(code));
             anyhow::ensure!(
-                values[word - 1] == converted && !values[2 - word].contains(code),
+                values.len() == word && values[word - 1] == converted && !elsewhere,
                 "error {:?} passes {values:?} to its record, not {converted} as word {word}",
                 row.key.message
             );
@@ -614,7 +642,7 @@ impl Xtask for LogFixture {
             .context("can't run cargo")?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         anyhow::ensure!(
-            output.status.success() && stdout.contains("test result: ok. 6 passed"),
+            output.status.success() && stdout.contains("test result: ok. 7 passed"),
             "the tests above the PAL failed in {}:\n{stdout}{}",
             above.display(),
             String::from_utf8_lossy(&output.stderr)
@@ -820,7 +848,7 @@ impl Xtask for LogFixture {
             log::info!("case {case}: rejected by the map check");
         }
 
-        log::info!("--- outside fw/plat/uno, a call that doesn't fit drops with a note");
+        log::info!("--- through the facade, a call that doesn't fit drops with a note");
         let copy = fixture.copy_outside()?;
         let (ok, stderr) = rustc(&copy, &copy.join("log_map"), &[], &["--cfg", "outside"])?;
         anyhow::ensure!(
@@ -860,9 +888,9 @@ impl Xtask for LogFixture {
              {uncalled:#?}"
         );
         anyhow::ensure!(
-            outside.tokens.keys().eq(default.tokens.keys()) && outside.sites.is_empty(),
-            "the copy refers to {:#?} and has markers for {:?}, but its calls that fit \
-             repeat the default image's messages",
+            outside.tokens.keys().eq(default.tokens.keys()) && outside.sites == default.sites,
+            "the copy refers to {:#?} and has markers for {:?}, but its calls through the \
+             facade that fit repeat the default image's messages, and leave no markers",
             outside.tokens.keys(),
             outside.sites.keys()
         );
@@ -885,7 +913,7 @@ impl Xtask for LogFixture {
         );
 
         log::info!(
-            "--- outside fw/plat/uno, with text output, the same calls drop with their notes, \
+            "--- through the facade, with text output, the same calls drop with their notes, \
              and each call evaluates its values"
         );
         let (ok, stderr) = rustc(
@@ -903,7 +931,7 @@ impl Xtask for LogFixture {
         anyhow::ensure!(
             text.drops == outside.drops
                 && text.tokens.keys().eq(default.tokens.keys())
-                && text.sites.is_empty(),
+                && text.sites == default.sites,
             "with {TEXT_FEATURE}, the copy drops {:#?}, refers to {:#?}, and has markers for \
              {:?}",
             text.drops,
@@ -918,7 +946,7 @@ impl Xtask for LogFixture {
             );
         }
 
-        let cfg = "fail_case=\"message_nul\"";
+        let cfg = "fail_case=\"outside_nul\"";
         let (ok, stderr) = rustc(
             &copy,
             &copy.join("log_map"),
@@ -927,10 +955,36 @@ impl Xtask for LogFixture {
         )?;
         anyhow::ensure!(
             !ok && stderr.contains("null character"),
-            "a NUL character in a message outside fw/plat/uno didn't fail the build:\n{stderr}"
+            "a NUL character in a message through the facade didn't fail the build:\n{stderr}"
         );
 
         log::info!("The log fixture passed.");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_keeps_its_own_angle_brackets() {
+        let expanded = concat!(
+            "let __words =\n",
+            "    ::tsra_fw_hsm_core_tracing::__dl::words([",
+            "::tsra_fw_hsm_core_tracing::__dl::strict_word::<::tsra_fw_uno_debug_log::UnoLogPolicy,\n",
+            "            _>(__v),\n",
+            "        ::tsra_fw_hsm_core_tracing::__dl::strict_word::<::tsra_fw_uno_debug_log::UnoLogPolicy,\n",
+            "            _>(&Code(if x > 0 { 1_u32 << 4 } else { 2 }).0)]);\n",
+            "{ unsafe extern \"C\" { #[link_name = \"__tsra_log:c:E+:t:m {}\"] static TOKEN: u8; } }\n",
+        );
+        let words = record_values(expanded, "__tsra_log:c:E+:t:m {}").expect("the words");
+        assert_eq!(
+            words,
+            [
+                "strict_word(__v)",
+                "strict_word(&Code(ifx>0{1_u32<<4}else{2}).0)"
+            ]
+        );
     }
 }

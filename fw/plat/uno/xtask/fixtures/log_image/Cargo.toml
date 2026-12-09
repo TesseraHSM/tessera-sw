@@ -28,6 +28,7 @@ variant_b = []
 [dependencies]
 cortex-m-rt = "0.7.5"
 tsra_fw_hsm_core_tracing = { path = "../../../../../core/tracing" }
+tsra_fw_hsm_pal_traits = { path = "../../../../../pal/traits" }
 tsra_fw_uno_debug_log = { path = "../../../fw/crates/debug_log" }
 tsra_fw_uno_trace = { path = "../../../fw/crates/trace" }
 tsra_log_fixture_dep = { path = "dep" }

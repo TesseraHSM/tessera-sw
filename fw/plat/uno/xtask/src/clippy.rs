@@ -59,9 +59,7 @@ impl Xtask for Clippy {
         }
 
         // Log fixture's host crate for code above the PAL (nightly, host
-        // target), where `cargo xtask log-fixture` copies it, outside
-        // `fw/plat/uno/`. In place, it's Uno code, where its calls that drop
-        // fail to compile.
+        // target), where `cargo xtask log-fixture` copies it.
         {
             let copy = crate::log_fixture::copy_above_pal(&ctx)?;
             let _dir = sh.push_dir(&copy);

@@ -4,10 +4,11 @@
 //! Checks the records and the text of calls in code above the PAL, and that
 //! the tracing facade prints text alone on the host.
 //!
-//! The Uno log crate builds a record's words in one branch for Uno code and
-//! in another for other code, and lets only other code drop a call. `cargo
-//! xtask log-fixture` copies this crate outside `fw/plat/uno/`, where its
-//! calls take the other branch, and runs these tests there.
+//! The debug-log frontend builds a record's words in one way in the strict
+//! mode, which Uno code's calls use, and in another in the lenient mode,
+//! which code above the PAL uses, and lets only the lenient mode drop a
+//! call. These calls use the lenient mode with Uno's log policy, as core's
+//! calls do in a Uno image. `cargo xtask log-fixture` runs these tests.
 
 #![cfg(test)]
 
@@ -15,9 +16,27 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::fmt;
 
-use tsra_fw_uno_debug_log::error;
-use tsra_fw_uno_debug_log::info;
-use tsra_fw_uno_debug_log::warn;
+/// The debug-log frontend in the lenient mode, with Uno's log policy, as
+/// core's calls reach it in a Uno image.
+macro_rules! info {
+    ($($t:tt)*) => {
+        tsra_fw_hsm_core_tracing::__dl_info!([lenient] tsra_fw_uno_debug_log::UnoLogPolicy; $($t)*)
+    };
+}
+
+/// As `info!`.
+macro_rules! warn {
+    ($($t:tt)*) => {
+        tsra_fw_hsm_core_tracing::__dl_warn!([lenient] tsra_fw_uno_debug_log::UnoLogPolicy; $($t)*)
+    };
+}
+
+/// As `info!`.
+macro_rules! error {
+    ($($t:tt)*) => {
+        tsra_fw_hsm_core_tracing::__dl_error!([lenient] tsra_fw_uno_debug_log::UnoLogPolicy; $($t)*)
+    };
+}
 
 /// What a call passes to the platform: one record's words, or one line of
 /// text with its level and target.
@@ -25,6 +44,7 @@ use tsra_fw_uno_debug_log::warn;
 enum Event {
     Record([u32; 3]),
     Text(u8, String, String),
+    Wide(u32, Vec<u64>),
 }
 
 thread_local! {
@@ -80,6 +100,10 @@ static WIDE: u8 = 0;
 static WIDE_CODE: u8 = 0;
 #[unsafe(export_name = "__tsra_log:tsra_log_above_pal:I:test:owned {}")]
 static OWNED: u8 = 0;
+#[unsafe(export_name = "__tsra_log:tsra_log_above_pal:I:test:three {} {:x} {}")]
+static THREE: u8 = 0;
+#[unsafe(export_name = "__tsra_log:tsra_log_above_pal:E+:test:two {} {}")]
+static TWO: u8 = 0;
 
 /// The descriptor that a call passes for `token`: the low 32 bits of its
 /// address.
@@ -101,11 +125,6 @@ fn counted<T>(count: &Cell<u32>, value: T) -> T {
 
 #[test]
 fn error_records_above_the_pal_carry_the_code_last() {
-    assert!(
-        !tsra_fw_uno_debug_log::__bin::in_uno(env!("CARGO_MANIFEST_DIR")),
-        "this test checks code above the PAL, so it must run outside fw/plat/uno/: \
-         `cargo xtask log-fixture` copies it there and runs it"
-    );
     error!("test", Code(0x5a), "failed");
     error!("test", Code(0x5b), "failed at {:#x}", 7_u32);
     assert_eq!(
@@ -239,6 +258,39 @@ fn a_text_call_dropped_for_a_type_prints_the_value_once() {
             line(b'I', "test", format_args!("wide 4294967296")),
             line(b'E', "test", format_args!("wide code [err:100000000]")),
             line(b'I', "test", format_args!("owned abc")),
+        ]
+    );
+}
+
+/// A policy with three 64-bit values per record, which is no platform's: the
+/// policy, not the frontend, sets how many values a call passes.
+struct WidePolicy;
+
+impl tsra_fw_hsm_core_tracing::__dl::HsmLogPolicy for WidePolicy {
+    type Word = u64;
+    const RECORDS: bool = true;
+    const MAX_VALUES: usize = 3;
+    const VALUE_BITS: u32 = 64;
+    const PLACEHOLDERS: &'static [&'static str] = &["", ":x"];
+
+    fn record(token: *const u8, values: &[u64]) {
+        let event = Event::Wide(token.addr() as u32, values.to_vec());
+        EVENTS.with(|events| events.borrow_mut().push(event));
+    }
+}
+
+#[test]
+fn the_policy_sets_how_many_values_a_call_passes() {
+    tsra_fw_hsm_core_tracing::__dl_info!([lenient] WidePolicy; "test", "three {} {:x} {}", 1_u32, u64::MAX, true);
+    tsra_fw_hsm_core_tracing::__dl_error!([lenient] WidePolicy; "test", Code(9), "two {} {}", 2_u8, 3_u16);
+    // Four values are too many for this policy, and three for Uno's.
+    tsra_fw_hsm_core_tracing::__dl_info!([lenient] WidePolicy; "test", "four {} {} {} {}", 1_u32, 2_u32, 3_u32, 4_u32);
+    info!("test", "three {} {:x} {}", 1_u32, 2_u32, 3_u32);
+    assert_eq!(
+        events(),
+        [
+            Event::Wide(desc(&THREE), vec![1, u64::MAX, 1]),
+            Event::Wide(desc(&TWO), vec![2, 3, 9]),
         ]
     );
 }

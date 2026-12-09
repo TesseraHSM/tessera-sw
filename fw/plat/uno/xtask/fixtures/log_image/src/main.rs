@@ -7,8 +7,8 @@
 //! adds one call that a debug-log check must reject, or, for `text_loaded`
 //! and `text_hook`, keeps a message's text or the text hook, which reading
 //! the image must reject unless its build asks for text output. With
-//! `--cfg outside`, in a copy outside `fw/plat/uno/`, it adds calls that drop
-//! from the debug log.
+//! `--cfg outside`, it adds calls through the tracing facade, as code above
+//! the PAL makes them, which drop from the debug log.
 
 #![no_std]
 #![no_main]
@@ -19,10 +19,10 @@
 use core::panic::PanicInfo;
 
 use cortex_m_rt::entry;
-use tsra_fw_hsm_core_tracing::error;
-use tsra_fw_hsm_core_tracing::info;
-use tsra_fw_hsm_core_tracing::warn;
 use tsra_fw_uno_trace::error_uart;
+use tsra_fw_uno_trace::tracing::error;
+use tsra_fw_uno_trace::tracing::info;
+use tsra_fw_uno_trace::tracing::warn;
 
 /// A value that the optimizer can't predict, for the calls to log.
 static mut INPUT: u32 = 0;
@@ -227,6 +227,22 @@ fn fail_case(value: u32) {
     info!("fixture", "value {}", 5);
     #[cfg(fail_case = "value_str")]
     info!("fixture", "value {}", "text");
+    #[cfg(fail_case = "strict_callbacks")]
+    {
+        fn any_value<T>(_: &T) {}
+        fn any_code<T>(_: &T) -> u64 {
+            0
+        }
+        tsra_fw_uno_debug_log::__strict_info!(
+            [any_value, any_code] tsra_fw_uno_debug_log::UnoLogPolicy;
+            "fixture", "value {}", u64::from(value)
+        );
+    }
+    #[cfg(fail_case = "strict_text_only")]
+    tsra_fw_uno_debug_log::__strict_info!(
+        tsra_fw_hsm_pal_traits::HsmTextOnlyLog;
+        "fixture", "text only"
+    );
     #[cfg(fail_case = "repeat_in_crate")]
     info!("fixture", "repeated");
     #[cfg(fail_case = "repeat_in_crate")]
@@ -237,10 +253,11 @@ fn fail_case(value: u32) {
     info!("fixture", "from the dependency: {:#x}", value);
 }
 
-/// Calls that don't fit a record. `cargo xtask log-fixture` builds a copy of
-/// this crate outside `fw/plat/uno/` with `--cfg outside`, where each call
-/// after a `drop:` comment builds and drops with that reason. Under
-/// `fw/plat/uno/`, each one fails to compile.
+/// Calls through the tracing facade, as code above the PAL makes them, that
+/// don't fit a record. `cargo xtask log-fixture` builds this crate with
+/// `--cfg outside`, where each call after a `drop:` comment builds and drops
+/// with that reason. Through the Uno trace crate's macros, each one fails to
+/// compile.
 #[cfg(outside)]
 mod outside {
     use tsra_fw_hsm_core_tracing::error;
@@ -344,6 +361,10 @@ mod outside {
         info!("fixture", "started");
         info!("fixture", "depth={} flag={}", value, value != 0);
         error!("fixture", Code(value), "failed");
+        // With `--cfg fail_case="outside_nul"`, a NUL character in a
+        // message, which stops the build through the facade too.
+        #[cfg(fail_case = "outside_nul")]
+        info!("fixture", "a nul\0here");
     }
 
     /// Exported, and called by nothing: `cargo xtask log-fixture` checks

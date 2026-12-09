@@ -24,3 +24,12 @@ build-std = ["compiler_builtins", "core"]
 
 [future-incompat-report]
 frequency = "never"
+
+# Uno's debug-log policy: the limits that the tracing facade's own macros
+# (`HsmBuildLogPolicy` in fw/pal/traits) and Uno's macros (`UnoLogPolicy` in
+# crates/debug_log) take, when they compile. `UnoLogPolicy` checks that they
+# equal Uno's record, word, and decoder.
+[env]
+TSRA_LOG_MAX_VALUES = { value = "2", force = true }
+TSRA_LOG_VALUE_BITS = { value = "32", force = true }
+TSRA_LOG_PLACEHOLDERS = { value = "{} {:x} {:#x} {:08x} {:#010x}", force = true }

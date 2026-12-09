@@ -3,8 +3,8 @@
 
 # A host crate whose tests check the records and text of calls in code above
 # the PAL, and the tracing facade's text output on the host. `cargo xtask
-# log-fixture` copies it outside `fw/plat/uno/`, to the repository's
-# `target/`, and runs the tests there. It's its own workspace.
+# log-fixture` copies it to the repository's `target/`, and runs the tests
+# there. It's its own workspace.
 
 [workspace]
 

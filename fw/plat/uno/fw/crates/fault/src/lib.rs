@@ -16,10 +16,10 @@
 //!
 //! # Output via the tracing facade
 //!
-//! Diagnostics are emitted through `tsra_fw_hsm_core_tracing`, the same
-//! facade the rest of the firmware uses, rather than a bespoke sink. This
-//! keeps faults on one logging path: they share the backend and formatting
-//! with every other trace.
+//! Diagnostics are emitted through the Uno trace crate's macros, which reach
+//! the facade that the rest of the firmware uses, rather than a bespoke
+//! sink. This keeps faults on one logging path: they share the backend and
+//! formatting with every other trace.
 //!
 //! The FIPS error-state paths and the unexpected-exception handler log with
 //! `error!`, so a build with debug-log output records them. So do the panic,
@@ -108,7 +108,6 @@ use cortex_m_rt::ExceptionFrame;
 #[cfg(not(feature = "semihosting"))]
 use tock_registers::interfaces::ReadWriteable;
 use tock_registers::interfaces::Readable;
-use tsra_fw_hsm_core_tracing::error;
 #[cfg(not(feature = "semihosting"))]
 use tsra_fw_static_ref::StaticRef;
 use tsra_fw_uno_crashdump::crash_format::CpuRegisterContext;
@@ -131,6 +130,7 @@ use tsra_fw_uno_reg_soc::sys_mbx::S2H_MBX_INSTS;
 use tsra_fw_uno_reg_soc::sys_mbx::SYS_MBX_BASE;
 #[cfg(feature = "fault-stackdump")]
 use tsra_fw_uno_trace::error_uart;
+use tsra_fw_uno_trace::tracing::error;
 
 /// Mailbox0, which the SP watches for this core's error interrupt.
 #[cfg(not(feature = "semihosting"))]

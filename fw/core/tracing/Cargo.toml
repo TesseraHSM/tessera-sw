@@ -11,10 +11,10 @@ doctest = false
 test = false
 
 [features]
-## Debug-log output for Uno images: on a bare-metal target, `error!`,
-## `warn!`, and `info!` go to the Uno log crate, whatever the `level-*`
-## features.
-debug-log = ["dep:tsra_fw_uno_debug_log"]
+## Debug-log output: on a bare-metal target, `error!`, `warn!`, and `info!`
+## go to the debug-log frontend, which records or drops each call by the
+## platform's log policy, whatever the `level-*` features.
+debug-log = []
 default = []
 
 ## Log level threshold for text output (compile-time). Only messages at or
@@ -27,7 +27,7 @@ level-trace = [] # all levels
 level-warn = []  # warn + error
 
 [dependencies]
-tsra_fw_uno_debug_log = { optional = true, path = "../../plat/uno/fw/crates/debug_log" }
+tsra_fw_hsm_pal_traits.workspace = true
 
 [lints]
 workspace = true

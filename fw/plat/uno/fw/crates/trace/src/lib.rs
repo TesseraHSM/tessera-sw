@@ -3,8 +3,10 @@
 
 //! HSM firmware tracing.
 //!
-//! Re-exports the level-gated tracing macros (`trace!`, `debug!`, `info!`,
-//! `warn!`, `error!`) from `tsra_fw_hsm_core_tracing`.
+//! Re-exports the tracing macros for Uno code in `tracing`: the facade's
+//! level-gated `trace!` and `debug!`, and the Uno log crate's `info!`,
+//! `warn!`, and `error!`, which also hold each call to Uno's debug-log
+//! policy.
 //!
 //! When the `tracing` feature is enabled, this crate also provides the
 //! `__hsm_trace_emit` implementation that formats trace events with tick
@@ -41,7 +43,17 @@ mod emit;
 #[allow(unsafe_code)]
 mod lock;
 
-pub extern crate tsra_fw_hsm_core_tracing as tracing;
+#[doc(hidden)]
+pub use tsra_fw_hsm_core_tracing::__text;
+
+/// The tracing macros for Uno code.
+pub mod tracing {
+    pub use tsra_fw_hsm_core_tracing::debug;
+    pub use tsra_fw_hsm_core_tracing::trace;
+    pub use tsra_fw_uno_debug_log::error;
+    pub use tsra_fw_uno_debug_log::info;
+    pub use tsra_fw_uno_debug_log::warn;
+}
 
 /// Prints like `error!` with text output, and compiles to nothing otherwise.
 /// It never records.
@@ -54,7 +66,7 @@ pub extern crate tsra_fw_hsm_core_tracing as tracing;
     feature = "level-error"
 ))]
 macro_rules! error_uart {
-    ($($t:tt)*) => { $crate::tracing::__text!(error, b'E', $($t)*) };
+    ($($t:tt)*) => { $crate::__text!(error, b'E', $($t)*) };
 }
 /// Prints like `error!` with text output, and compiles to nothing otherwise.
 /// It never records.

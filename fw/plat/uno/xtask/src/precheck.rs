@@ -43,7 +43,8 @@ struct Stage {
     /// Run unit tests (firmware and platform workspace, host target).
     #[clap(long)]
     test: bool,
-    /// Check the debug-log message map against the base branch's map.
+    /// Check the debug-log message map against the base branch's map, and
+    /// that Uno code calls only the Uno log crate's macros.
     #[clap(long)]
     log_map: bool,
 }
@@ -191,6 +192,14 @@ impl Xtask for Precheck {
             log::info!("=== message map against {} ===", self.log_map_base);
             if let Err(e) = crate::log_map::check_against_base(&ctx, &self.log_map_base) {
                 errors.push(("log map", e));
+            }
+            log::info!("=== log macros in Uno code ===");
+            if let Err(e) = crate::log_map::check_uno_log_macros(&ctx) {
+                errors.push(("log macros", e));
+            }
+            log::info!("=== the fixtures' log policy ===");
+            if let Err(e) = crate::log_map::check_fixture_env(&ctx) {
+                errors.push(("fixture log policy", e));
             }
         }
 

@@ -1,11 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! Runs calls that fit and checks each record's words and, in the `@text`
-//! form, each call's text.
-//!
-//! This crate is under `fw/plat/uno/`, so its own calls are Uno code: each
-//! one must fit. `cargo xtask log-fixture` covers the calls that drop.
+//! Runs calls that fit, through the debug-log frontend in the strict mode
+//! with Uno's log policy, as Uno code's calls reach it, and checks each
+//! record's words and, in the `@text` form, each call's text. Each call
+//! must fit. `cargo xtask log-fixture` covers the calls that drop.
 
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -14,6 +13,38 @@ use std::future::Future;
 use std::pin::pin;
 use std::task::Context;
 use std::task::Waker;
+
+/// The debug-log frontend in the strict mode, with Uno's log policy, as
+/// this crate's macros reach it with debug-log output on a bare-metal
+/// target.
+macro_rules! info {
+    ($($t:tt)*) => {
+        tsra_fw_hsm_core_tracing::__dl_info!(
+            [strict] crate::UnoLogPolicy;
+            $($t)*
+        )
+    };
+}
+
+/// As `info!`.
+macro_rules! warn {
+    ($($t:tt)*) => {
+        tsra_fw_hsm_core_tracing::__dl_warn!(
+            [strict] crate::UnoLogPolicy;
+            $($t)*
+        )
+    };
+}
+
+/// As `info!`.
+macro_rules! error {
+    ($($t:tt)*) => {
+        tsra_fw_hsm_core_tracing::__dl_error!(
+            [strict] crate::UnoLogPolicy;
+            $($t)*
+        )
+    };
+}
 
 /// What a call passes to the platform: one record's words, or one line of
 /// text with its level and target.
@@ -89,8 +120,8 @@ fn an_error_record_carries_its_code_last() {
         FAILED_AT,
         "__tsra_log:tsra_fw_uno_debug_log:E+:test:failed at {:#x}"
     );
-    crate::error!("test", Code(0x5a), "failed");
-    crate::error!("test", Code(0x5b), "failed at {:#x}", 7_u32);
+    error!("test", Code(0x5a), "failed");
+    error!("test", Code(0x5b), "failed at {:#x}", 7_u32);
     assert_eq!(
         take(),
         [[desc(&FAILED), 0x5a, 0], [desc(&FAILED_AT), 7, 0x5b]]
@@ -110,9 +141,9 @@ fn info_and_warn_records_carry_their_values_in_order() {
     );
     let depth = 3_u32;
     let wide = 0xbeef_u16;
-    crate::info!("test", "started");
-    crate::info!("test", "depth={} flag={}", depth, true);
-    crate::warn!("test", "slot {:x} at {:#010x}", 9_u8, &wide);
+    info!("test", "started");
+    info!("test", "depth={} flag={}", depth, true);
+    warn!("test", "slot {:x} at {:#010x}", 9_u8, &wide);
     assert_eq!(
         take(),
         [
@@ -131,7 +162,7 @@ fn a_call_evaluates_each_value_once_in_order() {
         count += 1;
         count
     };
-    crate::info!("test", "{} then {}", next(), next());
+    info!("test", "{} then {}", next(), next());
     assert_eq!(take(), [[desc(&BOTH), 1, 2]]);
     assert_eq!(count, 2);
 }
@@ -157,9 +188,9 @@ fn a_value_can_be_consumed_or_awaited() {
         "__tsra_log:tsra_fw_uno_debug_log:W:test:awaited {}"
     );
     let text = String::from("abc");
-    crate::info!("test", "consumed {}", consume(text));
+    info!("test", "consumed {}", consume(text));
     let mut call = pin!(async {
-        crate::warn!("test", "awaited {}", ready(5).await);
+        warn!("test", "awaited {}", ready(5).await);
     });
     let mut context = Context::from_waker(Waker::noop());
     assert!(call.as_mut().poll(&mut context).is_ready());
@@ -192,22 +223,22 @@ fn a_text_call_records_as_without_text_and_then_prints() {
     let wide = 0xbeef_u16;
     // Each call without text output, and then in the `@text` form. The text
     // is what text output alone prints for the same call.
-    crate::info!("text", "started");
-    crate::info!(@text(emit, b'I'); "text", "started");
-    crate::info!("text", "one {:#x}", 0x1f_u8);
-    crate::info!(@text(emit, b'I'); "text", "one {:#x}", 0x1f_u8);
-    crate::info!("text", "depth={} flag={}", depth, true);
-    crate::info!(@text(emit, b'I'); "text", "depth={} flag={}", depth, true);
-    crate::warn!("text", "idle");
-    crate::warn!(@text(emit, b'W'); "text", "idle");
-    crate::warn!("text", "queue at {:08x}", depth);
-    crate::warn!(@text(emit, b'W'); "text", "queue at {:08x}", depth);
-    crate::warn!("text", "slot {:x} at {:#010x}", 9_u8, &wide);
-    crate::warn!(@text(emit, b'W'); "text", "slot {:x} at {:#010x}", 9_u8, &wide);
-    crate::error!("text", Code(0x5a), "failed");
-    crate::error!(@text(emit, b'E'); "text", Code(0x5a), "failed");
-    crate::error!("text", Code(0x5b), "failed at {:#x}", 7_u32);
-    crate::error!(@text(emit, b'E'); "text", Code(0x5b), "failed at {:#x}", 7_u32);
+    info!("text", "started");
+    info!(@text(emit, b'I'); "text", "started");
+    info!("text", "one {:#x}", 0x1f_u8);
+    info!(@text(emit, b'I'); "text", "one {:#x}", 0x1f_u8);
+    info!("text", "depth={} flag={}", depth, true);
+    info!(@text(emit, b'I'); "text", "depth={} flag={}", depth, true);
+    warn!("text", "idle");
+    warn!(@text(emit, b'W'); "text", "idle");
+    warn!("text", "queue at {:08x}", depth);
+    warn!(@text(emit, b'W'); "text", "queue at {:08x}", depth);
+    warn!("text", "slot {:x} at {:#010x}", 9_u8, &wide);
+    warn!(@text(emit, b'W'); "text", "slot {:x} at {:#010x}", 9_u8, &wide);
+    error!("text", Code(0x5a), "failed");
+    error!(@text(emit, b'E'); "text", Code(0x5a), "failed");
+    error!("text", Code(0x5b), "failed at {:#x}", 7_u32);
+    error!(@text(emit, b'E'); "text", Code(0x5b), "failed at {:#x}", 7_u32);
     let started = [desc(&STARTED), 0, 0];
     let one = [desc(&ONE), 0x1f, 0];
     let depth_flag = [desc(&DEPTH), 3, 1];
@@ -263,9 +294,9 @@ fn a_text_call_evaluates_each_value_and_then_the_error_once() {
         order.borrow_mut().push(name);
         value
     };
-    crate::warn!(@text(emit, b'W'); "text", "{} then {}", next("a", 1), next("b", 2));
-    crate::error!(@text(emit, b'E'); "text", Code(next("error", 0x5c)), "code after {}", next("value", 4));
-    crate::error!(@text(emit, b'E'); "text", Code(next("code", 0x5d)), "code only");
+    warn!(@text(emit, b'W'); "text", "{} then {}", next("a", 1), next("b", 2));
+    error!(@text(emit, b'E'); "text", Code(next("error", 0x5c)), "code after {}", next("value", 4));
+    error!(@text(emit, b'E'); "text", Code(next("code", 0x5d)), "code only");
     assert_eq!(*order.borrow(), ["a", "b", "value", "error", "code"]);
     assert_eq!(
         events(),
@@ -292,14 +323,14 @@ token!(
 /// Logs a value that counts in `ran`, then one that leaves with `?` when
 /// `second` is `None`.
 fn leave_with_question_mark(ran: &Cell<u32>, second: Option<u32>) -> Option<u32> {
-    crate::info!(@text(emit, b'I'); "text", "first {} second {}", { ran.set(ran.get() + 1); 1_u32 }, second?);
+    info!(@text(emit, b'I'); "text", "first {} second {}", { ran.set(ran.get() + 1); 1_u32 }, second?);
     Some(2)
 }
 
 /// Logs a value that counts in `ran`, then an error that leaves with
 /// `return` when `code` is `None`.
 fn leave_with_return(ran: &Cell<u32>, code: Option<u32>) -> u32 {
-    crate::error!(@text(emit, b'E'); "text", Code(match code { Some(code) => code, None => return 7 }), "value {} before a code", { ran.set(ran.get() + 1); 1_u32 });
+    error!(@text(emit, b'E'); "text", Code(match code { Some(code) => code, None => return 7 }), "value {} before a code", { ran.set(ran.get() + 1); 1_u32 });
     8
 }
 
