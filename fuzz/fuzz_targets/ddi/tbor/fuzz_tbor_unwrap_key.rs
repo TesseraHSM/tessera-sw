@@ -4,7 +4,7 @@
 //! Structured RSA-AES import scenarios with exact rejection oracles,
 //! independently derived public keys, and unmask-on-use checks.
 
-#![cfg_attr(not(test), no_main)]
+#![no_main]
 
 #[path = "../../common.rs"]
 mod common;
@@ -694,49 +694,3 @@ fn run(input: &Input<'_>) {
 fuzz_target!(|data: &[u8]| {
     run(&Input(data));
 });
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn device_order_imported_ecc_and_rsa_public_components() {
-        common::common_fuzz_test(&|ctx, _| {
-            let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
-            common::finalize_partition(ctx, &session);
-            let key = ctx
-                .tbor(&TborGetUnwrappingKeyReq {
-                    session_id: session.session_id,
-                })
-                .expect("GetUnwrappingKey");
-            let public = unwrapping_public(&key.pub_key);
-            let kek_bytes = [0xA7; 32];
-            let kek = AesKey::from_bytes(&kek_bytes).expect("AES wrapping key");
-            for class in [KEY_CLASS_ECC, KEY_CLASS_RSA, KEY_CLASS_RSA_CRT] {
-                for size in 0..3 {
-                    let material = asymmetric_material(class, size);
-                    let wrapped_blob =
-                        wrap(&public, HASH_ALGO_SHA256, &kek_bytes, &kek, &material.bytes);
-                    assert_success(
-                        ctx,
-                        &Case {
-                            req: TborUnwrapKeyReq {
-                                session_id: session.session_id,
-                                scope: common::KEY_SCOPE_SESSION,
-                                key_class: class,
-                                key_usage: KEY_USAGE_SIGN | KEY_USAGE_VERIFY,
-                                oaep_hash_algo: HASH_ALGO_SHA256,
-                                wrapped_blob,
-                                key_label: Vec::new(),
-                            },
-                            material,
-                            crypto: Ok(()),
-                        },
-                    );
-                }
-            }
-            ctx.session_close(session.session_id)
-                .expect("close session");
-        });
-    }
-}

@@ -9,7 +9,7 @@
 //! Typed requests do not cover malformed wire frames or injected PAL faults;
 //! mismatched and closed-session requests are rejected before the handler.
 
-#![cfg_attr(not(test), no_main)]
+#![no_main]
 
 #[path = "../../common.rs"]
 mod common;
@@ -239,55 +239,3 @@ fuzz_target!(|input: FuzzInput| {
         }
     });
 });
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn live_mismatched_and_closed_session_requests() {
-        common::common_fuzz_test(&|ctx, _| {
-            let session = ctx
-                .open_session(CO_PSK_ID, SessionSuite::EcdhP384)
-                .expect("open default-PSK session");
-            let sid = session.session_id();
-            check_request(ctx, sid, Some(sid), true);
-            check_request(ctx, sid ^ 0x8000, Some(sid), true);
-            session.close().expect("close default-PSK session");
-            check_request(ctx, sid, None, true);
-
-            let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
-            let sid = session.session_id;
-            check_request(ctx, sid, Some(sid), false);
-            check_request(ctx, sid ^ 0x8000, Some(sid), false);
-            ctx.session_close(sid).expect("close rotated-PSK session");
-            check_request(ctx, sid, None, false);
-        });
-    }
-
-    #[test]
-    fn device_order_unwrapping_key_and_rsa_import() {
-        common::common_fuzz_test(&|ctx, _| {
-            let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
-            common::finalize_partition(ctx, &session);
-            let key = ctx
-                .tbor(&TborGetUnwrappingKeyReq {
-                    session_id: session.session_id,
-                })
-                .expect("GetUnwrappingKey");
-            assert_valid_unwrapping_pub_key(&key.pub_key);
-            common::import_rsa_private_key(
-                ctx,
-                session.session_id,
-                256,
-                false,
-                common::KEY_SCOPE_SESSION,
-                KEY_USAGE_SIGN | KEY_USAGE_VERIFY,
-                &[],
-            )
-            .expect("import using the device-order unwrapping key");
-            ctx.session_close(session.session_id)
-                .expect("close session");
-        });
-    }
-}

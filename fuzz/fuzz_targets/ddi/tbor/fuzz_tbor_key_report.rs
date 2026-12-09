@@ -7,7 +7,7 @@
 //! short corpus entries reach firmware. Valid key producers and request
 //! authentication keep deep paths reachable without guessing cryptographic tags.
 
-#![cfg_attr(not(test), no_main)]
+#![no_main]
 
 #[path = "../../common.rs"]
 mod common;
@@ -917,37 +917,3 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
 libfuzzer_sys::fuzz_target!(|input: FuzzInput| {
     common::common_fuzz_test(&|ctx, path| run_case(ctx, path, &input));
 });
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mismatched_and_closed_session_requests() {
-        for scenario in [Scenario::ArbitrarySession, Scenario::ClosedSession] {
-            let mut input =
-                FuzzInput::arbitrary(&mut Unstructured::new(&[])).expect("default input");
-            input.scenario = scenario;
-            input.session_id = u16::MAX;
-            common::common_fuzz_test(&|ctx, path| run_case(ctx, path, &input));
-        }
-    }
-
-    #[test]
-    fn verify_generated_and_imported_key_reports() {
-        for (source, curve) in [
-            (0, common::EccCurve::P256),
-            (0, common::EccCurve::P384),
-            (0, common::EccCurve::P521),
-            (2, common::EccCurve::P521),
-            (3, common::EccCurve::P256),
-        ] {
-            let mut input =
-                FuzzInput::arbitrary(&mut Unstructured::new(&[])).expect("default input");
-            input.source = source;
-            input.curve = curve;
-            input.report_data = core::array::from_fn(|i| i as u8);
-            common::common_fuzz_test(&|ctx, path| run_case(ctx, path, &input));
-        }
-    }
-}

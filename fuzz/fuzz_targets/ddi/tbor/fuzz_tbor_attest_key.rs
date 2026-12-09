@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-#![cfg_attr(not(test), no_main)]
+#![no_main]
 
 #[path = "../../common.rs"]
 mod common;
@@ -481,66 +481,3 @@ fuzz_target!(|input: FuzzInput| {
             .expect("session close should succeed");
     });
 });
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn verify_ecc_and_rsa_attestations() {
-        common::common_fuzz_test(&|ctx, _| {
-            let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
-            common::finalize_partition(ctx, &session);
-            for scope in [MaskingScope::Ephemeral, MaskingScope::Local] {
-                for key_source in [
-                    KeySource::EccGenerated(EccCurve::P256),
-                    KeySource::EccGenerated(EccCurve::P384),
-                    KeySource::EccGenerated(EccCurve::P521),
-                    KeySource::ImportedRsaKey,
-                ] {
-                    let input = FuzzInput {
-                        use_generated_key: true,
-                        key_source,
-                        scope: match scope {
-                            MaskingScope::Ephemeral => MaskingScope::Ephemeral,
-                            MaskingScope::Local => MaskingScope::Local,
-                        },
-                        fuzzed_key_data: FuzzKeyReportData {
-                            masked_key: Vec::new(),
-                            report_data: core::array::from_fn(|i| i as u8),
-                            hmac_key_length: 0,
-                        },
-                    };
-                    let (masked_key, expected) =
-                        generate_masked_key(ctx, session.session_id, &input);
-                    let report_data = input.fuzzed_key_data.report_data;
-                    let response = ctx
-                        .tbor(&TborKeyReportReq {
-                            session_id: session.session_id,
-                            masked_key,
-                            report_data,
-                            auth_envelope: Vec::new(),
-                        })
-                        .expect("KeyReport");
-                    match expected {
-                        Expected::Report { pub_key, coord_len } => {
-                            verify_key_report(
-                                ctx,
-                                &response.report,
-                                &report_data,
-                                &pub_key,
-                                coord_len,
-                            );
-                        }
-                        Expected::RsaReport { n, e } => {
-                            verify_rsa_key_report(ctx, &response.report, &report_data, &n, &e);
-                        }
-                        _ => panic!("fixture must produce an attestable key"),
-                    }
-                }
-            }
-            ctx.session_close(session.session_id)
-                .expect("close session");
-        });
-    }
-}

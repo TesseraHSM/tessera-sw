@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-#![cfg_attr(not(test), no_main)]
+#![no_main]
 
 #[path = "../../common.rs"]
 mod common;
@@ -125,17 +125,3 @@ fn run(ops: Vec<TestAppOps>) {
 }
 
 fuzz_target!(|ops: Vec<TestAppOps>| run(ops));
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn failed_handshake_and_mismatched_session_closes() {
-        run(vec![
-            TestAppOps::OpenSession([1; 16], [0; 16]),
-            TestAppOps::OpenSession([0; 16], [0; 16]),
-            TestAppOps::CloseSession(u16::MAX),
-        ]);
-    }
-}

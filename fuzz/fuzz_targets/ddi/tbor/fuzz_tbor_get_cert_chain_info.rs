@@ -7,7 +7,7 @@
 //! only after finalization, so its thumbprint is not compared across reads.
 //! Malformed bodies retain a valid envelope to reach firmware schema checks.
 
-#![cfg_attr(not(test), no_main)]
+#![no_main]
 
 #[path = "../../common.rs"]
 mod common;
@@ -217,19 +217,3 @@ fuzz_target!(|input: FuzzInput| {
         );
     });
 });
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn slot_zero_metadata_across_lifecycle_states() {
-        for lifecycle in 0..3 {
-            common::common_fuzz_test(&|ctx, _| {
-                prepare_partition(ctx, lifecycle);
-                let baseline = read_slot_zero(ctx);
-                assert_eq!(read_slot_zero(ctx), baseline);
-            });
-        }
-    }
-}

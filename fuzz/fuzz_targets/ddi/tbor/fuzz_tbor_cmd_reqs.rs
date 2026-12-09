@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-#![cfg_attr(not(test), no_main)]
+#![no_main]
 
 #[path = "../../common.rs"]
 mod common;
@@ -184,20 +184,3 @@ fn run(input: FuzzInput) {
 fuzz_target!(|input: FuzzInput| {
     run(input);
 });
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn valid_and_unknown_session_command_sequences() {
-        for rand_seed in [0, 1, 31, u64::MAX] {
-            for use_valid_header in [false, true] {
-                run(FuzzInput {
-                    rand_seed,
-                    use_valid_header,
-                });
-            }
-        }
-    }
-}

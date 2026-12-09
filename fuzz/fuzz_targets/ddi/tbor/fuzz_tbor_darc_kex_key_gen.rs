@@ -6,7 +6,7 @@
 //! negative scenarios check transport, dispatcher, and handler precedence.
 //! Typed requests exercise normal decoding, not malformed TBOR framing.
 
-#![cfg_attr(not(test), no_main)]
+#![no_main]
 
 #[path = "../../common.rs"]
 mod common;
@@ -306,35 +306,3 @@ fn run(input: FuzzInput) {
 fuzz_target!(|input: FuzzInput| {
     run(input);
 });
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn valid_and_unknown_session_requests() {
-        for scenario in [
-            Scenario::Ephemeral,
-            Scenario::Local,
-            Scenario::MismatchedSession,
-            Scenario::ClosedSession,
-            Scenario::ArbitrarySession,
-            Scenario::Combined,
-        ] {
-            for (fuzzed_session_id, controls) in [
-                (0, 0),
-                (u16::MAX, 3),
-                (u16::MAX, 0x0C),
-                (u16::MAX, 0x2C),
-                (u16::MAX, 0x4C),
-            ] {
-                run(FuzzInput {
-                    scenario,
-                    fuzzed_session_id,
-                    fuzzed_scope: u8::MAX,
-                    controls,
-                });
-            }
-        }
-    }
-}

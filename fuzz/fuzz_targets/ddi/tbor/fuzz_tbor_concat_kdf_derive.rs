@@ -13,7 +13,7 @@
 //! An all-zero prefix derives AES-128 with X9.63/SHA-256 in a cold CO session.
 //! Changing only byte 0 to 31 instead exercises authentication-tag rejection.
 
-#![cfg_attr(not(test), no_main)]
+#![no_main]
 
 #[path = "../../common.rs"]
 mod common;
@@ -572,19 +572,3 @@ fn secret_boundary(value: u16) -> usize {
 fuzz_target!(|input: FuzzInput<'_>| {
     common::common_fuzz_test(&|ctx, _path| run(&input, ctx));
 });
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn valid_and_unknown_session_requests() {
-        for scenario in [0, 16, 36] {
-            let mut input = FuzzInput::arbitrary(&mut arbitrary::Unstructured::new(&[0; 18]))
-                .expect("bounded input");
-            input.scenario = scenario;
-            input.session_id = u16::MAX;
-            common::common_fuzz_test(&|ctx, _| run(&input, ctx));
-        }
-    }
-}

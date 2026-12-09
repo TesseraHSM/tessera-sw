@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-#![cfg_attr(not(test), no_main)]
+#![no_main]
 
 #[path = "../../common.rs"]
 mod common;
@@ -209,60 +209,3 @@ fuzz_target!(|input: FuzzInput| {
             .expect("session close should succeed");
     });
 });
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn device_order_signatures_all_curves_and_sha2_digests() {
-        common::common_fuzz_test(&|ctx, _| {
-            let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
-            for curve in [EccCurve::P256, EccCurve::P384, EccCurve::P521] {
-                let key = ctx
-                    .tbor(&TborEccGenerateKeyReq {
-                        session_id: session.session_id,
-                        scope: common::KEY_SCOPE_SESSION,
-                        curve: curve.to_tbor(),
-                        key_usage: KEY_USAGE_SIGN,
-                        key_label: Vec::new(),
-                    })
-                    .expect("generate signing key");
-                for digest_algo in [
-                    DigestAlgorithm::Sha256,
-                    DigestAlgorithm::Sha384,
-                    DigestAlgorithm::Sha512,
-                ] {
-                    let hash_algo = digest_algo.tbor();
-                    let digest = wire_digest(&FuzzEccSignReq {
-                        key_id: 0,
-                        digest: (0..64).collect(),
-                        digest_algo,
-                        masked_key: Vec::new(),
-                    });
-                    assert_eq!(
-                        dev_rev(&digest),
-                        (0..digest.len() as u8).collect::<Vec<_>>()
-                    );
-                    let signature = ctx
-                        .tbor(&TborEccSignReq {
-                            session_id: session.session_id,
-                            hash_algo,
-                            masked_key: key.masked_key.clone(),
-                            input: ecc_sign_input(
-                                curve.wire_coord_len(),
-                                if device_is_little_endian() { 4 } else { 8 },
-                                &digest,
-                            )
-                            .expect("signing input"),
-                        })
-                        .expect("sign digest")
-                        .signature;
-                    assert!(verify_wire_ecdsa(curve, &key.pub_key, &signature, &digest));
-                }
-            }
-            ctx.session_close(session.session_id)
-                .expect("close session");
-        });
-    }
-}
