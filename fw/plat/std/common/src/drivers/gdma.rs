@@ -164,6 +164,8 @@ pub fn validate_raw_src(desc: &[u8; 16], dst_len: usize) -> HsmResult<()> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(unsafe_code)]
+
     use super::*;
 
     /// Build a 16-byte NVMe SGL Data Block descriptor pointing at `src`.
