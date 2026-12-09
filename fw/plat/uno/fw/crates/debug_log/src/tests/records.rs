@@ -114,6 +114,13 @@ fn desc(token: &u8) -> u32 {
 struct Code(u32);
 
 #[test]
+fn a_value_can_be_an_inline_const_block() {
+    token!(INLINE, "__tsra_log:tsra_fw_uno_debug_log:I:test:inline {}");
+    info!("test", "inline {}", const { 4_u32 });
+    assert_eq!(take(), [[desc(&INLINE), 4, 0]]);
+}
+
+#[test]
 fn an_error_record_carries_its_code_last() {
     token!(FAILED, "__tsra_log:tsra_fw_uno_debug_log:E+:test:failed");
     token!(

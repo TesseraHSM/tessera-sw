@@ -1332,6 +1332,87 @@ mod tests {
     }
 
     #[test]
+    fn the_fixture_check_lists_each_fixture_config_that_differs() {
+        const ENV: &str = "[env]\n\
+            TSRA_LOG_MAX_VALUES = { value = \"2\", force = true }\n\
+            TSRA_LOG_VALUE_BITS = { value = \"32\", force = true }\n";
+        let repo = TempRepo::new();
+        let ctx = repo.ctx();
+        let [image, above] = FIXTURE_CONFIGS;
+        let failure = || format!("{:#}", check_fixture_env(&ctx).expect_err("a failure"));
+        repo.write(
+            FIRMWARE_CONFIG,
+            "[build]\ntarget = \"thumbv7em-none-eabi\"\n",
+        );
+        assert!(failure().contains("has no [env] table"), "{}", failure());
+        repo.write(FIRMWARE_CONFIG, ENV);
+        repo.write(image, ENV);
+        repo.write(above, ENV);
+        check_fixture_env(&ctx).expect("equal tables");
+        // A different value, and a different `force`.
+        repo.write(image, &ENV.replace("\"32\"", "\"16\""));
+        repo.write(above, &ENV.replacen("force = true", "force = false", 1));
+        let error = failure();
+        assert!(error.contains(image) && error.contains(above), "{error}");
+        // A variable that the firmware's table doesn't have.
+        repo.write(image, ENV);
+        repo.write(above, &format!("{ENV}EXTRA = \"1\"\n"));
+        let error = failure();
+        assert!(!error.contains(image) && error.contains(above), "{error}");
+    }
+
+    #[test]
+    fn the_facade_check_lists_each_uno_manifest_that_depends_on_the_facade() {
+        const FACADE_DEP: &str = "tsra_fw_hsm_core_tracing = { path = \"x\" }\n";
+        let repo = TempRepo::new();
+        let ctx = repo.ctx();
+        check_uno_log_macros(&ctx).expect("no Uno crate depends on the facade");
+        // A workspace that renames the facade, and a member that inherits it.
+        repo.write(
+            "fw/plat/uno/fw/Cargo.toml",
+            "[workspace]\n[workspace.dependencies]\n\
+             log = { package = \"tsra_fw_hsm_core_tracing\", path = \"x\" }\n",
+        );
+        let user = "fw/plat/uno/fw/crates/user/Cargo.toml";
+        repo.write(
+            user,
+            "[package]\nname = \"user\"\n[dependencies]\nlog = { workspace = true }\n",
+        );
+        // A target-specific dev-dependency.
+        let other = "fw/plat/uno/fw/crates/other/Cargo.toml";
+        repo.write(
+            other,
+            &format!(
+                "[package]\nname = \"other\"\n\
+                 [target.'cfg(target_os = \"none\")'.dev-dependencies]\n{FACADE_DEP}"
+            ),
+        );
+        // The Uno trace crate, a fixture, and a build directory are skipped.
+        let skipped = [
+            (
+                "fw/plat/uno/fw/crates/trace/Cargo.toml",
+                "tsra_fw_uno_trace",
+            ),
+            ("fw/plat/uno/xtask/fixtures/any/Cargo.toml", "any"),
+            ("fw/plat/uno/fw/target/stale/Cargo.toml", "stale"),
+        ];
+        for (path, name) in skipped {
+            repo.write(
+                path,
+                &format!("[package]\nname = \"{name}\"\n[dependencies]\n{FACADE_DEP}"),
+            );
+        }
+        let error = format!(
+            "{:#}",
+            check_uno_log_macros(&ctx).expect_err("two dependents")
+        );
+        assert!(error.contains(user) && error.contains(other), "{error}");
+        for (path, _) in skipped {
+            assert!(!error.contains(path), "{error}");
+        }
+    }
+
+    #[test]
     fn drop_notes_keep_one_of_each_call() {
         let reason = "the target, the message, or a placeholder doesn't fit";
         let note = "tsra_fw_hsm_core\t/repo/fw/core/lib/src/error.rs:18\tform".to_string();

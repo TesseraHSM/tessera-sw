@@ -18,9 +18,10 @@
 //! - `[strict] <policy>;`: a call that doesn't fit fails to compile, and
 //!   each call leaves a marker in the `.tsra_log_sites` section, which isn't
 //!   loaded: the call's crate, target, message, file, and line. The policy
-//!   must keep records, and its [`HsmLogValue`] implementations are the
-//!   types that a value and an `error!` call's code may have; each converts
-//!   a value to its word. A call in this mode never drops. A platform's own
+//!   must keep records, its record word must be no wider than its
+//!   `VALUE_BITS`, and its [`HsmLogValue`] implementations are the types that
+//!   a value and an `error!` call's code may have; each converts a value to
+//!   its word. A call in this mode never drops. A platform's own
 //!   macros use this mode, through the facade's `__strict_*` macros, with a
 //!   policy type that has no generic parameter.
 //!
@@ -251,6 +252,11 @@ pub fn record<P: HsmLogPolicy>(token: *const u8, words: &[u64]) {
 pub fn strict_word<P: HsmLogValue<T>, T>(value: &T) -> u64 {
     P::word(value).into()
 }
+
+// The Uno platform's host tools check its message map against copies of
+// `target_ok`, `message_ok`, and `placeholders` (`Key::check` in
+// `fw/plat/uno/crates/log_map`), so a rule that changes here must change
+// there too.
 
 /// Whether a target matches `[a-z0-9_]+`.
 pub const fn target_ok(target: &str) -> bool {
@@ -628,6 +634,11 @@ macro_rules! __dl_head {
         const _: () = ::core::assert!(
             <$p as $crate::__dl::HsmLogPolicy>::RECORDS,
             "with debug-log output, a platform's own log call needs a log policy that keeps records"
+        );
+        const _: () = ::core::assert!(
+            ::core::mem::size_of::<<$p as $crate::__dl::HsmLogPolicy>::Word>() * 8
+                <= <$p as $crate::__dl::HsmLogPolicy>::VALUE_BITS as usize,
+            "with debug-log output, a platform's own log policy needs a record word no wider than its VALUE_BITS"
         );
         const _: () = ::core::assert!(
             $crate::__dl::values_ok::<$p>($count, $code),

@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 [package]
-edition = "2021"
+edition = "2024"
 name = "tsra_fw_hsm_core_tracing"
 version = "0.1.0"
 

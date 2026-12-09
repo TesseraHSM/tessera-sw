@@ -18,7 +18,8 @@
 //!   as `{}` and `{:x}`, separated by spaces.
 //!
 //! Set all three, each with `force = true` so that the shell's environment
-//! can't change it, or none: a build that sets none keeps no records. The
+//! can't change it, or none: a build that sets none keeps no records, and the
+//! facade stops it if it's a bare-metal build with the `debug-log` feature. The
 //! platform also defines the policy's sink once, and the linker connects each
 //! call that records to it. The sink gets the token's address, and the call's
 //! values in order:
@@ -50,10 +51,14 @@ pub trait HsmLogPolicy {
     /// One record word: the type that [`HsmLogValue::word`] returns. A
     /// platform whose record words are narrower than `u64` names its own
     /// type, so that a value conversion for its policy can't return a wider
-    /// word.
+    /// word. The debug-log frontend's strict mode, which a platform's own
+    /// macros use, requires a word no wider than
+    /// [`VALUE_BITS`](Self::VALUE_BITS).
     type Word: Copy + Into<u64>;
 
-    /// Whether the platform keeps records. If `false`, every call drops.
+    /// Whether the platform keeps records. If `false`, the debug-log
+    /// frontend's lenient mode drops every call, and its strict mode, which a
+    /// platform's own macros use, fails to compile.
     const RECORDS: bool;
 
     /// The most values that one record holds, an `error!` call's code
@@ -115,8 +120,10 @@ impl HsmLogPolicy for HsmBuildLogPolicy {
 #[allow(unsafe_code)]
 unsafe extern "Rust" {
     /// The sink of the build's policy, which the platform defines. See the
-    /// module docs.
-    fn __hsm_log_words(token: usize, words: &[u64]);
+    /// module docs. It's public so that the platform can check that its
+    /// definition has this type.
+    #[doc(hidden)]
+    pub fn __hsm_log_words(token: usize, words: &[u64]);
 }
 
 /// The build's `TSRA_LOG_*` variables, read when this crate compiles.
@@ -239,8 +246,9 @@ mod build {
     }
 }
 
-/// The debug-log policy of a platform without debug-log records: every call
-/// drops.
+/// The debug-log policy of a platform without debug-log records: the
+/// debug-log frontend's lenient mode drops every call, and its strict mode
+/// fails to compile.
 pub struct HsmTextOnlyLog;
 
 impl HsmLogPolicy for HsmTextOnlyLog {

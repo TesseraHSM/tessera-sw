@@ -7,8 +7,10 @@
 //! The debug-log frontend builds a record's words in one way in the strict
 //! mode, which Uno code's calls use, and in another in the lenient mode,
 //! which code above the PAL uses, and lets only the lenient mode drop a
-//! call. These calls use the lenient mode with Uno's log policy, as core's
-//! calls do in a Uno image. `cargo xtask log-fixture` runs these tests.
+//! call. These calls take core's route in a Uno image: the lenient mode with
+//! the build's log policy, `HsmBuildLogPolicy`, whose sink, the Uno log
+//! crate's `__hsm_log_words`, stores each record through Uno's log policy.
+//! `cargo xtask log-fixture` runs these tests.
 
 #![cfg(test)]
 
@@ -16,25 +18,28 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::fmt;
 
-/// The debug-log frontend in the lenient mode, with Uno's log policy, as
-/// core's calls reach it in a Uno image.
+// The Uno log crate defines the build policy's sink, `__hsm_log_words`.
+use tsra_fw_uno_debug_log as _;
+
+/// The debug-log frontend in the lenient mode, with the build's log policy,
+/// as core's calls reach it in a Uno image.
 macro_rules! info {
     ($($t:tt)*) => {
-        tsra_fw_hsm_core_tracing::__dl_info!([lenient] tsra_fw_uno_debug_log::UnoLogPolicy; $($t)*)
+        tsra_fw_hsm_core_tracing::__dl_info!([lenient] tsra_fw_hsm_core_tracing::__dl::HsmBuildLogPolicy; $($t)*)
     };
 }
 
 /// As `info!`.
 macro_rules! warn {
     ($($t:tt)*) => {
-        tsra_fw_hsm_core_tracing::__dl_warn!([lenient] tsra_fw_uno_debug_log::UnoLogPolicy; $($t)*)
+        tsra_fw_hsm_core_tracing::__dl_warn!([lenient] tsra_fw_hsm_core_tracing::__dl::HsmBuildLogPolicy; $($t)*)
     };
 }
 
 /// As `info!`.
 macro_rules! error {
     ($($t:tt)*) => {
-        tsra_fw_hsm_core_tracing::__dl_error!([lenient] tsra_fw_uno_debug_log::UnoLogPolicy; $($t)*)
+        tsra_fw_hsm_core_tracing::__dl_error!([lenient] tsra_fw_hsm_core_tracing::__dl::HsmBuildLogPolicy; $($t)*)
     };
 }
 
@@ -104,6 +109,8 @@ static OWNED: u8 = 0;
 static THREE: u8 = 0;
 #[unsafe(export_name = "__tsra_log:tsra_log_above_pal:E+:test:two {} {}")]
 static TWO: u8 = 0;
+#[unsafe(export_name = "__tsra_log:tsra_log_above_pal:I:test:inline {}")]
+static INLINE: u8 = 0;
 
 /// The descriptor that a call passes for `token`: the low 32 bits of its
 /// address.
@@ -121,6 +128,12 @@ struct Code64(u64);
 fn counted<T>(count: &Cell<u32>, value: T) -> T {
     count.set(count.get() + 1);
     value
+}
+
+#[test]
+fn a_value_can_be_an_inline_const_block() {
+    info!("test", "inline {}", const { 4_u32 });
+    assert_eq!(events(), [Event::Record([desc(&INLINE), 4, 0])]);
 }
 
 #[test]

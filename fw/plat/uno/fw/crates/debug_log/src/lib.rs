@@ -126,9 +126,12 @@
 //! An untyped integer literal, such as `5`, has the type `i32`, so it doesn't
 //! fit. Two cases don't follow "record or drop":
 //!
-//! - A value whose type is a generic parameter always drops, even when the
-//!   code runs with a type that fits. The frontend decides from the type while
-//!   the compiler checks the generic function, before it knows the type.
+//! - A value whose type is a generic parameter drops, even when the code runs
+//!   with a type that fits, unless the calling function requires
+//!   `tsra_fw_hsm_core_tracing::__dl::Value` for that type. The frontend
+//!   decides from the type while the compiler checks the generic function,
+//!   before it knows the type. With the bound, the call records or drops by
+//!   the type that it runs with.
 //! - A NUL character (`\0`) in a target or message stops the build, in every
 //!   crate. Each call names a symbol after its message, and the compiler
 //!   rejects a NUL in a symbol name.
@@ -212,6 +215,10 @@ impl HsmLogPolicy for UnoLogPolicy {
 pub fn __hsm_log_words(token: usize, words: &[u64]) {
     <UnoLogPolicy as HsmLogPolicy>::record(core::ptr::without_provenance(token), words);
 }
+
+// The definition and `fw/pal/traits`'s declaration must both have this type.
+const _: fn(usize, &[u64]) = __hsm_log_words;
+const _: unsafe fn(usize, &[u64]) = tsra_fw_hsm_pal_traits::__hsm_log_words;
 
 const _: () = assert!(
     HsmBuildLogPolicy::RECORDS,

@@ -111,7 +111,8 @@ macro_rules! __text {
     };
 }
 
-extern "Rust" {
+#[allow(unsafe_code)]
+unsafe extern "Rust" {
     #[doc(hidden)]
     pub fn __hsm_trace_emit(level: u8, target: &str, args: core::fmt::Arguments<'_>);
 }

@@ -243,6 +243,11 @@ fn fail_case(value: u32) {
         tsra_fw_hsm_pal_traits::HsmTextOnlyLog;
         "fixture", "text only"
     );
+    #[cfg(fail_case = "strict_build_policy")]
+    tsra_fw_uno_debug_log::__strict_info!(
+        tsra_fw_hsm_pal_traits::HsmBuildLogPolicy;
+        "fixture", "build policy"
+    );
     #[cfg(fail_case = "repeat_in_crate")]
     info!("fixture", "repeated");
     #[cfg(fail_case = "repeat_in_crate")]

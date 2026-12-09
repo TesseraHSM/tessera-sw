@@ -99,6 +99,11 @@ const CALLBACKS: &[&str] = &["expected `;` or `]`, found `,`"];
 /// A policy without records can't hold a call in the strict mode.
 const NO_RECORDS: &[&str] =
     &["with debug-log output, a platform's own log call needs a log policy that keeps records"];
+/// The build's policy, whose record word is `u64`, can't hold a call in the
+/// strict mode.
+const WIDE_WORD: &[&str] = &[
+    "with debug-log output, a platform's own log policy needs a record word no wider than its VALUE_BITS",
+];
 
 /// Each `error!` call in the fixture's own crate, by message, with its error
 /// code and the record word that must carry the code. Each decoder header
@@ -144,6 +149,7 @@ const FAIL_CASES: &[(&str, &[&str])] = &[
     ("value_str", VALUE_REF),
     ("strict_callbacks", CALLBACKS),
     ("strict_text_only", NO_RECORDS),
+    ("strict_build_policy", WIDE_WORD),
 ];
 
 /// Each `fail_case` in the fixture that repeats a message from another line,
@@ -642,7 +648,7 @@ impl Xtask for LogFixture {
             .context("can't run cargo")?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         anyhow::ensure!(
-            output.status.success() && stdout.contains("test result: ok. 7 passed"),
+            output.status.success() && stdout.contains("test result: ok. 8 passed"),
             "the tests above the PAL failed in {}:\n{stdout}{}",
             above.display(),
             String::from_utf8_lossy(&output.stderr)
