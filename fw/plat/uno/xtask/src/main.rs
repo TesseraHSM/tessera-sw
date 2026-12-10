@@ -22,7 +22,6 @@ mod copyright;
 mod filt;
 mod fmt;
 mod fw_util;
-mod install;
 mod nm;
 mod objdump;
 mod precheck;
