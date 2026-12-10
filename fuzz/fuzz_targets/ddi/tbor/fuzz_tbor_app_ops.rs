@@ -88,10 +88,8 @@ fuzz_target!(|ops: Vec<TestAppOps>| {
                         let error = secondary
                             .session_close(pending_session_id)
                             .expect_err("SessionClose on a failed handshake should fail");
-                        secondary.assert_unknown_session_rejects(
-                            &error,
-                            TborStatus::SessionNotFound,
-                        );
+                        secondary
+                            .assert_unknown_session_rejects(&error, TborStatus::SessionNotFound);
                     }
                 }
                 TestAppOps::CloseSession(session_id) => {
