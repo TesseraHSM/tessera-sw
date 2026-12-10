@@ -566,10 +566,18 @@ mod tests {
             pci_location(b"MCR:0:4:0\0").expect("PCI location"),
             (0, 4, 0)
         );
+        assert_eq!(
+            pci_location(b"MCR:256:4:0\0").expect("PCI location"),
+            (256, 4, 0)
+        );
+        assert_eq!(
+            pci_location(b"MCR:4294967295:31:7\0").expect("PCI location"),
+            (u32::MAX, 31, 7)
+        );
         for invalid in [
             &b"MCR:0:4:0"[..],
             &b"MCR:0:4\0"[..],
-            &b"MCR:256:4:0\0"[..],
+            &b"MCR:4294967296:4:0\0"[..],
             &b"MCR:0:32:0\0"[..],
             &b"MCR:0:4:8\0"[..],
             &b"MCR:0:4:0:1\0"[..],
