@@ -8,8 +8,8 @@
 //! bit in the partition's `res_mask`).  Each table holds up to
 //! [`MAX_ENTRIES_PER_TABLE`] key entries and tracks a byte budget of
 //! [`BLOB_MEMORY_SIZE`] bytes — matching the Uno hardware SRAM
-//! layout for both std Uno and std Duo through the shared
-//! [`tsra_fw_hsm_vault_layout`] definitions.
+//! layout. The single-resource MBOR capacity test checks capacity parity
+//! between std Uno and Uno firmware.
 //!
 //! ## Capacity emulation
 //!
@@ -32,11 +32,19 @@
 //! session key ID — called during session close.
 
 use tsra_fw_hsm_pal_traits::*;
-use tsra_fw_hsm_vault_layout::ATTRIBUTES_BLOB_SIZE;
-use tsra_fw_hsm_vault_layout::BLOB_SIZE as BLOB_MEMORY_SIZE;
-use tsra_fw_hsm_vault_layout::BLOCK_ALIGNMENT as BLOB_BLOCK_ALIGNMENT;
-use tsra_fw_hsm_vault_layout::ENTRIES_PER_TABLE as MAX_ENTRIES_PER_TABLE;
 use zeroize::Zeroizing;
+
+/// Maximum entries (key slots) per table.
+const MAX_ENTRIES_PER_TABLE: usize = 128;
+
+/// Uno blob memory per table: 8192 bytes minus 1024 metadata and 128 bitmap bytes.
+const BLOB_MEMORY_SIZE: usize = 7040;
+
+/// Size of the attributes blob prepended to each key in firmware storage.
+const ATTRIBUTES_BLOB_SIZE: usize = 32;
+
+/// Alignment of blob blocks in firmware storage (bytes).
+const BLOB_BLOCK_ALIGNMENT: usize = 8;
 
 // ---------------------------------------------------------------------------
 // Key size lookup — firmware raw key sizes

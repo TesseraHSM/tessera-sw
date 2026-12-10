@@ -75,7 +75,6 @@ members = [
   "fw/pal/traits",
   "fw/plat/crates/bulk",
   "fw/plat/crates/io",
-  "fw/plat/crates/vault_layout",
   "fw/plat/std/common",
   "fw/plat/std/duo/lib",
   "fw/plat/std/duo/pal",
@@ -194,7 +193,6 @@ tsra_fw_hsm_std_common = { path = "fw/plat/std/common" }
 tsra_fw_hsm_std_duo = { path = "fw/plat/std/duo/lib" }
 tsra_fw_hsm_std_uno = { path = "fw/plat/std/uno/lib" }
 tsra_fw_hsm_undo = { path = "fw/core/undo" }
-tsra_fw_hsm_vault_layout = { path = "fw/plat/crates/vault_layout" }
 
 # Embassy crates
 embassy-executor = "0.10.0"
