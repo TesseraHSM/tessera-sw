@@ -9,9 +9,18 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-/// Expected P-256 capacity for the single-resource test workload.
-/// Allocation beyond this count must return NotEnoughSpace.
-/// Keep independent of PAL constants to detect capacity drift.
+/// P-256 private keys that fit after the single-resource test setup.
+///
+/// This regression expects an 8192-byte vault table: 1024 bytes for 128 metadata
+/// entries, 128 bytes for the allocation bitmap, and 7040 bytes for attributes and keys.
+/// Setup uses 1216 bytes: identity key (80), establish-credential and
+/// session-encryption keys (176 each), masking key (112), session (120), and
+/// RSA-2048 unwrapping key (552).
+///
+/// Each P-256 private key uses 32 attribute bytes plus a 32-byte scalar, already
+/// aligned to 8 bytes. Thus (7040 - 1216) / 64 = 91; the next key must fail with
+/// NotEnoughSpace. Keep this expectation independent of PAL constants so changes
+/// to either implementation cannot silently change the expected capacity.
 const EXPECTED_KEYS: usize = 91;
 
 #[test]
