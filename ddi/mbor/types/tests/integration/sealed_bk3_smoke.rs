@@ -86,6 +86,30 @@ fn test_set_sealed_bk3_twice_fails() {
 }
 
 #[test]
+fn test_oversized_first_sealed_bk3_write_is_retryable() {
+    if !fresh_partition_available() {
+        return;
+    }
+    ddi_dev_test(setup, cleanup, |dev, _ddi, _path, _| {
+        ensure_bk3_provisioned(dev);
+        assert!(matches!(
+            helper_set_sealed_bk3(dev, vec![0xA5; 513]),
+            Err(DdiError::DdiStatus(DdiStatus::SealedBk3TooLarge))
+        ));
+        let blob = vec![0x51; 64];
+        helper_set_sealed_bk3(dev, blob.clone()).unwrap();
+        assert_eq!(
+            helper_get_sealed_bk3(dev)
+                .unwrap()
+                .data
+                .sealed_bk3
+                .as_slice(),
+            blob.as_slice()
+        );
+    });
+}
+
+#[test]
 fn test_get_sealed_bk3_before_set_fails() {
     if !fresh_partition_available() {
         return;
