@@ -4,9 +4,12 @@
 //! Test-only DDI commands of the std/emulator PAL, reached through the
 //! [`HsmCustomDispatch`] PAL hook.
 //!
-//! The emulator is a test platform, so these are always built. They mirror
-//! the Uno PAL's test hooks on the wire and claim strictly by opcode, so a
-//! core command that returns `UnsupportedCmd` is never shadowed:
+//! Built only with this crate's `tsra_test_hooks` feature, like the Uno
+//! PAL's test hooks; without it the PAL claims no opcode and answers
+//! `TestCapabilities` and `TestAction` with `UnsupportedCmd`, as a production
+//! image does. These mirror the Uno PAL's test hooks on the wire and claim
+//! strictly by opcode, so a core command that returns `UnsupportedCmd` is
+//! never shadowed:
 //!
 //! - `TestCapabilities` (`DdiOp` 2009) reports the Tessera test hooks bit.
 //! - `TestAction` (`DdiOp` 2004) implements only `ClearMaskedBkBoot`; every
