@@ -38,7 +38,7 @@ mod rustup_component_add;
 mod setup;
 mod validate_members;
 
-/// Nightly toolchain for fuzz builds; keep in sync with `.github/workflows/fuzz-smoke.yml`.
+/// Pinned nightly toolchain; keep in sync with `.github\workflows\rust.yml`.
 const NIGHTLY_TOOLCHAIN: &str = "nightly-2026-11-17";
 
 /// Common context passed into every Xtask

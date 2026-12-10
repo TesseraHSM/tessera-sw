@@ -14,6 +14,7 @@ use crate::install;
 use crate::rustup_component_add;
 use crate::Xtask;
 use crate::XtaskCtx;
+use crate::NIGHTLY_TOOLCHAIN;
 
 /// Version constants for installed dependencies
 const CARGO_NEXTEST_VERSION: &str = "0.9.132";
@@ -24,7 +25,6 @@ const CARGO_FUZZ_VERSION: &str = "0.13.1";
 const CARGO_CBINDGEN_VERSION: &str = "0.29.2";
 const CARGO_AUDIT_VERSION: &str = "0.22.0";
 const CARGO_LLVM_COV_VERSION: &str = "0.6.23";
-const NIGHTLY_TOOLCHAIN: &str = "nightly-2026-11-17";
 
 /// Xtask to run various repo-specific checks
 #[derive(Parser)]
