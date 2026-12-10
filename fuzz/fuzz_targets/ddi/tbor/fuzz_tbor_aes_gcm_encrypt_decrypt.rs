@@ -81,6 +81,7 @@ impl<'a> Arbitrary<'a> for FuzzInput {
 #[derive(Debug)]
 enum Expected {
     Success,
+    InvalidParameter,
     Status(TborStatus),
     /// Arbitrary envelopes may fail framing, scope selection or authentication,
     /// but must never mask transport, driver or response-decoding failures.
@@ -261,9 +262,10 @@ fn import_zero_key(ctx: &TestCtx, sid: u16) -> Vec<u8> {
     .masked_key
 }
 
-/// Predict schema, semantic, descriptor, key and authentication rejects in
-/// handler order. Length mutations in this bounded target still encode on
-/// the host; fixed-length enforcement happens during firmware decoding.
+/// Predict host-side OOB validation, then schema, semantic, descriptor, key
+/// and authentication rejects in handler order. Length mutations in this
+/// bounded target still encode on the host; fixed-length enforcement happens
+/// during firmware decoding.
 fn expected(
     req: &TborAesGcmEncryptDecryptReq,
     active_sid: Option<u16>,
@@ -272,6 +274,9 @@ fn expected(
     scenario: u8,
     authentic: bool,
 ) -> Expected {
+    if tsra_ddi::sock_selected() && req.data_len != 0 && buffers.iter().any(Vec::is_empty) {
+        return Expected::InvalidParameter;
+    }
     let reject = Expected::Status;
     if active_sid.is_none() {
         return reject(TborStatus::SessionNotFound);
@@ -630,6 +635,13 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
                 buffers[usize::from(req.out_index)].as_slice()
             };
             check_output(ctx, &req, &resp, &source, output, &plaintext, scenario);
+        }
+        Expected::InvalidParameter => {
+            let err = result.expect_err("invalid OOB buffers unexpectedly accepted");
+            assert!(
+                matches!(err, DdiError::InvalidParameter),
+                "expected DdiError::InvalidParameter, got {err:?}"
+            );
         }
         Expected::Status(status) => {
             let err = result.expect_err("invalid GCM request unexpectedly succeeded");
