@@ -36,6 +36,15 @@ use crate::commands::sd_sealing_key_gen::finalized_co_session;
 /// `KeyScope::Local` discriminant.
 const SCOPE_LOCAL: u8 = 0b011;
 
+/// Filler byte for test message representatives.
+const FILLER_MU: u8 = 0x5A;
+
+/// Invalid message representative lengths.
+const BAD_MU_LENS: [usize; 4] = [0, 1, MLDSA_MU_LEN - 1, MLDSA_MU_LEN + 1];
+
+/// Extra bytes appended to a masked key for the oversized-envelope test.
+const OVERSIZED_KEY_SUFFIX: [u8; 16] = [0xAA; 16];
+
 /// Host-only: opcode, in-session control and TOC arity.
 #[test]
 fn mldsa_sign_request_wire_shape() {
@@ -82,7 +91,7 @@ fn sign_case(p: &MlDsaParams) {
         .tbor(&TborMlDsaSignReq {
             session_id: session.session_id,
             masked_key: key.masked_key,
-            mu: vec![0x5A; MLDSA_MU_LEN],
+            mu: vec![FILLER_MU; MLDSA_MU_LEN],
             hedge: MLDSA_HEDGE_PREFERRED,
         })
         .unwrap_or_else(|e| panic!("MlDsaSign({}): {e:?}", p.name));
@@ -152,7 +161,7 @@ fn masking_case(p: &MlDsaParams) {
     let outcome = ctx.tbor(&TborMlDsaSignReq {
         session_id: session.session_id,
         masked_key: tampered,
-        mu: vec![0x5A; MLDSA_MU_LEN],
+        mu: vec![FILLER_MU; MLDSA_MU_LEN],
         hedge: MLDSA_HEDGE_PREFERRED,
     });
     assert!(
@@ -198,7 +207,7 @@ fn mldsa_sign_wrong_key_class_rejected() {
         &TborMlDsaSignReq {
             session_id: session.session_id,
             masked_key: key.masked_key,
-            mu: vec![0x5A; MLDSA_MU_LEN],
+            mu: vec![FILLER_MU; MLDSA_MU_LEN],
             hedge: MLDSA_HEDGE_PREFERRED,
         },
         TborStatus::InvalidKeyType,
@@ -221,7 +230,7 @@ fn mldsa_sign_rejects_payload_gap() {
     let req = TborMlDsaSignReq {
         session_id: session.session_id,
         masked_key: key.masked_key,
-        mu: vec![0x5A; MLDSA_MU_LEN],
+        mu: vec![FILLER_MU; MLDSA_MU_LEN],
         hedge: MLDSA_HEDGE_PREFERRED,
     };
 
@@ -245,7 +254,7 @@ fn mldsa_sign_rejects_bad_masked_key_layout() {
         &TborMlDsaSignReq {
             session_id: session.session_id,
             masked_key: key.masked_key,
-            mu: vec![0x5A; MLDSA_MU_LEN],
+            mu: vec![FILLER_MU; MLDSA_MU_LEN],
             hedge: MLDSA_HEDGE_PREFERRED,
         },
     );
@@ -265,11 +274,11 @@ fn mldsa_sign_rejects_invalid_mu_lengths() {
         })
         .expect("MlDsaGenerateKey");
 
-    for len in [0, 1, MLDSA_MU_LEN - 1, MLDSA_MU_LEN + 1] {
+    for len in BAD_MU_LENS {
         let result = ctx.tbor(&TborMlDsaSignReq {
             session_id: session.session_id,
             masked_key: key.masked_key.clone(),
-            mu: vec![0x5A; len],
+            mu: vec![FILLER_MU; len],
             hedge: MLDSA_HEDGE_PREFERRED,
         });
 
@@ -284,7 +293,7 @@ fn mldsa_sign_rejects_invalid_mu_lengths() {
         .tbor(&TborMlDsaSignReq {
             session_id: session.session_id,
             masked_key: key.masked_key,
-            mu: vec![0x5A; MLDSA_MU_LEN],
+            mu: vec![FILLER_MU; MLDSA_MU_LEN],
             hedge: MLDSA_HEDGE_PREFERRED,
         })
         .expect("valid sign after invalid mu lengths");
@@ -313,7 +322,7 @@ fn mldsa_sign_rejects_truncated_masked_keys() {
         let result = ctx.tbor(&TborMlDsaSignReq {
             session_id: session.session_id,
             masked_key: key.masked_key[..len].to_vec(),
-            mu: vec![0x5A; MLDSA_MU_LEN],
+            mu: vec![FILLER_MU; MLDSA_MU_LEN],
             hedge: MLDSA_HEDGE_PREFERRED,
         });
 
@@ -347,7 +356,7 @@ fn mldsa_sign_rejects_corrupted_masked_key_header() {
         let result = ctx.tbor(&TborMlDsaSignReq {
             session_id: session.session_id,
             masked_key: corrupted,
-            mu: vec![0x5A; MLDSA_MU_LEN],
+            mu: vec![FILLER_MU; MLDSA_MU_LEN],
             hedge: MLDSA_HEDGE_PREFERRED,
         });
 
@@ -381,7 +390,7 @@ fn mldsa_sign_rejects_corrupted_masked_key_payload() {
     let result = ctx.tbor(&TborMlDsaSignReq {
         session_id: session.session_id,
         masked_key: corrupted,
-        mu: vec![0x5A; MLDSA_MU_LEN],
+        mu: vec![FILLER_MU; MLDSA_MU_LEN],
         hedge: MLDSA_HEDGE_PREFERRED,
     });
 
@@ -404,7 +413,7 @@ fn repeated_sign_case(p: &MlDsaParams) {
         })
         .expect("MlDsaGenerateKey");
 
-    for pattern in [0x00, 0x5A, 0xFF] {
+    for pattern in [0x00, FILLER_MU, 0xFF] {
         let resp = ctx
             .tbor(&TborMlDsaSignReq {
                 session_id: session.session_id,
@@ -476,7 +485,7 @@ fn mldsa_sign_recovers_after_invalid_masked_key() {
         let rejected = ctx.tbor(&TborMlDsaSignReq {
             session_id: session.session_id,
             masked_key: corrupted,
-            mu: vec![0x5A; MLDSA_MU_LEN],
+            mu: vec![FILLER_MU; MLDSA_MU_LEN],
             hedge: MLDSA_HEDGE_PREFERRED,
         });
 
@@ -489,7 +498,7 @@ fn mldsa_sign_recovers_after_invalid_masked_key() {
             .tbor(&TborMlDsaSignReq {
                 session_id: session.session_id,
                 masked_key: key.masked_key.clone(),
-                mu: vec![0x5A; MLDSA_MU_LEN],
+                mu: vec![FILLER_MU; MLDSA_MU_LEN],
                 hedge: MLDSA_HEDGE_PREFERRED,
             })
             .expect("valid sign after corrupted key");
@@ -515,7 +524,7 @@ fn mldsa_sign_rejects_zeroed_masked_key() {
     let result = ctx.tbor(&TborMlDsaSignReq {
         session_id: session.session_id,
         masked_key: vec![0; key.masked_key.len()],
-        mu: vec![0x5A; MLDSA_MU_LEN],
+        mu: vec![FILLER_MU; MLDSA_MU_LEN],
         hedge: MLDSA_HEDGE_PREFERRED,
     });
 
@@ -536,12 +545,12 @@ fn mldsa_sign_rejects_oversized_masked_key() {
         .expect("MlDsaGenerateKey");
 
     let mut oversized = key.masked_key;
-    oversized.extend_from_slice(&[0xAA; 16]);
+    oversized.extend_from_slice(&OVERSIZED_KEY_SUFFIX);
 
     let result = ctx.tbor(&TborMlDsaSignReq {
         session_id: session.session_id,
         masked_key: oversized,
-        mu: vec![0x5A; MLDSA_MU_LEN],
+        mu: vec![FILLER_MU; MLDSA_MU_LEN],
         hedge: MLDSA_HEDGE_PREFERRED,
     });
 

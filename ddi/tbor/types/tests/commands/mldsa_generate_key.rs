@@ -28,6 +28,15 @@ use crate::commands::sd_sealing_key_gen::finalized_co_session;
 /// `KeyScope::Local` discriminant.
 const SCOPE_LOCAL: u8 = 0b011;
 
+/// Every ML-DSA parameter set.
+const PARAMS: [&MlDsaParams; 3] = [&ML_DSA_44, &ML_DSA_65, &ML_DSA_87];
+
+/// Number of TOC entries in an MlDsaGenerateKey request.
+const GENERATE_KEY_TOC_COUNT: usize = 3;
+
+/// Output buffer size for request encoding tests.
+const REQUEST_BUFFER_LEN: usize = 256;
+
 /// Host-only: opcode, in-session control and TOC arity.
 #[test]
 fn mldsa_generate_key_request_wire_shape() {
@@ -41,13 +50,13 @@ fn mldsa_generate_key_request_wire_shape() {
     assert_eq!(req.get_session_id(), Some(0));
     assert_eq!(req.session_ctrl(), SessionControlKind::InSession);
 
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; REQUEST_BUFFER_LEN];
     let bytes = req
         .encode_request(&mut buf, (1, 1))
         .expect("encode request");
     let view = RequestView::parse(bytes).expect("parse request");
     assert_eq!(view.opcode(), TBOR_OP_MLDSA_GENERATE_KEY);
-    assert_eq!(view.toc_count(), 3);
+    assert_eq!(view.toc_count(), GENERATE_KEY_TOC_COUNT);
 }
 
 /// Happy path: generate a keypair and check the response is well
@@ -110,7 +119,7 @@ fn mldsa_generate_key_smoke_87() {
 /// Verify that repeated key generation produces unique public keys.
 #[test]
 fn mldsa_generate_key_repeated_generations_are_unique() {
-    for p in [&ML_DSA_44, &ML_DSA_65, &ML_DSA_87] {
+    for p in PARAMS {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
 
@@ -153,7 +162,7 @@ fn mldsa_generate_key_repeated_generations_are_unique() {
 /// Verify that key generation works across independent CO sessions.
 #[test]
 fn mldsa_generate_key_across_fresh_sessions() {
-    for p in [&ML_DSA_44, &ML_DSA_65, &ML_DSA_87] {
+    for p in PARAMS {
         let mut previous_pub_key: Option<Vec<u8>> = None;
 
         for iteration in 0..2 {
@@ -242,7 +251,7 @@ fn mldsa_generate_key_all_parameter_sets_in_one_session() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
-    for p in [&ML_DSA_44, &ML_DSA_65, &ML_DSA_87] {
+    for p in PARAMS {
         let resp = ctx
             .tbor(&TborMlDsaGenerateKeyReq {
                 session_id: session.session_id,
@@ -265,7 +274,7 @@ fn mldsa_generate_key_all_parameter_sets_in_one_session() {
 /// Verify request opcode, session control, and TOC for all parameter sets.
 #[test]
 fn mldsa_generate_key_request_wire_shape_all_params() {
-    for p in [&ML_DSA_44, &ML_DSA_65, &ML_DSA_87] {
+    for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
             session_id: 0,
             scope: SCOPE_LOCAL,
@@ -276,7 +285,7 @@ fn mldsa_generate_key_request_wire_shape_all_params() {
         assert_eq!(req.get_session_id(), Some(0));
         assert_eq!(req.session_ctrl(), SessionControlKind::InSession);
 
-        let mut buf = [0u8; 256];
+        let mut buf = [0u8; REQUEST_BUFFER_LEN];
         let bytes = req
             .encode_request(&mut buf, (1, 1))
             .expect("encode ML-DSA request");
@@ -284,22 +293,22 @@ fn mldsa_generate_key_request_wire_shape_all_params() {
         let view = RequestView::parse(bytes).expect("parse ML-DSA request");
 
         assert_eq!(view.opcode(), TBOR_OP_MLDSA_GENERATE_KEY);
-        assert_eq!(view.toc_count(), 3);
+        assert_eq!(view.toc_count(), GENERATE_KEY_TOC_COUNT);
     }
 }
 
 /// Verify identical requests produce identical encoded wire bytes.
 #[test]
 fn mldsa_generate_key_request_encoding_is_deterministic() {
-    for p in [&ML_DSA_44, &ML_DSA_65, &ML_DSA_87] {
+    for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
             session_id: 0,
             scope: SCOPE_LOCAL,
             key_kind: p.key_kind,
         };
 
-        let mut buf1 = [0u8; 256];
-        let mut buf2 = [0u8; 256];
+        let mut buf1 = [0u8; REQUEST_BUFFER_LEN];
+        let mut buf2 = [0u8; REQUEST_BUFFER_LEN];
 
         let encoded1 = req
             .encode_request(&mut buf1, (1, 1))
@@ -320,7 +329,7 @@ fn mldsa_generate_key_request_encoding_is_deterministic() {
 /// Verify request encoding rejects an insufficient output buffer.
 #[test]
 fn mldsa_generate_key_request_rejects_small_buffer() {
-    for p in [&ML_DSA_44, &ML_DSA_65, &ML_DSA_87] {
+    for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
             session_id: 0,
             scope: SCOPE_LOCAL,
@@ -346,7 +355,7 @@ fn mldsa_generate_key_request_rejects_small_buffer() {
 /// Verify an encoding failure does not prevent a later valid encoding.
 #[test]
 fn mldsa_generate_key_request_encoding_recovers_after_small_buffer() {
-    for p in [&ML_DSA_44, &ML_DSA_65, &ML_DSA_87] {
+    for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
             session_id: 0,
             scope: SCOPE_LOCAL,
@@ -356,7 +365,7 @@ fn mldsa_generate_key_request_encoding_recovers_after_small_buffer() {
         let mut tiny = [0u8; 1];
         assert!(req.encode_request(&mut tiny, (1, 1)).is_err());
 
-        let mut valid = [0u8; 256];
+        let mut valid = [0u8; REQUEST_BUFFER_LEN];
         let encoded = req
             .encode_request(&mut valid, (1, 1))
             .expect("encoding after small-buffer failure");
@@ -364,14 +373,14 @@ fn mldsa_generate_key_request_encoding_recovers_after_small_buffer() {
         let view = RequestView::parse(encoded).expect("parse request after recovery");
 
         assert_eq!(view.opcode(), TBOR_OP_MLDSA_GENERATE_KEY);
-        assert_eq!(view.toc_count(), 3);
+        assert_eq!(view.toc_count(), GENERATE_KEY_TOC_COUNT);
     }
 }
 
 /// Verify that multiple generations do not reuse public key material.
 #[test]
 fn mldsa_generate_key_all_generated_keys_unique() {
-    for p in [&ML_DSA_44, &ML_DSA_65, &ML_DSA_87] {
+    for p in PARAMS {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
 
@@ -411,7 +420,7 @@ fn mldsa_generate_key_public_key_differs_across_parameter_sets() {
 
     let mut keys = Vec::new();
 
-    for p in [&ML_DSA_44, &ML_DSA_65, &ML_DSA_87] {
+    for p in PARAMS {
         let resp = ctx
             .tbor(&TborMlDsaGenerateKeyReq {
                 session_id: session.session_id,
@@ -438,14 +447,14 @@ fn mldsa_generate_key_public_key_differs_across_parameter_sets() {
 /// Verify encoding succeeds at the exact buffer-size boundary.
 #[test]
 fn mldsa_generate_key_exact_request_buffer_boundary() {
-    for p in [&ML_DSA_44, &ML_DSA_65, &ML_DSA_87] {
+    for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
             session_id: 0,
             scope: SCOPE_LOCAL,
             key_kind: p.key_kind,
         };
 
-        let mut large = [0u8; 256];
+        let mut large = [0u8; REQUEST_BUFFER_LEN];
 
         let required_len = req
             .encode_request(&mut large, (1, 1))
@@ -463,7 +472,7 @@ fn mldsa_generate_key_exact_request_buffer_boundary() {
         let view = RequestView::parse(encoded).expect("parse exact-size request");
 
         assert_eq!(view.opcode(), TBOR_OP_MLDSA_GENERATE_KEY);
-        assert_eq!(view.toc_count(), 3);
+        assert_eq!(view.toc_count(), GENERATE_KEY_TOC_COUNT);
 
         let mut short = vec![0u8; required_len - 1];
 

@@ -22,6 +22,7 @@ use tsra_ddi_tbor_types::TborMlDsaGenerateKeyReq;
 use tsra_ddi_tbor_types::TborMlDsaSignReq;
 use tsra_ddi_tbor_types::TborMlDsaVerifyReq;
 use tsra_ddi_tbor_types::TborOpReq;
+use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::MLDSA_HEDGE_PREFERRED;
 use tsra_ddi_tbor_types::MLDSA_MU_LEN;
 use tsra_ddi_tbor_types::TBOR_OP_MLDSA_VERIFY;
@@ -152,24 +153,23 @@ fn with_valid_signature(
     test(&ctx, session.session_id, key.pub_key, mu, signed.signature);
 }
 
-/// Verify that an invalid ML-DSA request is rejected.
+/// Verify that an invalid ML-DSA request is rejected with the expected status.
 fn expect_verify_rejected(
     ctx: &TestCtx,
     session_id: u16,
     pub_key: &[u8],
     mu: &[u8],
     signature: &[u8],
+    expected: TborStatus,
 ) {
-    let result = ctx.tbor(&TborMlDsaVerifyReq {
-        session_id,
-        pub_key: pub_key.to_vec(),
-        mu: mu.to_vec(),
-        signature: signature.to_vec(),
-    });
-
-    assert!(
-        result.is_err(),
-        "MlDsaVerify unexpectedly accepted an invalid request"
+    ctx.expect_fw_reject(
+        &TborMlDsaVerifyReq {
+            session_id,
+            pub_key: pub_key.to_vec(),
+            mu: mu.to_vec(),
+            signature: signature.to_vec(),
+        },
+        expected,
     );
 }
 
@@ -196,7 +196,14 @@ fn verify_tampered_signature_case(p: &MlDsaParams) {
         let middle = signature.len() / 2;
         signature[middle] ^= 0x01;
 
-        expect_verify_rejected(ctx, session_id, &pub_key, &mu, &signature);
+        expect_verify_rejected(
+            ctx,
+            session_id,
+            &pub_key,
+            &mu,
+            &signature,
+            TborStatus::MlDsaVerifyFailed,
+        );
     });
 }
 
@@ -234,7 +241,14 @@ fn verify_wrong_public_key_case(p: &MlDsaParams) {
             "independently generated public keys should differ"
         );
 
-        expect_verify_rejected(ctx, session_id, &other_key.pub_key, &mu, &signature);
+        expect_verify_rejected(
+            ctx,
+            session_id,
+            &other_key.pub_key,
+            &mu,
+            &signature,
+            TborStatus::MlDsaVerifyFailed,
+        );
 
         // The original public key must still verify.
         expect_verify_success(ctx, session_id, &pub_key, &mu, &signature);
@@ -265,7 +279,14 @@ fn mldsa_verify_rejects_invalid_mu_lengths_44() {
         for len in [0, 1, MLDSA_MU_LEN - 1, MLDSA_MU_LEN + 1] {
             let bad_mu = vec![0x5A; len];
 
-            expect_verify_rejected(ctx, session_id, &pub_key, &bad_mu, &signature);
+            expect_verify_rejected(
+                ctx,
+                session_id,
+                &pub_key,
+                &bad_mu,
+                &signature,
+                TborStatus::TborInvalidFixedLength,
+            );
         }
 
         expect_verify_success(ctx, session_id, &pub_key, &mu, &signature);
@@ -279,7 +300,14 @@ fn mldsa_verify_rejects_invalid_signature_lengths_44() {
         for len in [0, 1, signature.len() - 1, signature.len() + 1] {
             let bad_signature = vec![0u8; len];
 
-            expect_verify_rejected(ctx, session_id, &pub_key, &mu, &bad_signature);
+            expect_verify_rejected(
+                ctx,
+                session_id,
+                &pub_key,
+                &mu,
+                &bad_signature,
+                TborStatus::InvalidArg,
+            );
         }
 
         expect_verify_success(ctx, session_id, &pub_key, &mu, &signature);
@@ -293,7 +321,14 @@ fn mldsa_verify_rejects_invalid_public_key_lengths_44() {
         for len in [0, 1, pub_key.len() - 1, pub_key.len() + 1] {
             let bad_pub_key = vec![0u8; len];
 
-            expect_verify_rejected(ctx, session_id, &bad_pub_key, &mu, &signature);
+            expect_verify_rejected(
+                ctx,
+                session_id,
+                &bad_pub_key,
+                &mu,
+                &signature,
+                TborStatus::InvalidArg,
+            );
         }
 
         expect_verify_success(ctx, session_id, &pub_key, &mu, &signature);
@@ -319,7 +354,14 @@ fn mldsa_verify_recovers_after_failed_verification_44() {
         bad_signature[middle] ^= 0x01;
 
         for _ in 0..3 {
-            expect_verify_rejected(ctx, session_id, &pub_key, &mu, &bad_signature);
+            expect_verify_rejected(
+                ctx,
+                session_id,
+                &pub_key,
+                &mu,
+                &bad_signature,
+                TborStatus::MlDsaVerifyFailed,
+            );
 
             expect_verify_success(ctx, session_id, &pub_key, &mu, &signature);
         }
@@ -331,7 +373,14 @@ fn mldsa_verify_rejects_zeroed_signature_44() {
     with_valid_signature(&ML_DSA_44, |ctx, session_id, pub_key, mu, signature| {
         let zeroed_signature = vec![0u8; signature.len()];
 
-        expect_verify_rejected(ctx, session_id, &pub_key, &mu, &zeroed_signature);
+        expect_verify_rejected(
+            ctx,
+            session_id,
+            &pub_key,
+            &mu,
+            &zeroed_signature,
+            TborStatus::MlDsaVerifyFailed,
+        );
 
         expect_verify_success(ctx, session_id, &pub_key, &mu, &signature);
     });
