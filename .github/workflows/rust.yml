@@ -150,7 +150,7 @@ jobs:
       id: windows-setup
     - name: Install pinned nightly rustfmt
       if: steps.windows-setup.outputs.cache-hit == 'true'
-      run: cargo xtask rustup-component-add --component rustfmt --toolchain "$NIGHTLY_TOOLCHAIN"
+      run: cargo xtask rustup-component-add --component rustfmt --toolchain "$env:NIGHTLY_TOOLCHAIN"
     - name: Install clippy
       if: steps.windows-setup.outputs.cache-hit == 'true'
       run: cargo xtask rustup-component-add --component clippy
