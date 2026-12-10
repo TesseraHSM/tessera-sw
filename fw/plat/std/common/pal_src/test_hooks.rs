@@ -11,7 +11,8 @@
 //! strictly by opcode, so a core command that returns `UnsupportedCmd` is
 //! never shadowed:
 //!
-//! - `TestCapabilities` (`DdiOp` 2009) reports the Tessera test hooks bit.
+//! - `TestCapabilities` (`DdiOp` 2009) reports only the `ClearMaskedBkBoot`
+//!   capability bit, since that is the only test action implemented here.
 //! - `TestAction` (`DdiOp` 2004) implements only `ClearMaskedBkBoot`; every
 //!   other action is rejected with `UnsupportedCmd`, as an action the
 //!   firmware does not implement is on Uno.
@@ -37,10 +38,10 @@ const DDI_OP_TEST_ACTION: u32 = 2004;
 const DDI_OP_TEST_CAPABILITIES: u32 = 2009;
 
 /// `DdiTestAction::ClearMaskedBkBoot`.
-const TEST_ACTION_CLEAR_MASKED_BK_BOOT: u32 = 28;
+const TEST_ACTION_CLEAR_MASKED_BK_BOOT: u32 = 29;
 
-/// Tessera test hooks capability bit.
-const TEST_CAP_TSRA_TEST_HOOKS: u32 = 1 << 0;
+/// `ClearMaskedBkBoot` capability bit.
+const TEST_CAP_CLEAR_MASKED_BK_BOOT: u32 = 1 << 2;
 
 /// `DdiStatus::Success`.
 const DDI_STATUS_SUCCESS: u32 = 0;
@@ -143,7 +144,7 @@ pub(crate) async fn mbor_dispatch<'p>(
             return Err(HsmError::DdiDecodeFailed);
         }
         let data = TestCapabilitiesResp {
-            caps: TEST_CAP_TSRA_TEST_HOOKS,
+            caps: TEST_CAP_CLEAR_MASKED_BK_BOOT,
         };
         return encode_success(pal, io, &hdr, &data);
     }

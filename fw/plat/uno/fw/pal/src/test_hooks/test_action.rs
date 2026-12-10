@@ -85,7 +85,7 @@ enum SupportedTestAction {
     GetRng = 27,
     /// Clear the partition's `Masked_BK_BOOT`.
     #[cfg(feature = "tsra_test_hooks")]
-    ClearMaskedBkBoot = 28,
+    ClearMaskedBkBoot = 29,
 }
 
 /// Decoded action and field count from the outer TestAction request map.

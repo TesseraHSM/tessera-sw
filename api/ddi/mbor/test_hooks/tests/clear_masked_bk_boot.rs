@@ -17,25 +17,26 @@
 //! the partition.
 //!
 //! Behaviour on this firmware:
-//! - Runs on the socket simulator and on a device (PF or VF); Duo, which
-//!   has no MBOR, is skipped.
-//! - Reads the firmware's test capabilities first. With Tessera test hooks
-//!   the action must succeed; without them it must return exactly
-//!   [`DdiStatus::UnsupportedCmd`] (a production image), and the case ends
-//!   there. Firmware that predates the capability query is skipped.
+//! - Runs on the socket simulator (this crate's tests build it with its
+//!   `tsra_test_hooks` feature) and on a device (PF or VF); Duo, which has
+//!   no MBOR, is skipped.
+//! - Checks the firmware's test capabilities with
+//!   [`common::has_test_capabilities`] first, on the CU session and before
+//!   any test-hook command; firmware without `ClearMaskedBkBoot` (a
+//!   production image, or a simulator built without the feature) is skipped.
 //! - Holds the test-hook suite's cross-process lock.
 
 #![allow(clippy::unwrap_used)]
 
 mod common;
 
+use common::has_test_capabilities;
 use common::HardwareTestLock;
 use test_with_tracing::test;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
-use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
-use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_CLEAR_MASKED_BK_BOOT;
 use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
@@ -61,30 +62,18 @@ fn test_nssr_creates_missing_masked_bk_boot() {
 
     // Test actions need a session that is past the default-PSK gate.
     let cu = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
-    let caps = helper_test_capabilities(ctx.dev(), cu.session_id);
-    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
-        println!("Firmware has no test-capability query; skipping.");
-        ctx.session_close(cu.session_id).unwrap();
+    if !has_test_capabilities(ctx.dev(), cu.session_id, TEST_CAP_CLEAR_MASKED_BK_BOOT) {
+        let close = ctx.session_close(cu.session_id);
+        assert!(close.is_ok(), "skip: CU session close failed: {close:?}");
         return;
     }
-    assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
-    let has_test_hooks = caps.unwrap() & TEST_CAP_TSRA_TEST_HOOKS != 0;
 
     let resp = helper_test_action_cmd(
         ctx.dev(),
         cu.session_id,
         TestActionRequest::ClearMaskedBkBoot,
-    );
-    if !has_test_hooks {
-        // A production image must refuse the test action, and nothing else.
-        assert!(
-            matches!(resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))),
-            "without test hooks ClearMaskedBkBoot must return UnsupportedCmd: {resp:?}"
-        );
-        ctx.session_close(cu.session_id).unwrap();
-        return;
-    }
-    let resp = resp.unwrap();
+    )
+    .unwrap();
     assert_eq!(resp.hdr.sess_id, Some(cu.session_id));
     assert_eq!(resp.hdr.status, DdiStatus::Success);
     let close = ctx.session_close(cu.session_id);

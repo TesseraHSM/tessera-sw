@@ -23,6 +23,10 @@
 //!   the crash path runs; without them `TriggerCrash` must return exactly
 //!   [`DdiStatus::UnsupportedCmd`] (a production image), and the case ends
 //!   there. Firmware that predates the capability query is skipped.
+//! - The `Masked_BK_BOOT` case needs both the crash and `ClearMaskedBkBoot`
+//!   hooks. Before any setup, it opens a short-lived CU session and calls
+//!   [`common::has_test_capabilities`] on it, and is skipped without them,
+//!   so no test-hook command is sent to firmware that lacks them.
 //! - The crash is sent as an MBOR `TestAction` on a TBOR CU session, through
 //!   the same device handle that owns that session.
 //! - Holds the test-hook suite's cross-process lock, so it never resets or
@@ -40,6 +44,7 @@ use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 
+use common::has_test_capabilities;
 use common::HardwareTestLock;
 use test_with_tracing::test;
 use tsra_ddi::DdiError;
@@ -50,6 +55,7 @@ use tsra_ddi_mbor_test_hooks::DdiTestActionCrashReqInfo;
 use tsra_ddi_mbor_test_hooks::DdiTestActionCrashType;
 use tsra_ddi_mbor_test_hooks::DdiTestActionSocCpuId;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_CLEAR_MASKED_BK_BOOT;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
@@ -178,6 +184,24 @@ fn poll_recovered(ctx: &TestCtx) -> Result<TborPartInfoResp, String> {
     }
 }
 
+/// Check the firmware's test hooks before any setup, on a short-lived CU
+/// session (`TestCapabilities` is an in-session command).
+///
+/// Uses its own [`TestCtx`]: `bootstrap_rotated_cu` rotates the CU PSK, and
+/// the test's own `TestCtx::new` resets the device again, so the rotation
+/// does not carry over into the test.
+fn tbor_has_test_capabilities(required: u32) -> bool {
+    let ctx = TestCtx::new();
+    let cu = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
+    let supported = has_test_capabilities(ctx.dev(), cu.session_id, required);
+    let close = ctx.session_close(cu.session_id);
+    assert!(
+        close.is_ok(),
+        "capability check: CU session close failed: {close:?}"
+    );
+    supported
+}
+
 /// Crash the Admin core with the partition provisioned to `stage`, then
 /// confirm it recovers to `Enabled` with the same identity, and that the host
 /// can provision it again and open CO and CU sessions. With
@@ -197,6 +221,11 @@ fn crash_and_recover(stage: Stage, clear_masked_bk_boot: bool) {
         return;
     }
     let _hardware_test_lock = HardwareTestLock::acquire();
+    if clear_masked_bk_boot
+        && !tbor_has_test_capabilities(TEST_CAP_TSRA_TEST_HOOKS | TEST_CAP_CLEAR_MASKED_BK_BOOT)
+    {
+        return;
+    }
     let ctx = TestCtx::new();
 
     // CU session that may carry a crash; set before `TriggerCrash` is sent.
@@ -258,8 +287,8 @@ fn crash_and_recover_body(
     let has_test_hooks = caps.unwrap() & TEST_CAP_TSRA_TEST_HOOKS != 0;
 
     // Leave the partition without a `Masked_BK_BOOT` for the recovery's
-    // Enable to find. Without test hooks the crash below ends the case.
-    if clear_masked_bk_boot && has_test_hooks {
+    // Enable to find. [`crash_and_recover`] checked the hooks first.
+    if clear_masked_bk_boot {
         let resp = helper_test_action_cmd(
             ctx.dev(),
             cu.session_id,

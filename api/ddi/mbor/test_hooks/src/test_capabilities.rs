@@ -17,14 +17,18 @@ use tsra_ddi_mbor_types::*;
 pub const DDI_OP_TEST_CAPABILITIES: DdiOp = DdiOp(2009);
 
 /// Firmware built with Tessera test hooks (`tsra_test_hooks`): `TestAction`
-/// crash, ECC, GDMA, credential and partition-state actions. The socket
-/// simulator reports it too, but implements only `ClearMaskedBkBoot`; it
-/// rejects the other actions with `UnsupportedCmd`.
+/// crash, ECC, GDMA and credential actions.
 pub const TEST_CAP_TSRA_TEST_HOOKS: u32 = 1 << 0;
 
 /// Firmware built with FIPS validation hooks (`fips_validation_hooks`):
 /// `GetPrivKey`, `RawKeyImport` and `GetRng`.
 pub const TEST_CAP_FIPS_VALIDATION_HOOKS: u32 = 1 << 1;
+
+/// Firmware that implements the `ClearMaskedBkBoot` `TestAction`: Uno built
+/// with `tsra_test_hooks` (which also reports [`TEST_CAP_TSRA_TEST_HOOKS`]),
+/// and the socket simulator built with its `tsra_test_hooks` feature. The
+/// simulator implements no other test action, so it reports only this bit.
+pub const TEST_CAP_CLEAR_MASKED_BK_BOOT: u32 = 1 << 2;
 
 /// `TestCapabilities` request data (empty).
 #[cfg_attr(feature = "fuzzing", derive(arbitrary::Arbitrary))]

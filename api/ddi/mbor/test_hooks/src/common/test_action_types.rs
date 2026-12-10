@@ -86,7 +86,7 @@ pub enum DdiTestAction {
     GetRng = 27,
     /// Clear the partition's `Masked_BK_BOOT`, leaving it as after a
     /// partition-store rebuild.
-    ClearMaskedBkBoot = 28,
+    ClearMaskedBkBoot = 29,
 }
 
 /// Crash type used by [`DdiTestAction::TriggerCrash`].
