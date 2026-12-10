@@ -4,7 +4,7 @@
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
-//! Xtask to run various repo-specific checks
+//! Xtask to run workspace-level setup xtask
 
 use anyhow::Context;
 use clap::Parser;
@@ -14,7 +14,7 @@ use xshell::Shell;
 use crate::Xtask;
 use crate::XtaskCtx;
 
-/// Xtask to run various repo-specific checks
+/// Xtask to run workspace-level setup xtask
 #[derive(Parser)]
 #[clap(about = "Install all dependencies needed for project")]
 pub struct Setup {
@@ -22,7 +22,7 @@ pub struct Setup {
     #[clap(long)]
     pub force: bool,
 
-    /// Override a configuration value in install::Install subtasks
+    /// Override a configuration value in workspace-level setup (note: relative to workspace root)
     #[clap(long)]
     pub config: Option<String>,
 
