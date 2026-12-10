@@ -81,7 +81,7 @@ pub enum MlKemKeyKind {
 
 /// `MlKemGenerateKey` request schema.
 #[tbor(opcode = 0x29, pair = TborMlKemGenerateKeyResp)]
-pub struct TborMlKemGenerateKeyReq {
+pub struct TborMlKemGenerateKeyReq<'a> {
     /// CO/CU session id this request is bound to.
     #[tbor(session_id)]
     pub session_id: SessionId,
@@ -94,6 +94,10 @@ pub struct TborMlKemGenerateKeyReq {
     /// encodes the parameter set; the wire is seed-only today.
     #[tbor(U8)]
     pub key_kind: MlKemKeyKind,
+
+    /// Label authenticated in the masked blob, or empty for `MlKemKey`.
+    #[tbor(buffer, max_len = 128)]
+    pub key_label: &'a [u8],
 }
 
 /// `MlKemGenerateKey` response schema.
@@ -133,10 +137,13 @@ mod tests {
             .unwrap()
             .key_kind(MlKemKeyKind::MlKem768Seed)
             .unwrap()
+            .key_label(b"label")
+            .unwrap()
             .finish();
 
         assert_eq!(frame.scope(), KeyScope::Local);
         assert_eq!(frame.key_kind(), MlKemKeyKind::MlKem768Seed);
+        assert_eq!(frame.key_label(), b"label");
     }
 
     #[test]
@@ -154,6 +161,8 @@ mod tests {
                 .scope(KeyScope::Local)
                 .unwrap()
                 .key_kind(kind)
+                .unwrap()
+                .key_label(&[])
                 .unwrap()
                 .finish();
 

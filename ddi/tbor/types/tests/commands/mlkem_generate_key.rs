@@ -19,6 +19,9 @@ use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_types::SessionControlKind;
 use tsra_ddi_tbor_types::TborMlKemGenerateKeyReq;
 use tsra_ddi_tbor_types::TborOpReq;
+use tsra_ddi_tbor_types::TborStatus;
+use tsra_ddi_tbor_types::TborVerifyKeyReq;
+use tsra_ddi_tbor_types::TBOR_KEY_LABEL_MAX_LEN;
 use tsra_ddi_tbor_types::TBOR_OP_MLKEM_GENERATE_KEY;
 
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
@@ -33,6 +36,7 @@ fn mlkem_generate_key_request_wire_shape() {
         session_id: 0,
         scope: SCOPE_LOCAL,
         key_kind: ML_KEM_768.key_kind,
+        key_label: Vec::new(),
     };
 
     assert_eq!(TborMlKemGenerateKeyReq::OPCODE, TBOR_OP_MLKEM_GENERATE_KEY);
@@ -45,7 +49,7 @@ fn mlkem_generate_key_request_wire_shape() {
         .expect("encode request");
     let view = RequestView::parse(bytes).expect("parse request");
     assert_eq!(view.opcode(), TBOR_OP_MLKEM_GENERATE_KEY);
-    assert_eq!(view.toc_count(), 3);
+    assert_eq!(view.toc_count(), 4);
 }
 
 /// Happy path: generate a keypair and check the response is well
@@ -59,6 +63,7 @@ fn generate_key_case(p: &MlKemParams) {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
             key_kind: p.key_kind,
+            key_label: Vec::new(),
         })
         .unwrap_or_else(|e| panic!("MlKemGenerateKey({}): {e:?}", p.name));
 
@@ -102,4 +107,66 @@ fn mlkem_generate_key_smoke_768() {
 #[test]
 fn mlkem_generate_key_smoke_1024() {
     generate_key_case(&ML_KEM_1024);
+}
+
+#[test]
+fn mlkem_generate_key_labels_are_authenticated() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    for label in [
+        vec![],
+        vec![0],
+        vec![0, 0x80, 0xff],
+        vec![0xa5; TBOR_KEY_LABEL_MAX_LEN],
+    ] {
+        let expected = if label.is_empty() {
+            b"MlKemKey".as_slice()
+        } else {
+            &label
+        };
+        let mut masked_key = ctx
+            .tbor(&TborMlKemGenerateKeyReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                key_kind: ML_KEM_512.key_kind,
+                key_label: label.clone(),
+            })
+            .expect("generate ML-KEM key")
+            .masked_key;
+
+        // AEAD envelope header (8), IV (16), then metadata label length
+        // at offset 7 and label bytes at offset 26.
+        const AAD: usize = 8 + 16;
+        const LABEL: usize = AAD + 26;
+        assert_eq!(usize::from(masked_key[AAD + 7]), expected.len());
+        assert_eq!(&masked_key[LABEL..LABEL + expected.len()], expected);
+        ctx.tbor(&TborVerifyKeyReq {
+            session_id: session.session_id,
+            masked_key: masked_key.clone(),
+        })
+        .expect("verify intact ML-KEM key");
+        masked_key[LABEL] ^= 1;
+        ctx.expect_fw_reject(
+            &TborVerifyKeyReq {
+                session_id: session.session_id,
+                masked_key,
+            },
+            TborStatus::AesGcmDecryptTagDoesNotMatch,
+        );
+    }
+}
+
+#[test]
+fn mlkem_generate_key_label_too_long_rejected() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    ctx.expect_fw_reject(
+        &TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            key_kind: ML_KEM_512.key_kind,
+            key_label: vec![0xa5; TBOR_KEY_LABEL_MAX_LEN + 1],
+        },
+        TborStatus::TborInvalidFixedLength,
+    );
 }

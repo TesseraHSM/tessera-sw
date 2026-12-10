@@ -21,7 +21,6 @@ use tsra_fw_hsm_pal_traits::HsmMlDsaPct;
 use tsra_fw_hsm_pal_traits::HsmMlSeedSrc;
 use tsra_fw_hsm_pal_traits::HsmPal;
 use tsra_fw_hsm_pal_traits::HsmResult;
-use tsra_fw_hsm_pal_traits::HsmScopedAlloc;
 use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyAttrs;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyKind;
@@ -45,6 +44,14 @@ pub(crate) async fn handle<P: HsmPal>(
         validate_active_session(pal, io, sess_id)?;
         let scope = req.scope();
         let key_kind = req.key_kind();
+        let caller_label = req.key_label();
+        let label = if caller_label.is_empty() {
+            MLDSA_KEY_LABEL
+        } else {
+            caller_label
+        };
+        let key_label = pal.dma_alloc(io, label.len())?;
+        key_label.copy_from_slice(label);
 
         // The wire is seed-only: the expanded (`Private`) kinds are not
         // offered, so anything outside the three seed kinds is malformed.
@@ -138,8 +145,6 @@ pub(crate) async fn handle<P: HsmPal>(
             // reserved response slot.
             pal.alloc_scoped_async(io, async |alloc| -> HsmResult<()> {
                 let masking_key = resolve_masking_key(pal, io, HsmKeyScope(scope.0), sess_id)?;
-                let key_label = alloc.dma_alloc(MLDSA_KEY_LABEL.len())?;
-                key_label.copy_from_slice(MLDSA_KEY_LABEL);
                 let params = MaskParams {
                     key_kind: vault_kind,
                     key_attrs: attrs,
