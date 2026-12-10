@@ -10,6 +10,8 @@
 /// already throws before any of these.
 
 #include <gtest/gtest.h>
+#include <iterator>
+#include <string>
 #include <vector>
 
 #include "tsra_pkcs11_ec_template.h"
@@ -17,13 +19,16 @@
 #include "utils/aes_helpers.hpp"
 #include "utils/ec_helpers.hpp"
 #include "utils/module.hpp"
+#include "utils/rsa_helpers.hpp"
+#include "utils/sock_server.hpp"
+#include "utils/subprocess.hpp"
 #include "utils/unwrap_helpers.hpp"
 
 class smoke : public PublicSession
 {
 };
 
-class smoke_login : public UserSession
+class smoke_login : public PrivateUnwrapSession
 {
 };
 
@@ -45,6 +50,63 @@ TEST_F(smoke, slot_zero_has_a_login_required_token)
     ASSERT_CKR_OK(p11()->C_GetTokenInfo(kSlot, &tinfo));
     EXPECT_NE(0u, tinfo.flags & CKF_LOGIN_REQUIRED)
         << "every key-backed call needs the device session behind C_Login";
+}
+
+TEST(api_revision, a_partition_without_revision_1_0_is_not_recognized)
+{
+    if (PrivateSimulator::server_bin().empty())
+    {
+        GTEST_SKIP() << "needs simulators of its own: set server_bin in TSRA_TEST_ARGS";
+    }
+    struct
+    {
+        /* The server's --api-rev, so TSRA_TEST_ARGS cannot pick it. It starts
+         * the emulated device that supports the revision, which then serves
+         * its whole range: 1_0 starts Uno (1.0 and 1.1), 2_0 starts Duo. */
+        const char *api_rev;
+        CK_RV want;
+        const char *what;
+    } rows[] = {
+        { "1_0", CKR_OK, "a device serving 1.0 and 1.1 is the token" },
+        { "2_0", CKR_TOKEN_NOT_RECOGNIZED, "a device serving only 2.0 takes only V2 sessions" },
+    };
+    for (const auto &row : rows)
+    {
+        PrivateSimulator sim(row.api_rev);
+        ASSERT_TRUE(sim.ok()) << "could not start " << PrivateSimulator::server_bin();
+        SubprocessModule::Result child =
+            SubprocessModule::run("api_revision_child.reports_the_token", sim.env());
+        ASSERT_EQ(0, child.exit_code) << row.what;
+        ASSERT_EQ("1", child.values["ran"]) << row.what;
+        EXPECT_EQ(std::to_string(CKR_OK), child.values["slot_info"]) << "the slot stays listed";
+        for (const char *call :
+             { "token_info", "open_session", "mechanism_list", "mechanism_info" })
+        {
+            EXPECT_EQ(std::to_string(row.want), child.values[call]) << call << ": " << row.what;
+        }
+    }
+}
+
+TEST(api_revision_child, reports_the_token)
+{
+    SUBPROCESS_ONLY();
+    CK_SLOT_INFO slot{};
+    SubprocessModule::report("slot_info", std::to_string(p11()->C_GetSlotInfo(kSlot, &slot)));
+    CK_TOKEN_INFO token{};
+    SubprocessModule::report("token_info", std::to_string(p11()->C_GetTokenInfo(kSlot, &token)));
+    CK_SESSION_HANDLE s = 0;
+    CK_RV rv = p11()->C_OpenSession(kSlot, CKF_SERIAL_SESSION, nullptr, nullptr, &s);
+    SubprocessModule::report("open_session", std::to_string(rv));
+    if (rv == CKR_OK)
+    {
+        EXPECT_CKR_OK(p11()->C_CloseSession(s));
+    }
+    CK_ULONG count = 0;
+    rv = p11()->C_GetMechanismList(kSlot, nullptr, &count);
+    SubprocessModule::report("mechanism_list", std::to_string(rv));
+    CK_MECHANISM_INFO mech{};
+    rv = p11()->C_GetMechanismInfo(kSlot, CKM_SHA256, &mech);
+    SubprocessModule::report("mechanism_info", std::to_string(rv));
 }
 
 TEST_F(smoke, aes_mechanisms_are_advertised)
@@ -159,6 +221,12 @@ TEST_F(smoke_login, every_advertised_mechanism_has_an_init_path)
     ASSERT_CKR_OK(gen_xts_key(s_, "init-xts", &xts));
     CK_OBJECT_HANDLE ec_pub = 0, ec_priv = 0;
     ASSERT_CKR_OK(gen_p256(s_, &ec_pub, &ec_priv));
+    UnwrappedPair rsa_sign;
+    UnwrappedPair rsa_decrypt;
+    ASSERT_NO_FATAL_FAILURE(unwrap_pair(host_rsa(2048), CKK_RSA, CKA_SIGN, &rsa_sign));
+    ASSERT_NO_FATAL_FAILURE(unwrap_pair(host_rsa(2048), CKK_RSA, CKA_DECRYPT, &rsa_decrypt));
+    CK_RSA_PKCS_PSS_PARAMS pss = { CKM_SHA256, CKG_MGF1_SHA256, 32 };
+    OaepMechanism oaep;
     CK_BYTE iv[kAesBlock] = { 0 };
     CK_GCM_PARAMS gcm_params{};
     gcm_params.pIv = iv;
@@ -167,7 +235,22 @@ TEST_F(smoke_login, every_advertised_mechanism_has_an_init_path)
     gcm_params.ulTagBits = AES_GCM_TAG_LEN * 8;
 
     const CK_FLAGS driven = CKF_DIGEST | CKF_GENERATE | CKF_GENERATE_KEY_PAIR | CKF_ENCRYPT |
-                            CKF_DECRYPT | CKF_SIGN | CKF_VERIFY | CKF_UNWRAP;
+                            CKF_DECRYPT | CKF_SIGN | CKF_VERIFY | CKF_UNWRAP | CKF_DERIVE;
+    /* The ECDH secret the HKDF row derives from: a deriving pair agreeing
+     * with its own public point. */
+    CK_OBJECT_HANDLE dh_pub = 0, dh_priv = 0, secret = 0;
+    ASSERT_CKR_OK(
+        gen_ec_pair(s_, ec_curves()[0], false, CK_FALSE, CK_TRUE, "init-dh", &dh_pub, &dh_priv)
+    );
+    std::vector<CK_BYTE> dh_point = ec_point(s_, dh_pub);
+    ASSERT_FALSE(dh_point.empty());
+    CK_ECDH1_DERIVE_PARAMS ecdh = { CKD_NULL, 0, nullptr, dh_point.size(), dh_point.data() };
+    CK_HKDF_PARAMS hkdf = { CK_TRUE,           CK_TRUE, CKM_SHA256, CKF_HKDF_SALT_NULL, nullptr, 0,
+                            CK_INVALID_HANDLE, nullptr, 0 };
+    CK_OBJECT_CLASS secret_class = CKO_SECRET_KEY;
+    CK_KEY_TYPE generic = CKK_GENERIC_SECRET;
+    CK_KEY_TYPE aes = CKK_AES;
+    CK_ULONG aes_len = AES256_KEY_BYTES;
     for (CK_MECHANISM_TYPE m : mechs)
     {
         SCOPED_TRACE(::testing::Message() << "mechanism 0x" << std::hex << m);
@@ -240,6 +323,46 @@ TEST_F(smoke_login, every_advertised_mechanism_has_an_init_path)
                 priv = ec_priv;
                 pub = ec_pub;
                 break;
+            case CKM_SHA1_RSA_PKCS:
+            case CKM_SHA256_RSA_PKCS:
+            case CKM_SHA384_RSA_PKCS:
+            case CKM_SHA512_RSA_PKCS:
+                priv = rsa_sign.priv;
+                pub = rsa_sign.pub;
+                break;
+            case CKM_RSA_PKCS_PSS:
+            case CKM_SHA1_RSA_PKCS_PSS:
+            case CKM_SHA256_RSA_PKCS_PSS:
+            case CKM_SHA384_RSA_PKCS_PSS:
+            case CKM_SHA512_RSA_PKCS_PSS:
+                pss.hashAlg = (m == CKM_SHA1_RSA_PKCS_PSS)     ? CKM_SHA_1
+                              : (m == CKM_SHA384_RSA_PKCS_PSS) ? CKM_SHA384
+                              : (m == CKM_SHA512_RSA_PKCS_PSS) ? CKM_SHA512
+                                                               : CKM_SHA256;
+                pss.mgf = mgf1_of(pss.hashAlg);
+                mech = { m, &pss, sizeof(pss) };
+                priv = rsa_sign.priv;
+                pub = rsa_sign.pub;
+                break;
+            case CKM_SHA256_HMAC:
+            case CKM_SHA384_HMAC:
+            case CKM_SHA512_HMAC: {
+                /* An HMAC key of the mechanism's hash, from the HKDF row's secret. */
+                ASSERT_NE(0u, secret) << "the table lists CKM_ECDH1_DERIVE first";
+                CK_KEY_TYPE hmac_type = (m == CKM_SHA384_HMAC)   ? CKK_SHA384_HMAC
+                                        : (m == CKM_SHA512_HMAC) ? CKK_SHA512_HMAC
+                                                                 : CKK_SHA256_HMAC;
+                CK_ATTRIBUTE to_hmac[] = {
+                    { CKA_CLASS, &secret_class, sizeof(secret_class) },
+                    { CKA_KEY_TYPE, &hmac_type, sizeof(hmac_type) },
+                };
+                CK_MECHANISM derive = { CKM_HKDF_DERIVE, &hkdf, sizeof(hkdf) };
+                ASSERT_CKR_OK(
+                    p11()->C_DeriveKey(s_, &derive, secret, to_hmac, std::size(to_hmac), &priv)
+                );
+                pub = priv; /* one secret key signs and verifies */
+                break;
+            }
             default:
                 ADD_FAILURE() << "no key for this sign mechanism";
                 continue;
@@ -268,13 +391,55 @@ TEST_F(smoke_login, every_advertised_mechanism_has_an_init_path)
                 key = xts;
                 break;
             default:
+                break; /* CKM_RSA_PKCS_OAEP below, any other a failure */
+            }
+            CK_OBJECT_HANDLE decrypt_key = key;
+            if (m == CKM_RSA_PKCS_OAEP)
+            {
+                mech = oaep.mech;
+                key = rsa_decrypt.pub;
+                decrypt_key = rsa_decrypt.priv;
+            }
+            else if (key == 0)
+            {
                 ADD_FAILURE() << "no key and parameter for this cipher mechanism";
                 continue;
             }
             EXPECT_CKR_OK(p11()->C_EncryptInit(s_, &mech, key));
             EXPECT_CKR_OK(p11()->C_EncryptInit(s_, nullptr, key));
-            EXPECT_CKR_OK(p11()->C_DecryptInit(s_, &mech, key));
-            EXPECT_CKR_OK(p11()->C_DecryptInit(s_, nullptr, key));
+            EXPECT_CKR_OK(p11()->C_DecryptInit(s_, &mech, decrypt_key));
+            EXPECT_CKR_OK(p11()->C_DecryptInit(s_, nullptr, decrypt_key));
+        }
+        if ((info.flags & CKF_DERIVE) != 0)
+        {
+            CK_ATTRIBUTE to_secret[] = {
+                { CKA_CLASS, &secret_class, sizeof(secret_class) },
+                { CKA_KEY_TYPE, &generic, sizeof(generic) },
+            };
+            CK_ATTRIBUTE to_aes[] = {
+                { CKA_CLASS, &secret_class, sizeof(secret_class) },
+                { CKA_KEY_TYPE, &aes, sizeof(aes) },
+                { CKA_VALUE_LEN, &aes_len, sizeof(aes_len) },
+            };
+            CK_OBJECT_HANDLE key = 0;
+            switch (m)
+            {
+            case CKM_ECDH1_DERIVE:
+                mech = { m, &ecdh, sizeof(ecdh) };
+                EXPECT_CKR_OK(
+                    p11()->C_DeriveKey(s_, &mech, dh_priv, to_secret, std::size(to_secret), &secret)
+                );
+                break;
+            case CKM_HKDF_DERIVE:
+                ASSERT_NE(0u, secret) << "the table lists CKM_ECDH1_DERIVE first";
+                mech = { m, &hkdf, sizeof(hkdf) };
+                EXPECT_CKR_OK(p11()->C_DeriveKey(s_, &mech, secret, to_aes, std::size(to_aes), &key)
+                );
+                break;
+            default:
+                ADD_FAILURE() << "no base key for this derive mechanism";
+                break;
+            }
         }
     }
 }

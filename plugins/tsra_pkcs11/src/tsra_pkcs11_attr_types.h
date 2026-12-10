@@ -69,6 +69,11 @@ CK_RV tsra_pkcs11_tmpl_check(const CK_ATTRIBUTE *tmpl, CK_ULONG count);
  * token never takes it in clear and a sensitive object never reveals it. */
 bool tsra_pkcs11_attr_is_key_material(CK_ATTRIBUTE_TYPE t);
 
+/* Whether `t` is one of the nine usage flags of a key: CKA_ENCRYPT,
+ * CKA_DECRYPT, CKA_WRAP, CKA_UNWRAP, CKA_SIGN, CKA_SIGN_RECOVER, CKA_VERIFY,
+ * CKA_VERIFY_RECOVER and CKA_DERIVE. */
+bool tsra_pkcs11_attr_is_usage(CK_ATTRIBUTE_TYPE t);
+
 /* Whether `a`, an entry tsra_pkcs11_attr_check accepted, sets what only the
  * token sets: how a key came to be, CKA_UNIQUE_ID, or CKA_TRUSTED = TRUE,
  * which needs the Security Officer this token does not have. CKA_TRUSTED =
