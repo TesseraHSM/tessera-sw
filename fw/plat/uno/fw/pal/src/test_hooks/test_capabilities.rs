@@ -1,26 +1,23 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! `TestCapabilities` (`DdiOp` 2009): report the test-only features built in.
+//! `TestAction::TestCapabilities` (action 28): report the test-only features
+//! built in.
 //!
-//! Compiled into every image, production included, so a host can tell a
-//! production image (no bits set) from a test image without relying on
-//! another command failing with `UnsupportedCmd`. The bits match the host
-//! test-hooks crate's `TEST_CAP_*` constants; unassigned bits are reserved
-//! and zero.
+//! Compiled whenever either hook feature is, so a host can tell which hooks
+//! an image has before it relies on them. A production image has neither
+//! feature, has no `TestAction`, and answers `UnsupportedCmd` instead. The
+//! bitmap travels in the `TestAction` response `result`; its bits match the
+//! host test-hooks crate's `TEST_CAP_*` constants, and unassigned bits are
+//! reserved and zero.
 
-use tsra_fw_ddi_mbor::MborDecode;
 use tsra_fw_ddi_mbor::MborDecoder;
-use tsra_fw_ddi_mbor::MborMap;
-use tsra_fw_ddi_mbor_derive::Ddi;
-use tsra_fw_hsm_pal_traits::HsmAlloc;
 use tsra_fw_hsm_pal_traits::HsmDmaBuf;
-use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmResult;
 
 use super::common::ReqHdr;
-use super::common::encode_resp;
-use super::common::success_hdr;
+use super::test_action::encode_result;
+use super::test_action::expect_empty_payload;
 use crate::UnoHsmIo;
 use crate::pal::UnoHsmPal;
 
@@ -42,33 +39,15 @@ const fn capabilities() -> u32 {
     caps
 }
 
-/// `TestCapabilities` response data.
-#[derive(Debug, Ddi)]
-#[ddi(map)]
-struct DdiTestCapabilitiesResp {
-    /// Bitmap of test capabilities.
-    #[ddi(id = 1)]
-    caps: u32,
-}
-
-/// Decode the empty request and answer with this build's capabilities.
+/// Validate the empty payload and answer with this build's capabilities.
 pub(super) fn dispatch<'p>(
     pal: &'p UnoHsmPal,
     io: &UnoHsmIo,
     hdr: &ReqHdr,
     decoder: &mut MborDecoder<'_>,
+    request_field_count: u8,
     request_len: usize,
 ) -> HsmResult<&'p HsmDmaBuf> {
-    let fields = MborMap::mbor_decode(decoder).map_err(|_| HsmError::DdiDecodeFailed)?;
-    if fields.0 != 0 || decoder.position() != request_len {
-        return Err(HsmError::DdiDecodeFailed);
-    }
-
-    let resp = DdiTestCapabilitiesResp {
-        caps: capabilities(),
-    };
-    let resp = pal.dma_alloc_var(io, |buf| {
-        encode_resp(&success_hdr(hdr, hdr.sess_id), &resp, buf)
-    })?;
-    Ok(resp)
+    expect_empty_payload(decoder, request_field_count, request_len)?;
+    encode_result(pal, io, hdr, Some(capabilities()))
 }

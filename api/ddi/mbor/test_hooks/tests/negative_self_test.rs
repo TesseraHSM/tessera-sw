@@ -11,9 +11,10 @@
 //! `bulk_crypto` and on the HSM otherwise. All other IDs run on the HSM.
 //!
 //! Behaviour on this firmware:
-//! - Requires a **hardware** device; the socket transport (std) is skipped.
-//! - Requires firmware built with `tsra_test_hooks`; otherwise the request
-//!   returns [`DdiStatus::UnsupportedCmd`] and the case is skipped.
+//! - Requires firmware built with `tsra_test_hooks`;
+//!   [`common::has_test_capabilities`] checks it first, on the setup
+//!   session, and skips the case otherwise (production images and the
+//!   socket simulator have no test hooks).
 //! - With `fips_validation_hooks` (on both CP cores) the selected self-test
 //!   fails and the device enters the FIPS error state.
 
@@ -31,6 +32,7 @@ use test_with_tracing::test;
 use tsra_ddi::*;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
@@ -52,6 +54,10 @@ fn trigger_negative_periodic_cast() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             let test_id = read_neg_self_test_env_variable("TSRA_NEGATIVE_TEST_ID")
                 .expect("TSRA_NEGATIVE_TEST_ID validated before setup");
 
@@ -89,11 +95,6 @@ fn send_negative_self_test(device_path: String, test_id: u32) {
     let ddi = DdiTest::default();
     let mut dev = ddi.open_dev(device_path.as_str()).unwrap();
 
-    if tsra_ddi::sock_selected() {
-        println!("Periodic self-test is only supported on a hardware device; skipping.");
-        return;
-    }
-
     let (encrypted_credential, pub_key) =
         encrypt_userid_pin_for_open_session(&dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
     let resp = helper_open_session(&dev, None, Some(REV), encrypted_credential, pub_key);
@@ -105,10 +106,6 @@ fn send_negative_self_test(device_path: String, test_id: u32) {
         session_id,
         TestActionRequest::ExecuteNegativeSelfTest(test_id),
     );
-    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &resp {
-        println!("Firmware is not built with tsra_test_hooks.");
-        return;
-    }
     assert!(resp.is_ok(), "resp {:?}", resp);
 
     // The request is only queued; hold the hardware lock and defer cleanup until
