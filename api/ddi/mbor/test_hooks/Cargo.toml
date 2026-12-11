@@ -28,6 +28,7 @@ arbitrary = { optional = true, workspace = true }
 [dev-dependencies]
 ddi_sock_server = { features = ["autostart"], workspace = true }
 fs2.workspace = true
+parking_lot.workspace = true
 test_with_tracing.workspace = true
 tsra_cred_encrypt.workspace = true
 tsra_crypto.workspace = true
