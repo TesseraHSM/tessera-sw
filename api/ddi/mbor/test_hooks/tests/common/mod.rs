@@ -25,6 +25,7 @@ use tsra_crypto::*;
 use tsra_ddi::*;
 use tsra_ddi_mbor_codec::MborByteArray;
 pub use tsra_ddi_mbor_test_helpers::*;
+use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_types::*;
 use x509::X509CertificateOp;
 use x509::*;
@@ -113,6 +114,34 @@ impl Drop for HardwareTestLock {
     fn drop(&mut self) {
         let _ = FileExt::unlock(&self.file);
     }
+}
+
+/// Entry check for a test-hook test: call it first, on the test's own
+/// session, before any test-hook command, and return when it returns `false`.
+///
+/// `TestCapabilities` is an in-session command, so it needs a session.
+/// Returns `false`, after printing why, when the firmware has no test hooks
+/// (it answers `UnsupportedCmd`: firmware without the capability query, or
+/// the socket simulator built without its `tsra_test_hooks` feature) or
+/// lacks a `TEST_CAP_*` bit in `required` (wrong test hooks compiled, or a
+/// production image, which reports none). Fails the test (assert) on any
+/// other error. When it returns `true`, the test can treat its test-hook
+/// commands as supported.
+pub fn has_test_capabilities(dev: &<DdiTest as Ddi>::Dev, session_id: u16, required: u32) -> bool {
+    let caps = helper_test_capabilities(dev, session_id);
+    if matches!(caps, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))) {
+        println!("Skipped: firmware has no test hooks (TestCapabilities answered UnsupportedCmd).");
+        return false;
+    }
+    assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
+    let caps = caps.unwrap();
+    if caps & required != required {
+        println!(
+            "Skipped: wrong test hooks compiled (firmware caps {caps:#x}, test needs {required:#x})."
+        );
+        return false;
+    }
+    true
 }
 
 /// Run `test` against every discovered device, wrapping it in the shared

@@ -94,6 +94,9 @@ mod rsa;
 #[path = "../../../common/pal_src/seed.rs"]
 mod seed;
 mod session;
+#[cfg(feature = "tsra_test_hooks")]
+#[path = "../../../common/pal_src/test_hooks.rs"]
+mod test_hooks;
 mod transport;
 #[path = "../../../common/pal_src/vault.rs"]
 mod vault;

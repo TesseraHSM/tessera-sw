@@ -24,6 +24,12 @@ pub const TEST_CAP_TSRA_TEST_HOOKS: u32 = 1 << 0;
 /// `GetPrivKey`, `RawKeyImport` and `GetRng`.
 pub const TEST_CAP_FIPS_VALIDATION_HOOKS: u32 = 1 << 1;
 
+/// Firmware that implements the `ClearMaskedBkBoot` `TestAction`: Uno built
+/// with `tsra_test_hooks` (which also reports [`TEST_CAP_TSRA_TEST_HOOKS`]),
+/// and the socket simulator built with its `tsra_test_hooks` feature. The
+/// simulator implements no other test action, so it reports only this bit.
+pub const TEST_CAP_CLEAR_MASKED_BK_BOOT: u32 = 1 << 2;
+
 /// `TestCapabilities` request data (empty).
 #[cfg_attr(feature = "fuzzing", derive(arbitrary::Arbitrary))]
 #[derive(Debug, Ddi)]

@@ -30,11 +30,14 @@ const TEST_CAP_TSRA_TEST_HOOKS: u32 = 1 << 0;
 /// FIPS validation hooks (`fips_validation_hooks`).
 const TEST_CAP_FIPS_VALIDATION_HOOKS: u32 = 1 << 1;
 
+/// The `ClearMaskedBkBoot` action (`tsra_test_hooks`).
+const TEST_CAP_CLEAR_MASKED_BK_BOOT: u32 = 1 << 2;
+
 /// Test capabilities of this build.
 const fn capabilities() -> u32 {
     let mut caps = 0;
     if cfg!(feature = "tsra_test_hooks") {
-        caps |= TEST_CAP_TSRA_TEST_HOOKS;
+        caps |= TEST_CAP_TSRA_TEST_HOOKS | TEST_CAP_CLEAR_MASKED_BK_BOOT;
     }
     if cfg!(feature = "fips_validation_hooks") {
         caps |= TEST_CAP_FIPS_VALIDATION_HOOKS;

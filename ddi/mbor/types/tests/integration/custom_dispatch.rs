@@ -7,8 +7,10 @@
 //! When the core's opcode match finds no handler it returns
 //! `UnsupportedCmd`, and `io.rs` treats that as its cue to offer the
 //! untouched request to the platform. `StdHsmPal` — the PAL the
-//! emulator runs — claims nothing and answers `UnsupportedCmd` in turn,
-//! so an unclaimed opcode must reach the host as exactly that status.
+//! emulator runs — claims nothing, or only its test-hook opcodes
+//! (`2004`, `2009`) when built with its `tsra_test_hooks` feature, and
+//! answers `UnsupportedCmd` for any other, so an unclaimed opcode must
+//! reach the host as exactly that status.
 //!
 //! Without this test the whole path is invisible: a wiring mistake that
 //! stopped the hook being consulted, or a platform that started
@@ -27,8 +29,8 @@ use super::common::*;
 /// An opcode no core handler implements and no platform claims.
 ///
 /// Picked from the unallocated space, well clear of the `DdiOp` range
-/// the core matches on and of `2004`, which uno's `tsra_test_action`
-/// build claims for `TestAction`.
+/// the core matches on and of `2004` / `2009`, which uno and the
+/// emulator's test hooks claim for `TestAction` and `TestCapabilities`.
 const UNCLAIMED_OP: DdiOp = DdiOp(0x7fff_0001);
 
 /// An opcode neither the core nor the platform implements is reported to

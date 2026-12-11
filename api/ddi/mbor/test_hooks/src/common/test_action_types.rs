@@ -84,6 +84,9 @@ pub enum DdiTestAction {
     RawKeyImport = 26,
     /// Generate random bytes for validation.
     GetRng = 27,
+    /// Clear the partition's `Masked_BK_BOOT`, leaving it as after a
+    /// partition-store rebuild.
+    ClearMaskedBkBoot = 29,
 }
 
 /// Crash type used by [`DdiTestAction::TriggerCrash`].
