@@ -1005,9 +1005,10 @@ fn sd_create_remote_backup_failed_create_allows_retry() {
     );
 }
 
-/// Verifies that duplicate receiver certificate descriptors are accepted by the current firmware.
+/// Rejects a duplicated SATA root descriptor that would make the trust
+/// anchor itself the backup recipient.
 #[test]
-fn sd_create_remote_backup_accepts_duplicate_receiver_cert_descriptor() {
+fn sd_create_remote_backup_rejects_duplicate_receiver_cert_descriptor() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
 
@@ -1021,13 +1022,5 @@ fn sd_create_remote_backup_accepts_duplicate_receiver_cert_descriptor() {
 
     req.receiver_cert_chain[1] = req.receiver_cert_chain[0];
 
-    let resp = ctx
-        .tbor_oob(&req, &evidence.oob())
-        .expect("current firmware accepts duplicate receiver descriptors");
-
-    assert_eq!(resp.pok_remote_backup.len(), POK_REMOTE_BACKUP_LEN,);
-
-    assert_eq!(resp.pok_local_backup.len(), MASKED_SD_LEN,);
-
-    assert_eq!(resp.sd_mk_backup.len(), SD_MK_BACKUP_LEN,);
+    ctx.expect_fw_reject_oob(&req, &evidence.oob(), TborStatus::X509NotEndEntity);
 }
