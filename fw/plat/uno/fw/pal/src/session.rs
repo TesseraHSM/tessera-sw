@@ -49,6 +49,8 @@ use tsra_fw_uno_drivers_session_store::SessionStore;
 
 use crate::UnoHsmIo;
 use crate::UnoHsmPal;
+use crate::mbor_ledger;
+use crate::mbor_ledger::Kind;
 
 /// API-revision portion of the session blob (bytes).
 const SESSION_API_REV_SIZE: usize = 8;
@@ -322,6 +324,20 @@ impl HsmSessionManager for UnoHsmPal {
             }
         };
 
+        // A session the ledger can't record is undone: the slot goes back to
+        // free (or, on re-key, to awaiting renegotiation).
+        let result = result.and_then(|sess_id| {
+            let Err(e) = mbor_ledger::record(io, Kind::Session, u16::from(sess_id), None) else {
+                return Ok(sess_id);
+            };
+            let mut store = SessionStore::partition(io.pid())?;
+            match id {
+                None => store.delete(sess_id).map(drop)?,
+                Some(_) => store.rollback_recreation(sess_id)?,
+            }
+            Err(e)
+        });
+
         // If the slot allocation fails, remove the just-stored vault key so
         // it does not leak.
         match result {
@@ -341,6 +357,12 @@ impl HsmSessionManager for UnoHsmPal {
         let _guard = self.fp_bulk_lock.lock().await;
         self.check_slot_opened_under(io, id)?;
 
+        // MBOR undo of a session this IO opened that has since been closed
+        // (and possibly reopened) elsewhere: leave the ID alone.
+        if mbor_ledger::is_stale_own(io, Kind::Session, u16::from(id)) {
+            return Ok(());
+        }
+
         let mut table = SessionStore::partition(io.pid())?;
 
         // A renegotiating slot has no live vault state: the partition reset
@@ -353,6 +375,7 @@ impl HsmSessionManager for UnoHsmPal {
         // short-circuit on `needs_renegotiation`.
         if matches!(table.state(id), HsmSessionState::NeedsRenegotiation) {
             table.delete(id)?;
+            mbor_ledger::invalidate(io.pid(), Kind::Session, u16::from(id));
             return Ok(());
         }
 
@@ -370,12 +393,14 @@ impl HsmSessionManager for UnoHsmPal {
 
         // Free the logical session slot.
         table.delete(id)?;
+        mbor_ledger::invalidate(io.pid(), Kind::Session, u16::from(id));
         Ok(())
     }
 
     /// Roll back a failed post-migration re-key (`ReopenSession`).
     ///
-    /// Deletes the fresh masking-key vault entry that
+    /// Deletes any keys created under the reopened session and the fresh
+    /// masking-key vault entry that
     /// [`session_create`](Self::session_create) installed, then restores
     /// the slot to [`NeedsRenegotiation`](HsmSessionState::NeedsRenegotiation)
     /// (clearing its physical mapping), so neither the vault nor the slot
@@ -385,14 +410,26 @@ impl HsmSessionManager for UnoHsmPal {
         // Hold the bulk-key lock for the same reason as `session_destroy`.
         let _guard = self.fp_bulk_lock.lock().await;
 
+        // As in `session_destroy`: skip a session freed since this IO's
+        // reopen.
+        if mbor_ledger::is_stale_own(io, Kind::Session, u16::from(id)) {
+            return Ok(());
+        }
+
         let mut table = SessionStore::partition(io.pid())?;
 
         // Resolve the physical vault key id the failed reopen installed
-        // before the vault await; delete it, then restore the slot's
+        // before the vault await. Delete every key created under the
+        // reopened session, then the session key, then restore the slot's
         // renegotiation state (zeroing its physical mapping).
         let physical_id = match table.state(id) {
             HsmSessionState::Pending => Some(table.pending_phys(id)?),
-            HsmSessionState::Active => Some(table.physical_id(id)?),
+            HsmSessionState::Active => {
+                // Only an active reopened session can own derived keys; a
+                // pending slot's handshake blob is deleted by id below.
+                crate::vault::delete_session_keys(self, io, id).await?;
+                Some(table.physical_id(id)?)
+            }
             HsmSessionState::NeedsRenegotiation => None,
             _ => return Err(HsmError::SessionNotFound),
         };
@@ -402,6 +439,7 @@ impl HsmSessionManager for UnoHsmPal {
                 .await?;
         }
         table.rollback_recreation(id)?;
+        mbor_ledger::invalidate(io.pid(), Kind::Session, u16::from(id));
         Ok(())
     }
 
