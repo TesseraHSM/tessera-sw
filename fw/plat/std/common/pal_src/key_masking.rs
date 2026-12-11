@@ -68,6 +68,8 @@ fn validate(key: &HsmDmaBuf, aad_len: usize, len: usize) -> HsmResult<()> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use tsra_crypto::AesGcmAlgo;
     use tsra_crypto::AesKey;
     use tsra_crypto::DecryptOp;

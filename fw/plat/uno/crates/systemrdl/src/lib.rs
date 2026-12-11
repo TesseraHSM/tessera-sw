@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+#![allow(clippy::unwrap_used)]
+
 //! General-purpose parser for systemrdl files.
 
 pub mod ast;

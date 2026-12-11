@@ -477,6 +477,7 @@ impl<T: RawTpm> TpmCommandExt for T {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
 
     #[test]
     fn vtpm_seal_unseal_basic() {

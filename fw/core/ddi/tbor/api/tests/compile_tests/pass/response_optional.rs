@@ -1,5 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
+
+#![allow(clippy::unwrap_used)]
 // Valid: response with optional and FIPS flag.
 use tsra_fw_ddi_tbor_api::tbor;
 
@@ -15,13 +17,18 @@ fn main() {
     let mut buf = [0u8; 256];
 
     // With tag.
-    let _ = MyResp::encode(&mut buf, (1, 1), 0, true).unwrap()
-        .data(b"ciphertext").unwrap()
-        .opt_tag(Some(b"tag")).unwrap()
+    let _ = MyResp::encode(&mut buf, (1, 1), 0, true)
+        .unwrap()
+        .data(b"ciphertext")
+        .unwrap()
+        .opt_tag(Some(b"tag"))
+        .unwrap()
         .finish();
 
     // Without tag — early finish.
-    let _ = MyResp::encode(&mut buf, (1, 1), 0, false).unwrap()
-        .data(b"ciphertext").unwrap()
+    let _ = MyResp::encode(&mut buf, (1, 1), 0, false)
+        .unwrap()
+        .data(b"ciphertext")
+        .unwrap()
         .finish();
 }
