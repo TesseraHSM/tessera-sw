@@ -1,0 +1,501 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+//
+// COMPHY — Marvell PCIe PHY (subset)
+//
+// Curated subset of the COMPHY registers programmed by the Admin's one-time
+// PHY init (POR only) and polled for PCLK by MAC init / link status. Lane
+// registers are written in broadcast mode (SYSTEM.BROADCAST = 1) so both
+// lanes of the PHY are programmed at once; SYSTEM.LANE_SEL selects the lane
+// for non-broadcast accesses.
+//
+// Base address: 0xB010_0000 (PHY0). PHY1 has the identical layout at
+//               0xB014_0000 (+0x4_0000).
+//
+// Internal layout:
+//   0x0000 - 0x1FFF  lane analog       (TRX_ANAREG_*)
+//   0x2000 - 0x3FFF  lane digital      (PM_CTRL_TX_LANE_*, RX_DATA_PATH,
+//                                       LANE_SYSTEM0, TX_TRAIN_CTRL_LANE)
+//   0x4000 - 0x4FFF  lane PIPE         (LANE_STATUS0, LANE_CFG*, GLOB_*)
+//   0x6000 - 0x6FFF  lane autospeed    (AUTOSPEED4xx)
+//   0x8000 - 0x9FFF  common analog     (CMN_ANAREG_TOP_*)
+//   0xA000 - 0xAFFF  common digital    (DTX_PHY_ALIGN_*, MCU_CONTROL_0,
+//                                       SYSTEM, PM/CLKGEN/SPD_CMN_REG1)
+//   0xE000 - 0xEFFF  common MCU/config (AUTOSPEED159, TRAIN_IF_CONFIG,
+//                                       CONTROL_CONFIG8, MCU_CONFIG*,
+//                                       LOCAL_TX_PRESET_TB5)
+//
+// Field reset values are from the register specification. Registers with
+// unmodeled RW fields must be updated with read-modify-write.
+
+
+// ── Lane analog ──
+
+reg comphy_trx_anareg_bot_25_t {
+    desc = "TRX analog register bottom 25.";
+
+    field {
+        desc = "TX clock align enable.";
+    } TX_TXCLK_ALIGN_EN[1:1] = 0x0;
+};
+
+reg comphy_trx_anareg_top_148_t {
+    desc = "TRX analog register top 148.";
+
+    field {
+        desc = "TX receiver-detect threshold.";
+    } TXDETRX_VTH[3:2] = 0x0;
+};
+
+// ── Lane digital ──
+
+reg comphy_pm_ctrl_tx_lane_reg1_t {
+    desc = "PM control TX lane register 1 (reset 0x800).";
+
+    field {
+        desc = "TX receiver-detect sampling point.";
+    } TXDETRX_SAMPLING_POINT[13:11] = 0x1;
+
+    field {
+        desc = "Analog idle sync enable.";
+    } ANA_IDLE_SYNC_EN[23:23] = 0x0;
+};
+
+reg comphy_pm_ctrl_tx_lane_reg2_t {
+    desc = "PM control TX lane register 2 (reset 0x95).";
+
+    field {
+        desc = "Initial count.";
+    } CNT_INI[7:0] = 0x95;
+};
+
+reg comphy_rx_data_path_reg_t {
+    desc = "RX data path register.";
+
+    field {
+        desc = "Detect bypass.";
+    } DET_BYPASS[30:30] = 0x0;
+};
+
+reg comphy_lane_system0_t {
+    desc = "Lane system 0.";
+
+    field {
+        desc = "Reset core from PIPE (keeps PCLK running in hot reset).";
+    } RESET_CORE_FM_PIPE[5:5] = 0x0;
+};
+
+reg comphy_tx_train_ctrl_lane_t {
+    desc = "TX train control.";
+
+    field {
+        desc = "Link train mode.";
+    } LINK_TRAIN_MODE[31:31] = 0x0;
+};
+
+// ── Lane PIPE ──
+
+reg comphy_lane_status0_t {
+    sw = r;
+    desc = "Lane status 0 (read-only).";
+
+    field {
+        desc = "PM TX data clock / PCLK enable: 1 = PCLK running.";
+    } PM_TXDCLK_PCLK_EN[18:18] = 0x0;
+};
+
+reg comphy_lane_cfg4_t {
+    desc = "Lane configuration 4 (reset 0x0004_0013).";
+
+    field {
+        desc = "RX equalization control.";
+    } CFG_RX_EQ_CTRL[18:18] = 0x1;
+};
+
+reg comphy_lane_eq_cfg0_t {
+    desc = "Lane equalization configuration 0 (reset 0x03ED_0000).";
+
+    field {
+        desc = "PHY role (0 = endpoint).";
+    } CFG_PHY_RC_EP[28:28] = 0x0;
+};
+
+reg comphy_lane_eq_16g_cfg0_t {
+    desc = "Lane 16G equalization configuration 0 (reset 0x13ED).";
+
+    field {
+        desc = "Preset index select (PIPE 4.4.1).";
+    } CFG_PRESET_INDEX_SEL[12:12] = 0x1;
+};
+
+reg comphy_glob_rst_clk_ctrl_t {
+    desc = "Global reset / clock control (reset 0x0025_0000).";
+
+    field {
+        desc = "PIPE soft reset.";
+    } PIPE_SFT_RESET[16:16] = 0x1;
+
+    field {
+        desc = "Core clock control mode.";
+    } MODE_CORE_CLK_CTRL[22:22] = 0x0;
+
+    field {
+        desc = "P3 oscillator PCLK enable mode.";
+    } MODE_P3_OSC_PCLK_EN[26:26] = 0x0;
+};
+
+reg comphy_glob_clk_src_lo_t {
+    desc = "Global clock source, low (reset 0x4011_0000).";
+
+    field {
+        desc = "PLL ready delay.";
+    } PLL_READY_DLY[23:21] = 0x0;
+
+    field {
+        desc = "Bundle PLL ready.";
+    } BUNDLE_PLL_RDY[24:24] = 0x0;
+
+    field {
+        desc = "Use align clock.";
+    } CFG_USE_ALIGN_CLK[25:25] = 0x0;
+
+    field {
+        desc = "Use lane align ready.";
+    } CFG_USE_LANE_ALIGN_RDY[29:29] = 0x0;
+
+    field {
+        desc = "Clock source mask.";
+    } CFG_CLK_SRC_MASK[30:30] = 0x1;
+};
+
+reg comphy_glob_clk_src_hi_t {
+    desc = "Global clock source, high (reset 0x87).";
+
+    field {
+        desc = "Lane start.";
+    } LANE_START[0:0] = 0x1;
+
+    field {
+        desc = "Lane break.";
+    } LANE_BREAK[1:1] = 0x1;
+
+    field {
+        desc = "Lane master.";
+    } LANE_MASTER[2:2] = 0x1;
+
+    field {
+        desc = "PIPE4 interface mode.";
+    } MODE_PIPE4_IF[7:7] = 0x1;
+};
+
+reg comphy_glob_dp_sal_cfg_t {
+    desc = "Global data-path SAL configuration (reset 0x0100_0000).";
+
+    field {
+        desc = "Gen1 TX electrical-idle delay.";
+    } CFG_GEN1_TXELECIDLE_DLY[2:1] = 0x0;
+
+    field {
+        desc = "TX electrical-idle assert.";
+    } CFG_TXELECIDLE_ASSERT[12:12] = 0x0;
+};
+
+reg comphy_glob_protocol_cfg0_t {
+    desc = "Global protocol configuration 0 (reset 0x0002_0000).";
+
+    field {
+        desc = "PIPE message-bus protocol select.";
+    } CFG_PIPE_MSG_BUS_PROTOCOL_SEL[17:17] = 0x1;
+};
+
+reg comphy_glob_dp_bal_cfg2_t {
+    desc = "Global data-path balance configuration 2 (reset 0x301F_101F).";
+
+    field {
+        desc = "Balance weight [47:42].";
+    } CFG_BAL_WEIGHT_47_42[29:24] = 0x30;
+};
+
+// ── Lane autospeed ──
+
+reg comphy_autospeed425_t {
+    desc = "Autospeed 425 (reset 0x0203_0504): Gen2 CDR settings
+            [2:0] RX_SELMUFI_G2, [10:8] RX_SELMUFF_G2, [19:16] SELMUPI_G2,
+            [27:24] SELMUPF_G2. PHY init writes 0x0202_0202.";
+
+    field {} VALUE[31:0] = 0x02030504;
+};
+
+reg comphy_autospeed444_t {
+    desc = "Autospeed 444 (reset 0x0601_0100).";
+
+    field {
+        desc = "RX 0.9 V speed-track clock half, Gen3.";
+    } RX_REG0P9_SPEED_TRACK_CLK_HALF_G3[16:16] = 0x1;
+
+    field {
+        desc = "RX 0.9 V speed-track data, Gen3.";
+    } RX_REG0P9_SPEED_TRACK_DATA_G3[26:24] = 0x6;
+};
+
+reg comphy_autospeed445_t {
+    desc = "Autospeed 445 (reset 0x0403_0504).";
+
+    field {
+        desc = "RX SELMUFI, Gen3.";
+    } RX_SELMUFI_G3[2:0] = 0x4;
+
+    field {
+        desc = "RX SELMUFF, Gen3.";
+    } RX_SELMUFF_G3[10:8] = 0x5;
+};
+
+reg comphy_autospeed465_t {
+    desc = "Autospeed 465 (reset 0x403): [3:0] SELMUPI_G4, [11:8]
+            SELMUPF_G4. PHY init writes 0x0404_0303.";
+
+    field {} VALUE[31:0] = 0x403;
+};
+
+// ── Common analog ──
+
+reg comphy_cmn_anareg_top_129_t {
+    desc = "Common analog register top 129 (reset 0x10): [4:2]
+            VTH_TXIMPCAL. PHY init writes 0.";
+
+    field {} VALUE[31:0] = 0x10;
+};
+
+reg comphy_cmn_anareg_top_138_t {
+    desc = "Common analog register top 138 (reset 0x10).";
+
+    field {
+        desc = "RX impedance calibration threshold.";
+    } VTH_RXIMPCAL[4:2] = 0x4;
+};
+
+reg comphy_cmn_anareg_top_210_t {
+    desc = "Common analog register top 210.";
+
+    field {
+        desc = "VDDVCO threshold, 12 nm select.";
+    } VDDVCO_VTH_12NM_SEL[0:0] = 0x0;
+};
+
+// ── Common digital ──
+
+reg comphy_dtx_phy_align_reg0_t {
+    desc = "DTX PHY align register 0 (reset 0x1000_0000).";
+
+    field {
+        desc = "Lane align fast-done select.";
+    } LANE_ALIGN_FAST_DONE_SEL[29:28] = 0x1;
+};
+
+reg comphy_dtx_phy_align_reg1_t {
+    desc = "DTX PHY align register 1.";
+
+    field {
+        desc = "Accurate align step.";
+    } ALIGN_ACCURATE_STEP[21:20] = 0x0;
+
+    field {
+        desc = "Accurate align enable.";
+    } ALIGN_ACCURATE_EN[28:28] = 0x0;
+};
+
+reg comphy_mcu_control_0_t {
+    desc = "MCU control 0.";
+
+    field {
+        desc = "Lane 0 MCU enable.";
+    } MCU_EN_LANE0[0:0] = 0x0;
+
+    field {
+        desc = "Lane 1 MCU enable.";
+    } MCU_EN_LANE1[1:1] = 0x0;
+
+    field {
+        desc = "Common MCU enable.";
+    } MCU_EN_CMN[4:4] = 0x0;
+};
+
+reg comphy_system_t {
+    desc = "PHY system control (reset 0x0C00_0224).";
+
+    field {
+        desc = "PHY align off.";
+    } PHY_ALIGN_OFF[2:2] = 0x1;
+
+    field {
+        desc = "Master PHY enable.";
+    } MASTER_PHY_EN[3:3] = 0x0;
+
+    field {
+        desc = "Slave aligns reference clock from side A.";
+    } SLAVE_ALIGN_REFCLK_FM_SIDE_A[5:5] = 0x1;
+
+    field {
+        desc = "PHY configuration.";
+    } PHY_CONFIG[7:6] = 0x0;
+
+    field {
+        desc = "Analog common PHY x2 master enable.";
+    } ANA_CMN_PHY_X2_MASTER_EN[9:8] = 0x2;
+
+    field {
+        desc = "PHY mode (3 = PCIe).";
+    } PHY_MODE[26:24] = 0x4;
+
+    field {
+        desc = "Broadcast lane register writes to all lanes.";
+    } BROADCAST[27:27] = 0x1;
+
+    field {
+        desc = "Lane select for non-broadcast lane register accesses.";
+    } LANE_SEL[31:29] = 0x0;
+};
+
+reg comphy_pm_cmn_reg1_t {
+    desc = "PM common register 1 (reset 0x204).";
+
+    field {
+        desc = "Reference clock select.";
+    } REFCLK_SEL[13:13] = 0x0;
+};
+
+reg comphy_clkgen_cmn_reg1_t {
+    desc = "Clock generator common register 1 (reset 0x13).";
+
+    field {
+        desc = "Lane 0 clock enable.";
+    } EN_LANE0[0:0] = 0x1;
+
+    field {
+        desc = "Lane 1 clock enable.";
+    } EN_LANE1[1:1] = 0x1;
+
+    field {
+        desc = "Common clock enable.";
+    } EN_CMN[4:4] = 0x1;
+};
+
+reg comphy_spd_cmn_reg1_t {
+    desc = "Speed common register 1 (reset 0x200).";
+
+    field {
+        desc = "Beacon divider.";
+    } BEACON_DIVIDER[9:8] = 0x2;
+};
+
+// ── Common MCU / configuration ──
+
+reg comphy_autospeed159_t {
+    desc = "Autospeed 159 (reset 0x2900_FD0E).";
+
+    field {
+        desc = "Ring PLL charge-pump current, rate 1.";
+    } ICP_RING_PION_RATE1[3:0] = 0xE;
+};
+
+reg comphy_train_if_config_t {
+    desc = "Training interface configuration (reset 0x0400_0002).";
+
+    field {
+        desc = "PIPE4 enable.";
+    } PIPE4_EN[0:0] = 0x0;
+};
+
+reg comphy_control_config8_t {
+    desc = "Control configuration 8.";
+
+    field {
+        desc = "Maximum PHY generation (4 = 32 GT/s).";
+    } PHY_GEN_MAX[3:0] = 0x0;
+};
+
+reg comphy_mcu_config_t {
+    desc = "MCU configuration.";
+
+    field {
+        desc = "Master MCU select (1 on PHY0, 0 on PHY1).";
+    } MASTER_MCU_SEL[7:0] = 0x0;
+};
+
+reg comphy_mcu_config1_t {
+    desc = "MCU configuration 1 (reset 0x190).";
+
+    field {
+        desc = "MCU clock frequency in MHz (0x190 = 400).";
+    } MCU_FREQ[15:0] = 0x190;
+};
+
+reg comphy_local_tx_preset_tb5_t {
+    desc = "Local TX preset table 5 (reset 0x0008_6C00). Only the Gen4 TX
+            adaptation enables are modeled.";
+
+    field {
+        desc = "Gen4 TX adaptation enable, coefficient G1.";
+    } TX_ADAPT_G1_EN[10:10] = 0x1;
+
+    field {
+        desc = "Gen4 TX adaptation enable, coefficient GN1.";
+    } TX_ADAPT_GN1_EN[11:11] = 0x1;
+
+    field {
+        desc = "Gen4 TX adaptation enable, coefficient G0.";
+    } TX_ADAPT_G0_EN[12:12] = 0x0;
+};
+
+
+// ── Top-level Address Map ──
+
+addrmap comphy {
+    name = "COMPHY (PCIe PHY)";
+    desc = "Marvell COMPHY PCIe PHY, curated subset used by PHY init and
+            PCLK polling. PHY0 at 0xB010_0000; PHY1 is the identical layout
+            at 0xB014_0000.
+
+            Base address: 0xB010_0000.";
+
+    default hw = na;
+    default sw = rw;
+
+    comphy_trx_anareg_bot_25_t     TRX_ANAREG_BOT_25     @ 0x0064;
+    comphy_trx_anareg_top_148_t    TRX_ANAREG_TOP_148    @ 0x0250;
+    comphy_pm_ctrl_tx_lane_reg1_t  PM_CTRL_TX_LANE_REG1  @ 0x2000;
+    comphy_pm_ctrl_tx_lane_reg2_t  PM_CTRL_TX_LANE_REG2  @ 0x2004;
+    comphy_rx_data_path_reg_t      RX_DATA_PATH_REG      @ 0x2148;
+    comphy_lane_system0_t          LANE_SYSTEM0          @ 0x2210;
+    comphy_tx_train_ctrl_lane_t    TX_TRAIN_CTRL_LANE    @ 0x2678;
+    comphy_lane_status0_t          LANE_STATUS0          @ 0x4004;
+    comphy_lane_cfg4_t             LANE_CFG4             @ 0x4010;
+    comphy_lane_eq_cfg0_t          LANE_EQ_CFG0          @ 0x4024;
+    comphy_lane_eq_16g_cfg0_t      LANE_EQ_16G_CFG0      @ 0x4058;
+    comphy_glob_rst_clk_ctrl_t     GLOB_RST_CLK_CTRL     @ 0x4200;
+    comphy_glob_clk_src_lo_t       GLOB_CLK_SRC_LO       @ 0x4204;
+    comphy_glob_clk_src_hi_t       GLOB_CLK_SRC_HI       @ 0x4208;
+    comphy_glob_dp_sal_cfg_t       GLOB_DP_SAL_CFG       @ 0x4210;
+    comphy_glob_protocol_cfg0_t    GLOB_PROTOCOL_CFG0    @ 0x421C;
+    comphy_glob_dp_bal_cfg2_t      GLOB_DP_BAL_CFG2      @ 0x4234;
+    comphy_autospeed425_t          AUTOSPEED425          @ 0x6CC8;
+    comphy_autospeed444_t          AUTOSPEED444          @ 0x6D14;
+    comphy_autospeed445_t          AUTOSPEED445          @ 0x6D18;
+    comphy_autospeed465_t          AUTOSPEED465          @ 0x6D68;
+    comphy_cmn_anareg_top_129_t    CMN_ANAREG_TOP_129    @ 0x8204;
+    comphy_cmn_anareg_top_138_t    CMN_ANAREG_TOP_138    @ 0x8228;
+    comphy_cmn_anareg_top_210_t    CMN_ANAREG_TOP_210    @ 0x8348;
+    comphy_dtx_phy_align_reg0_t    DTX_PHY_ALIGN_REG0    @ 0xA01C;
+    comphy_dtx_phy_align_reg1_t    DTX_PHY_ALIGN_REG1    @ 0xA024;
+    comphy_mcu_control_0_t         MCU_CONTROL_0         @ 0xA200;
+    comphy_system_t                SYSTEM                @ 0xA314;
+    comphy_pm_cmn_reg1_t           PM_CMN_REG1           @ 0xA318;
+    comphy_clkgen_cmn_reg1_t       CLKGEN_CMN_REG1       @ 0xA334;
+    comphy_spd_cmn_reg1_t          SPD_CMN_REG1          @ 0xA338;
+    comphy_autospeed159_t          AUTOSPEED159          @ 0xE27C;
+    comphy_train_if_config_t       TRAIN_IF_CONFIG       @ 0xE628;
+    comphy_control_config8_t       CONTROL_CONFIG8       @ 0xE62C;
+    comphy_mcu_config_t            MCU_CONFIG            @ 0xE650;
+    comphy_mcu_config1_t           MCU_CONFIG1           @ 0xE65C;
+    comphy_local_tx_preset_tb5_t   LOCAL_TX_PRESET_TB5   @ 0xE6C4;
+};

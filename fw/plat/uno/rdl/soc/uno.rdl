@@ -1,4 +1,5 @@
 // Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
 //
 // Uno SoC — top-level address map
 //
@@ -8,6 +9,8 @@
 //     0x2002_EC00  DTCM_IO_BUF[33] (49.5 KB per-IO NonDma scratch)
 //     0x2003_B400  DEV_ID_CERT_BLOB (16 KB)
 //     0x2003_F400  CRASHDUMP_BASE (1 KB) + CORE_RUN_STATUS
+//   0x2000_0000  Admin DTCM      256 KB  (CP0's own DTCM; same local range)
+//     0x2003_FB00  CORE_RUN_STATUS + CRASHDUMP_BASE (1 KB)
 //   0x6100_0000  SRAM              2 MB  (GSRAM: queues, DMA, key vault)
 //   0xA3E0_0000  PSRAM            32 KB  (persistent; IPC rings + reset reason)
 //   0x4000_2000  TraceMailbox      4 KB  (debug-only)
@@ -16,13 +19,27 @@
 //   0xA030_0000  RNG               4 KB
 //   0xA040_0000  SHA               4 KB
 //   0xA0B0_0000  DummyPeripheral  16 KB  (read-as-zero AXI window; GDMA zero source)
+//   0xA110_0000  UCD_NVME         96 KB  (NVMe controller regs, CPU view; Admin)
+//   0xA120_0000  UCD_GEN_CMN       9 KB  (NVMe reg-change IRQs, doorbell maps; Admin)
 //   0xA128_0000  IIC              16 KB  (controller 0)
+//   0xA128_0000  UCD_IB           16 KB  (same engine as IIC; Admin view, core 1 at +16 KB)
 //   0xA12C_0000  OIC              16 KB  (controller 0)
+//   0xA12C_0000  UCD_OB           16 KB  (same engine as OIC; Admin view, core 1 at +16 KB)
+//   0xA180_0000  MSIX             97 KB  (MSI-X controller; Admin)
 //   0xB000_0000  SysMbx           32 B   (Mailbox0 to the SP; FIPS error state)
-//   0xB000_5000  TCON             4 KB   (timer ctrl; wakeup1 crash-notify)
+//   0xB000_4000  POR              4 B    (soft-reset control)
+//   0xB000_5000  TCON             4 KB   (TSC, wakeup0 tick, wakeup1 crash-notify)
 //   0xB000_6000  INTC            272 B   (IPC interrupt controller)
 //   0xB000_9000  UART            4 KB    (debug console; silicon-only)
-//   0xB020_0000  DualCpM7        4 B     (CP_ID core identification)
+//   0xB000_C000  GSRAM_ECC       184 B   (GSRAM controller ECC status / logs)
+//   0xB010_0000  COMPHY           58 KB  (PCIe PHY0 subset; PHY1 at 0xB014_0000)
+//   0xB016_0000  PCIE_TOP        220 B   (PCIe top control, PERST#, resets)
+//   0xB018_0000  PCIE_DBI         51 KB  (DWC PCIe DBI subset + inbound iATU)
+//   0xB01A_0000  PCIE_TDISP      540 B   (TDISP interrupt / error status)
+//   0xB01C_0000  PCIE_ASSIST     816 B   (LTSSM, FLR, PCIe core interrupts)
+//   0xB01D_0000  PCIE_DOE        4.1 KB  (DOE mailbox; registers at +0x1000)
+//   0xB01E_0000  PCIE_IDE        800 B   (IDE runtime interrupt subset)
+//   0xB020_0000  DualCpM7        552 B   (CP_ID core identification, TCM ECC)
 //   0xC000_0000  UPKA             64 KB  (16 PKA engines × 4 KB)
 //   0xE000_0000  PPB (NVIC, SCB, SysTick, TCM)
 
@@ -45,6 +62,20 @@
 `include "gsram_map.rdl"
 `include "dtcm_map.rdl"
 `include "psram_map.rdl"
+`include "ucd_nvme.rdl"
+`include "ucd_gen_cmn.rdl"
+`include "ucd_ib.rdl"
+`include "ucd_ob.rdl"
+`include "msix.rdl"
+`include "pcie_top.rdl"
+`include "pcie_assist.rdl"
+`include "pcie_tdisp.rdl"
+`include "pcie_dbi.rdl"
+`include "pcie_doe.rdl"
+`include "pcie_ide.rdl"
+`include "comphy.rdl"
+`include "por.rdl"
+`include "gsram_ecc.rdl"
 
 addrmap uno {
     name = "Uno SoC";
@@ -73,6 +104,23 @@ addrmap uno {
     uart   UART            @ 0xB000_9000;
     upka   UPKA            @ 0xC000_0000;
 
+    // Admin (CP0) blocks: UCD NVMe front end, MSI-X, PCIe, resets, ECC.
+    // UCD_IB / UCD_OB are the Admin's view of the IIC / OIC engines.
+    ucd_nvme    UCD_NVME     @ 0xA110_0000;
+    ucd_gen_cmn UCD_GEN_CMN  @ 0xA120_0000;
+    ucd_ib      UCD_IB       @ 0xA128_0000;
+    ucd_ob      UCD_OB       @ 0xA12C_0000;
+    msix        MSIX         @ 0xA180_0000;
+    por         POR          @ 0xB000_4000;
+    gsram_ecc   GSRAM_ECC    @ 0xB000_C000;
+    comphy      COMPHY       @ 0xB010_0000;
+    pcie_top    PCIE_TOP     @ 0xB016_0000;
+    pcie_dbi    PCIE_DBI     @ 0xB018_0000;
+    pcie_tdisp  PCIE_TDISP   @ 0xB01A_0000;
+    pcie_assist PCIE_ASSIST  @ 0xB01C_0000;
+    pcie_doe    PCIE_DOE     @ 0xB01D_0000;
+    pcie_ide    PCIE_IDE     @ 0xB01E_0000;
+
     // GSRAM — all queues, buffers, stores, vault
     io_gsram IO_GSRAM       @ 0x6100_0000;
     // PSRAM — HSM↔backend IPC rings and persistent reset-reason word
@@ -80,5 +128,7 @@ addrmap uno {
 
     // DTCM — IO buffers, crashdump, heartbeat
     hsm_dtcm HSM_DTCM      @ 0x2000_0000;
+    // Admin (CP0) DTCM — heartbeat + crashdump (same local range, other core)
+    admin_dtcm ADMIN_DTCM  @ 0x2000_0000;
 
 };

@@ -1,0 +1,13 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+[package]
+edition = "2024"
+name = "tsra_fw_admin_pal_traits"
+version = "0.1.0"
+
+[lib]
+bench = false
+doctest = false
+
+[lints]
+workspace = true

@@ -7,20 +7,38 @@
 // shared-memory queues, DMA buffers, persistent stores, and the key
 // vault. DTCM_IO_BUF is NOT here — it lives in dtcm_map.rdl.
 //
+// Regions marked Admin are owned by the Admin (CP0) core (or shared by it
+// with the SP); the HSM must not place data in them. Their offsets are
+// fixed by the SP and by the reference Admin firmware.
+//
 // Region layout:
+//   0x00AF0 - 0x00B10  FW_PACKAGE_VERSION (Admin; SP-written ASCII, 32 B)
+//   0x00B10 - 0x00B30  SOC_ID (Admin; SP-written, 32 B)
+//   0x01000 - 0x01004  LOGGER_LOCK (Admin; Admin/HSM UART logger spin-lock)
+//   0x01004 - 0x0110C  Admin resource table (65 × 4 B) + CRC32
+//   0x0110C - 0x01110  NEGATIVE_SELF_TEST (Admin; SP-written, validation builds)
 //   0x01110 - 0x012FC  BKS table (device-global, 12 × 41-byte entries)
 //   0x012FC - 0x01360  FIPS provisioned keys (SP KDF key + CP mask key + flag)
 //   0x01360 - 0x013C0  HSM seed table (UDS + FMC-CDI, 2 × 48-byte seeds)
+//   0x01FF0 - 0x027F8  Admin (CP0) debug-log ring (descriptor + 170 × 12 B)
+//   0x06000 - 0x07000  DOE buffer (Admin; 4 KiB, processed in place by the SP)
 //   0x07000            BOOT_STATUS (4 B)
 //   0x07004 - 0x07114  Admin↔HSM IPC queues (indices + 2×2 ring slots)
+//   0x07114 - 0x07224  Admin↔SP IPC queues (Admin requests / SP responses)
+//   0x07334 - 0x07444  SP↔Admin IPC queues (SP requests / Admin responses)
 //   0x07EA4 - 0x07FB4  HSM↔Admin IPC queues (indices + 2×2 ring slots)
+//   0x07FB4 - 0x080C4  SP↔Admin StopInterface IPC queues
+//   0x09000 - 0x0D440  Admin UCD IO channel 2 (shadows, IBCQ, DFL, SQE pool,
+//                      OBCQ, OSL, CQE pool)
 //   0x0E440 - 0x0EF44  IIC queues (ISQ, ICQ, IO_SQ, ICQ tail shadow)
 //   0x0F000 - 0x11824  Reserved: Admin (CP0) GDMA rings — do not place HSM data here
+//     0x0F000 - 0x0FA40  Admin GDMA channel 0 (shadows, CQ, DQ; 32 entries)
 //   0x11840 - 0x11E44  OIC queues (OSQ, OCQ, IO_CQ, OCQ tail shadow)
 //   0x12840 - 0x15048  GDMA queues (128 entries)
 //   0x17400 - 0x19460  Bulk IIC/OIC queues (controller 1, channel 0)
 //   0x19460 - 0x1A460  Bulk crypto per-IO scratch
 //   0x1A460 - 0x1AB84  Bulk IIC/OIC rings (controller 1, channel 1)
+//   0x1AC60 - 0x1FC40  Admin DMA buffer (GDMA-reachable)
 //   0x20C58 - 0xA8D60  Heap (IO_META + SRAM_IO_BUF)
 //   0xA9000 - 0xAAD40  Crypto command buffers (AES, UPKA, SHA)
 //   0xAB000 - 0xAD800  BCP (CDMA) rings
@@ -744,6 +762,163 @@ addrmap key_vault_table_t {
 
 
 // ══════════════════════════════════════════════════════════════
+// Admin (CP0) regions
+// ══════════════════════════════════════════════════════════════
+//
+// Buffers, rings and words owned by the Admin core (several are shared
+// with the SP). Their offsets are fixed by the SP and the reference Admin
+// firmware. Multi-byte regions are `mem`s, so the generated map exports
+// <NAME>_OFFSET / _COUNT / _STRIDE / _SIZE (_SIZE = one entry); the Admin
+// drivers own the entry layouts. Single words are registers
+// (<NAME>_OFFSET).
+
+mem admin_fw_package_version_t {
+    desc = "Firmware package version: 32 ASCII bytes, space padded, written
+            by the SP (reported by Identify).";
+    mementries = 32;
+    memwidth   = 8;
+};
+
+mem admin_soc_id_t {
+    desc = "SoC id: 32 bytes written by the SP (reported by Identify).";
+    mementries = 32;
+    memwidth   = 8;
+};
+
+reg admin_logger_lock_t {
+    name = "Logger Lock";
+    desc = "Cross-core UART logger spin-lock: 0 = free, 1 = held. Acquire
+            with compare-exchange(0, 1), release by storing 0. Shared by
+            the CP cores.";
+    field { sw = rw; hw = na; } VAL[31:0] = 0x0;
+};
+
+mem admin_res_entry_t {
+    desc = "Persistent function-resource entry (4 packed bytes): [0] owner
+            valid (1 = Some), [1] owner PCIe function (VF n = n, PF = 64),
+            [2] alloc_map (SQ bits 0-2, CQ bits 3-5), [3] id. Preserved
+            across non-POR resets.";
+    mementries = 4;
+    memwidth   = 8;
+};
+
+reg admin_res_table_crc_t {
+    name = "Admin Resource Table CRC";
+    desc = "CRC32 over the owner bytes of the 65 ADMIN_RES_TABLE entries.";
+    field { sw = rw; hw = na; } VAL[31:0] = 0x0;
+};
+
+reg negative_self_test_t {
+    name = "Negative Self-Test Request";
+    desc = "Validation builds only. A pre-operational negative self-test
+            request the SP stores before a reset; zero means none. The Admin
+            consumes it at boot and selects the test in the HSM's
+            NEGATIVE_SELF_TEST_ID word (hsm_dtcm).";
+    field { sw = rw; hw = na; desc = "Self-test ID."; } TEST_ID[15:0] = 0x0;
+    field { sw = rw; hw = na; desc = "Health-test kind: 0 none, 1 RNG RCT, 2 RNG APT."; } NEG_KIND[18:16] = 0x0;
+    field { sw = rw; hw = na; desc = "Core the request is for: 1 Admin."; } CORE_ID[26:24] = 0x0;
+};
+
+mem admin_log_ring_desc_t {
+    desc = "CP0 debug-log ring descriptor (4 words): +0x0 ring size (170;
+            the SP collector requires exactly 170), +0x4 head (consumer
+            index, SP), +0x8 tail (producer index, Admin), +0xC overflow
+            counter.";
+    mementries = 4;
+    memwidth   = 32;
+};
+
+mem admin_log_entry_t {
+    desc = "One CP0 debug-log ring record (12 bytes).";
+    mementries = 3;
+    memwidth   = 32;
+};
+
+mem admin_doe_buffer_t {
+    desc = "DOE message buffer (4 KiB = 1024 DWORDs). The Admin drains the
+            DOE RX FIFO here, the SP processes the request in place and
+            writes its response back, and the Admin streams the response to
+            the DOE TX FIFO.";
+    mementries = 1024;
+    memwidth   = 32;
+};
+
+mem admin_sp_ipc_queue_t {
+    desc = "One SP-Admin IPC queue (136 bytes, C layout): +0x00 CI,
+            +0x04 PI, +0x08 slot[2] (64-byte IPC messages: header DWORD +
+            15 payload DWORDs).";
+    mementries = 34;
+    memwidth   = 32;
+};
+
+mem admin_io_ibcq_entry_t {
+    desc = "Admin IBCQ (IO channel 2) entry, 16 bytes, written by the IB
+            engine: DW0/DW1 SQE buffer address, DW2 [15:0] queue index,
+            [23:16] device IQ id, [31:24] AXI id of the function, DW3 [31]
+            success.";
+    mementries = 4;
+    memwidth   = 32;
+};
+
+mem admin_io_dfl_entry_t {
+    desc = "Admin DFL (IO channel 2) entry, 8 bytes: SQE buffer address
+            lo/hi.";
+    mementries = 2;
+    memwidth   = 32;
+};
+
+mem admin_io_sqe_t {
+    desc = "Admin SQE pool slot (64-byte NVMe admin SQE).";
+    mementries = 16;
+    memwidth   = 32;
+};
+
+mem admin_io_obcq_entry_t {
+    desc = "Admin OBCQ (IO channel 2) entry, 16 bytes, written by the OB
+            engine: DW0/DW1 CQE buffer address, DW2 [15:0] host CQ slot,
+            [23:16] device OQ id, [31:24] AXI id, DW3 [15:0] tag, [31:24]
+            status (0x80 = success).";
+    mementries = 4;
+    memwidth   = 32;
+};
+
+mem admin_io_osl_entry_t {
+    desc = "Admin OSL (IO channel 2) entry, 16 bytes, written by firmware:
+            DW0/DW1 CQE buffer address, DW2 [7:0] rx IQ, [15:8] rx credit,
+            [23:16] tx OQ, [31:24] buffer AXI id, DW3 [15:0] tag, [31:24]
+            control.";
+    mementries = 4;
+    memwidth   = 32;
+};
+
+mem admin_io_cqe_t {
+    desc = "Admin CQE pool slot (16-byte NVMe CQE).";
+    mementries = 4;
+    memwidth   = 32;
+};
+
+mem admin_gdma_cq_entry_t {
+    desc = "Admin GDMA (channel 0) CQ entry, 16 bytes, written by GDMA.";
+    mementries = 4;
+    memwidth   = 32;
+};
+
+mem admin_gdma_dq_entry_t {
+    desc = "Admin GDMA (channel 0) DQ descriptor, 64 bytes, written by
+            firmware.";
+    mementries = 16;
+    memwidth   = 32;
+};
+
+mem admin_dma_buf_t {
+    desc = "Admin DMA buffer (0x4FE0 bytes) in the GDMA-reachable GSRAM
+            window (>= 0x6100_F000): host data in/out for admin commands.";
+    mementries = 5112;   // 5112 × 4 = 20448 B = 0x4FE0
+    memwidth   = 32;
+};
+
+
+// ══════════════════════════════════════════════════════════════
 // Address Map
 // ══════════════════════════════════════════════════════════════
 
@@ -753,6 +928,16 @@ addrmap io_gsram {
 
     default hw = na;
     default sw = rw;
+
+    // ─── Admin (CP0): SP-written identity strings ───
+    admin_fw_package_version_t FW_PACKAGE_VERSION @ 0x00AF0;  // 0x0AF0 - 0x0B10
+    admin_soc_id_t             SOC_ID             @ 0x00B10;  // 0x0B10 - 0x0B30
+
+    // ─── Admin (CP0): logger lock + persistent function-resource table ───
+    admin_logger_lock_t   LOGGER_LOCK          @ 0x01000;
+    admin_res_entry_t     ADMIN_RES_TABLE[65]  @ 0x01004 += 0x04;  // 0x1004 - 0x1108
+    admin_res_table_crc_t ADMIN_RES_TABLE_CRC  @ 0x01108;
+    negative_self_test_t  NEGATIVE_SELF_TEST   @ 0x0110C;
 
     // ─── BKS table (device-global, SP-populated): 12 × 41-byte entries ───
     bks_table_entry_t BKS_TABLE[12]    @ 0x01110 += 0x29;  // 0x1110 - 0x12FC
@@ -768,6 +953,13 @@ addrmap io_gsram {
     //   [1] = FMC-CDI seed (firmware-measurement-bound)
     hsm_seed_entry_t HSM_SEED_TABLE[2] @ 0x01360 += 0x30;  // 0x1360 - 0x13C0
 
+    // ─── Admin (CP0) debug-log ring (producer Admin, consumer SP) ───
+    admin_log_ring_desc_t CP0_LOG_RING_DESC  @ 0x01FF0;            // 0x1FF0 - 0x2000
+    admin_log_entry_t     CP0_LOG_RING[170]  @ 0x02000 += 0x0C;    // 0x2000 - 0x27F8
+
+    // ─── Admin (CP0) DOE buffer (processed in place by the SP) ───
+    admin_doe_buffer_t    DOE_BUFFER         @ 0x06000;            // 0x6000 - 0x7000
+
     // ─── Boot ───
     boot_status_t    BOOT_STATUS        @ 0x07000;
 
@@ -780,6 +972,15 @@ addrmap io_gsram {
     ipc_queue_index_t IPC_ADMIN_HSM_TX_CI   @ 0x07010;
     ipc_message_t     IPC_ADMIN_HSM_RX_RING[2] @ 0x07014 += 0x40;
     ipc_message_t     IPC_ADMIN_HSM_TX_RING[2] @ 0x07094 += 0x40;
+
+    // ─── SP↔Admin IPC (Admin-owned; depth=2, 64-byte messages) ───
+    // Each queue is one C-layout block {CI, PI, slot[2]} of 0x88 bytes.
+    // Names follow the reference: HSP = the SP, REQ/RSP = direction of
+    // the request/response stream.
+    admin_sp_ipc_queue_t IPC_ADMIN_HSP_REQ  @ 0x07114;  // Admin → SP requests   (doorbell 20)
+    admin_sp_ipc_queue_t IPC_HSP_ADMIN_RSP  @ 0x0719C;  // SP → Admin responses  (doorbell 21)
+    admin_sp_ipc_queue_t IPC_HSP_ADMIN_REQ  @ 0x07334;  // SP → Admin requests   (doorbell 22)
+    admin_sp_ipc_queue_t IPC_ADMIN_HSP_RSP  @ 0x073BC;  // Admin → SP responses  (doorbell 23)
 
     // ─── HSM↔Admin IPC (depth=2, msg_len=16 DWORDs) ───
     // The HSM-initiated channel: HSM is the requestor, Admin the
@@ -801,11 +1002,33 @@ addrmap io_gsram {
     ipc_queue_index_t IPC_HSM_ADMIN_RX_PI   @ 0x07F30;
     ipc_message_t     IPC_HSM_ADMIN_RX_RING[2] @ 0x07F34 += 0x40;
 
+    // ─── SP↔Admin StopInterface IPC (Admin-owned; same C layout) ───
+    admin_sp_ipc_queue_t IPC_HSP_ADMIN_STOPIF_REQ  @ 0x07FB4;  // SP → Admin (doorbell 8)
+    admin_sp_ipc_queue_t IPC_ADMIN_HSP_STOPIF_RSP  @ 0x0803C;  // Admin → SP (doorbell 9)
+
+    // ─── Admin (CP0) UCD IO channel 2: admin SQEs in / CQEs out (128 entries).
+    // Outside the GDMA-reachable window (GDMA cannot touch these). ───
+    queue_shadow_t        ADMIN_IO_RX_PI_SHADOW  @ 0x09000;            // IBCQ PI shadow (IB engine)
+    queue_shadow_t        ADMIN_IO_TX_PI_SHADOW  @ 0x09020;            // OBCQ PI shadow (OB engine)
+    admin_io_ibcq_entry_t ADMIN_IO_IBCQ[128]     @ 0x09040 += 0x10;    // 0x9040 - 0x9840
+    admin_io_dfl_entry_t  ADMIN_IO_DFL[128]      @ 0x09840 += 0x08;    // 0x9840 - 0x9C40
+    admin_io_sqe_t        ADMIN_IO_SQE_POOL[128] @ 0x09C40 += 0x40;    // 0x9C40 - 0xBC40
+    admin_io_obcq_entry_t ADMIN_IO_OBCQ[128]     @ 0x0BC40 += 0x10;    // 0xBC40 - 0xC440
+    admin_io_osl_entry_t  ADMIN_IO_OSL[128]      @ 0x0C440 += 0x10;    // 0xC440 - 0xCC40
+    admin_io_cqe_t        ADMIN_IO_CQE_POOL[128] @ 0x0CC40 += 0x10;    // 0xCC40 - 0xD440
+
     // ─── IIC (Inbound IO) — 0x20-aligned ───
     isq_entry_t      ISQ[32]            @ 0x0E440 += 0x08;
     icq_entry_t      ICQ[32]            @ 0x0E540 += 0x10;
     io_sq_entry_t    IO_SQ[32]          @ 0x0E740 += 0x40;
     queue_shadow_t   ICQ_TAIL_SHADOW    @ 0x0EF40;
+
+    // ─── Admin (CP0) GDMA channel 0 (32 entries), inside the reserved Admin
+    // GDMA window 0x0F000 - 0x11824 — 0x20-aligned ───
+    queue_shadow_t        ADMIN_GDMA_CQ_PI_SHADOW @ 0x0F000;            // written by GDMA
+    queue_shadow_t        ADMIN_GDMA_DQ_CI_SHADOW @ 0x0F020;            // written by GDMA
+    admin_gdma_cq_entry_t ADMIN_GDMA_CQ[32]       @ 0x0F040 += 0x10;    // 0xF040 - 0xF240
+    admin_gdma_dq_entry_t ADMIN_GDMA_DQ[32]       @ 0x0F240 += 0x40;    // 0xF240 - 0xFA40
 
     // ─── OIC (Outbound IO) — 0x20-aligned ───
     osq_entry_t      OSQ[32]            @ 0x11840 += 0x10;
@@ -848,6 +1071,10 @@ addrmap io_gsram {
     osq_entry_t        BULK_FP2_OSQ[32]         @ 0x1A780 += 0x10;  // 0x1A780 - 0x1A980
     ocq_entry_t        BULK_FP2_OCQ[32]         @ 0x1A980 += 0x10;  // 0x1A980 - 0x1AB80
     queue_shadow_t     BULK_FP2_OCQ_TAIL_SHADOW @ 0x1AB80;
+
+    // ─── Admin (CP0) DMA buffer — GDMA-reachable; between the bulk rings
+    // and the HSM heap ───
+    admin_dma_buf_t    ADMIN_DMA_BUF            @ 0x1AC60;          // 0x1AC60 - 0x1FC40
 
     // ─── Heap (per-IO buffers) — 34 SRAM slots: 0..31 host (IIC), 32 admin,
     //     33 self-test (CAST). IO_META stays 33: only host+admin slots carry

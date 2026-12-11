@@ -10,6 +10,7 @@ use clap::Parser;
 use xshell::cmd;
 use xshell::Shell;
 
+use crate::fw_util::admin_features;
 use crate::fw_util::FwPaths;
 use crate::fw_util::NIGHTLY_TOOLCHAIN;
 use crate::Xtask;
@@ -26,6 +27,10 @@ pub struct Build {
     /// Build without the crate's default features.
     #[clap(long)]
     pub no_default_features: bool,
+
+    /// Features to include in the admin firmware build.
+    #[clap(long)]
+    pub admin_features: Option<String>,
 }
 
 impl Xtask for Build {
@@ -33,6 +38,9 @@ impl Xtask for Build {
         let sh = Shell::new()?;
         let fw = FwPaths::new(&ctx)?;
         let toolchain = format!("+{NIGHTLY_TOOLCHAIN}");
+        // Before any build, so that a refused combination changes no image.
+        let admin_features =
+            admin_features(self.features.as_deref(), self.admin_features.as_deref())?;
 
         // SP firmware workspace, honouring the requested feature selection.
         {
@@ -62,6 +70,20 @@ impl Xtask for Build {
             log::info!("Building fastpath PQC firmware...");
             cmd!(sh, "cargo {toolchain} build --release").run()?;
             log::info!("Fastpath PQC firmware build complete.");
+        }
+
+        {
+            let _dir = sh.push_dir(&fw.admin_dir);
+
+            let mut args = vec![toolchain.as_str(), "build", "--release"];
+            if !admin_features.is_empty() {
+                args.push("--features");
+                args.push(&admin_features);
+            }
+
+            log::info!("Building admin firmware...");
+            cmd!(sh, "cargo {args...}").run()?;
+            log::info!("Admin firmware build complete.");
         }
 
         Ok(())

@@ -630,7 +630,8 @@ impl UnoHsmPal {
     ///   runs when `SetResource` arrives.
     ///
     /// Re-enabling an already-`Enabled` partition preserves its keys, PSKs,
-    /// and nonce.
+    /// and nonce, as does enabling one the host provisioned further
+    /// (`Initializing | Initialized`).
     /// Certificates and BK_BOOT are out of scope.
     ///
     /// A PF left `Faulted` by a failed PCIe-reset free is freed again first,
@@ -663,8 +664,12 @@ impl UnoHsmPal {
                 part.set_state(HsmPartState::Enabled);
                 Ok(())
             }
-            // Idempotent re-enable (e.g. an Admin/driver retry).
-            HsmPartState::Enabled => Ok(()),
+            // Idempotent re-enable (e.g. an Admin/driver retry), also of a
+            // partition the host provisioned further, as in the reference
+            // firmware, whose enable only marks the partition enabled.
+            HsmPartState::Enabled | HsmPartState::Initializing | HsmPartState::Initialized => {
+                Ok(())
+            }
             _ => Err(HsmError::InvalidArg),
         }
     }
@@ -680,7 +685,9 @@ impl UnoHsmPal {
     /// session-key cleanup fails, mappings are kept so the operation can be
     /// retried.
     ///
-    /// Returns [`HsmError::InvalidArg`] for an illegal transition.
+    /// Idempotent, as in the reference firmware: a partition that is not
+    /// enabled (in any other state) is left as it is, so that the Admin's
+    /// retry of a disable whose reply it did not get succeeds.
     pub(crate) async fn part_disable(&self, pid: HsmPartId) -> HsmResult<()> {
         let part = PartStore::partition(pid)?;
         match part.state()? {
@@ -703,7 +710,10 @@ impl UnoHsmPal {
                 part.set_state(HsmPartState::Disabled);
                 Ok(())
             }
-            _ => Err(HsmError::InvalidArg),
+            HsmPartState::Unallocated
+            | HsmPartState::Allocated
+            | HsmPartState::Disabled
+            | HsmPartState::Faulted => Ok(()),
         }
     }
 
