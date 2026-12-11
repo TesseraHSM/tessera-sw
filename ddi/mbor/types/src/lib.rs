@@ -981,40 +981,6 @@ pub enum DdiKeyType {
     RsaUnwrap = 0xffff,
 }
 
-/// DDI Session Kind Enumeration
-pub enum DdiSessionKind {
-    /// No Session
-    None,
-
-    /// User Session
-    User,
-}
-
-impl From<DdiOp> for DdiSessionKind {
-    /// Converts to this type from the input type.
-    fn from(value: DdiOp) -> Self {
-        match value {
-            DdiOp::Invalid
-            | DdiOp::GetApiRev
-            | DdiOp::GetDeviceInfo
-            | DdiOp::GetCertChainInfo
-            | DdiOp::GetCertificate
-            | DdiOp::ShaDigest
-            | DdiOp::GetEstablishCredEncryptionKey
-            | DdiOp::EstablishCredential
-            | DdiOp::GetSessionEncryptionKey
-            | DdiOp::OpenSession
-            | DdiOp::InitBk3
-            | DdiOp::GetSealedBk3
-            | DdiOp::SetSealedBk3
-            | DdiOp::SetInitBk3Pin
-            | DdiOp::SecureInitBk3 => DdiSessionKind::None,
-
-            _ => DdiSessionKind::User,
-        }
-    }
-}
-
 /// DDI Error
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum MborError {

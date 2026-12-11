@@ -3,12 +3,10 @@
 
 //! Suite-private helpers for the `RawKeyImport` integration tests.
 
-use tsra_crypto::Rng;
 use tsra_ddi::Ddi;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_test_hooks::helper_get_priv_key;
 use tsra_ddi_mbor_test_hooks::helper_raw_key_import;
-use tsra_ddi_mbor_types::DdiDeviceKind;
 use tsra_ddi_mbor_types::DdiKeyAvailability;
 use tsra_ddi_mbor_types::DdiKeyType;
 use tsra_ddi_mbor_types::DdiKeyUsage;
@@ -16,29 +14,15 @@ use tsra_ddi_mbor_types::DdiStatus;
 
 use crate::common::*;
 
-/// Skip the test when the device is not physical (the hooks are hardware-only).
-pub(super) fn require_physical_device(dev: &mut <DdiTest as Ddi>::Dev) -> bool {
-    if get_device_kind(dev) != DdiDeviceKind::Physical {
-        println!("Physical device NOT found. Test only supported on physical device.");
-        return false;
-    }
-    true
-}
-
 pub(super) fn import_and_verify(
     dev: &mut <DdiTest as Ddi>::Dev,
     session_id: u16,
     raw_key: &[u8],
     key_type: DdiKeyType,
     usage: DdiKeyUsage,
-) -> bool {
+) {
     let properties = helper_key_properties(usage, DdiKeyAvailability::App);
     let resp = helper_raw_key_import(dev, Some(session_id), raw_key, key_type, properties);
-    if let Err(err) = &resp {
-        if is_unsupported_cmd(err) {
-            return false;
-        }
-    }
 
     let resp = resp.unwrap().data;
     assert_ne!(resp.key_id, 0);
@@ -48,7 +32,6 @@ pub(super) fn import_and_verify(
         .data;
     assert_eq!(stored.key_kind, normalized_key_type(key_type));
     assert_eq!(stored.key_data.as_slice(), raw_key);
-    true
 }
 
 fn normalized_key_type(key_type: DdiKeyType) -> DdiKeyType {
@@ -73,18 +56,6 @@ pub(super) fn rsa2k_private_key() -> Vec<u8> {
     key
 }
 
-pub(super) fn require_raw_key_import(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> bool {
-    let mut probe = [0u8; 32];
-    Rng::rand_bytes(&mut probe).unwrap();
-    import_and_verify(
-        dev,
-        session_id,
-        &probe,
-        DdiKeyType::Secret256,
-        DdiKeyUsage::Derive,
-    )
-}
-
 pub(super) fn expect_import_error(
     dev: &mut <DdiTest as Ddi>::Dev,
     session_id: u16,
@@ -93,9 +64,6 @@ pub(super) fn expect_import_error(
     availability: DdiKeyAvailability,
     expected: DdiStatus,
 ) {
-    if !require_raw_key_import(dev, session_id) {
-        return;
-    }
     let key = [0x5au8; 32];
     let properties = helper_key_properties(usage, availability);
     let resp = helper_raw_key_import(dev, Some(session_id), &key, key_type, properties);
@@ -108,9 +76,6 @@ pub(super) fn expect_rsa2k_import_error(
     usage: DdiKeyUsage,
     expected: DdiStatus,
 ) {
-    if !require_raw_key_import(dev, session_id) {
-        return;
-    }
     let key = rsa2k_private_key();
     let properties = helper_key_properties(usage, DdiKeyAvailability::App);
     let resp = helper_raw_key_import(

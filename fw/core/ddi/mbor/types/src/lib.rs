@@ -243,34 +243,6 @@ pub enum DdiAesKeySize {
     AesGcmBulk256Unapproved = 6,
 }
 
-// ── Session kind ───────────────────────────────────────────────────────
-
-pub enum DdiSessionKind {
-    None,
-    User,
-}
-
-impl From<DdiOp> for DdiSessionKind {
-    fn from(value: DdiOp) -> Self {
-        match value {
-            DdiOp::Invalid
-            | DdiOp::GetApiRev
-            | DdiOp::GetDeviceInfo
-            | DdiOp::GetCertChainInfo
-            | DdiOp::GetCertificate
-            | DdiOp::ShaDigest
-            | DdiOp::GetEstablishCredEncryptionKey
-            | DdiOp::EstablishCredential
-            | DdiOp::GetSessionEncryptionKey
-            | DdiOp::OpenSession
-            | DdiOp::InitBk3
-            | DdiOp::GetSealedBk3
-            | DdiOp::SetSealedBk3 => DdiSessionKind::None,
-            _ => DdiSessionKind::User,
-        }
-    }
-}
-
 // ── Shared structs ─────────────────────────────────────────────────────
 
 #[derive(Debug, Ddi, PartialEq, Eq, Clone, Copy)]
