@@ -31,6 +31,8 @@
 //!   features this image has.
 //! - [`get_priv_key`] / [`raw_key_import`] — FIPS-validation action handlers.
 //! - [`get_rng`] — the `GetRng` FIPS-validation action handler.
+//! - [`neg_pct`] — `TriggerNegativePctFailure` support; requires both
+//!   `tsra_test_hooks` and `fips_validation_hooks`.
 //!
 //! # Test hooks are in-session commands
 //!
@@ -58,6 +60,10 @@
 //! `TestCapabilities` is TestAction value 28, enabled by either feature; it
 //! replaces the standalone opcode 2009. The host package and firmware must
 //! use the same action selectors and payload schemas.
+//!
+//! `TriggerNegativePctFailure` uses TestAction value 15 with the payload
+//! `{1: neg_pct_skip_cnt: u8, 2: pct_kind: u32}`, both required, and requires
+//! both `tsra_test_hooks` and `fips_validation_hooks`; see [`neg_pct`].
 
 use core::future::Future;
 use core::pin::Pin;
@@ -72,6 +78,8 @@ mod common;
 mod get_priv_key;
 #[cfg(feature = "fips_validation_hooks")]
 mod get_rng;
+#[cfg(all(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
+pub(crate) mod neg_pct;
 #[cfg(feature = "tsra_test_hooks")]
 mod negative_self_test;
 #[cfg(feature = "fips_validation_hooks")]
