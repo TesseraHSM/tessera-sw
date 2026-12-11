@@ -38,6 +38,9 @@ mod rustup_component_add;
 mod setup;
 mod validate_members;
 
+/// Pinned nightly toolchain; keep in sync with `.github\workflows\rust.yml`.
+const NIGHTLY_TOOLCHAIN: &str = "nightly-2026-11-17";
+
 /// Common context passed into every Xtask
 #[derive(Clone)]
 pub struct XtaskCtx {
