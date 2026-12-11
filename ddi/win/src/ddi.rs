@@ -247,6 +247,9 @@ impl Drop for DeviceInfoSet {
     }
 }
 
+/// Reserved bits (31:24) of the PCI_SEGMENT_BUS_NUMBER bus value.
+const PCI_SEGMENT_BUS_RESERVED_MASK: u32 = 0xff00_0000;
+
 fn pci_location(pci_info: &[u8]) -> DdiResult<(u32, u32, u32)> {
     let end = pci_info
         .iter()
@@ -264,7 +267,9 @@ fn pci_location(pci_info: &[u8]) -> DdiResult<(u32, u32, u32)> {
             .map_err(|_| DdiError::DeviceInfoIoctlInvalidData)
     };
     let location = (parse(bus)?, parse(device)?, parse(function)?);
-    if location.0 > 255 || location.1 > 31 || location.2 > 7 {
+    // The bus value is a PCI_SEGMENT_BUS_NUMBER: bus in bits 7:0, segment in
+    // bits 23:8 (non-zero in VMs, so it can exceed 255), reserved in bits 31:24.
+    if location.0 & PCI_SEGMENT_BUS_RESERVED_MASK != 0 || location.1 > 31 || location.2 > 7 {
         return Err(DdiError::DeviceInfoIoctlInvalidData);
     }
     Ok(location)
@@ -565,10 +570,19 @@ mod tests {
             pci_location(b"MCR:0:4:0\0").expect("PCI location"),
             (0, 4, 0)
         );
+        assert_eq!(
+            pci_location(b"MCR:256:4:0\0").expect("PCI location"),
+            (256, 4, 0)
+        );
+        assert_eq!(
+            pci_location(b"MCR:16777215:31:7\0").expect("PCI location"),
+            (0x00ff_ffff, 31, 7)
+        );
         for invalid in [
             &b"MCR:0:4:0"[..],
             &b"MCR:0:4\0"[..],
-            &b"MCR:256:4:0\0"[..],
+            &b"MCR:16777216:4:0\0"[..],
+            &b"MCR:4294967295:4:0\0"[..],
             &b"MCR:0:32:0\0"[..],
             &b"MCR:0:4:8\0"[..],
             &b"MCR:0:4:0:1\0"[..],
