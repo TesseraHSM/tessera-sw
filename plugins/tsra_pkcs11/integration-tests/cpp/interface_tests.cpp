@@ -60,7 +60,7 @@ TEST_F(interfaces, list_is_3_1_then_3_0_then_2_40)
         EXPECT_STREQ("PKCS 11", reinterpret_cast<const char *>(list[i].pInterfaceName));
         EXPECT_EQ(want[i].major, version_of(list[i]).major);
         EXPECT_EQ(want[i].minor, version_of(list[i]).minor);
-        EXPECT_EQ(0u, list[i].flags) << "no CKF_INTERFACE_FORK_SAFE until fork is handled";
+        EXPECT_EQ(0u, list[i].flags) << "the interface is not fork safe: a child starts fresh";
     }
 }
 
@@ -121,7 +121,8 @@ TEST_F(interfaces, lookups_that_match_nothing_are_refused)
     CK_INTERFACE_PTR iface = nullptr;
     EXPECT_EQ(nullptr, lookup(2, 11));
     EXPECT_EQ(nullptr, lookup(3, 2));
-    EXPECT_EQ(nullptr, lookup(3, 1, CKF_INTERFACE_FORK_SAFE)) << "no interface is fork safe yet";
+    EXPECT_EQ(nullptr, lookup(3, 1, CKF_INTERFACE_FORK_SAFE))
+        << "the interface is not fork safe: a child starts fresh";
     EXPECT_CKR(
         CKR_ARGUMENTS_BAD,
         p11_3()->C_GetInterface((CK_UTF8CHAR_PTR) "Vendor", nullptr, &iface, 0)

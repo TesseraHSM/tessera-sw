@@ -11,22 +11,32 @@
  *
  * Covers: directory create + owner-only verification, path-traversal rejection,
  * atomic write (0600, no leftover temp), read + two-call absence semantics,
- * idempotent unlink, oversize rejection, an empty file read as corrupt, a stale
- * temp file never reused, create refusing to replace, FIFOs refused without
- * blocking, and cross-process exclusion via the advisory lock (K children each
- * doing M locked read-modify-writes must total exactly K*M, which a
- * non-exclusive lock would miss by losing updates). The directory fsync failures that writes and
- * unlinks report need a failing filesystem and are not provoked here.
+ * idempotent unlink, oversize rejection, a write over the file size limit
+ * refused as a full token, an empty file read as corrupt, the temp files of
+ * other writers and crashes (the OpenSSL provider's included, one of them a
+ * link to another file) neither removed nor written through, two processes
+ * writing one name without a lock (every write succeeds and every read sees one
+ * whole value; a single writer is the positive control), create refusing to
+ * replace, FIFOs refused without blocking, and cross-process exclusion via the
+ * advisory lock (K children each doing M locked read-modify-writes must total
+ * exactly K*M, which a non-exclusive lock would miss by losing updates). The
+ * directory fsync failures that writes and unlinks report need a failing
+ * filesystem and are not provoked here.
  */
 
 #define _DEFAULT_SOURCE
 
 #include "tsra_pkcs11_store_io.h"
 
+#include <dirent.h>
 #include <fcntl.h>
+#include <fnmatch.h>
+#include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -69,12 +79,102 @@ static nlink_t file_links(const char *dir, const char *name)
     return (stat(path, &st) == 0) ? st.st_nlink : 0;
 }
 
-static int file_exists(const char *dir, const char *name)
+/* How many temp files of `name` (".<name>.<anything>tmp") `dir` holds. */
+static int temps_of(const char *dir, const char *name)
 {
-    char path[8192];
-    snprintf(path, sizeof(path), "%s/%s", dir, name);
-    struct stat st;
-    return stat(path, &st) == 0;
+    char pattern[P11_STORE_MAX_NAME_LEN + sizeof("..*tmp")];
+    snprintf(pattern, sizeof(pattern), ".%s.*tmp", name);
+    DIR *d = opendir(dir);
+    if (d == NULL)
+    {
+        return -1;
+    }
+    int n = 0;
+    for (struct dirent *e = readdir(d); e != NULL; e = readdir(d))
+    {
+        n += (fnmatch(pattern, e->d_name, 0) == 0);
+    }
+    closedir(d);
+    return n;
+}
+
+/* Unlocked writes per writer in the cases below. */
+#define P11_TEST_WRITES 100
+
+/* The size of the values the unlocked writers below write. */
+#define P11_TEST_VALUE_LEN 4096
+
+/* One writer: `iters` unlocked writes of `name`, each a whole value of byte
+ * `fill`; exits 0 when every write succeeded. */
+static void child_write(const char *dir, const char *name, unsigned char fill, int iters)
+{
+    unsigned char value[P11_TEST_VALUE_LEN];
+    memset(value, fill, sizeof(value));
+    for (int i = 0; i < iters; i++)
+    {
+        if (tsra_pkcs11_store_write(dir, name, value, sizeof(value)) != CKR_OK)
+        {
+            _exit(1);
+        }
+    }
+    _exit(0);
+}
+
+/* Start `writers` children writing `name` and read it until they are done.
+ * True when every child succeeded, every read found one whole value, and at
+ * least one read ran. */
+static bool unlocked_writers(const char *dir, const char *name, int writers, int iters)
+{
+    unsigned char first[P11_TEST_VALUE_LEN];
+    memset(first, 'a', sizeof(first));
+    if (tsra_pkcs11_store_write(dir, name, first, sizeof(first)) != CKR_OK)
+    {
+        return false;
+    }
+    pid_t kids[2] = { 0, 0 };
+    bool kids_ok = (writers >= 1) && (writers <= 2);
+    for (int k = 0; kids_ok && (k < writers); k++)
+    {
+        kids[k] = fork();
+        if (kids[k] == 0)
+        {
+            child_write(dir, name, (unsigned char)('b' + k), iters);
+        }
+        kids_ok = (kids[k] > 0);
+    }
+    bool whole = true;
+    int reads = 0;
+    int running = writers;
+    while (running > 0)
+    {
+        unsigned char *buf = NULL;
+        size_t len = 0;
+        CK_RV rv = tsra_pkcs11_store_read(dir, name, &buf, &len);
+        bool same = (rv == CKR_OK) && (buf != NULL) && (len == P11_TEST_VALUE_LEN);
+        for (size_t i = 1; same && (i < len); i++)
+        {
+            same = (buf[i] == buf[0]);
+        }
+        whole = whole && same;
+        reads++;
+        free(buf);
+        running = 0;
+        for (int k = 0; k < writers; k++)
+        {
+            int st = 0;
+            pid_t done = (kids[k] > 0) ? waitpid(kids[k], &st, WNOHANG) : -1;
+            if (done == 0)
+            {
+                running++;
+            }
+            else if (kids[k] > 0)
+            {
+                kids_ok = kids_ok && (done == kids[k]) && WIFEXITED(st) && (WEXITSTATUS(st) == 0);
+                kids[k] = 0; /* reaped */
+            }
+        }
+    }
+    return kids_ok && whole && (reads > 0);
 }
 
 /* One child: M iterations of lock -> read counter -> +1 -> write -> unlock. */
@@ -162,7 +262,7 @@ int main(void)
     }
     CHECK(tsra_pkcs11_store_write(store, "obj1", payload, sizeof(payload)) == CKR_OK, "write obj1");
     CHECK(file_mode(store, "obj1") == 0600, "obj1 is 0600");
-    CHECK(!file_exists(store, ".obj1.tmp"), "no leftover temp after write");
+    CHECK(temps_of(store, "obj1") == 0, "no leftover temp after write");
     unsigned char *rd = NULL;
     size_t rdlen = 0;
     CHECK(
@@ -210,6 +310,28 @@ int main(void)
         "zero-length write rejected (the store never writes an empty file)"
     );
 
+    /* A file size limit counts as a full token, as a full disk or quota does.
+     * The limit stands in for a full disk, which needs root; it holds for root
+     * too. With SIGXFSZ ignored the write fails with EFBIG. */
+    CHECK(tsra_pkcs11_store_write(store, "capped", payload, 10) == CKR_OK, "write capped");
+    struct rlimit saved;
+    bool limited = (getrlimit(RLIMIT_FSIZE, &saved) == 0) && (signal(SIGXFSZ, SIG_IGN) != SIG_ERR);
+    struct rlimit none = { 0, saved.rlim_max };
+    limited = limited && (setrlimit(RLIMIT_FSIZE, &none) == 0);
+    CK_RV capped_rv =
+        limited ? tsra_pkcs11_store_write(store, "capped", payload, sizeof(payload)) : CKR_OK;
+    limited = limited && (setrlimit(RLIMIT_FSIZE, &saved) == 0);
+    CHECK(
+        limited && (capped_rv == CKR_DEVICE_MEMORY),
+        "write over the file size limit (EFBIG) -> CKR_DEVICE_MEMORY"
+    );
+    CHECK(
+        (tsra_pkcs11_store_read(store, "capped", &rd, &rdlen) == CKR_OK) && (rdlen == 10) &&
+            (temps_of(store, "capped") == 0),
+        "the refused write keeps the old content and leaves no temp file"
+    );
+    free(rd);
+
     /* An empty file is corrupt, not absent. */
     char path[8192];
     snprintf(path, sizeof(path), "%s/empty", store);
@@ -225,30 +347,55 @@ int main(void)
         "read of an empty file -> CKR_FUNCTION_FAILED"
     );
 
-    /* A stale temp file (here a second link to another file, mode 0644) is
-     * replaced, never written through. */
+    /* The temp files of other writers and of crashes are neither removed nor
+     * written through: the OpenSSL provider's ".<name>.tmp", here a second
+     * link to another file with mode 0644, and another writer's. */
     CHECK(
         tsra_pkcs11_store_write(store, "victim", payload, sizeof(payload)) == CKR_OK,
         "write victim"
     );
     char victim[8192];
     snprintf(victim, sizeof(victim), "%s/victim", store);
-    snprintf(path, sizeof(path), "%s/.obj2.tmp", store);
-    CHECK(link(victim, path) == 0 && chmod(path, 0644) == 0, "plant .obj2.tmp as a link to victim");
+    snprintf(path, sizeof(path), "%s/.obj3.tmp", store);
+    bool planted = (link(victim, path) == 0) && (chmod(path, 0644) == 0);
+    static const char other[] = ".obj3.0123456789abcdef.tmp";
+    snprintf(path, sizeof(path), "%s/%s", store, other);
+    int pfd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    planted = planted && (pfd >= 0) && (write(pfd, "x", 1) == 1);
+    if (pfd >= 0)
+    {
+        close(pfd);
+    }
+    CHECK(planted, "plant the provider's and another writer's temp file of obj3");
+    CHECK(tsra_pkcs11_store_write(store, "obj3", payload, 10) == CKR_OK, "write obj3 next to them");
     CHECK(
-        tsra_pkcs11_store_write(store, "obj2", payload, 10) == CKR_OK,
-        "write obj2 over the plant"
-    );
-    CHECK(
-        tsra_pkcs11_store_read(store, "victim", &rd, &rdlen) == CKR_OK && rd != NULL &&
-            rdlen == sizeof(payload),
-        "victim is untouched"
+        (tsra_pkcs11_store_read(store, ".obj3.tmp", &rd, &rdlen) == CKR_OK) && (rd != NULL) &&
+            (rdlen == sizeof(payload)) && (file_links(store, "victim") == 2),
+        "the provider's temp file stays a link to victim, which is untouched"
     );
     free(rd);
     CHECK(
-        file_mode(store, "obj2") == 0600 && file_links(store, "obj2") == 1 &&
-            file_links(store, "victim") == 1 && !file_exists(store, ".obj2.tmp"),
-        "obj2 is a fresh 0600 inode, sharing nothing with victim"
+        (tsra_pkcs11_store_read(store, other, &rd, &rdlen) == CKR_OK) && (rd != NULL) &&
+            (rdlen == 1) && (rd[0] == 'x'),
+        "the other writer's temp file keeps its content"
+    );
+    free(rd);
+    CHECK(
+        (file_mode(store, "obj3") == 0600) && (file_links(store, "obj3") == 1) &&
+            (temps_of(store, "obj3") == 2),
+        "obj3 is a fresh 0600 inode, and only the two planted temp files are left"
+    );
+
+    /* Two processes writing one name without a lock, as the SDK writes some
+     * resiliency names: no write fails and no read sees a mix. A single writer
+     * first, as the positive control. */
+    CHECK(
+        unlocked_writers(store, "w1", 1, P11_TEST_WRITES),
+        "one writer: every write and read is whole"
+    );
+    CHECK(
+        unlocked_writers(store, "w2", 2, P11_TEST_WRITES),
+        "two writers: every write and read is whole"
     );
 
     /* create publishes a new name only. */
@@ -260,7 +407,7 @@ int main(void)
     CHECK(
         tsra_pkcs11_store_read(store, "c1", &rd, &rdlen) == CKR_OK && rdlen == 10 &&
             file_mode(store, "c1") == 0600 && file_links(store, "c1") == 1 &&
-            !file_exists(store, ".c1.tmp"),
+            (temps_of(store, "c1") == 0),
         "c1 kept its first content, one link, no leftover temp"
     );
     free(rd);

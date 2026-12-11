@@ -15,12 +15,14 @@
 
 CK_RV C_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList, CK_ULONG_PTR pulCount)
 {
-    if (!g_tsra_pkcs11.initialized)
+    CK_RV rv = tsra_pkcs11_lock_initialized();
+    if (rv != CKR_OK)
     {
-        return CKR_CRYPTOKI_NOT_INITIALIZED;
+        return rv;
     }
     if (pulCount == NULL_PTR)
     {
+        tsra_pkcs11_unlock();
         return CKR_ARGUMENTS_BAD;
     }
     (void)tokenPresent; /* every discovered partition has a token present */
@@ -29,11 +31,13 @@ CK_RV C_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList, CK_ULONG_PT
     if (pSlotList == NULL_PTR)
     {
         *pulCount = n;
+        tsra_pkcs11_unlock();
         return CKR_OK;
     }
     if (*pulCount < n)
     {
         *pulCount = n;
+        tsra_pkcs11_unlock();
         return CKR_BUFFER_TOO_SMALL;
     }
     for (CK_ULONG i = 0; i < n; i++)
@@ -41,21 +45,25 @@ CK_RV C_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList, CK_ULONG_PT
         pSlotList[i] = i; /* slot id == index */
     }
     *pulCount = n;
+    tsra_pkcs11_unlock();
     return CKR_OK;
 }
 
 CK_RV C_GetSlotInfo(CK_SLOT_ID slotID, CK_SLOT_INFO_PTR pInfo)
 {
-    if (!g_tsra_pkcs11.initialized)
+    CK_RV rv = tsra_pkcs11_lock_initialized();
+    if (rv != CKR_OK)
     {
-        return CKR_CRYPTOKI_NOT_INITIALIZED;
+        return rv;
     }
     if (pInfo == NULL_PTR)
     {
+        tsra_pkcs11_unlock();
         return CKR_ARGUMENTS_BAD;
     }
     if (slotID >= g_tsra_pkcs11.slot_count)
     {
+        tsra_pkcs11_unlock();
         return CKR_SLOT_ID_INVALID;
     }
     tsra_pkcs11_slot_t *slot = &g_tsra_pkcs11.slots[slotID];
@@ -77,30 +85,36 @@ CK_RV C_GetSlotInfo(CK_SLOT_ID slotID, CK_SLOT_INFO_PTR pInfo)
     pInfo->hardwareVersion.major = 1;
     pInfo->firmwareVersion.major = (CK_BYTE)slot->api_rev_major;
     pInfo->firmwareVersion.minor = (CK_BYTE)slot->api_rev_minor;
+    tsra_pkcs11_unlock();
     return CKR_OK;
 }
 
 CK_RV C_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo)
 {
-    if (!g_tsra_pkcs11.initialized)
+    CK_RV rv = tsra_pkcs11_lock_initialized();
+    if (rv != CKR_OK)
     {
-        return CKR_CRYPTOKI_NOT_INITIALIZED;
+        return rv;
     }
     if (pInfo == NULL_PTR)
     {
+        tsra_pkcs11_unlock();
         return CKR_ARGUMENTS_BAD;
     }
     if (slotID >= g_tsra_pkcs11.slot_count)
     {
+        tsra_pkcs11_unlock();
         return CKR_SLOT_ID_INVALID;
     }
     tsra_pkcs11_slot_t *slot = &g_tsra_pkcs11.slots[slotID];
     if (!slot->present)
     {
+        tsra_pkcs11_unlock();
         return CKR_TOKEN_NOT_PRESENT;
     }
     if (!slot->token_recognized)
     {
+        tsra_pkcs11_unlock();
         return CKR_TOKEN_NOT_RECOGNIZED;
     }
     memset(pInfo, 0, sizeof(*pInfo));
@@ -135,7 +149,6 @@ CK_RV C_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo)
     /* The session table is module-wide, so its size bounds every token. */
     pInfo->ulMaxSessionCount = TSRA_PKCS11_MAX_SESSIONS;
     pInfo->ulMaxRwSessionCount = TSRA_PKCS11_MAX_SESSIONS;
-    tsra_pkcs11_lock();
     for (size_t i = 0; i < TSRA_PKCS11_MAX_SESSIONS; i++)
     {
         const tsra_pkcs11_session_t *s = &g_tsra_pkcs11.sessions[i];
@@ -148,7 +161,6 @@ CK_RV C_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo)
             }
         }
     }
-    tsra_pkcs11_unlock();
     /* TSRA credentials PIN is a fixed 16-byte value. */
     pInfo->ulMaxPinLen = TSRA_PKCS11_MAX_PIN_LEN;
     pInfo->ulMinPinLen = TSRA_PKCS11_MIN_PIN_LEN;
@@ -161,6 +173,7 @@ CK_RV C_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo)
     pInfo->firmwareVersion.minor = (CK_BYTE)slot->api_rev_minor;
     /* No on-token clock: leave utcTime blank (space-padded). */
     tsra_pkcs11_pad_str(pInfo->utcTime, sizeof(pInfo->utcTime), "");
+    tsra_pkcs11_unlock();
     return CKR_OK;
 }
 
@@ -170,19 +183,24 @@ CK_RV C_GetMechanismList(
     CK_ULONG_PTR pulCount
 )
 {
-    if (!g_tsra_pkcs11.initialized)
+    CK_RV rv = tsra_pkcs11_lock_initialized();
+    if (rv != CKR_OK)
     {
-        return CKR_CRYPTOKI_NOT_INITIALIZED;
+        return rv;
     }
     if (pulCount == NULL_PTR)
     {
+        tsra_pkcs11_unlock();
         return CKR_ARGUMENTS_BAD;
     }
     if (slotID >= g_tsra_pkcs11.slot_count)
     {
+        tsra_pkcs11_unlock();
         return CKR_SLOT_ID_INVALID;
     }
-    if (!g_tsra_pkcs11.slots[slotID].token_recognized)
+    bool recognized = g_tsra_pkcs11.slots[slotID].token_recognized;
+    tsra_pkcs11_unlock(); /* the mechanism table below is constant */
+    if (!recognized)
     {
         return CKR_TOKEN_NOT_RECOGNIZED;
     }
@@ -207,19 +225,24 @@ CK_RV C_GetMechanismList(
 
 CK_RV C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_MECHANISM_INFO_PTR pInfo)
 {
-    if (!g_tsra_pkcs11.initialized)
+    CK_RV rv = tsra_pkcs11_lock_initialized();
+    if (rv != CKR_OK)
     {
-        return CKR_CRYPTOKI_NOT_INITIALIZED;
+        return rv;
     }
     if (pInfo == NULL_PTR)
     {
+        tsra_pkcs11_unlock();
         return CKR_ARGUMENTS_BAD;
     }
     if (slotID >= g_tsra_pkcs11.slot_count)
     {
+        tsra_pkcs11_unlock();
         return CKR_SLOT_ID_INVALID;
     }
-    if (!g_tsra_pkcs11.slots[slotID].token_recognized)
+    bool recognized = g_tsra_pkcs11.slots[slotID].token_recognized;
+    tsra_pkcs11_unlock(); /* the mechanism table below is constant */
+    if (!recognized)
     {
         return CKR_TOKEN_NOT_RECOGNIZED;
     }

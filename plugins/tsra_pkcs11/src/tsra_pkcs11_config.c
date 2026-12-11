@@ -5,6 +5,8 @@
 #include "tsra_pkcs11_store_io.h"
 #include "tsra_pkcs11_wipe.h"
 
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +28,10 @@ static const struct
     { "persist", TSRA_PKCS11_ENV_PERSIST, offsetof(tsra_pkcs11_config, store_persist), false },
     { "debug", TSRA_PKCS11_ENV_DEBUG, offsetof(tsra_pkcs11_config, debug), false },
     { "obk_path", TSRA_PKCS11_ENV_OBK_PATH, offsetof(tsra_pkcs11_config, obk_path), true },
+    { "resiliency_dir",
+      TSRA_PKCS11_ENV_RESILIENCY_DIR,
+      offsetof(tsra_pkcs11_config, resiliency_dir),
+      true },
 };
 #define P11_SETTING_COUNT (sizeof(settings) / sizeof(settings[0]))
 
@@ -89,6 +95,95 @@ static const char *strip_file_prefix(const char *path)
 static bool path_is_safe(const char *path)
 {
     return (path != NULL) && (path[0] == '/') && (strstr(path, "..") == NULL);
+}
+
+/* The next component of the path at `p`, past separators and "." components,
+ * with its length in *len; NULL at the end. */
+static const char *next_component(const char *p, size_t *len)
+{
+    for (;;)
+    {
+        p += strspn(p, "/");
+        if (*p == '\0')
+        {
+            return NULL;
+        }
+        *len = strcspn(p, "/");
+        if ((*len != 1) || (p[0] != '.'))
+        {
+            return p;
+        }
+        p += *len;
+    }
+}
+
+/* Whether the absolute path `inner` is `outer` or lies below it, compared
+ * component by component, so "/a//b/" and "/a/./b" are "/a/b". Paths with ".."
+ * never get here (path_is_safe); symbolic links are not resolved. */
+static bool path_within(const char *outer, const char *inner)
+{
+    size_t olen = 0;
+    size_t ilen = 0;
+    const char *o = next_component(outer, &olen);
+    const char *i = next_component(inner, &ilen);
+    while (o != NULL)
+    {
+        if ((i == NULL) || (olen != ilen) || (memcmp(o, i, olen) != 0))
+        {
+            return false;
+        }
+        o = next_component(o + olen, &olen);
+        i = next_component(i + ilen, &ilen);
+    }
+    return true;
+}
+
+/* `path` with its longest existing prefix resolved by realpath(), so links in
+ * directories that exist are followed; the components the module has yet to
+ * create are kept as written. False when an existing prefix cannot be
+ * resolved for another reason than not existing, or the result does not fit. */
+static bool resolve_existing(const char *path, char *out, size_t outlen)
+{
+    char prefix[TSRA_PKCS11_PATH_LEN];
+    size_t len = strlen(path);
+    if (len >= sizeof(prefix))
+    {
+        return false;
+    }
+    memcpy(prefix, path, len + 1);
+    for (;;)
+    {
+        char real[PATH_MAX];
+        if (realpath(prefix, real) != NULL)
+        {
+            /* The rest starts with its "/", except after the root, whose
+             * resolved form "/" ends with one. */
+            int written = snprintf(out, outlen, "%s%s", real, path + strlen(prefix));
+            return (written >= 0) && ((size_t)written < outlen);
+        }
+        if ((errno != ENOENT) && (errno != ENOTDIR))
+        {
+            return false;
+        }
+        char *slash = strrchr(prefix, '/');
+        if (slash == NULL)
+        {
+            return false; /* not absolute; path_is_safe() refused it already */
+        }
+        slash[(slash == prefix) ? 1 : 0] = '\0'; /* "/srv" becomes "/" */
+    }
+}
+
+/* Whether `res` is `store` or lies below it, as written or once the links in
+ * the directories that exist are followed. When a path cannot be resolved,
+ * the comparison as written stands. */
+static bool dirs_overlap(const char *store, const char *res)
+{
+    char store_real[TSRA_PKCS11_PATH_LEN];
+    char res_real[TSRA_PKCS11_PATH_LEN];
+    return path_within(store, res) ||
+           (resolve_existing(store, store_real, sizeof(store_real)) &&
+            resolve_existing(res, res_real, sizeof(res_real)) && path_within(store_real, res_real));
 }
 
 /* Booleans are 1, 0, true or false in any case; anything else is refused, so a
@@ -318,6 +413,11 @@ CK_RV tsra_pkcs11_config_load(tsra_pkcs11_config *cfg)
     }
     memset(cfg, 0, sizeof(*cfg));
     memcpy(cfg->store_dir, TSRA_PKCS11_DEFAULT_STORE_DIR, sizeof(TSRA_PKCS11_DEFAULT_STORE_DIR));
+    memcpy(
+        cfg->resiliency_dir,
+        TSRA_PKCS11_DEFAULT_RESILIENCY_DIR,
+        sizeof(TSRA_PKCS11_DEFAULT_RESILIENCY_DIR)
+    );
     /* Taken once ahead of the file as well, so a refused file can be traced. */
     const char *debug = getenv(TSRA_PKCS11_ENV_DEBUG);
     if (debug != NULL)
@@ -336,6 +436,20 @@ CK_RV tsra_pkcs11_config_load(tsra_pkcs11_config *cfg)
             rv = CKR_GENERAL_ERROR;
         }
     }
+    /* The store keeps every slot N in "<store_dir>/slot-<N>", the resiliency
+     * directory keeps slot 0 in itself and slot N in "slot-<N>", and each of
+     * these directories has a ".lock". A resiliency directory at or inside
+     * the store can be one of the store's slot directories, so both would
+     * flock one ".lock": a recovery inside a store call (a sealed record goes
+     * through the device) then waits for the flock that call holds, and a
+     * second flock on a new descriptor waits for the first forever. A link
+     * in either path can do the same, so the check also follows the links
+     * in the directories that already exist. */
+    if ((rv == CKR_OK) && dirs_overlap(cfg->store_dir, cfg->resiliency_dir))
+    {
+        snprintf(cfg->error, sizeof(cfg->error), "resiliency_dir: equal to or inside store_dir");
+        rv = CKR_GENERAL_ERROR;
+    }
     if (rv == CKR_OK)
     {
         rv = load_credential(cfg, TSRA_PKCS11_ENV_ID, cfg->id, sizeof(cfg->id), &cfg->id_set);
@@ -350,15 +464,9 @@ CK_RV tsra_pkcs11_config_load(tsra_pkcs11_config *cfg)
             &cfg->default_pin_set
         );
     }
-#if defined(TSRA_WITH_HSM)
     if ((rv == CKR_OK) && !cfg->id_set)
     {
-        snprintf(
-            cfg->error,
-            sizeof(cfg->error),
-            "%s: required for HSM access",
-            TSRA_PKCS11_ENV_ID
-        );
+        snprintf(cfg->error, sizeof(cfg->error), "%s: required for HSM access", TSRA_PKCS11_ENV_ID);
         rv = CKR_GENERAL_ERROR;
     }
     /* Named, not read: C_Login reads the file, so the key never stays in
@@ -373,7 +481,6 @@ CK_RV tsra_pkcs11_config_load(tsra_pkcs11_config *cfg)
         );
         rv = CKR_GENERAL_ERROR;
     }
-#endif
     return rv;
 }
 

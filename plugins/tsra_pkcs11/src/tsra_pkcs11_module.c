@@ -9,8 +9,10 @@
 #include "tsra_pkcs11_hsm.h"
 #include "tsra_pkcs11_internal.h"
 #include "tsra_pkcs11_key.h"
+#include "tsra_pkcs11_store_io.h"
 
 #include <stdarg.h>
+#include <stdatomic.h>
 
 tsra_pkcs11_module_t g_tsra_pkcs11 = {
     .initialized = false,
@@ -28,8 +30,22 @@ void tsra_pkcs11_unlock(void)
     pthread_mutex_unlock(&g_tsra_pkcs11.lock);
 }
 
-/* The configuration's debug setting, applied by C_Initialize. */
-static bool log_enabled = false;
+CK_RV tsra_pkcs11_lock_initialized(void)
+{
+    tsra_pkcs11_lock();
+    if (!g_tsra_pkcs11.initialized)
+    {
+        tsra_pkcs11_unlock();
+        return CKR_CRYPTOKI_NOT_INITIALIZED;
+    }
+    return CKR_OK;
+}
+
+/*
+ * The configuration's debug setting, applied by C_Initialize. Atomic: a log
+ * call reads it without the lock, also outside every entry point's lock span.
+ */
+static _Atomic bool log_enabled = false;
 
 void tsra_pkcs11_log(const char *fmt, ...)
 {
@@ -160,9 +176,68 @@ static const tsra_pkcs11_store_cipher STORE_CIPHER = {
     .gcm = store_gcm,
 };
 
+/*
+ * Fork handling. A forked child inherits the module's state: the SDK's
+ * partition handles, device sessions and the device keys of active
+ * operations, which share the parent's connection to the device, and the
+ * session table and object store that refer to them. Releasing any of them in
+ * the child would close or delete the parent's on the device, so the child
+ * handler makes no SDK call and frees nothing. It only marks the module
+ * uninitialised: the child's C_Initialize starts over the inherited tables
+ * and leaks what they held, by design, and its C_Login opens a partition
+ * handle and a device session of its own. That is less than
+ * CKF_INTERFACE_FORK_SAFE promises (inherited sessions usable in the child),
+ * so no interface sets it.
+ *
+ * Nor does the child handler wipe the inherited state, so the child holds a
+ * copy of the parent's until it execs or exits: input that multi-part
+ * operations buffer (AES-GCM and AES-XTS input, a GCM AAD or an OAEP label, a
+ * CBC final block not yet collected), the state of running digests, the
+ * attribute values of objects kept in memory, and what the SDK keeps in its
+ * handles and streams.
+ * The session table holds operation state only as opaque pointers, and the
+ * SDK's memory is out of the module's reach, so a wipe here would be partial;
+ * the parent holds the same bytes in any case.
+ *
+ * The prepare handler takes the module lock, so fork() waits until no thread
+ * is inside a module call and no SDK or store call is cut in half; the
+ * child's copy of the lock is then held by its one thread, which the child
+ * handler releases. The first C_Initialize after the module is loaded
+ * registers the handlers, before it takes the lock. Before then, C_Finalize
+ * and the entry points that check for initialisation under the lock still
+ * take it briefly: a fork while another thread is in one of them runs no
+ * handler, and the child's C_Initialize waits forever on its copy of the
+ * lock. A failed registration is not retried, so every later C_Initialize in
+ * the process fails too. Unloading the module relies on the C library: glibc
+ * drops a module's handlers when it unloads the module, and musl never
+ * unloads one.
+ */
+static pthread_once_t atfork_once = PTHREAD_ONCE_INIT;
+static int atfork_rc = 0; /* set once by register_atfork; pthread_once orders the read */
+
+static void atfork_prepare(void)
+{
+    tsra_pkcs11_lock();
+}
+
+static void atfork_parent(void)
+{
+    tsra_pkcs11_unlock();
+}
+
+static void atfork_child(void)
+{
+    g_tsra_pkcs11.initialized = false;
+    tsra_pkcs11_unlock();
+}
+
+static void register_atfork(void)
+{
+    atfork_rc = pthread_atfork(atfork_prepare, atfork_parent, atfork_child);
+}
+
 CK_RV C_Initialize(CK_VOID_PTR pInitArgs)
 {
-    bool os_locking_ok = true;
     if (pInitArgs != NULL_PTR)
     {
         CK_C_INITIALIZE_ARGS_PTR args = (CK_C_INITIALIZE_ARGS_PTR)pInitArgs;
@@ -173,14 +248,34 @@ CK_RV C_Initialize(CK_VOID_PTR pInitArgs)
         /* The four mutex callbacks must be all-NULL or all-set. */
         int n = (args->CreateMutex != NULL) + (args->DestroyMutex != NULL) +
                 (args->LockMutex != NULL) + (args->UnlockMutex != NULL);
-        if (n != 0 && n != 4)
+        if ((n != 0) && (n != 4))
         {
             return CKR_ARGUMENTS_BAD;
         }
-        /* We always use native pthread locking, which covers the NULL and
-         * CKF_OS_LOCKING_OK cases. Honouring caller-supplied mutexes with
-         * CKF_OS_LOCKING_OK clear is a conformance follow-up. */
-        os_locking_ok = (args->flags & CKF_OS_LOCKING_OK) != 0 || n == 0;
+        /*
+         * The module locks with its own pthread mutex only. With
+         * CKF_OS_LOCKING_OK set, PKCS#11 lets it do so even when the caller
+         * also supplies mutex callbacks; with the flag clear, the callbacks
+         * are the only locking the caller allows, and a module that cannot
+         * use them answers CKR_CANT_LOCK. CKF_LIBRARY_CANT_CREATE_OS_THREADS
+         * needs nothing: neither the module nor the SDK starts a thread.
+         */
+        if ((n == 4) && ((args->flags & CKF_OS_LOCKING_OK) == 0))
+        {
+            return CKR_CANT_LOCK;
+        }
+    }
+
+    /* Outside the module lock: fork() holds glibc's handler-list lock while the
+     * prepare handler takes the module lock, so registering under the module
+     * lock would take the two in the opposite order. */
+    if (pthread_once(&atfork_once, register_atfork) != 0)
+    {
+        return CKR_GENERAL_ERROR; /* only for an invalid once control */
+    }
+    if (atfork_rc != 0)
+    {
+        return CKR_HOST_MEMORY; /* pthread_atfork fails only for lack of memory */
     }
 
     tsra_pkcs11_lock();
@@ -189,9 +284,6 @@ CK_RV C_Initialize(CK_VOID_PTR pInitArgs)
         tsra_pkcs11_unlock();
         return CKR_CRYPTOKI_ALREADY_INITIALIZED;
     }
-    /* Commit global state only after we hold the lock and know we are the
-     * initializing caller. */
-    g_tsra_pkcs11.os_locking_ok = os_locking_ok;
 
     memset(g_tsra_pkcs11.slots, 0, sizeof(g_tsra_pkcs11.slots));
     memset(g_tsra_pkcs11.sessions, 0, sizeof(g_tsra_pkcs11.sessions));
@@ -208,6 +300,17 @@ CK_RV C_Initialize(CK_VOID_PTR pInitArgs)
     if (rv != CKR_OK)
     {
         TSRA_PKCS11_LOG("C_Initialize: configuration refused: %s", cfg.error);
+    }
+    /* Recovery after a reset is always on and needs the directory, so an
+     * unusable one fails here rather than at the first reset. */
+    else if (tsra_pkcs11_store_dir_ensure(cfg.resiliency_dir) != CKR_OK)
+    {
+        TSRA_PKCS11_LOG(
+            "C_Initialize: resiliency dir %s unusable: it must be a directory this user owns "
+            "with mode 0700, or absent with an existing parent",
+            cfg.resiliency_dir
+        );
+        rv = CKR_GENERAL_ERROR;
     }
     else if (cfg.store_persist)
     {
@@ -248,11 +351,7 @@ CK_RV C_Initialize(CK_VOID_PTR pInitArgs)
     g_tsra_pkcs11.initialized = true;
     tsra_pkcs11_unlock();
 
-    TSRA_PKCS11_LOG(
-        "C_Initialize: OK (%d slot(s), os_locking=%d)",
-        n_slots,
-        (int)g_tsra_pkcs11.os_locking_ok
-    );
+    TSRA_PKCS11_LOG("C_Initialize: OK (%d slot(s))", n_slots);
     return CKR_OK;
 }
 

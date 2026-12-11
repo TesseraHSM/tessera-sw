@@ -80,8 +80,9 @@ static CK_FUNCTION_LIST_3_0 function_list_3_0 = {
 /*
  * "PKCS 11" in every version the module serves, the default (3.1) first: a
  * caller that takes the first entry gets the newest. OpenSC p11test fails with
- * exactly two entries. No CKF_INTERFACE_FORK_SAFE: a forked child inherits the
- * parent's module state.
+ * exactly two entries. No CKF_INTERFACE_FORK_SAFE: a forked child starts fresh
+ * and inherits no usable state, which is less than the fork-safe interface
+ * promises (see the fork handlers in tsra_pkcs11_module.c).
  */
 static CK_INTERFACE interfaces[] = {
     { (CK_CHAR_PTR) "PKCS 11", &function_list_3_1, 0 },

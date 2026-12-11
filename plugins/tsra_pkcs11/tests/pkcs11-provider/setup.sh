@@ -40,12 +40,14 @@ IMPORT="${2:?usage: $0 <module.so> <import-tool> <provider.so> <tests-src-dir> <
 PROV="${3:?usage: $0 <module.so> <import-tool> <provider.so> <tests-src-dir> <tests-build-dir>}"
 SRCDIR="${4:?usage: $0 <module.so> <import-tool> <provider.so> <tests-src-dir> <tests-build-dir>}"
 BLDDIR="${5:?usage: $0 <module.so> <import-tool> <provider.so> <tests-src-dir> <tests-build-dir>}"
-PIN="${TSRA_PKCS11_TEST_PIN:-1234}"
-[ "${TSRA_PKCS11_PERSIST:-}" = 1 ] || { echo "setup: TSRA_PKCS11_PERSIST must be 1" >&2; exit 1; }
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NAME=setup
+# shellcheck source=SCRIPTDIR/../lib.sh
+source "$HERE/../lib.sh"
+[ "${TSRA_PKCS11_PERSIST:-}" = 1 ] || fail "TSRA_PKCS11_PERSIST must be 1"
 case "$PIN" in
     *[\"\$\[\\]*)
-        echo "setup: the PIN holds \", \$, [ or \\, which the suite's expect scripts cannot type" >&2
-        exit 1
+        fail "the PIN holds \", \$, [ or \\, which the suite's expect scripts cannot type"
         ;;
 esac
 
@@ -61,7 +63,7 @@ rm -rf "$DIR" "$BLDDIR/tsra.decrypt"
 mkdir -p "$DIR"
 TOKENLABEL="$(pkcs11-tool --module "$MOD" -L | sed -n 's/^ *token label *: *//p')"
 TOKENLABEL="${TOKENLABEL%%$'\n'*}" # the first slot
-[ -n "$TOKENLABEL" ] || { echo "setup: the module shows no token" >&2; exit 1; }
+[ -n "$TOKENLABEL" ] || fail "the module shows no token"
 TOKENLABELURI="$(pct "$TOKENLABEL")"
 
 printf '%s\n' "$PIN" > "$DIR/pinfile.txt"
@@ -92,7 +94,7 @@ ossl()
 rsa_key()
 {
     openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$DIR/$1.pem" 2> /dev/null ||
-        { echo "setup: cannot generate the RSA key $1" >&2; exit 1; }
+        fail "cannot generate the RSA key $1"
     printf '%s\n' "$PIN" | "$IMPORT" --module "$MOD" --key "$DIR/$1.pem" --usage "${3:-sign}" \
         --label "$1" --id "$2"
     rm -f "$DIR/$1.pem"
@@ -200,5 +202,5 @@ mkdir -p "$BLDDIR/tsra.decrypt"
     # shellcheck disable=SC1091 # written above
     source "$DIR/testvars"
     [ "$PINVALUE" = "$PIN" ]
-) || { echo "setup: testvars does not give the PIN back" >&2; exit 1; }
+) || fail "testvars does not give the PIN back"
 echo "setup: wrote $DIR/testvars and $BLDDIR/tsra.decrypt/testvars"

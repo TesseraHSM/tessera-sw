@@ -21,13 +21,15 @@ the environment:
 | `TSRA_PKCS11_HW=1` | The module drives a real device. Cases named `*_hw` run; emulator-only cases skip. |
 | `TSRA_PKCS11_MODULE` | Path of the hardware-backed `tsra_pkcs11.so`. |
 | `TSRA_PKCS11_TEST_PIN` | The user PIN of the partition (default: `1234`). |
-| `TSRA_PKCS11_ID` | The partition ID, 32 hex characters. A hardware build has no built-in one and does not initialise without it. |
-| `TSRA_PKCS11_OBK_PATH` | The 48-byte owner backup key file (or `obk_path` in the file `TSRA_PKCS11_CONF` names). A hardware build does not initialise without it, and every login reads it. |
+| `TSRA_PKCS11_ID` | The partition ID, 32 hex characters. The module has no built-in one and does not initialise without it. |
+| `TSRA_PKCS11_OBK_PATH` | The 48-byte owner backup key file (or `obk_path` in the file `TSRA_PKCS11_CONF` names). The module does not initialise without it, and every login reads it. |
 | `TSRA_PKCS11_PERSIST=1`, `TSRA_PKCS11_STORE_DIR` | The file object store, in a directory that does not exist yet. |
 | `TSRA_PKCS11_IMPORT` | The key import tool the interop checks use, when it is not next to the module as the build leaves it. |
+| `TSRA_PKCS11_RESILIENCY_DIR` | The partition's recovery material (owner-only, not inside the store directory). Every test run needs it, and the suite refuses to start without it; use one directory per device and keep it across power cycles. |
 
 ```sh
 export TSRA_PKCS11_HW=1 TSRA_PKCS11_MODULE=/path/to/tsra_pkcs11.so TSRA_PKCS11_TEST_PIN=...
+export TSRA_PKCS11_RESILIENCY_DIR=/path/to/recovery-dir
 ctest --test-dir <gtest-build-dir> --output-on-failure --output-junit gtest-mem.xml
 TSRA_PKCS11_PERSIST=1 TSRA_PKCS11_STORE_DIR="$PWD/store" \
     ctest --test-dir <gtest-build-dir> --output-on-failure --output-junit gtest-file.xml
@@ -68,24 +70,38 @@ and the result of the last hardware run.
 - Run: the first `C_Login` on a partition nobody has provisioned; then the
   same without `TSRA_PKCS11_ID`, without an owner backup key, and with a key
   file of 47 bytes.
-- Expect: `CKR_OK`. The caller endorsement the module builds at run time (a
-  fresh P-384 key from host libcrypto) passes the device's PKA check; the
-  simulator checks it in software only. Without the partition ID or the
-  owner backup key, `C_Initialize` fails with `CKR_GENERAL_ERROR` and a debug
-  line. With the short key file, `C_Login` fails with `CKR_FUNCTION_FAILED`
-  and a debug line, on a fresh partition (which stays unprovisioned) and on
-  a provisioned one.
-- Cases: `config_test` (unit, the hardware build's configuration),
-  `login.every_login_reads_the_owner_backup_key` (emulator only).
+- Expect: `CKR_OK`. The first provisioning creates the P-384 endorsement key
+  pair in the resiliency directory (0600 files) and stores the masked owner
+  backup key there; every later provisioning of the partition signs with the
+  same key. Its endorsement passes the device's PKA check; the simulator
+  checks it in software only. Without the partition ID or the owner backup
+  key, `C_Initialize` fails with `CKR_GENERAL_ERROR` and a debug line. With
+  the short key file, `C_Login` fails with `CKR_FUNCTION_FAILED` and a debug
+  line, on a fresh partition (which stays unprovisioned) and on a
+  provisioned one.
+- Cases: `config_test` (unit, the configuration rules),
+  `login.every_login_reads_the_owner_backup_key` (emulator only),
+  `resiliency_material.first_login_writes_the_masked_owner_backup_key_and_the_endorsement_key`,
+  `resiliency_material.endorsement_key_stays_the_same_across_logins_and_processes`
+  (emulator only).
 - Result: not run yet.
 
 ### H-c Provisioning race
 
 - Run: two processes perform the first `C_Login` at the same time. Then kill
-  a process between the BK3 initialisation and the credential setup.
-- Expect: one process wins; the other gets "BK3 already initialised" (-41)
-  and a clean `CK_RV` from `C_Login`. After the kill, record whether every
-  later `C_Login` fails until a power cycle.
+  a process during its first `C_Login`, after the device took the owner
+  backup key and before `mobk.bin` appears in the resiliency directory.
+- Expect: both logins succeed, one after the other: the first provisions,
+  the second waits on the resiliency directory's lock and then finds the
+  partition provisioned. After the kill, every later `C_Login` fails with
+  `CKR_FUNCTION_FAILED` and a debug line naming `mobk.bin` until a power
+  cycle, since the partition cannot be restored without it; record whether
+  that holds. A kill between the two endorsement key files leaves the public
+  one alone, which the next first login replaces with a new pair.
+- Cases: `resiliency_material.two_first_logins_at_once_both_succeed`,
+  `resiliency_material.missing_masked_owner_backup_key_is_function_failed`,
+  `resiliency_material.a_public_endorsement_file_alone_is_replaced_at_the_first_login`
+  (emulator only).
 - Result: not run yet.
 
 ### H-d Second process on a provisioned partition
@@ -108,26 +124,71 @@ and the result of the last hardware run.
 ### H-e Power cycle and NSSR
 
 - Run: create token keys and private token objects, power-cycle the device
-  (and separately reset it with NSSR), log in, use the keys, read the
-  objects, create a private object.
-- Expect: fails today, with the keys unusable (-26) and the private objects
-  invisible (their keys do not unmask) while new private objects work, until
-  the module replays the backup masking key and the owner backup key at
-  re-provisioning. With both replayed and the same endorsement key the keys
-  and the private objects come back; with a fresh endorsement key they do
-  not.
+  (and separately reset it with NSSR, which is expected to reset the partition
+  as a live migration does), log in, use the keys, read the objects, create a
+  private object. Then, with two processes logged in, reset with NSSR and let
+  one of them use a key first; then again, but let a new process log in first.
+  Last, move every file of the resiliency directory aside, reset with NSSR and
+  log in; then move all of them back, never single files, and log in again.
+- Expect: the first login after either provisions the partition with the
+  material in the resiliency directory (the stored backup masking key, the
+  masked owner backup key after a reset, the same endorsement key), and the
+  keys and private objects come back. With another endorsement key they do
+  not: the keys are unusable (-26) and the private objects invisible, while
+  new private objects work. With an emptied resiliency directory a login
+  after an NSSR is refused (`CKR_FUNCTION_FAILED`, the debug line names
+  `mobk.bin`) and leaves no endorsement key file behind; with the whole
+  directory back the next login restores the keys. After a power cycle with
+  an emptied directory the old keys are unusable. The
+  logged-in process that calls first restores the partition, and the other
+  keeps its session. When a new process logs in first, the processes logged
+  in before fail their next key call after about 13 s with
+  `CKR_USER_NOT_LOGGED_IN` and work again after `C_Logout` and `C_Login`,
+  until the SDK advances its restore epoch for that provisioning itself. A
+  process that holds sessions through an NSSR keeps them otherwise: its next
+  call works after a delay, and a call whose recovery fails returns
+  `CKR_USER_NOT_LOGGED_IN` (a device session that could not be renegotiated,
+  as for a key operation) or `CKR_DEVICE_ERROR`, with the session and the
+  login kept. Record how long
+  the first call after the reset takes. Watch for a first `C_Login` in a new
+  process that fails with `CKR_DEVICE_ERROR` while other processes reopen
+  their device sessions after the reset (a nonce mismatch, -24, at the
+  login's first session open, which the SDK does not retry), and record
+  whether a second `C_Login` succeeds.
+- Cases (the simulator's reset, emulator only):
+  `reset.every_key_family_gives_c0_again_after_a_reset`,
+  `reset.a_private_token_object_reads_back_after_a_reset`,
+  `reset.sessions_and_login_survive_a_reset`,
+  `reset.a_multipart_operation_survives_a_reset`,
+  `reset.a_new_process_logs_in_after_a_reset`,
+  `reset.the_logged_in_process_restores_and_a_new_one_follows`,
+  `reset.older_logins_end_when_a_new_process_provisions_first_today`,
+  `reset.a_login_after_a_reset_without_the_masked_key_is_function_failed`,
+  `reset.a_login_after_a_reset_with_an_emptied_dir_is_function_failed_and_leaves_no_key`,
+  `reset.a_failed_key_recovery_is_user_not_logged_in_and_the_login_stays`,
+  `reset.a_reset_while_a_first_login_waits_for_the_lock_is_restored_by_that_login`,
+  `reset_storm.workers_of_two_processes_keep_working_through_resets`; the
+  other faults around a reset are in `tests/RECOVERY.md`.
 - Result: not run yet.
 
 ### H-f First login wins
 
 - Run: after power-on, log in from an arbitrary local process with an
   arbitrary PIN; try wrong PINs repeatedly; check the device node's
-  permissions; after a reset, log in with any PIN once the backup keys are
-  replayed.
+  permissions; reset the partition and log in from a new process with
+  another PIN; then reset it while a process is logged in and let that
+  process use a key first. Last, change the PIN the way the README's
+  Unsupported PIN operations describes: stop every process, power-cycle,
+  and log in first with a new PIN.
 - Expect: the first `C_Login` sets the credential, so the device node's
-  permissions are the trust boundary. Record whether the device limits failed
-  attempts (the simulator does not), and whether the first login after a
-  reset takes over the old keys with any PIN.
+  permissions and the resiliency directory's are the trust boundary. After
+  the reset the new process's login succeeds with its PIN, the old keys work
+  under it, and the old PIN is refused; a logged-in process restores with its
+  own verified PIN instead. After the power cycle the token's keys work
+  under the new PIN, and the old PIN is refused. Record whether the device
+  limits failed attempts (the simulator does not).
+- Cases: `reset.the_first_login_after_a_reset_sets_the_credential`,
+  `reset.a_refused_pin_is_not_kept_for_the_restore` (emulator only).
 - Result: not run yet.
 
 ### H-g Partition after the last file descriptor closes
@@ -148,13 +209,24 @@ and the result of the last hardware run.
 
 - Run: create token keys, `kill -9` the process, repeat.
 - Expect: record whether device key entries stay until a partition reset.
+- Cases (emulator only; they show that a killed process neither blocks the
+  next recovery nor harms the others, not what stays on the device):
+  `kill.a_killed_lock_holder_does_not_block_recovery`,
+  `kill.a_process_killed_mid_operation_leaves_the_others_working`.
 - Result: not run yet.
 
 ### H-j Fork
 
-- Run: fork a child from a process with an open device session; use the
-  session in the parent afterwards.
+- Run: fork a child from a process with an open device session; in the
+  child, call `C_Finalize` or close the inherited session, then initialise,
+  log in and encrypt; use the session in the parent afterwards.
 - Expect: the parent's device session is unharmed; the child starts fresh.
+  Until its own `C_Initialize`, the child's `C_GetFunctionList` works, while
+  `C_GetSlotList`, `C_Finalize`, and `C_GetSessionInfo` and `C_CloseSession`
+  on an inherited session return `CKR_CRYPTOKI_NOT_INITIALIZED` and reach no
+  device; its login opens a device session of its own.
+- Cases: `fork.*`, `fork_persist.child_uses_the_parents_token_key`,
+  `fork_unloaded.fork_after_the_module_is_unloaded_is_harmless`.
 - Result: not run yet.
 
 ### H-k Firmware crypto paths
@@ -206,7 +278,7 @@ and the result of the last hardware run.
 ### H-m External tools
 
 - Run: pkcs11-check against an externally provisioned token; the interop
-  checks of `pkcs11.yml` against the hardware build, in the Ubuntu 26.04
+  checks of `pkcs11.yml` against the device, in the Ubuntu 26.04
   image: `tests/pkcs11-provider/run.sh`, `tests/interop/nginx.sh`,
   `tests/p11test/run.sh` and `tests/interop/consumers.sh gnutls|nss|p11-kit`;
   `p11perftest -n`.
@@ -225,8 +297,8 @@ and the result of the last hardware run.
 - Expect: the same modulus every time and in every process: the HSP keeps the
   key and re-imports it after a partition erase. While it is still staging
   the key the device answers "pending key generation"; the SDK retries with a
-  backoff of about 12 s in all, then the call fails with
-  `CKR_FUNCTION_FAILED`. Record how long the first call takes. A token pair
+  backoff of about 13 s in all, then the call fails with
+  `CKR_DEVICE_ERROR`. Record how long the first call takes. A token pair
   from before the event still unwraps.
 - Cases: `unwrapping_pair.*`, `unwrapping_pair_persist.token_pair_survives_finalize_initialize`;
   `unwrapping_pair_persist.another_partitions_private_key_stays_hidden` is

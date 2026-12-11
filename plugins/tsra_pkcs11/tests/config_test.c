@@ -6,17 +6,18 @@
  * backup key (src/tsra_pkcs11_config.c), driven through tsra_pkcs11_config_load
  * with setenv. No device, no libcrypto:
  *
- *   gcc -DTSRA_WITH_HSM -I ../include/pkcs11-v3.1 -I ../src config_test.c \
+ *   gcc -I ../include/pkcs11-v3.1 -I ../src config_test.c \
  *       ../src/tsra_pkcs11_config.c ../src/tsra_pkcs11_store_io.c \
  *       -o config_test && ./config_test
  *
- * Built with TSRA_WITH_HSM, like every HSM-backed product module: no
- * built-in partition ID and no built-in owner backup key, and a load without
- * either fails. Covers the store directory failing closed (empty, relative,
- * "..", overlong) while an unset variable takes the default, the "file:"
- * prefix, the boolean switches, the credentials (malformed fails closed), the
- * PIN normalisation, the owner backup key file named at load and read later,
- * and the wipe.
+ * The module has no built-in partition ID and no built-in owner backup key,
+ * and a load without either fails. Covers the store directory failing closed
+ * (empty, relative, "..", overlong) while an unset variable takes the default,
+ * the resiliency directory (the provider's default, the same path rules,
+ * refused at or inside the store directory however spelt or reached through
+ * a link, a sibling and a parent taken), the "file:" prefix, the boolean switches, the credentials
+ * (malformed fails closed), the PIN normalisation, the owner backup key file
+ * named at load and read later, and the wipe.
  */
 
 #define _DEFAULT_SOURCE
@@ -29,12 +30,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#if !defined(TSRA_WITH_HSM)
-#error "config_test requires the HSM-backed product configuration"
-#endif
-
-/* What every load of a hardware build needs; main sets both. The key file is
- * only named at load, so it need not exist. */
+/* What every load needs; main sets both. The key file is only named at load,
+ * so it need not exist. */
 #define P11_TEST_ID "000102030405060708090a0b0c0d0e0f"
 #define P11_TEST_OBK_PATH "/srv/obk.bin"
 
@@ -139,6 +136,64 @@ static void test_store_dir(void)
     tsra_pkcs11_config_clear(&cfg);
 }
 
+/* Load with TSRA_PKCS11_RESILIENCY_DIR and TSRA_PKCS11_STORE_DIR set (unset
+ * for NULL). */
+static CK_RV load_with_dirs(const char *res, const char *store, tsra_pkcs11_config *cfg)
+{
+    set_env(TSRA_PKCS11_ENV_RESILIENCY_DIR, res);
+    set_env(TSRA_PKCS11_ENV_STORE_DIR, store);
+    return tsra_pkcs11_config_load(cfg);
+}
+
+static void test_resiliency_dir(void)
+{
+    printf("== resiliency directory ==\n");
+    tsra_pkcs11_config cfg;
+    CHECK(
+        (load_with_dirs(NULL, NULL, &cfg) == CKR_OK) &&
+            (strcmp(cfg.resiliency_dir, TSRA_PKCS11_DEFAULT_RESILIENCY_DIR) == 0),
+        "unset -> the OpenSSL provider's default directory"
+    );
+    CHECK(
+        (load_with_dirs("file:/srv/res", NULL, &cfg) == CKR_OK) &&
+            (strcmp(cfg.resiliency_dir, "/srv/res") == 0),
+        "the variable wins, a file: prefix stripped"
+    );
+    static const struct
+    {
+        const char *res;
+        const char *store;
+        const char *name;
+    } refused[] = {
+        { "", NULL, "empty" },
+        { "srv/res", NULL, "relative" },
+        { "/srv/../res", NULL, "'..'" },
+        { "/srv/p11", "/srv/p11", "equal to the store directory" },
+        { "/srv//p11/./", "/srv/p11", "equal to it, spelt differently" },
+        { "/srv/p11/slot-0", "/srv/p11", "the store's slot directory" },
+        { "/srv/p11/res", "/srv/p11/", "inside the store directory" },
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++)
+    {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "%s -> CKR_GENERAL_ERROR", refused[i].name);
+        CHECK(load_with_dirs(refused[i].res, refused[i].store, &cfg) == CKR_GENERAL_ERROR, msg);
+    }
+    CHECK(
+        (load_with_dirs("/srv/p11", "/srv/p11", &cfg) == CKR_GENERAL_ERROR) &&
+            (strstr(cfg.error, "resiliency_dir") != NULL),
+        "the reason names the setting"
+    );
+    CHECK(
+        (load_with_dirs("/srv/p11-res", "/srv/p11", &cfg) == CKR_OK) &&
+            (load_with_dirs("/srv", "/srv/p11", &cfg) == CKR_OK),
+        "a sibling with the store's name as its prefix, and a parent, are accepted"
+    );
+    unsetenv(TSRA_PKCS11_ENV_RESILIENCY_DIR);
+    unsetenv(TSRA_PKCS11_ENV_STORE_DIR);
+    tsra_pkcs11_config_clear(&cfg);
+}
+
 static void test_switches(void)
 {
     printf("== boolean switches ==\n");
@@ -206,7 +261,7 @@ static void test_credentials(void)
     CHECK(
         (tsra_pkcs11_config_load(&cfg) == CKR_GENERAL_ERROR) && !cfg.id_set &&
             (strstr(cfg.error, TSRA_PKCS11_ENV_ID) != NULL),
-        "no partition ID -> CKR_GENERAL_ERROR (none built into a hardware build)"
+        "no partition ID -> CKR_GENERAL_ERROR (none built in)"
     );
     setenv(TSRA_PKCS11_ENV_ID, P11_TEST_ID, 1);
     CHECK(
@@ -336,7 +391,7 @@ static void test_obk(const char *root)
     CHECK(
         (tsra_pkcs11_config_load(&cfg) == CKR_GENERAL_ERROR) &&
             (strstr(cfg.error, TSRA_PKCS11_ENV_OBK_PATH) != NULL),
-        "none configured -> CKR_GENERAL_ERROR (no built-in key in a hardware build)"
+        "none configured -> CKR_GENERAL_ERROR (no built-in key)"
     );
     CHECK(
         tsra_pkcs11_config_obk(&cfg, obk) == CKR_FUNCTION_FAILED,
@@ -404,6 +459,67 @@ static void test_obk(const char *root)
     tsra_pkcs11_config_clear(&cfg);
 }
 
+/* The same rule through links: under `root`, "store" is the store directory
+ * and "alias" a link to it, "elsewhere" a directory of its own and "away" a
+ * link to that. */
+static void test_resiliency_dir_links(const char *root)
+{
+    printf("== resiliency directory behind a link ==\n");
+    char store[512];
+    char alias[512];
+    char elsewhere[512];
+    char away[512];
+    snprintf(store, sizeof(store), "%s/store", root);
+    snprintf(alias, sizeof(alias), "%s/alias", root);
+    snprintf(elsewhere, sizeof(elsewhere), "%s/elsewhere", root);
+    snprintf(away, sizeof(away), "%s/away", root);
+    CHECK(
+        (mkdir(store, 0700) == 0) && (mkdir(elsewhere, 0700) == 0) &&
+            (symlink(store, alias) == 0) && (symlink(elsewhere, away) == 0),
+        "set-up: a store directory, a link to it, another directory and a link to that"
+    );
+    tsra_pkcs11_config cfg;
+    static const struct
+    {
+        const char *res;   /* below root */
+        const char *store; /* below root */
+        const char *name;
+    } refused[] = {
+        { "alias", "store", "the store directory through a link" },
+        { "alias/slot-0", "store", "the store's slot directory through a link" },
+        { "alias/new/deeper", "store", "below the store through a link, not created yet" },
+        { "store/res", "alias", "inside the store, which is named through a link" },
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++)
+    {
+        char res_dir[640];
+        char store_dir[640];
+        char msg[96];
+        snprintf(res_dir, sizeof(res_dir), "%s/%s", root, refused[i].res);
+        snprintf(store_dir, sizeof(store_dir), "%s/%s", root, refused[i].store);
+        snprintf(msg, sizeof(msg), "%s -> CKR_GENERAL_ERROR", refused[i].name);
+        CHECK(load_with_dirs(res_dir, store_dir, &cfg) == CKR_GENERAL_ERROR, msg);
+    }
+    char res_dir[640];
+    snprintf(res_dir, sizeof(res_dir), "%s/res", root);
+    CHECK(
+        load_with_dirs(res_dir, store, &cfg) == CKR_OK,
+        "a directory not created yet beside it is accepted"
+    );
+    snprintf(res_dir, sizeof(res_dir), "%s/slot-0", away);
+    CHECK(
+        load_with_dirs(res_dir, store, &cfg) == CKR_OK,
+        "a link that leads elsewhere is accepted"
+    );
+    unsetenv(TSRA_PKCS11_ENV_RESILIENCY_DIR);
+    unsetenv(TSRA_PKCS11_ENV_STORE_DIR);
+    tsra_pkcs11_config_clear(&cfg);
+    unlink(away);
+    unlink(alias);
+    rmdir(elsewhere);
+    rmdir(store);
+}
+
 int main(void)
 {
     char root[] = "/tmp/tsra_pkcs11_config_test.XXXXXX";
@@ -413,9 +529,12 @@ int main(void)
         return 1;
     }
     unsetenv(TSRA_PKCS11_ENV_CONF);
+    unsetenv(TSRA_PKCS11_ENV_RESILIENCY_DIR);
     setenv(TSRA_PKCS11_ENV_ID, P11_TEST_ID, 1);
     setenv(TSRA_PKCS11_ENV_OBK_PATH, P11_TEST_OBK_PATH, 1);
     test_store_dir();
+    test_resiliency_dir();
+    test_resiliency_dir_links(root);
     test_switches();
     test_credentials();
     test_pin_normalise();

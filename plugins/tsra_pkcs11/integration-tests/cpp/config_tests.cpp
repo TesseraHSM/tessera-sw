@@ -7,8 +7,11 @@
 /// fails closed instead of falling back to the default directory, a store
 /// directory others can access is refused, the file TSRA_PKCS11_CONF names
 /// is applied with the environment winning over it, a bad file fails
-/// C_Initialize with the reason on the debug trace, and the owner backup key
-/// file is read at C_Login, not at C_Initialize. Each case finalizes the
+/// C_Initialize with the reason on the debug trace, the owner backup key
+/// file is read at C_Login, not at C_Initialize, and the resiliency directory
+/// is created owner-only and refused when others can read it, when it is a
+/// symbolic link or when it lies inside the store directory (the full matrix:
+/// tests/config_test.c). Each case finalizes the
 /// module, initializes it under its own environment and leaves it initialized
 /// again under the original one.
 
@@ -77,8 +80,9 @@ class config : public ::testing::Test
 
   private:
     static constexpr const char *kVars[] = {
-        TSRA_PKCS11_ENV_STORE_DIR, TSRA_PKCS11_ENV_PERSIST,  TSRA_PKCS11_ENV_CONF,
-        TSRA_PKCS11_ENV_DEBUG,     TSRA_PKCS11_ENV_OBK_PATH, TSRA_PKCS11_ENV_ID,
+        TSRA_PKCS11_ENV_STORE_DIR,      TSRA_PKCS11_ENV_PERSIST,  TSRA_PKCS11_ENV_CONF,
+        TSRA_PKCS11_ENV_DEBUG,          TSRA_PKCS11_ENV_OBK_PATH, TSRA_PKCS11_ENV_ID,
+        TSRA_PKCS11_ENV_RESILIENCY_DIR,
     };
 
     static std::optional<std::string> saved(const char *name)
@@ -135,6 +139,55 @@ TEST_F(config, store_dir_others_can_access_is_refused)
     EXPECT_CKR_OK(init_with(dir.c_str(), "1")) << "the same directory at 0700 is accepted";
     EXPECT_CKR_OK(p11()->C_Finalize(nullptr));
     EXPECT_EQ(0, rmdir(dir.c_str())) << "initialization alone writes nothing into the store";
+}
+
+TEST_F(config, resiliency_dir_is_created_owner_only)
+{
+    const std::string dir = temp_dir() + "/resiliency";
+    setenv(TSRA_PKCS11_ENV_RESILIENCY_DIR, dir.c_str(), 1);
+    ASSERT_CKR_OK(p11()->C_Initialize(nullptr));
+    struct stat st = {};
+    ASSERT_EQ(0, lstat(dir.c_str(), &st)) << "C_Initialize created " << dir;
+    EXPECT_TRUE(S_ISDIR(st.st_mode));
+    EXPECT_EQ(0700u, st.st_mode & 07777) << "the recovery material is owner-only";
+    ASSERT_CKR_OK(p11()->C_Finalize(nullptr));
+}
+
+TEST_F(config, resiliency_dir_others_can_read_is_general_error)
+{
+    const std::string dir = temp_dir();
+    setenv(TSRA_PKCS11_ENV_RESILIENCY_DIR, dir.c_str(), 1);
+    ASSERT_EQ(0, chmod(dir.c_str(), 0700));
+    EXPECT_CKR_OK(p11()->C_Initialize(nullptr)) << "an owner-only directory is taken";
+    ASSERT_CKR_OK(p11()->C_Finalize(nullptr));
+
+    ASSERT_EQ(0, chmod(dir.c_str(), 0750));
+    EXPECT_CKR(CKR_GENERAL_ERROR, p11()->C_Initialize(nullptr))
+        << "recovery material others can read is refused";
+    EXPECT_CKR(CKR_CRYPTOKI_NOT_INITIALIZED, p11()->C_Finalize(nullptr));
+
+    const std::string link = dir + "-link";
+    ASSERT_EQ(0, chmod(dir.c_str(), 0700));
+    ASSERT_EQ(0, symlink(dir.c_str(), link.c_str()));
+    setenv(TSRA_PKCS11_ENV_RESILIENCY_DIR, link.c_str(), 1);
+    EXPECT_CKR(CKR_GENERAL_ERROR, p11()->C_Initialize(nullptr))
+        << "a symbolic link to a good directory is refused";
+    EXPECT_CKR(CKR_CRYPTOKI_NOT_INITIALIZED, p11()->C_Finalize(nullptr));
+    EXPECT_EQ(0, unlink(link.c_str()));
+}
+
+TEST_F(config, resiliency_dir_inside_the_store_dir_is_general_error)
+{
+    const std::string root = temp_dir();
+    setenv(TSRA_PKCS11_ENV_STORE_DIR, (root + "/store").c_str(), 1);
+    setenv(TSRA_PKCS11_ENV_RESILIENCY_DIR, (root + "/resiliency").c_str(), 1);
+    EXPECT_CKR_OK(p11()->C_Initialize(nullptr)) << "two directories side by side";
+    ASSERT_CKR_OK(p11()->C_Finalize(nullptr));
+
+    setenv(TSRA_PKCS11_ENV_RESILIENCY_DIR, (root + "/store/slot-0").c_str(), 1);
+    EXPECT_CKR(CKR_GENERAL_ERROR, p11()->C_Initialize(nullptr))
+        << "the store's slot directory and its lock file are the store's";
+    EXPECT_CKR(CKR_CRYPTOKI_NOT_INITIALIZED, p11()->C_Finalize(nullptr));
 }
 
 TEST_F(config, config_file_sets_the_store_and_the_environment_wins)

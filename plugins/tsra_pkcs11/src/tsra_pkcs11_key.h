@@ -15,14 +15,14 @@ extern "C"
 #endif
 
 /* AES-CBC block and IV length in bytes. The device CBC IV width is checked
- * against this in the TSRA_WITH_HSM build (tsra_pkcs11_key.c). */
+ * against this in tsra_pkcs11_key.c. */
 #define AES_BLOCK_LEN 16
 
 /*
  * AES-GCM: the device takes a fixed 12-byte IV and produces a fixed 16-byte
  * tag; no other lengths are expressible through its params struct, so the
  * entry point rejects any other CK_GCM_PARAMS shape. Both widths are checked
- * against the device struct in the TSRA_WITH_HSM build.
+ * against the device struct in tsra_pkcs11_key.c.
  */
 #define AES_GCM_IV_LEN 12
 #define AES_GCM_TAG_LEN 16
@@ -98,9 +98,7 @@ typedef enum
  * HSM key binding: the tsra_key_* / tsra_crypt_* half of the HSM-binding
  * layer (partition/session calls live in tsra_pkcs11_hsm.h). Like that layer it is the
  * only place these tsra_* families are called and the only place their
- * statuses become CK_RV; the no-device build provides stubs that return
- * CKR_FUNCTION_NOT_SUPPORTED so the entry points above stay link- and
- * validation-testable without a device.
+ * statuses become CK_RV.
  *
  * Keys never live on the device between uses: generation reads back the opaque
  * masked blob (the only durable form of an TSRA key) and frees the device

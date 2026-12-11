@@ -18,14 +18,20 @@ the spec requires). Implemented so far:
   `C_GetFunctionList` returns the 2.40 table.
   `C_GetMechanismList` reports only the thirty-three mechanisms below, and
   `C_GetTokenInfo` the real session counts (at most 256 sessions).
+  See Threads, processes and fork for the locking rules.
 - **`C_Login`**: runs the TSRA provisioning ceremony and opens one device
-  session for the token. Provisioning is done lazily: login opens a device
-  session and provisions the partition only if the device reports it is not
-  yet provisioned (provisioning is one-shot per power cycle; a session is the
-  repeatable per-login primitive). Login state is per token, so every PKCS#11
-  session of the slot shares that one device session. It closes at
-  `C_Logout`, when the slot's last session closes, and at `C_Finalize`. The
-  token has one user; see User role and PIN.
+  session for the token. On a provisioned partition it first checks the PIN
+  with a device session; on a partition that is not provisioned (after
+  power-on, or after a reset) it provisions it. Either way it then registers
+  the SDK's recovery callbacks with that credential and the material in the
+  resiliency directory (see Configuration), so the SDK can restore the
+  partition after a reset, in this process and in the others logged in on the
+  same directory (see Resets, migration and recovery). The steps run under the
+  directory's lock, so concurrent first logins of several processes run one
+  after the other. Login state is per token, so every PKCS#11 session of the
+  slot shares that one device session. It closes at `C_Logout`, when the
+  slot's last session closes, and at `C_Finalize`. The token has one user; see
+  User role and PIN.
 - **Host objects** — `C_CreateObject` / `C_DestroyObject` / `C_GetAttributeValue`
   / `C_SetAttributeValue` / `C_GetObjectSize` / `C_FindObjects*` against the
   host object store: in memory, or token objects in files with
@@ -37,7 +43,9 @@ the spec requires). Implemented so far:
   `C_GetAttributeValue`) and 1 MiB of values (`CKR_ATTRIBUTE_VALUE_INVALID`).
   The file store keeps a token object in a record of at most 256 KiB,
   attribute values, masked key body and, for a private object, its seal
-  included; a larger one is `CKR_DEVICE_MEMORY`. Private token objects are
+  included; a larger one is `CKR_DEVICE_MEMORY`, as is a write that a full
+  disk or quota refuses, or a file size limit while `SIGXFSZ` is ignored or
+  blocked (by default the signal ends the process). Private token objects are
   sealed (see Private objects at rest) in one device AES-GCM call, which
   takes at most 16 KiB with the record header, so a private record is
   `CKR_DEVICE_MEMORY` beyond that. `C_CreateObject` needs `CKA_CLASS`
@@ -279,7 +287,7 @@ the spec requires). Implemented so far:
 - **One user, no PIN management.** There is no Security Officer, and
   `C_InitToken`, `C_InitPIN` and `C_SetPIN` are not supported. A wrong PIN
   returns `CKR_FUNCTION_FAILED`, not `CKR_PIN_INCORRECT`. See User role and
-  PIN.
+  PIN, and its Unsupported PIN operations for changing the PIN.
 - **No random-number generator.** The device offers the host none, so the
   token does not set `CKF_RNG`, and `C_GenerateRandom` and `C_SeedRandom`
   return `CKR_RANDOM_NO_RNG`.
@@ -481,6 +489,44 @@ the spec requires). Implemented so far:
   integer, must be below 2^64 - 1: its upper 8 bytes zero and its lower 8 not
   all 0xFF, so the device can advance it past the data unit. Any other tweak
   returns `CKR_MECHANISM_PARAM_INVALID`, where PKCS#11 allows any 16 bytes.
+- **Fork and application mutexes.** A forked child starts with the module
+  uninitialised: every call but `C_Initialize`, `C_GetFunctionList`,
+  `C_GetInterfaceList` and `C_GetInterface` returns
+  `CKR_CRYPTOKI_NOT_INITIALIZED`, so the child calls `C_Initialize` and
+  `C_Login` again, and its login opens a device session of its own. The
+  parent's session and object handles are unusable in the child, and no
+  interface sets `CKF_INTERFACE_FORK_SAFE`: the inherited device sessions
+  share the parent's connection to the device, and releasing them in the
+  child would end the parent's. The module leaves what the child inherits in
+  place, neither freed nor wiped, so the child keeps a copy of it in memory
+  until it execs or exits: the input buffered by multi-part
+  operations, running digests, the attribute values of objects kept in
+  memory, and the SDK's handles and streams. `fork()` waits while another
+  thread is inside a module call. The first `C_Initialize` registers the fork
+  handlers, so a fork while another thread is inside a call made before it
+  can leave the child's `C_Initialize` waiting forever. The module locks with
+  its own mutex only: `C_Initialize` with application mutex callbacks needs
+  `CKF_OS_LOCKING_OK` and returns `CKR_CANT_LOCK` without it. PKCS#11 lets a
+  fork-safe library keep inherited sessions usable, and a library lock with
+  the application's mutexes.
+- **The module needs its resiliency directory at `C_Initialize`.**
+  Recovery after a reset is always on, so `C_Initialize` creates the
+  resiliency directory and returns `CKR_GENERAL_ERROR` when it cannot create
+  or use it, as for any other bad setting, also in an application that never
+  logs in or keeps its objects in memory. Set `TSRA_PKCS11_RESILIENCY_DIR` or
+  `resiliency_dir` to another directory when the default does not suit (see
+  Resiliency directory); the default, `/var/lib/tsra/resiliency`, needs
+  `/var/lib/tsra` to exist.
+- **A recovery can delay a call.** A call that meets a reset of the
+  partition, as a live migration causes, waits while the SDK restores it:
+  well below a second on the simulator, and about 13 s (five retries with a
+  backoff from 400 ms) when the restore keeps failing. A call whose restore
+  failed for good returns `CKR_USER_NOT_LOGGED_IN` (-29) or
+  `CKR_DEVICE_ERROR`, while `C_GetSessionInfo` still reports the login: retry
+  the call later, and call `C_Logout` and `C_Login` when
+  `CKR_USER_NOT_LOGGED_IN` persists. See Resets, migration and recovery.
+  PKCS#11 has no device that restores itself, and returns
+  `CKR_USER_NOT_LOGGED_IN` only when no user is logged in.
 
 ## Key storage and key lifetime
 
@@ -528,9 +574,15 @@ What a token key survives:
 - Another process on the same device: yes. On the simulator every process of
   one server run shares the device (`persist.a_second_process_reads_the_private_object`
   unmasks a record key of another process). Hardware checklist item H-d.
-- A power cycle or a partition reset: no, not until the module replays the
-  partition's backup masking key at re-provisioning. Hardware checklist item
-  H-e.
+- A partition reset, as a live migration causes: yes. The next `C_Login` of
+  any process, or the SDK inside a running call, provisions the partition
+  again with the material in the resiliency directory, and the masked blobs
+  unmask as before; see Resets, migration and recovery, also for the one
+  order in which processes logged in before must log in again.
+- A power cycle: expected yes, with the same owner backup key, endorsement
+  key and stored backup masking key, which the first login after power-on
+  provisions the partition with; hardware checklist item H-e. The simulator
+  keeps nothing over a restart.
 
 ## Private objects at rest
 
@@ -559,8 +611,8 @@ one (`CKA_PRIVATE` TRUE) with AES-GCM on the device:
   a tag mismatch and its own fault alike, so leaving the record out could hide
   an object.
 - A record whose key the device does not unmask (the partition was
-  provisioned afresh, as after a power cycle; on the simulator, a new server)
-  is invisible
+  provisioned with other material than the key was masked under, such as
+  another endorsement key; on the simulator, a new server) is invisible
   (`CKR_OBJECT_HANDLE_INVALID`, left out of searches) until the device
   unmasks that key again, as for token keys. New private objects work
   meanwhile.
@@ -574,6 +626,103 @@ holds the pair's masked blob, but the module only verifies and encrypts with
 it, and the device key does only what the pair was made for. A sealed record's
 header holds its key's masked blob in clear, but the AES ciphers take only a
 secret key, so no clear record can lend them either blob.
+
+## Resets, migration and recovery
+
+A live migration of the VM, or a firmware recovery, is expected to reset the
+partition: the device keeps the owner backup key it sealed at power-on, but
+wipes the partition's provisioning, its credential and masking keys, and the
+device sessions need renegotiating. The simulator's `tsra_part_reset` models
+this, and the suite makes the reset with it, which is how migration is
+exercised here; on hardware it is checklist item H-e.
+
+The SDK restores the partition when a call meets the reset: it provisions
+the partition again with the credential of the process's last successful
+login and the material in the resiliency directory (see Configuration), and
+reopens the device sessions. In every process logged in before the reset the
+PKCS#11 sessions and the login, object handles, operations in progress (a
+multi-part cipher or signature included), token and session keys and private
+objects stay, and the next call works with the same keys, except in the one
+order described below. A process that
+logs in after the reset restores the partition in its `C_Login`, also when
+the reset came while that login waited for the directory's lock. A new
+process's first login after a reset sets the credential: see After a reset
+under User role and PIN.
+
+**The delay.** The SDK retries a device call that meets the reset, with a
+backoff from 400 ms, and restores the partition in between; a call that
+restores takes well below a second on the simulator. The call holds the
+module lock meanwhile (see Threads, processes and fork).
+
+**A restore that fails.** The SDK gives up after five retries, about 13 s
+in all. The call then returns `CKR_USER_NOT_LOGGED_IN` when its device
+session could not be renegotiated (-29), as a key operation does, and
+`CKR_DEVICE_ERROR` for the other device failures a reset leaves. Either way
+the session and the login stay. When the restore failed before it reached
+the device (the resiliency directory unreadable), a later call restores the
+partition; when it provisioned the partition but could not store the new
+backup masking key, only `C_Logout` and `C_Login` bring the process's keys
+back. A key whose masked blob no longer unmasks, because the partition was
+provisioned with other material, is `CKR_KEY_HANDLE_INVALID`. A device
+session closed under the module (-42, which no reset causes and the SDK does
+not retry) is `CKR_USER_NOT_LOGGED_IN` too: log in again.
+
+**The order that needs a new login.** Processes logged in before the reset
+keep their sessions when one of them restores the partition first. When a
+process that was not logged in logs in first instead, it provisions the
+partition again, and the SDK does not advance its restore epoch for that:
+the other processes' next key operations fail after about 13 s with
+`CKR_USER_NOT_LOGGED_IN`, and they log out and in again, which destroys
+their private session objects. This holds until the SDK advances the epoch
+itself.
+
+**A first login beside a restore.** The first `C_Login` after
+`C_Initialize` opens its first device session before the SDK's recovery is
+registered, so the SDK does not retry that session open. When other
+processes reopen their device sessions at the same moment, after a reset,
+the device is expected to answer it with a nonce mismatch (-24), as the
+simulator answers two session opens at once: the login then fails with
+`CKR_DEVICE_ERROR`, and a second `C_Login` is expected to succeed.
+
+**What the simulator cannot show.** A power cycle, since the simulator keeps
+nothing over a restart, a firmware crash, and faults of the transport or of
+the host's disk beyond a refused write. `tests/RECOVERY.md` lists the faults
+the suite makes and those only hardware can show; checklist items H-e and
+H-f say what to run on a device.
+
+## Threads, processes and fork
+
+**Threads.** One module mutex serialises every call that uses sessions,
+objects or the device, so threads may share the module and its sessions. The
+module starts no threads and accepts `CKF_LIBRARY_CANT_CREATE_OS_THREADS`; for
+application mutex callbacks see the deviation Fork and application mutexes. A
+call that waits out a recovery holds the mutex up to about 13 s (see Resets,
+migration and recovery); every other call of the process waits for it, and so
+does a `fork()`. PKCS#11 leaves `C_Finalize` while other threads are inside
+calls undefined; the module looks up its state under the mutex, so a call that
+waited for the mutex while `C_Finalize` held it returns
+`CKR_CRYPTOKI_NOT_INITIALIZED`, or `CKR_SESSION_HANDLE_INVALID` for a session
+the finalize closed. Slots are not hot-pluggable, and `C_WaitForSlotEvent`
+never blocks: it returns `CKR_NO_EVENT` with `CKF_DONT_BLOCK` and
+`CKR_FUNCTION_NOT_SUPPORTED` without it.
+
+**Processes.** Processes on one host share the partition, the file store,
+whose every operation takes the store directory's `flock`, and the resiliency
+directory, whose `flock` serialises first logins and restores and whose
+restore epoch tells the other processes to reopen their device sessions; see
+Resets, migration and recovery for the one order in which they must log in
+again. Each process logs in with a device session of its own, so the device's
+session capacity bounds how many processes are logged in at once (checklist
+item H-h). The kernel drops a killed process's locks, so it blocks no other
+process's recovery (`tests/RECOVERY.md`, R-j). A process killed during its
+first login after power-on, after the device took the owner backup key and
+before `mobk.bin` was written, is expected to leave a partition whose logins
+fail until a power cycle (checklist item H-c). The OpenSSL provider can share
+the partition and the key files; see the warning under Resiliency directory
+before it uses its own resiliency on the same partition.
+
+**Fork.** The deviation Fork and application mutexes says what a forked child
+inherits and what it calls before it uses the token.
 
 ## Layering
 
@@ -589,7 +738,7 @@ secret key, so no clear record can lend them either blob.
 | Key import | `tsra_pkcs11_unwrap.c`, `tsra_pkcs11_unwrap_params.c`, `tsra_pkcs11_unwrap_private.c` | `C_UnwrapKey` and the unwrapping key pair behind `C_GenerateKeyPair`; the mechanism parameters, the unwrap and key pair templates and the public key decoding, and for private keys the blob length windows and the templates of both objects, are device-free units of their own |
 | Key derivation | `tsra_pkcs11_derive.c`, `tsra_pkcs11_derive_params.c` | `C_DeriveKey` with ECDH and HKDF; the mechanism parameters, the ECDH peer key, the base key policy and the derived-key templates are a device-free unit of their own |
 | Configuration | `tsra_pkcs11_config.c` | the configuration file and environment, the PIN rules and the owner backup key file; a device-free unit of its own |
-| HSM binding | `tsra_pkcs11_hsm.c`, `tsra_pkcs11_key.c`, `tsra_pkcs11_status.c` | the only code that calls `tsra_*` and maps `tsra_status` to `CK_RV` |
+| HSM binding | `tsra_pkcs11_hsm.c`, `tsra_pkcs11_key.c`, `tsra_pkcs11_status.c`, `tsra_pkcs11_resiliency.c` | the only code that calls `tsra_*` and maps `tsra_status` to `CK_RV`; the SDK's recovery callbacks over the resiliency directory, a device-free unit of their own |
 | Not implemented | `tsra_pkcs11_stubs.c` (generated) | everything else → `CKR_FUNCTION_NOT_SUPPORTED` |
 
 The object store is the emulation layer PKCS#11 requires and the device does not
@@ -603,16 +752,10 @@ serve the same callers.
 # Against the simulator over the DDI socket transport (no physical device):
 cargo build -p tsra_pkcs11
 # -> target/debug/tsra_pkcs11.so and the import tool target/debug/tsra_pkcs11_import
-# Start the simulator and point the module at it before loading it:
-cargo run -p ddi_sock_server -- tcp://127.0.0.1:1234 &
-export TSRA_DDI_ARGS="transport=sock;sock=tcp://127.0.0.1:1234"
-# Explicit provisioning inputs for this local simulator:
-export TSRA_PKCS11_ID=01010101010101010101010101010101
-export TSRA_PKCS11_OBK_PATH="$(mktemp)"
-head -c 48 /dev/urandom > "$TSRA_PKCS11_OBK_PATH"
-
-# Standalone (no device linked) framework smoke build:
-gcc -shared -fPIC -Iinclude/pkcs11-v3.1 src/*.c -o tsra_pkcs11.so -lpthread
+# Start a simulator and point the module at it before loading it: the script
+# exports TSRA_DDI_ARGS, provisioning inputs for this simulator and its own
+# recovery directory, never shared with another device:
+eval "$(plugins/tsra_pkcs11/tests/start_sock_server.sh target)"
 ```
 
 `build.rs` drives CMake, which imports `tsra_api_native` via Corrosion and
@@ -638,6 +781,7 @@ environment, which wins over the file key by key. The file has one
 | `persist` | `TSRA_PKCS11_PERSIST` | `0` | `1` keeps token objects in files under `store_dir`; `0` keeps them in memory until the process ends. |
 | `store_dir` | `TSRA_PKCS11_STORE_DIR` | `/var/lib/tsra/pkcs11` | The file store, one subdirectory per slot. |
 | `obk_path` | `TSRA_PKCS11_OBK_PATH` | none | The 48-byte owner backup key file. Every `C_Login` reads it; only a login that provisions the partition hands it to the device. The OpenSSL provider's `tsra-obk-path` file fits. |
+| `resiliency_dir` | `TSRA_PKCS11_RESILIENCY_DIR` | `/var/lib/tsra/resiliency` | The partition's recovery material, which `C_Login` and the SDK use to restore it after a reset; slot N > 0 uses `slot-<N>` inside it. The OpenSSL provider's default resiliency directory. `C_Initialize` creates it and fails with `CKR_GENERAL_ERROR` when it cannot create or use it, also in an application that never logs in or keeps its objects in memory. |
 | `debug` | `TSRA_PKCS11_DEBUG` | `0` | `1` traces to stderr. |
 
 Credentials are never read from the file, only from the environment, as 32
@@ -648,7 +792,7 @@ hex characters (16 bytes) each:
   PIN zero-padded). With it the token reports
   `CKF_PROTECTED_AUTHENTICATION_PATH`, and a `C_Login` without a PIN uses it.
 
-No build has a built-in partition ID or owner backup key. Hardware and simulator
+The module has no built-in partition ID or owner backup key. Hardware and simulator
 connections both need explicit configuration in every process: without `TSRA_PKCS11_ID`
 or `obk_path`, `C_Initialize` returns `CKR_GENERAL_ERROR` with a debug line.
 `C_Initialize` only takes the key file's name; the key is in memory only
@@ -670,6 +814,81 @@ The module creates a missing store directory with mode 0700 (its parent must
 exist) and refuses an existing one that is not a directory the calling user
 owns with mode 0700, so `C_Initialize` fails.
 
+### Resiliency directory
+
+Recovery after a reset is always on. `C_Initialize`
+creates the resiliency directory the same way as the store directory and
+returns `CKR_GENERAL_ERROR` when it is unusable (a symbolic link, another
+owner, group or other access, no parent), and also when it is the store
+directory or lies inside it. The store keeps every slot N in
+`<store_dir>/slot-<N>`, the resiliency directory keeps slot 0 in itself and
+slot N > 0 in `slot-<N>`, and each of these directories has a `.lock`: a
+resiliency directory inside the store could be one of the store's slot
+directories and share its `.lock`, which deadlocks the module. Each
+partition needs a directory of its own: two devices on one would mix their
+backup masking keys and endorsement keys. The directory holds:
+
+- `tsra_bmk`, `tsra_epoch`, `tsra_muk`: the SDK's backup masking key, restore
+  epoch and masked unwrapping key, one raw file each, which the SDK writes
+  through the module, named and laid out as in the OpenSSL provider's
+  resiliency storage. The SDK's own restore advances the epoch, so the
+  other processes logged in on the directory reopen their device sessions;
+  a login that provisions the partition does not (see Resets, migration and
+  recovery).
+- `mobk.bin`: the masked owner backup key, which the first `C_Login` after
+  power-on stores.
+- `pota_private_key.der` (an ECPrivateKey DER) and `pota_public_key.der` (its
+  SubjectPublicKeyInfo DER): the P-384 endorsement key, which the first
+  provisioning creates and every later one uses. The device derives the
+  partition's masking key from it, so it must never change for a partition.
+- `.lock`, which every process `flock`s while it provisions or restores (the
+  provider's resiliency storage uses the same name).
+
+The module writes each file, here and in the store directory, to a temp file
+`.<name>.<random>.tmp` beside it and renames that over the file. A crash in
+between can leave the temp file behind, owner-only (0600) like the file and
+holding the bytes the file was to receive. Nothing removes it; delete it
+when no process uses the directory.
+
+`C_Login` returns `CKR_FUNCTION_FAILED` with a debug line when the
+partition is provisioned or reset but `mobk.bin` is missing, so it could not
+be restored; when only one endorsement key file is there, or the two are not
+one P-384 key pair; and when a file cannot be read or written. The one
+exception is a public endorsement key file alone while `mobk.bin` is missing
+too, which only a first login that died between the two files leaves: the
+next login on a partition that is not provisioned removes it and creates a
+new pair. A login refused for a missing `mobk.bin` after a reset removes the
+endorsement key pair it made, so the directory stays as it was. A wrong or
+damaged `mobk.bin` of the right length, or another endorsement key than the
+one that provisioned the partition, makes the SDK drop the stored backup
+masking key at the next restore, and every stored key with it: keep the
+directory as it is, back it up with the owner backup key, and restore the
+whole directory, never single files.
+
+**Upgrading.** A partition provisioned before this directory existed (by an
+earlier build of the module, or by the OpenSSL provider with its own paths)
+has no `mobk.bin` in it, so `C_Login` refuses it until the partition is
+provisioned again after a power cycle (on the simulator: a new server).
+
+**Sharing with the OpenSSL provider.** The provider can provision and use
+the same partition with the same material: give it the same owner backup key
+file, and point its `tsra-mobk-path`, `tsra-pota-private-key-path` and
+`tsra-pota-public-key-path` at `mobk.bin`, `pota_private_key.der` and
+`pota_public_key.der` here (for slot N > 0, the ones in `slot-<N>`: the
+provider has no slot subdirectories). The module uses the base names of the
+provider's defaults, but the provider reads these files from the paths it is
+given, by default in its working directory, not from this directory. These
+files are all the two share. The provider would use the SDK's files and
+`.lock` here only with its own resiliency enabled on this directory (the
+directory is its default), which the warning below rules out.
+
+> **Warning:** do not enable the OpenSSL provider's resiliency
+> (`TSRA_RESILIENCY_ENABLED`) on a partition the module uses. The provider's
+> callback for the masked owner backup key returns the raw owner backup key
+> file, which makes the SDK clear `tsra_bmk` and `tsra_muk` at the next
+> restore in that process: every key stored by the module or the provider is
+> lost. This holds until the provider returns the masked key.
+
 ## User role and PIN
 
 This is the agreed user-role and PIN behaviour. The module logs in with the
@@ -684,10 +903,8 @@ its slot is listed, but `C_GetTokenInfo`, `C_OpenSession`,
 names the revisions the device serves.
 
 - `C_Login` as `CKU_USER` is the only login; `C_LoginUser` is the same call
-  and ignores the username. `CKU_SO` returns `CKR_USER_TYPE_INVALID`.
-  `C_InitToken`, `C_InitPIN` and `C_SetPIN` return
-  `CKR_FUNCTION_NOT_SUPPORTED`: the device session has no Security Officer
-  and no PIN change.
+  and ignores the username. `CKU_SO` returns `CKR_USER_TYPE_INVALID`: the
+  device session has no Security Officer.
 - A PIN has 4 to 16 bytes. It becomes the credential PIN zero-padded to 16
   bytes, unhashed, so the OpenSSL provider can present the same credential
   as raw bytes to the same partition. A PIN of another length returns `CKR_PIN_LEN_RANGE`, a PIN with
@@ -705,6 +922,36 @@ backup key. Every later login, from any process, must present the same
 credential until the next power cycle. So whoever opens the device node
 first after power-on chooses the credential: restrict the device node to the
 service account that runs the applications using this module.
+
+**After a reset.** A reset clears the partition's credential too. A process
+that was logged in restores the partition with the PIN of its last
+successful login (a refused PIN is never kept for that), and its sessions
+work on. But when a new `C_Login` comes first, it provisions the partition
+again with the PIN it presents, and with the material in the resiliency
+directory the old keys come back under that PIN. So whoever can read the
+resiliency directory and open the device node takes over the token's keys
+with the first login after a reset, with any PIN, and a mistyped PIN there
+locks out the real one: protect the resiliency directory like the owner
+backup key, readable by the service account only.
+
+### Unsupported PIN operations
+
+`C_InitToken`, `C_InitPIN` and `C_SetPIN` return
+`CKR_FUNCTION_NOT_SUPPORTED`. The device's V1 session, which the module
+opens at API revision 1.0, has no PIN change, and the SDK changes a
+credential only on a V2 session. The module reads no retry counter from the
+device, so `C_GetTokenInfo` never sets `CKF_USER_PIN_COUNT_LOW`,
+`CKF_USER_PIN_FINAL_TRY`, `CKF_USER_PIN_LOCKED` or
+`CKF_USER_PIN_TO_BE_CHANGED`.
+
+The PIN is fixed when the partition is provisioned, by the first `C_Login`
+after power-on; what a reset does to it is under After a reset. To change
+the PIN, stop every application that uses the token, power-cycle the device
+and log in first with the new PIN. With the same owner backup key and
+resiliency directory, the token's keys are expected to come back under the
+new PIN (checklist items H-e and H-f); every application then logs in with
+it. This is the first-login rule that Trust boundary and After a reset
+describe as a risk.
 
 ## Using the token from applications
 
@@ -796,6 +1043,7 @@ env TSRA_PKCS11_ID;
 env TSRA_PKCS11_OBK_PATH;
 env TSRA_PKCS11_PERSIST;
 env TSRA_PKCS11_PIN;
+env TSRA_PKCS11_RESILIENCY_DIR;
 env TSRA_PKCS11_STORE_DIR;
 env TSRA_DDI_ARGS;  # the simulator only
 http {
@@ -843,103 +1091,56 @@ with `modutil -add tsra -libfile /path/to/tsra_pkcs11.so`.
 
 ## Testing
 
-`tests/run_validation.sh` builds the module and drives it with OpenSC
-`pkcs11-tool` (interactive smoke). Pure host logic has device-free unit tests
-that link the translation unit directly: `tests/digest_kat_test.c` (NIST
-vectors), the object-store harnesses, and `tests/aes_template_test.c` (the
-complete CK_RV matrix of the keygen template validation and defaults, the
-key-family choice and cipher mechanism policy, CK_GCM_PARAMS decoding, the
-GCM/XTS output-length plan and the status maps; built with UBSan, so the
-misaligned templates and parameter blocks it feeds the decoders are real
-checks), `tests/attr_types_test.c` (the attribute type table and ceilings:
-every `CK_BBOOL` and `CK_ULONG` attribute at the lengths callers get wrong),
-`tests/attr_policy_test.c` (every `C_CreateObject` and `C_SetAttributeValue`
-verdict, per object class), `tests/ec_template_test.c` (the EC key-pair
-template verdicts, the curve and point encodings, the raw ECDSA lengths and
-the sign mechanism table), `tests/mech_table_test.c` (the mechanism table
-against the dispatch arms, in both directions), `tests/unwrap_params_test.c`
-(the `CKM_RSA_AES_KEY_WRAP` parameters, the unwrap and key pair templates, the
-blob lengths and the public key decoding, and for private keys the length
-window of each size and curve at its edges, every template verdict and both
-stored templates), `tests/rsa_params_test.c` (the PSS and OAEP parameters
-over every hash and MGF, the PSS salt limit and the longest OAEP message),
-`tests/derive_params_test.c` (the
-ECDH and HKDF parameters, the peer point and the SubjectPublicKeyInfo built
-from it, the base key policy and every derived-key template verdict),
-`tests/wipe_test.c` (the wipe and the constant-time compare of HMAC tags),
-`tests/config_test.c` (the
-environment configuration, the PIN rules and the owner backup key, built as a
-hardware build) and `tests/config_file_test.c` (the configuration file
-parser). `integration-tests/cpp/` is the functional suite
-(GoogleTest, same shape as the OpenSSL provider's): it `dlopen`s the built
-module and drives the real Cryptoki ABI: the exact return codes of the
-library, slot, session, object and digest calls before `C_Initialize`, with
-missing pointers and with unknown slots, sessions and objects, keygen
-including the GCM/XTS key
-families, one-shot CBC, GCM and XTS round trips, EC key pairs on every curve
-and ECDSA with every mechanism, each signature verified by the host oracle,
-RSA and EC private keys of every size and curve unwrapped from host keys with
-their companion public keys, RSA signatures (PKCS#1 v1.5 bit-exact against the
-host and the NIST vectors, PSS both ways with salts of 0, 1 and the longest
-the key allows) and OAEP
-both ways with and without a label,
-the two-call sizing discipline, the operation state machine and init
-precedence, an init path for every advertised mechanism, attribute changes
-and object sizes, the object policy and attribute typing, key survival
-across every event that ends the device session, the unwrapping key pair and
-`C_UnwrapKey`, known-answer tests on keys unwrapped from published vectors
-(NIST CAVP AES-CBC and AES-XTS; the Project Wycheproof AES-CBC-PKCS#7,
-AES-GCM and AES key wrap sets, invalid vectors included; the Wycheproof
-RSA-OAEP decryption sets with SHA-256, SHA-384 or SHA-512 and MGF1 of the
-same hash, whose keys reach the token by unwrap; its PSS and signature
-verification sets carry public keys only, which the token cannot import, and
-its PKCS#1 v1.5 signing sets are not used), `C_DeriveKey` from
-a token EC key and a host peer through ECDH and HKDF into AES-CBC keys,
-recomputed by the host oracle (with the HKDF input in the device's byte
-order), and into HMAC keys (their type, length and existence), with the
-Wycheproof ECDH points the token must refuse and every valid Wycheproof ECDH
-vector on a base key unwrapped from its private scalar, HMAC tags under keys
-derived from the NIST ECDH vectors, bit-exact against the host for every
-hash, one-shot and in parts, with the 1024-byte limit and the refusals of a
-verification, what `C_Logout`
-does to session objects, private token objects sealed at rest, the
-configuration at `C_Initialize`, the interface list, and the login rules (each
-login case in a process of its own, because the first login of a process
-provisions the emulated partition with its PIN). So it needs the emulator or
-hardware build (see the CMakeLists.txt header for
-the build/run recipe; `TSRA_PKCS11_MODULE` points it at a module,
-`TSRA_PKCS11_TEST_PIN` overrides the test PIN). `tests/pkcs11-check/` is
-the conformance gate: it runs pkcs11-check, pinned with every dependency by
-hash and as released, and requires every test on its include-list to pass,
-which is how spec behaviour is kept from regressing (see the README there).
-The functional
-suite also links the host's OpenSSL as an oracle (`utils/host_crypto.hpp`:
-HMAC, HKDF, AES-CBC, AES key wrap, ECDSA verification, ECDH, RSA signatures and
-OAEP, and the `CKM_RSA_AES_KEY_WRAP` blob builder), checked against published
-vectors by `host_crypto_tests.cpp`; `integration-tests/cpp/vectors/` holds
-known answers that `tools/gen_vectors.py` takes from the NIST and BoringSSL
-vectors in `crates/crypto/src/testvectors/`. Wycheproof is not in the
-repository: the functional suite's CMake build fetches it at a pinned commit
-with a hash check and `tools/gen_wycheproof.py` converts the sets it uses in
-the build directory (`FETCHCONTENT_SOURCE_DIR_WYCHEPROOF` points it at a local
-copy). `tests/import_tool_test.sh` checks the import tool against the
-simulator: host keys of each kind imported and used on the token, and its
-refusals. The CI
-workflow (`.github/workflows/pkcs11.yml`) runs all of these on pull requests
-into main: the unit harnesses under UBSan and under ASan
-(`tests/build_units.sh`), the functional suite on the memory store, on the
-file store (`TSRA_PKCS11_PERSIST=1`) and against an ASan build of the module,
-60 s of libFuzzer over the template decoders (`tests/template_fuzz.c`), the
-per-PR part of the pkcs11-check gate and the import tool's test. A job of its
-own, in the Ubuntu 26.04 container, runs the interop checks: OpenSSL 3.5
-with pkcs11-provider in front of the module (digests, and nginx serving TLS
-1.3 with token keys), GnuTLS, NSS and p11-kit (`tests/interop/`),
-pkcs11-provider's own test suite (`tests/pkcs11-provider/`) and OpenSC
-p11test against a golden result (`tests/p11test/`).
-`.github/workflows/pkcs11-nightly.yml` adds the rest: the functional suite
-under ASan and UBSan on both stores, the full pkcs11-check run against its
-baseline and pkcs11-tool thread and import-refusal smokes
-(`tests/nightly/`), and runs the interop checks again.
-`tests/CONFORMANCE.md` summarises every external tool: its version, where it
-runs, its counts and what stays off. `tests/HARDWARE.md` lists what only a
-device can show, and how to run the same suites on one.
+Each layer checks what the one below it cannot. The unit harnesses hold the
+complete verdict matrices of the device-free logic. The functional suite
+drives the real Cryptoki ABI with one representative case per verdict and
+checks results with the host's OpenSSL, itself checked against published
+vectors. The third-party suites check conformance as their authors wrote
+them, the interop checks put the applications this README names in front
+of the token, and `tests/HARDWARE.md` lists what only a device can show.
+Every check that loads the module runs on the simulator (`ddi_sock_server`)
+with the same module build that drives hardware.
+
+`.github/workflows/pkcs11.yml` runs every check that fits the budget of a
+pull request, on Ubuntu 24.04 and 26.04, and in an `ubuntu:26.04` container
+the checks that need that release's packages. Every night
+`.github/workflows/pkcs11-nightly.yml` runs that workflow again from main
+and adds the checks that do not fit the budget. In the table, PR means per
+pull request on both releases, and again nightly; container means in the
+container job, per pull request and nightly (the job is called `interop`,
+whatever the layer of its checks); local means in `tests/run_validation.sh`.
+
+| Check | Layer | What it shows | Files | Runs | Details |
+|---|---|---|---|---|---|
+| Unit harnesses | unit | Every verdict of the device-free logic (templates, attributes, mechanisms, parameters, the object stores and their records, the configuration, the recovery callbacks) and the digest known answers, under UBSan and ASan | `tests/*_test.c`, `tests/build_units.sh` | PR, local | each harness's header |
+| Template fuzzer | unit | The template and parameter decoders survive any input, 60 s of libFuzzer under ASan and UBSan | `tests/template_fuzz.c` | PR | its header |
+| Functional suite | functional | 479 cases over the ABI: return codes and their order, every mechanism against the host oracle and NIST and Wycheproof vectors, object policy, sessions, login, fork and threads, key survival, resets and recovery | `integration-tests/cpp/` | PR: memory and file store, and an ASan module with the cases labelled `slow`; nightly: ASan and UBSan on both stores; local: memory and file store | `integration-tests/cpp/CMakeLists.txt`, each file's `@file` header |
+| Recovery catalogue | recovery | The faults the suite makes, the module's answer to each and what only hardware shows; every case it names exists | `tests/RECOVERY.md`, `tests/recovery_report.sh` | PR, local: `--check`; nightly: one run's report, as an artifact | `tests/RECOVERY.md` |
+| Line coverage | measure | Line coverage of `src/*.c` under the nightly functional runs, in the job summary and as an artifact | `tests/coverage_report.sh` | nightly | its header |
+| pkcs11-check | conformance | 496 listed tests per pull request; nightly the whole fast profile, where the 1059 listed tests pass and every other pass is in the baseline | `tests/pkcs11-check/` | PR, local: `--pr`; nightly: `--full` | its README, `tests/CONFORMANCE.md` |
+| pkcs11-provider's suite | conformance | 9 of the suite's 30 tests pass with the distribution's provider in front of the module, among them digests computed on the token | `tests/pkcs11-provider/` | container | `offlist.md` there, `tests/CONFORMANCE.md` |
+| OpenSC p11test | conformance | p11test's report on one key of each kind equals a reviewed golden file | `tests/p11test/` | container | `tests/CONFORMANCE.md` |
+| nginx | interop | TLS 1.3 through pkcs11-provider with a token EC key and an imported RSA key, each handshake signed on the token | `tests/interop/nginx.sh` | container | `tests/CONFORMANCE.md` |
+| GnuTLS, NSS, p11-kit | interop | Keys, certificates and a TLS 1.3 handshake with GnuTLS; the keys NSS asks for and its refused imports; the module registered through p11-kit | `tests/interop/consumers.sh` | container | `tests/CONFORMANCE.md` |
+| Import tool | interop | Host keys of every kind imported and used on the token, checked on the host, and the tool's refusals | `tests/import_tool_test.sh` | PR, local | `tests/CONFORMANCE.md` |
+| pkcs11-tool | interop | The pkcs11-tool commands this README gives behave as Deviations from PKCS#11 says | `tests/pkcs11_tool.sh` | PR, local | its header |
+| Hardware | hardware | What only a device can show, with the result expected | `tests/HARDWARE.md` | by hand | `tests/HARDWARE.md` |
+
+`tests/run_validation.sh` runs the local checks in one go; it builds the
+module, starts a simulator and needs OpenSC `pkcs11-tool` on `PATH`. A single
+check needs a simulator first: `tests/start_sock_server.sh` starts one and
+prints the variables that point the module at it, with the server's PID in
+`TSRA_SOCK_SERVER_PID`.
+
+```sh
+cargo build -p tsra_pkcs11
+eval "$(plugins/tsra_pkcs11/tests/start_sock_server.sh target)"
+plugins/tsra_pkcs11/tests/pkcs11_tool.sh target/debug/tsra_pkcs11.so
+```
+
+The container checks run as `tests/CONFORMANCE.md` shows under Reproducing a
+run. Every check that loads the module stops unless
+`TSRA_PKCS11_RESILIENCY_DIR` names the recovery directory of the device under
+test. `TSRA_PKCS11_MODULE` points the
+functional suite at a module, and `TSRA_PKCS11_TEST_PIN` overrides the test
+PIN 1234.

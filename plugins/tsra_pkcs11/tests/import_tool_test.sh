@@ -26,15 +26,19 @@
 # would provision it). TSRA_PKCS11_TEST_PIN overrides the simulator PIN 1234.
 # The last line counts the checks and the ones skipped: OpenSC before 0.26
 # passes no OAEP source, so its pkcs11-tool cannot run the OAEP round trips.
+# TSRA_PKCS11_RESILIENCY_DIR, the device's recovery directory, must be set.
 set -euo pipefail
 
 MOD="${1:?usage: $0 <module.so>}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NAME=import_tool_test
+# shellcheck source=SCRIPTDIR/lib.sh
+source "$HERE/lib.sh"
+MOD="$(module_path "$MOD")"
 TOOL="${TSRA_PKCS11_IMPORT:-$(dirname "$MOD")/tsra_pkcs11_import}"
-PIN="${TSRA_PKCS11_TEST_PIN:-1234}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-[ -f "$MOD" ] || { echo "import_tool_test: module not found: $MOD" >&2; exit 1; }
-[ -x "$TOOL" ] || { echo "import_tool_test: no import tool at $TOOL" >&2; exit 1; }
+[ -x "$TOOL" ] || fail "no import tool at $TOOL"
 export TSRA_PKCS11_PERSIST=1
 export TSRA_PKCS11_STORE_DIR="$WORK/store" # not pre-created: the module creates it
 export OPENSSL_CONF=/dev/null              # the host's own keys and checks
@@ -80,7 +84,7 @@ import()
 objects()
 {
     pkcs11-tool --module "$MOD" --login --pin "$PIN" --list-objects > "$WORK/list" 2>&1 ||
-        { cat "$WORK/list" >&2; echo "import_tool_test: cannot list the token's objects" >&2; exit 1; }
+        { cat "$WORK/list" >&2; fail "cannot list the token's objects"; }
     grep -c "label: *$1\$" "$WORK/list" || true
 }
 
@@ -92,7 +96,7 @@ p11()
 host_key()
 {
     openssl genpkey -algorithm "$1" "${@:3}" -out "$WORK/$2.pem" 2> /dev/null ||
-        { echo "import_tool_test: cannot generate the host key $2" >&2; exit 1; }
+        fail "cannot generate the host key $2"
 }
 
 echo "== round trips =="
@@ -171,7 +175,7 @@ for pair in 256:SHA256 384:SHA384 521:SHA512; do
     import "$PIN" "$WORK/p$size.pem" --usage derive --label "imp-p$size-derive" --id "d$size"
     imported "a P-$size key to derive" "imp-p$size-derive"
     p11 --list-objects --type privkey --id "d$size" > "$WORK/derive" 2>&1 ||
-        { cat "$WORK/derive" >&2; echo "import_tool_test: cannot list the derive key" >&2; exit 1; }
+        { cat "$WORK/derive" >&2; fail "cannot list the derive key"; }
     check "the P-$size key derives and does nothing else" grep -q 'Usage: *derive$' "$WORK/derive"
 done
 

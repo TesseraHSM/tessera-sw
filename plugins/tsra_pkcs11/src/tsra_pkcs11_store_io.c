@@ -4,9 +4,8 @@
 /*
  * _DEFAULT_SOURCE exposes flock(2), lstat(2), fsync(2) and the O_NOFOLLOW /
  * O_DIRECTORY / O_CLOEXEC open flags on glibc; it must precede every include.
- * The provider gets these from its CMake build, but this file also compiles in
- * the bare no-device smoke build (a plain gcc over the sources, no -lcrypto), so
- * the request is stated here.
+ * The provider gets these from its CMake build, but the unit harnesses compile
+ * this file with a plain gcc, so the request is stated here.
  */
 #define _DEFAULT_SOURCE
 
@@ -15,18 +14,20 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* store_dir (up to 4096) + '/' + name (up to 256) + temp affix (".<name>.tmp")
- * + NUL, with headroom. tsra_pkcs11_store_path_join rejects anything that still would
- * not fit via the snprintf truncation check, so this is only a comfortable
- * upper bound. */
+/* store_dir (up to 4096) + '/' + name (up to 256) + temp affix
+ * (".<name>.<random>.tmp") + NUL, with headroom. tsra_pkcs11_store_path_join
+ * rejects anything that still would not fit via the snprintf truncation
+ * check, so this is only a comfortable upper bound. */
 #define P11_STORE_PATH_MAX 4608
 
 static CK_RV ckr_from_errno(int e)
@@ -37,7 +38,8 @@ static CK_RV ckr_from_errno(int e)
         return CKR_HOST_MEMORY;
     case ENOSPC:
     case EDQUOT:
-        return CKR_DEVICE_MEMORY; /* out of disk / quota */
+    case EFBIG: /* only with SIGXFSZ ignored or blocked; by default the signal ends the process */
+        return CKR_DEVICE_MEMORY; /* out of disk, quota or file size limit */
     default:
         return CKR_FUNCTION_FAILED;
     }
@@ -138,16 +140,23 @@ static CK_RV write_file(
         return rv;
     }
     /* Temp name is derived from the target so it lands in the same directory
-     * (rename is only atomic within one filesystem). */
-    int written = snprintf(tmp, sizeof(tmp), "%s/.%s.tmp", dir, name);
+     * (rename is only atomic within one filesystem). A random number in it,
+     * with O_EXCL, keeps two writers of one name (processes of different PID
+     * namespaces included) and the OpenSSL provider (".<name>.tmp") in a
+     * shared resiliency directory from removing, replacing or writing through
+     * each other's temp file: the resiliency storage writes some names
+     * outside its lock. A crash leaves its temp file behind, and nothing
+     * sweeps it. */
+    uint64_t suffix = 0;
+    if (getrandom(&suffix, sizeof(suffix), 0) != (ssize_t)sizeof(suffix))
+    {
+        return CKR_FUNCTION_FAILED;
+    }
+    int written = snprintf(tmp, sizeof(tmp), "%s/.%s.%" PRIx64 ".tmp", dir, name, suffix);
     if (written < 0 || (size_t)written >= sizeof(tmp))
     {
         return CKR_FUNCTION_FAILED;
     }
-
-    /* A temp file left by a crash may carry another mode or further hard
-     * links; remove it, so O_EXCL always makes a fresh 0600 inode. */
-    (void)unlink(tmp);
     int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR);
     if (fd < 0)
     {
@@ -196,7 +205,7 @@ static CK_RV write_file(
     }
     if (!replace)
     {
-        (void)unlink(tmp); /* a leftover second link is removed by the next write */
+        (void)unlink(tmp); /* a failure leaves a second name, as a crash here would */
     }
     return sync_dir(dir);
 }
@@ -355,7 +364,12 @@ CK_RV tsra_pkcs11_store_lock(const char *dir, int *lock_fd)
         close(fd);
         return CKR_FUNCTION_FAILED;
     }
-    if (flock(fd, LOCK_EX) != 0)
+    int rc = 0;
+    do
+    {
+        rc = flock(fd, LOCK_EX); /* a handler without SA_RESTART ends the wait early */
+    } while ((rc != 0) && (errno == EINTR));
+    if (rc != 0)
     {
         int e = errno;
         close(fd);
@@ -371,6 +385,8 @@ void tsra_pkcs11_store_unlock(int lock_fd)
     {
         return;
     }
-    flock(lock_fd, LOCK_UN);
-    close(lock_fd);
+    /* Closing the descriptor releases the flock whatever LOCK_UN or close
+     * return, so neither result changes what the caller does. */
+    (void)flock(lock_fd, LOCK_UN);
+    (void)close(lock_fd);
 }
