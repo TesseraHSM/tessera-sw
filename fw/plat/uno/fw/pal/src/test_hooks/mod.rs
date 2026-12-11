@@ -31,6 +31,8 @@
 //!   features this image has.
 //! - [`get_priv_key`] / [`raw_key_import`] — FIPS-validation action handlers.
 //! - [`get_rng`] — the `GetRng` FIPS-validation action handler.
+//! - [`force_pka_instance`] — the `ForcePkaInstance` FIPS-validation action
+//!   handler.
 //!
 //! # Test hooks are in-session commands
 //!
@@ -58,6 +60,10 @@
 //! `TestCapabilities` is TestAction value 28, enabled by either feature; it
 //! replaces the standalone opcode 2009. The host package and firmware must
 //! use the same action selectors and payload schemas.
+//!
+//! `ForcePkaInstance` uses TestAction value 12, enabled only by
+//! `fips_validation_hooks`. Its payload is `{1: force_pka_instance: u8}` to
+//! pin any-engine PKA work to that UPKA engine, or empty to release the pin.
 
 use core::future::Future;
 use core::pin::Pin;
@@ -68,6 +74,8 @@ use core::task::Poll;
 mod clear_user_credentials;
 #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 mod common;
+#[cfg(feature = "fips_validation_hooks")]
+mod force_pka_instance;
 #[cfg(feature = "fips_validation_hooks")]
 mod get_priv_key;
 #[cfg(feature = "fips_validation_hooks")]
