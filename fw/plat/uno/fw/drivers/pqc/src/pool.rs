@@ -229,6 +229,16 @@ impl PqcState {
         }
     }
 
+    /// Scrub a completed lane before it becomes available to another caller.
+    pub(crate) fn release_completed_engine(
+        &mut self,
+        id: EngineId,
+        mut scrub: impl FnMut(EngineId),
+    ) {
+        scrub(id);
+        self.release_engine(id);
+    }
+
     /// Return an engine to the pool, handing it straight to the
     /// longest-waiting task if there is one.
     pub(crate) fn release_engine(&mut self, id: EngineId) {
@@ -306,8 +316,7 @@ impl PqcState {
             if let EngineState::Draining(seq) = self.engines[i].state {
                 let id = EngineId::new(i as u8);
                 if answered(id, seq) {
-                    scrub(id);
-                    self.release_engine(id);
+                    self.release_completed_engine(id, &mut scrub);
                 }
             }
         }
@@ -449,8 +458,39 @@ mod tests {
                 state.free_head = idx;
                 Some(id)
             }
+
             _ => None,
         }
+    }
+
+    #[test]
+    fn completed_engine_is_scrubbed_before_becoming_idle() {
+        let mut state = PqcState::new();
+        let id = state.claim_free_engine().expect("engine free");
+        let mut lane = [0xA5; 64];
+        state.release_completed_engine(id, |released| {
+            assert_eq!(released, id);
+            lane.fill(0);
+        });
+        assert_eq!(lane, [0; 64]);
+        assert_eq!(state.claim_free_engine(), Some(id));
+    }
+
+    #[test]
+    fn completed_engine_is_scrubbed_before_handoff() {
+        let mut state = PqcState::new();
+        let id = state.claim_free_engine().expect("engine free");
+        for _ in 1..ENGINES {
+            state.claim_free_engine().expect("engine free");
+        }
+        let waiter = state.reserve_queue_slot().expect("waiter");
+        let mut scrubbed = false;
+        state.release_completed_engine(id, |released| {
+            assert_eq!(released, id);
+            scrubbed = true;
+        });
+        assert!(scrubbed);
+        assert_eq!(collect(&mut state, waiter), Some(id));
     }
 
     /// A freed engine must go to the waiter that queued first, even when

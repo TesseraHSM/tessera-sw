@@ -123,6 +123,14 @@ in-session traffic is encrypted end to end between the SDK and the device.
 Legacy credential operations ([`tsra_part_init`](#tsra_part_init),
 [`tsra_sess_open`](#tsra_sess_open)) are not supported at 2.0.
 
+On Uno, replaying an unchanged resource allocation or re-enabling a retained
+classical partition adds its missing ML-DSA identity when PQC is available.
+The existing PID, ECC identity, credentials, and provisioning state are not
+replaced. Until the PQ identity is available, ML-DSA certificate queries and
+reads report `TSRA_STATUS_UNSUPPORTED_ALGORITHM`, rather than advertising an
+unreadable leaf. This does not remove Uno hardware's classical-issuer
+limitation for PQ sessions described in [Security Domain API](#security-domain-api).
+
 ```cpp
 tsra_status tsra_part_open(
     const struct tsra_str *path,
@@ -335,8 +343,16 @@ Retrieve partition property
 | min api revision supported by the device           | [struct tsra_api_rev](#tsra_api_rev) | \scriptsize TSRA_PART_PROP_ID_MIN_API_REV       |
 | max api revision supported by the device           | [struct tsra_api_rev](#tsra_api_rev) | \scriptsize TSRA_PART_PROP_ID_MAX_API_REV       |
 | manufacturer cert chain in PEM format              | [tsra_char*](#tsra_char)             | \scriptsize TSRA_PART_PROP_ID_MANUFACTURER_CERT_CHAIN |
+| ML-DSA-87 manufacturer cert chain in PEM (TBOR only) | [tsra_char*](#tsra_char)             | \scriptsize TSRA_PART_PROP_ID_MANUFACTURER_ML_DSA_CERT_CHAIN |
 | partition identity (PID) public key in DER format  | uint8_t*                                 | \scriptsize TSRA_PART_PROP_ID_PART_PUB_KEY    |
 | current security-domain initialization state      | [tsra_bool](#tsra_bool)                   | \scriptsize TSRA_PART_PROP_ID_SD_INITIALIZED |
+
+The ML-DSA property retrieves certificate bank `1`, ordered PID leaf to root.
+Its root SPKI pin must be provisioned independently before using
+`TSRA_SESSION_SUITE_ML_KEM1024_ML_DSA87`; retrieving the chain does not make
+it trusted. Rust callers can retrieve this bank with
+`HsmPartition::cert_chain_mldsa(0)`. Existing manufacturer-chain properties
+and `HsmPartition::cert_chain(0)` continue to retrieve the ECC bank.
 
 `TSRA_PART_PROP_ID_SD_INITIALIZED` performs an out-of-session device query on every
 call; it does not use a partition-list snapshot or cache. It returns `TSRA_BOOL_TRUE` when

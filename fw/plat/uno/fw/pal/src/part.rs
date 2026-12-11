@@ -21,6 +21,9 @@ use tsra_fw_hsm_pal_traits::HsmEccCurve;
 use tsra_fw_hsm_pal_traits::HsmEccPct;
 use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmKeyId;
+use tsra_fw_hsm_pal_traits::HsmMlDsa;
+use tsra_fw_hsm_pal_traits::HsmMlDsaParamSet;
+use tsra_fw_hsm_pal_traits::HsmMlDsaPct;
 use tsra_fw_hsm_pal_traits::HsmPartPropId;
 use tsra_fw_hsm_pal_traits::HsmPartState;
 use tsra_fw_hsm_pal_traits::HsmPartitionManager;
@@ -30,6 +33,7 @@ use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmVault;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyAttrs;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyKind;
+use tsra_fw_hsm_pal_traits::MLDSA_SEED_LEN;
 use tsra_fw_uno_drivers_part_store::GUID_LEN;
 use tsra_fw_uno_drivers_part_store::HsmPartId;
 use tsra_fw_uno_drivers_part_store::PartResetKind;
@@ -112,13 +116,12 @@ impl UnoHsmPal {
         // its mask and identity, so it never short-circuits: it falls through
         // to retry `part_free` and reprovision, which clears the fault.
         //
-        // Apart from storing the GUID (only after the checks that can still
-        // reject the request), nothing is re-run on this path. Gate 1 in
-        // particular is already re-armed for every partition with a non-zero
-        // `res_mask` by `PartStore::rearm_unwrapping_key_required()` in
-        // `init()`.
+        // Only a missing ML-DSA identity and the GUID binding are updated.
+        // Gate 1 is already re-armed for every partition with a non-zero
+        // `res_mask` by `PartStore::rearm_unwrapping_key_required()` in `init()`.
         let state = part.state()?;
         if state != HsmPartState::Faulted && mask == part.res_mask() && part.id_valid() {
+            self.ensure_mldsa_identity(pid).await?;
             // As in the reference `handle_set_res_cnt`, every SetResource
             // (replays included) binds its VM launch GUID.
             part.set_vm_launch_guid(vm_launch_guid);
@@ -224,9 +227,12 @@ impl UnoHsmPal {
         let Ok(part) = PartStore::partition(pid) else {
             return;
         };
-        if let Some(key_id) = part.id_key_id() {
+        let id_keys = [part.id_key_id(), part.id_mldsa_seed_key_id()];
+        if id_keys.iter().any(Option::is_some) {
             self.with_admin_io(pid, async |admin_io, _alloc| {
-                self.delete_key(admin_io, key_id).await;
+                for key_id in id_keys.into_iter().flatten() {
+                    self.delete_key(admin_io, key_id).await;
+                }
             })
             .await;
         }
@@ -283,7 +289,10 @@ impl UnoHsmPal {
         let cleared = self
             .with_admin_io(pid, async |admin_io, _alloc| {
                 self.clear_enabled_state(admin_io, pid).await;
-                if let Some(key_id) = part.id_key_id() {
+                for key_id in [part.id_key_id(), part.id_mldsa_seed_key_id()]
+                    .into_iter()
+                    .flatten()
+                {
                     self.delete_key(admin_io, key_id).await;
                 }
                 self.vault_clear(admin_io).await
@@ -408,6 +417,48 @@ impl UnoHsmPal {
         .await
     }
 
+    /// Generates a random ML-DSA-87 seed (pair-wise tested) and stores it in
+    /// partition `pid`'s vault as an [`HsmVaultKeyKind::MlDsa87Seed`].
+    ///
+    /// Returns `Ok(None)` on builds without ML-DSA seed generation
+    /// (`mldsa_gen_seed` reports `UnsupportedCmd`): such partitions carry
+    /// only the P-384 identity.
+    async fn create_internal_mldsa_seed(
+        &self,
+        pid: HsmPartId,
+        attrs: HsmVaultKeyAttrs,
+    ) -> HsmResult<Option<HsmKeyId>> {
+        self.with_admin_io(pid, async |admin_io, alloc| {
+            let seed = alloc.dma_alloc(MLDSA_SEED_LEN)?;
+            match self
+                .mldsa_gen_seed(
+                    admin_io,
+                    HsmMlDsaParamSet::MlDsa87,
+                    HsmMlDsaPct::SignVerify,
+                    Some(seed),
+                )
+                .await
+            {
+                Ok(_) => {}
+                Err(HsmError::UnsupportedCmd) => return Ok(None),
+                Err(e) => return Err(e),
+            }
+            crate::vault::vault(admin_io)
+                .create(
+                    self,
+                    admin_io,
+                    u8::from(pid),
+                    seed,
+                    HsmVaultKeyKind::MlDsa87Seed,
+                    None,
+                    attrs,
+                )
+                .await
+                .map(Some)
+        })
+        .await
+    }
+
     /// Builds the enable-key blob (`pub(96) ‖ priv(48)`, the
     /// establish-credential / session-encryption on-storage layout) in a
     /// freshly allocated DMA buffer.
@@ -446,6 +497,8 @@ impl UnoHsmPal {
             )
             .await?;
         part.set_id_key_id(Some(key_id));
+
+        self.ensure_mldsa_identity(pid).await?;
 
         // Generate the random partition identity straight into its
         // part_store field (RNG fill is a plain CPU copy, no DMA buffer
@@ -491,6 +544,17 @@ impl UnoHsmPal {
             .await?;
         part.set_id_key_id(Some(key_id));
         Ok(())
+    }
+
+    /// Add the PQ identity to a retained classical partition without replacing
+    /// its existing identifier, keys, credentials, or provisioning state.
+    async fn ensure_mldsa_identity(&self, pid: HsmPartId) -> HsmResult<()> {
+        let part = PartStore::partition(pid)?;
+        part.ensure_mldsa_identity(async || {
+            self.create_internal_mldsa_seed(pid, Self::identity_key_attrs())
+                .await
+        })
+        .await
     }
 
     /// Refreshes the nonce and generates the establish-credential and
@@ -584,6 +648,7 @@ impl UnoHsmPal {
             part.mk_key_id(),
             part.ups_key_id(),
             part.pta_key_id(),
+            part.pta_mldsa_seed_key_id(),
             part.unwrapping_key_id(),
             part.local_mk_key_id(),
             part.ephemeral_mk_key_id(),
@@ -630,7 +695,7 @@ impl UnoHsmPal {
     ///   runs when `SetResource` arrives.
     ///
     /// Re-enabling an already-`Enabled` partition preserves its keys, PSKs,
-    /// and nonce.
+    /// and nonce, adding only a missing ML-DSA identity on retained partitions.
     /// Certificates and BK_BOOT are out of scope.
     ///
     /// A PF left `Faulted` by a failed PCIe-reset free is freed again first,
@@ -650,6 +715,7 @@ impl UnoHsmPal {
         match part.state()? {
             HsmPartState::Allocated | HsmPartState::Disabled => {
                 self.restore_identity(pid).await?;
+                self.ensure_mldsa_identity(pid).await?;
                 self.provision_enabled_keys(pid).await?;
                 part.bake_default_psks();
                 part.set_state(HsmPartState::Enabled);
@@ -664,7 +730,7 @@ impl UnoHsmPal {
                 Ok(())
             }
             // Idempotent re-enable (e.g. an Admin/driver retry).
-            HsmPartState::Enabled => Ok(()),
+            HsmPartState::Enabled => self.ensure_mldsa_identity(pid).await,
             _ => Err(HsmError::InvalidArg),
         }
     }
@@ -922,6 +988,8 @@ impl HsmPartitionManager for UnoHsmPal {
         let part = PartStore::partition(io.pid())?;
         let key = match id {
             HsmPartPropId::PART_ID_ECC_KEY_ID => part.id_key_id(),
+            HsmPartPropId::PART_ID_MLDSA_SEED_KEY_ID => part.id_mldsa_seed_key_id(),
+            HsmPartPropId::PTA_MLDSA_SEED_KEY_ID => part.pta_mldsa_seed_key_id(),
             HsmPartPropId::MK_KEY_ID => part.mk_key_id(),
             HsmPartPropId::UPS_KEY_ID => part.ups_key_id(),
             HsmPartPropId::PTA_KEY_ID => part.pta_key_id(),
@@ -951,8 +1019,9 @@ impl HsmPartitionManager for UnoHsmPal {
             // undo log restores a prior id through this raw path.
             HsmPartPropId::UPS_KEY_ID => part.set_ups_key_id(Some(key)),
             HsmPartPropId::PTA_KEY_ID => part.set_pta_key_id(Some(key)),
+            HsmPartPropId::PTA_MLDSA_SEED_KEY_ID => part.set_pta_mldsa_seed_key_id(Some(key)),
             HsmPartPropId::RSA_UNWRAPPING_KEY_ID => part.set_unwrapping_key_id(Some(key)),
-            // PART_ID_ECC_KEY_ID is read-only.
+            // PART_ID_ECC_KEY_ID / PART_ID_MLDSA_SEED_KEY_ID are read-only.
             _ => return Err(HsmError::UnsupportedCmd),
         }
         Ok(())
@@ -1122,6 +1191,7 @@ impl HsmPartitionManager for UnoHsmPal {
             HsmPartPropId::MK_KEY_ID => p.set_mk_key_id(None),
             HsmPartPropId::UPS_KEY_ID => p.set_ups_key_id(None),
             HsmPartPropId::PTA_KEY_ID => p.set_pta_key_id(None),
+            HsmPartPropId::PTA_MLDSA_SEED_KEY_ID => p.set_pta_mldsa_seed_key_id(None),
             HsmPartPropId::SESSION_ENC_KEY_ID => p.set_se_key_id(None),
             HsmPartPropId::ESTABLISH_CRED_KEY_ID => p.set_ec_key_id(None),
             HsmPartPropId::LOCAL_MK_KEY_ID => p.set_local_mk_key_id(None),

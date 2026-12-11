@@ -26,6 +26,8 @@ const HOST_TESTED: &[&str] = &[
     "tsra_fw_uno_drivers_iic",
     "tsra_fw_uno_drivers_oic",
     "tsra_fw_uno_drivers_session_store",
+    "tsra_fw_uno_drivers_part_store",
+    "tsra_fw_uno_key_vault",
     "tsra_fw_uno_pct",
 ];
 
@@ -44,6 +46,9 @@ impl Xtask for Test {
             log::info!("Running {krate} unit tests on {host}...");
             cmd!(sh, "cargo nextest run -p {krate} --target {host}").run()?;
         }
+        let _dir = sh.push_dir(&fw.pqc_dir);
+        log::info!("Running pqc_ml unit tests on {host}...");
+        cmd!(sh, "cargo nextest run -p pqc_ml --target {host}").run()?;
         Ok(())
     }
 }
