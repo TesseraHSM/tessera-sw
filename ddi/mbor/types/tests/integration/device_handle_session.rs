@@ -146,7 +146,7 @@ fn test_socket_sessions_are_owned_by_connection() {
             .expect_err("another connection cannot use this session");
             assert!(matches!(
                 error,
-                DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch)
+                DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession)
             ));
             helper_aes_generate(
                 &owner,

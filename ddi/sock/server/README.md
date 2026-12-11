@@ -21,7 +21,10 @@ which connection owns each session (`SessionOwner`); a connection may only
 submit TBOR/bulk operations against sessions it itself opened, so other
 clients' concurrent sessions are unaffected. An operation against a session
 owned by a different connection fails with `TRANSPORT_SESSION_NOT_OWNED`
-rather than succeeding or corrupting that session.
+rather than succeeding or corrupting that session. Like the device driver's
+per-handle bookkeeping, an in-session or close command from a connection that
+holds no session fails with `TRANSPORT_NO_SESSION` instead; the client reports
+it as `SessionNotFound` for TBOR and `FileHandleNoExistingSession` for MBOR.
 
 When a connection disconnects, only *its own* sessions are cleaned up (each is
 flush-closed), not the whole partition. An in-band `RequestFrame::Reset`
@@ -108,7 +111,8 @@ Revision 1.x selects Uno (64-byte command SQEs plus the 128-byte bulk queue);
 32/16-dword fields that carry bulk entries on Uno. Duo sessions are owned by
 the connection whose `SessionOpenInit` created them; `TborSecure` and
 `FlushSession` submissions from other connections fail with
-`TRANSPORT_SESSION_NOT_OWNED`. An unsupported revision fails startup.
+`TRANSPORT_SESSION_NOT_OWNED` (or `TRANSPORT_NO_SESSION` when the connection
+holds no session). An unsupported revision fails startup.
 
 Clients identify the hosted device with an in-band `RequestFrame::Discover`,
 answered with its model and supported API revision range. `DdiSockDev` sends

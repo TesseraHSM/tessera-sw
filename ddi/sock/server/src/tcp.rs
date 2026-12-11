@@ -425,9 +425,17 @@ mod tests {
     fn assert_not_owned<R: TborOpReq>(device: &DdiSockDev, request: &R) {
         assert!(matches!(
             device.exec_op_tbor(revision(device), request, None, &mut None),
-            Err(DdiError::DdiStatus(
-                DdiStatus::FileHandleSessionIdDoesNotMatch
+            Err(DdiError::TborStatus(
+                TborStatus::FileHandleSessionIdDoesNotMatch
             ))
+        ));
+    }
+
+    /// Like the driver, a handle that holds no session is told so.
+    fn assert_no_session<R: TborOpReq>(device: &DdiSockDev, request: &R) {
+        assert!(matches!(
+            device.exec_op_tbor(revision(device), request, None, &mut None),
+            Err(DdiError::TborStatus(TborStatus::SessionNotFound))
         ));
     }
 
@@ -875,16 +883,16 @@ mod tests {
             let foreign = DdiSock::default()
                 .open_dev(&endpoint)
                 .expect("foreign socket");
-            assert_not_owned(&foreign, &pending.finish);
+            assert_no_session(&foreign, &pending.finish);
             pending.finish(&owner);
-            assert_not_owned(
+            assert_no_session(
                 &foreign,
                 &TborPskChangeReq {
                     session_id: pending.session_id,
                     ..Default::default()
                 },
             );
-            assert_not_owned(
+            assert_no_session(
                 &foreign,
                 &TborSessionCloseReq {
                     session_id: pending.session_id,
@@ -901,9 +909,7 @@ mod tests {
             };
             assert!(matches!(
                 foreign.exec_op_mbor(&delete, &mut None),
-                Err(DdiError::DdiStatus(
-                    DdiStatus::FileHandleSessionIdDoesNotMatch
-                ))
+                Err(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession))
             ));
             let close = DdiCloseSessionCmdReq {
                 hdr: DdiReqHdr {
@@ -916,9 +922,7 @@ mod tests {
             };
             assert!(matches!(
                 foreign.exec_op_mbor(&close, &mut None),
-                Err(DdiError::DdiStatus(
-                    DdiStatus::FileHandleSessionIdDoesNotMatch
-                ))
+                Err(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession))
             ));
             pending.close(&owner);
         });
@@ -1423,8 +1427,8 @@ mod tests {
             device.flush_session(cu).expect("flush");
             assert!(matches!(
                 secure(&device, &cu_keys, cu, &close(cu), &mut []),
-                Err(DdiError::DdiStatus(
-                    DdiStatus::FileHandleSessionIdDoesNotMatch
+                Err(DdiError::TborStatus(
+                    TborStatus::FileHandleSessionIdDoesNotMatch
                 ))
             ));
 
