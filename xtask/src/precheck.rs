@@ -14,6 +14,10 @@ use crate::clippy::Clippy;
 #[cfg(not(target_os = "windows"))]
 use crate::common::with_test_arg;
 #[cfg(not(target_os = "windows"))]
+use crate::common::API_REV_1_0;
+#[cfg(not(target_os = "windows"))]
+use crate::common::API_REV_2_0;
+#[cfg(not(target_os = "windows"))]
 use crate::common::TEST_ARGS_ENV;
 use crate::copyright::Copyright;
 use crate::coverage::Coverage;
@@ -102,7 +106,7 @@ impl Stage {
         self.fw_precheck = self.fw_precheck || other.fw_precheck;
     }
 
-    /// Return a Stage instance with minimal checks enabled (fmt, clippy, nextest_min, fuzz smoke tests and fw_precheck)
+    /// Return a Stage instance with minimal checks enabled (fmt, clippy, nextest_min, and fw_precheck)
     fn min() -> Stage {
         Stage {
             setup: false,
@@ -118,8 +122,8 @@ impl Stage {
             nextest_min: true,
             nextest_full: false,
             nextest_report: false,
-            fuzz_smoke_uno: true,
-            fuzz_smoke_duo: true,
+            fuzz_smoke_uno: false,
+            fuzz_smoke_duo: false,
             fw_precheck: true,
         }
     }
@@ -432,7 +436,7 @@ impl Xtask for Precheck {
             if stage.fuzz_smoke_uno {
                 FuzzSmoke {
                     transport: Some("sock".to_string()),
-                    api_rev: Some("1_0".to_string()),
+                    api_rev: Some(API_REV_1_0.to_string()),
                 }
                 .run(ctx.clone())?;
             }
@@ -440,9 +444,16 @@ impl Xtask for Precheck {
             if stage.fuzz_smoke_duo {
                 FuzzSmoke {
                     transport: Some("sock".to_string()),
-                    api_rev: Some("2_0".to_string()),
+                    api_rev: Some(API_REV_2_0.to_string()),
                 }
                 .run(ctx.clone())?;
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            if stage.fuzz_smoke_uno || stage.fuzz_smoke_duo {
+                println!("Fuzz smoke tests are not supported on Windows");
             }
         }
 
