@@ -4,8 +4,7 @@
 //! TBOR `HkdfDerive` wire schema.
 //!
 //! `HkdfDerive` is an in-session command that derives key material from a
-//! caller-held **masked** ECDH shared secret (from
-//! [`EcdhDerive`](crate::ecdh_derive)) via HKDF (RFC 5869:
+//! caller-held **masked** ECDH or ML-KEM shared secret via HKDF (RFC 5869:
 //! Extract-then-Expand), and returns the derived key as a **masked** blob
 //! under the requested scope's masking key.  This is the TBOR analogue of
 //! MBOR `HkdfDerive`, re-masking the derived key instead of vaulting it.
@@ -20,8 +19,8 @@
 //! * `key_length` — for the variable-length HMAC types, the requested
 //!   output length in bytes; `0` means absent (required for `VarHmac*`,
 //!   ignored otherwise).
-//! * `masked_secret` — the masked ECDH shared secret IKM (unmasked in
-//!   place; its kind confirms it is an ECDH secret).
+//! * `masked_secret` — the masked shared secret IKM (unmasked in
+//!   place; its kind confirms it is a supported secret).
 //! * `salt` — optional HKDF-Extract salt; an **empty** buffer selects the
 //!   RFC 5869 default (all-zero) salt.
 //! * `info` — optional HKDF-Expand context/application info; an **empty**
@@ -100,7 +99,7 @@ pub struct TborHkdfDeriveReq<'a> {
     #[tbor(U8)]
     pub key_length: u8,
 
-    /// The masked ECDH shared secret IKM (from `EcdhDerive`), an
+    /// The masked ECDH or ML-KEM shared secret IKM, an
     /// AEAD-GCM-256 envelope of 264..=312 B; unmasked in place.
     #[tbor(align = 4, buffer, min_len = 264, max_len = 312, mutable)]
     pub masked_secret: &'a [u8],
