@@ -99,14 +99,14 @@ impl StdHsmPal {
         bulk_id: u32,
         session_id: u16,
         accept: impl Fn(HsmVaultKeyKind) -> bool,
-    ) -> HsmResult<(Zeroizing<Vec<u8>>, HsmVaultKeyKind)> {
+    ) -> HsmResult<(Zeroizing<Vec<u8>>, HsmVaultKeyKind, BulkKeyAvailability)> {
         let key_id = HsmKeyId::from(u16::try_from(bulk_id).map_err(|_| HsmError::KeyNotFound)?);
         let entry = self.active_part(io.pid())?;
         let kind = entry.vault.key_kind(key_id)?;
         if !accept(kind) {
             return Err(HsmError::InvalidKeyType);
         }
-        if let Some(bound) = entry.vault.key_session_binding(key_id)? {
+        let availability = if let Some(bound) = entry.vault.key_session_binding(key_id)? {
             let current = entry
                 .session_table
                 .physical_id(HsmSessId::from(session_id))
@@ -114,8 +114,15 @@ impl StdHsmPal {
             if current != Some(bound) {
                 return Err(HsmError::SessionNotFound);
             }
-        }
-        Ok((Zeroizing::new(entry.vault.key(key_id)?.to_vec()), kind))
+            BulkKeyAvailability::Session
+        } else {
+            BulkKeyAvailability::App
+        };
+        Ok((
+            Zeroizing::new(entry.vault.key(key_id)?.to_vec()),
+            kind,
+            availability,
+        ))
     }
 
     /// Reads `len` bytes of host memory at `addr`.
@@ -147,7 +154,7 @@ impl StdHsmPal {
         gcm: &GcmParams,
         cqe: &mut BulkCqe,
     ) -> HsmResult<()> {
-        let (key, kind) = self.bulk_key(io, gcm.key_id, sqe.session_id, |k| {
+        let (key, kind, _) = self.bulk_key(io, gcm.key_id, sqe.session_id, |k| {
             matches!(
                 k,
                 HsmVaultKeyKind::AesGcmBulk256 | HsmVaultKeyKind::AesGcmBulk256Unapproved
@@ -198,8 +205,9 @@ impl StdHsmPal {
     /// Runs a bulk AES-XTS IO.
     async fn bulk_xts(&self, io: &StdHsmIo, sqe: &BulkSqe, xts: &XtsParams) -> HsmResult<()> {
         let is_xts = |k| k == HsmVaultKeyKind::AesXtsBulk256;
-        let (key1, _) = self.bulk_key(io, xts.key_id1, sqe.session_id, is_xts)?;
-        let (key2, _) = self.bulk_key(io, xts.key_id2, sqe.session_id, is_xts)?;
+        let (key1, _, scope1) = self.bulk_key(io, xts.key_id1, sqe.session_id, is_xts)?;
+        let (key2, _, scope2) = self.bulk_key(io, xts.key_id2, sqe.session_id, is_xts)?;
+        XtsParams::validate_key_scopes(scope1, scope2)?;
         if ct_eq(&key1, &key2) {
             return Err(HsmError::KeyStructuralValidationFailed);
         }
@@ -520,6 +528,43 @@ mod tests {
         let mut enc = GcmIo::new(&[], &src);
         let mut io = bulk_io(enc.entry(BulkDir::Encrypt, xts, 0, src.len(), [0; 12], [0; 16]));
         assert_eq!(pal.bulk_crypt(&mut io).await, Err(HsmError::InvalidKeyType));
+    }
+
+    #[tokio::test]
+    async fn xts_rejects_keys_with_mixed_availability() {
+        let pal = setup().await;
+        let session_blob = HsmKeyId::from(0x1234u16);
+        let session = pal
+            .active_part_mut(HsmPartId::from(PID))
+            .unwrap()
+            .session_table
+            .create(session_blob)
+            .unwrap();
+        assert!(session == HsmSessId::from(0u16), "test SQEs use session 0");
+        let key = |base: u8| -> [u8; 32] { std::array::from_fn(|i| base.wrapping_add(i as u8)) };
+        let kind = HsmVaultKeyKind::AesXtsBulk256;
+        let app = add_key(&pal, &key(0x10), kind, None);
+        let bound1 = add_key(&pal, &key(0x50), kind, Some(session_blob));
+        let bound2 = add_key(&pal, &key(0x90), kind, Some(session_blob));
+        let src: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let mut dst = [0u8; 32];
+
+        for (k1, k2, expected) in [
+            (app, bound1, Err(HsmError::SessionNotExpected)),
+            (bound1, app, Err(HsmError::SessionNotExpected)),
+            (bound1, bound2, Ok(())),
+        ] {
+            let mut io = bulk_io(xts_entry(
+                BulkDir::Encrypt,
+                &src,
+                &mut dst,
+                k1,
+                k2,
+                XtsDul::Full,
+                0,
+            ));
+            assert_eq!(pal.bulk_crypt(&mut io).await, expected, "{k1} {k2}");
+        }
     }
 
     #[tokio::test]
