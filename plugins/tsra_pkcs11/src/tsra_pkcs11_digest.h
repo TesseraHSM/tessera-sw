@@ -54,6 +54,15 @@ void tsra_pkcs11_digest_op_final(tsra_pkcs11_digest_op_t *op, CK_BYTE *out);
 /* Release an operation; NULL is a no-op. */
 void tsra_pkcs11_digest_op_free(tsra_pkcs11_digest_op_t *op);
 
+/* The digest of `len` bytes at `data` under `mech`, written to `out`, which
+ * has room for it. Fails as tsra_pkcs11_digest_op_new does, `out` untouched. */
+CK_RV tsra_pkcs11_digest_oneshot(
+    CK_MECHANISM_TYPE mech,
+    const CK_BYTE *data,
+    CK_ULONG len,
+    CK_BYTE *out
+);
+
 #ifdef __cplusplus
 }
 #endif

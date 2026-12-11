@@ -60,10 +60,6 @@
 //! `TestCapabilities` is TestAction value 28, enabled by either feature; it
 //! replaces the standalone opcode 2009. The host package and firmware must
 //! use the same action selectors and payload schemas.
-//!
-//! `ForcePkaInstance` uses TestAction value 12, enabled only by
-//! `fips_validation_hooks`. Its payload is `{1: force_pka_instance: u8}` to
-//! pin any-engine PKA work to that UPKA engine, or empty to release the pin.
 
 use core::future::Future;
 use core::pin::Pin;
