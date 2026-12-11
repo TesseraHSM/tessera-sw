@@ -18,7 +18,7 @@ use tsra_ddi_interface::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
-/// Maximum number of owned OOB items, including optional padding items.
+/// Maximum number of generated OOB items, before separating aliased I/O.
 const OOB_ITEMS: usize = 4;
 /// Bound malformed lengths without requiring large corpus entries.
 const EXTRA_BYTES: usize = 16;
@@ -178,13 +178,18 @@ fn expected(
     Expected::Success
 }
 
-/// Submit owned descriptors; an aliased source/destination stays writable and
-/// observable, while a distinct source uses the harness's read-only item.
+/// Separate aliased I/O: socket output descriptors transmit only lengths,
+/// so their initial bytes cannot serve as input.
 fn submit(
     ctx: &TestCtx,
     req: &TborAesXtsEncryptDecryptReq,
     buffers: &mut [Vec<u8>],
 ) -> DdiResult<TborAesXtsEncryptDecryptResp> {
+    let input = if req.in_index == req.out_index {
+        buffers.get(usize::from(req.in_index)).cloned()
+    } else {
+        None
+    };
     let mut items: Vec<_> = buffers
         .iter_mut()
         .enumerate()
@@ -196,6 +201,14 @@ fn submit(
             }
         })
         .collect();
+    if let Some(input) = input {
+        let req = TborAesXtsEncryptDecryptReq {
+            in_index: items.len() as u8,
+            ..req.clone()
+        };
+        items.push(TborOobItem::In(&input));
+        return ctx.tbor_oob_io(&req, &mut items);
+    }
     ctx.tbor_oob_io(req, &mut items)
 }
 
@@ -376,7 +389,7 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
             }
         }
         29 => {
-            // Equal indices are a valid in-place operation, not a reject.
+            // Equal indices are valid; submit separates them for the socket.
             req.out_index = req.in_index;
         }
         30 => req.tweak = input.tweak.to_le_bytes().to_vec(),
