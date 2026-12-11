@@ -21,6 +21,10 @@ pub const CRASHDUMP_BASE_OFFSET: u32 = 0x3F400;
 pub const CRASHDUMP_BASE_COUNT: u32 = 1;
 pub const CRASHDUMP_BASE_STRIDE: u32 = 0x400;
 pub const CRASHDUMP_BASE_SIZE: u32 = 0x400;
+pub const RSVD_OFFSET: u32 = 0x3F884;
+pub const RSVD_COUNT: u32 = 1;
+pub const RSVD_STRIDE: u32 = 0x77C;
+pub const RSVD_SIZE: u32 = 0x77C;
 
 tock_registers::register_bitfields! [u32,
     /// 'Liveliness heartbeat. HSM writes 1 periodically; SP reads then zeroes. Zero on next poll = hung.'
@@ -45,7 +49,9 @@ pub mod regs {
             (0x3f800 => pub core_run_status: crate::RW<u32, super::CORE_RUN_STATUS::Register>),
             (0x3f804 => _reserved2),
             (0x3f834 => pub negative_self_test_id: crate::RW<u32, super::NEGATIVE_SELF_TEST_ID::Register>),
-            (0x3f838 => @END),
+            (0x3f838 => _reserved3),
+            (0x3f884 => pub rsvd: [u8; 1916]),
+            (0x40000 => @END),
         }
     }
 }

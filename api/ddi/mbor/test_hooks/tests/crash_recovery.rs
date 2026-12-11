@@ -28,9 +28,6 @@
 
 mod common;
 
-use std::thread;
-use std::time::Duration;
-
 use common::*;
 use test_with_tracing::test;
 use tsra_ddi::*;
@@ -43,9 +40,6 @@ use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
-
-/// Seconds to wait for the firmware and driver to recover after a crash.
-const RECOVERY_WAIT_SECS: u64 = 10;
 
 fn close_setup_session(dev: &<DdiTest as Ddi>::Dev, session_id: u16) {
     let resp = helper_close_session(dev, Some(session_id), Some(REV));
@@ -397,32 +391,6 @@ fn trigger_crash(
         "TriggerCrash unexpectedly succeeded: {resp:?}"
     );
 
-    // Wait for the firmware and driver to recover.
-    thread::sleep(Duration::from_secs(RECOVERY_WAIT_SECS));
-
-    // Closing the crashed session should still succeed (same as LM).
-    let resp = helper_close_session(&dev, Some(session_id), Some(REV));
-    assert!(resp.is_ok(), "resp {:?}", resp);
-
-    // Re-provision and re-open a session to prove the device is back.
-    let _ = helper_common_establish_credential_no_unwrap(&mut dev, TEST_CRED_ID, TEST_CRED_PIN);
-    let (encrypted_credential, pub_key) =
-        encrypt_userid_pin_for_open_session(&dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
-    let resp = helper_open_session(&dev, None, Some(REV), encrypted_credential, pub_key);
-    assert!(resp.is_ok(), "resp {:?}", resp);
-
-    // Read the API revision to confirm the firmware is healthy again.
-    let resp = helper_get_api_rev(&dev, None, None).unwrap();
-    assert_eq!(resp.hdr.op, DdiOp::GetApiRev);
-    assert!(resp.hdr.rev.is_none());
-    assert!(resp.hdr.sess_id.is_none());
-    assert_eq!(resp.hdr.status, DdiStatus::Success);
-    assert!(resp.data.min.major <= resp.data.max.major);
-    if resp.data.min.major == resp.data.max.major {
-        assert!(resp.data.min.minor <= resp.data.max.minor);
-    }
-    assert_eq!(resp.data.min.major, 1);
-    assert_eq!(resp.data.min.minor, 0);
-    assert_eq!(resp.data.max.major, 1);
-    assert_eq!(resp.data.max.minor, 1);
+    // Wait for recovery and prove the device is usable again.
+    wait_and_verify_recovery(&mut dev, session_id, None);
 }

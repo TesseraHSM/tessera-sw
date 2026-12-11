@@ -29,6 +29,8 @@
 //! - [`test_action`] — the `TestAction` (`DdiOp` 2004) handler.
 //! - [`test_capabilities`] — the `TestCapabilities` action: which hook
 //!   features this image has.
+//! - [`trigger_crash`] / [`trigger_ecc_error`] — crash and TCM ECC error
+//!   injection actions; neither completes on success.
 //! - [`get_priv_key`] / [`raw_key_import`] — FIPS-validation action handlers.
 //! - [`get_rng`] — the `GetRng` FIPS-validation action handler.
 //!
@@ -82,6 +84,10 @@ mod test_action;
 mod test_capabilities;
 #[cfg(feature = "tsra_test_hooks")]
 mod trigger_crash;
+#[cfg(feature = "tsra_test_hooks")]
+mod trigger_ecc_error;
+#[cfg(feature = "tsra_test_hooks")]
+mod trigger_gdma_error;
 
 #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 use common::ReqHdr;
