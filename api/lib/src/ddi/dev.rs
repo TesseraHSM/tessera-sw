@@ -58,9 +58,9 @@ static DDI: LazyLock<HsmDdi> = LazyLock::new(HsmDdi::default);
 /// - The DDI operation returns an error
 /// - The device is not responding
 pub(crate) fn get_api_rev(dev: &HsmDev) -> HsmResult<(HsmApiRev, HsmApiRev)> {
-    let rev = tbor_bootstrap_rev(dev)?;
+    let model = dev.discover()?.model;
     // TBOR first; MBOR-only firmware rejects it.
-    match dev.exec_op_tbor(rev, &TborApiRevReq, None, &mut None) {
+    match dev.exec_op_tbor(tbor_bootstrap_rev(model), &TborApiRevReq, None, &mut None) {
         Ok(resp) => {
             let rev = |major: u16, minor: u16| HsmApiRev {
                 major: major.into(),
@@ -71,11 +71,9 @@ pub(crate) fn get_api_rev(dev: &HsmDev) -> HsmResult<(HsmApiRev, HsmApiRev)> {
                 rev(resp.max_major.get(), resp.max_minor.get()),
             ));
         }
-        Err(
-            DdiError::UnsupportedEncoding
-            | DdiError::DdiStatus(DdiStatus::UnsupportedCmd)
-            | DdiError::TborStatus(TborStatus::UnsupportedCmd),
-        ) => {}
+        Err(err) if tbor_unsupported(model, &err) => {
+            tracing::debug!(?err, "TBOR API revision query rejected; using MBOR");
+        }
         Err(err) => return Err(HsmError::from(err)),
     }
 
@@ -95,16 +93,15 @@ pub(crate) fn get_api_rev(dev: &HsmDev) -> HsmResult<(HsmApiRev, HsmApiRev)> {
 /// Returns `false` when the backend or device does not support the command.
 /// Other device failures and invalid initialization values return an error.
 pub(crate) fn get_sd_initialized(dev: &HsmDev) -> HsmResult<bool> {
-    let rev = tbor_bootstrap_rev(dev)?;
-    let resp = match dev.exec_op_tbor(rev, &TborPartInfoReq::new(), None, &mut None) {
+    let model = dev.discover()?.model;
+    let resp = match dev.exec_op_tbor(
+        tbor_bootstrap_rev(model),
+        &TborPartInfoReq::new(),
+        None,
+        &mut None,
+    ) {
         Ok(resp) => resp,
-        Err(
-            DdiError::UnsupportedEncoding
-            | DdiError::DdiStatus(DdiStatus::UnsupportedCmd)
-            | DdiError::TborStatus(TborStatus::UnsupportedCmd),
-        ) => {
-            return Ok(false);
-        }
+        Err(err) if tbor_unsupported(model, &err) => return Ok(false),
         Err(err) => return Err(HsmError::from(err)),
     };
     match resp.sd_initialized {
@@ -147,11 +144,29 @@ impl HsmApiRev {
     }
 }
 
-fn tbor_bootstrap_rev(dev: &HsmDev) -> DdiResult<HsmApiRev> {
-    Ok(match dev.discover()?.model {
-        tsra_ddi::DdiDeviceModel::Uno => HsmApiRev { major: 1, minor: 1 },
-        tsra_ddi::DdiDeviceModel::Duo => HsmApiRev { major: 2, minor: 0 },
-    })
+fn tbor_bootstrap_rev(model: DdiDeviceModel) -> HsmApiRev {
+    match model {
+        DdiDeviceModel::Uno => HsmApiRev { major: 1, minor: 1 },
+        DdiDeviceModel::Duo => HsmApiRev { major: 2, minor: 0 },
+    }
+}
+
+/// Whether `err`, from an out-of-session bootstrap TBOR query, shows that the
+/// firmware speaks only MBOR.
+///
+/// Firmware that predates TBOR rejects the TBOR opcode. The device-driver
+/// transports report that as a raw completion status ([`DdiError::DdiError`])
+/// or, when the firmware answers anyway, as a reply that does not decode as
+/// TBOR. Only Uno has an MBOR transport to fall back to; on Duo these are
+/// real failures.
+fn tbor_unsupported(model: DdiDeviceModel, err: &DdiError) -> bool {
+    match err {
+        DdiError::UnsupportedEncoding
+        | DdiError::DdiStatus(DdiStatus::UnsupportedCmd)
+        | DdiError::TborStatus(TborStatus::UnsupportedCmd) => true,
+        DdiError::DdiError(_) | DdiError::TborDecodeError => model == DdiDeviceModel::Uno,
+        _ => false,
+    }
 }
 
 /// HSM device handle wrapper.
@@ -539,6 +554,25 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn mbor_only_uno_firmware_falls_back_to_mbor() {
+        use DdiDeviceModel::Duo;
+        use DdiDeviceModel::Uno;
+        for err in [DdiError::DdiError(0x4), DdiError::TborDecodeError] {
+            assert!(tbor_unsupported(Uno, &err), "{err:?}");
+            assert!(!tbor_unsupported(Duo, &err), "{err:?}");
+        }
+        for model in [Uno, Duo] {
+            assert!(tbor_unsupported(
+                model,
+                &DdiError::TborStatus(TborStatus::UnsupportedCmd)
+            ));
+            for err in [DdiError::InvalidParameter, DdiError::DeviceNotFound] {
+                assert!(!tbor_unsupported(model, &err), "{model:?} {err:?}");
+            }
+        }
+    }
 
     /// `with_session_cookie` must hold the cookie mutex for the complete
     /// `f()` transaction, not just to snapshot the value at the start:

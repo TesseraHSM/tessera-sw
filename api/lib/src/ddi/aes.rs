@@ -912,6 +912,16 @@ fn gcm_padded_aad_len(aad_len: usize) -> usize {
     }
 }
 
+/// Longest text that one TBOR `AesGcmEncryptDecrypt` takes next to
+/// `aad_len` bytes of AAD: the `[padded AAD | text]` block holds at most
+/// [`GCM_DATA_MAX_LEN`] bytes. `None` when the AAD alone does not fit.
+pub(crate) fn gcm_tbor_max_text_len(aad_len: usize) -> Option<usize> {
+    if aad_len > GCM_DATA_MAX_LEN {
+        return None;
+    }
+    GCM_DATA_MAX_LEN.checked_sub(gcm_padded_aad_len(aad_len))
+}
+
 /// Encrypts data using AES-GCM mode at the DDI layer.
 ///
 /// Performs AES encryption in GCM (Galois/Counter Mode) using the specified
@@ -1055,8 +1065,47 @@ pub(crate) fn aes_gcm_decrypt(
             &mut returned_iv,
             &mut is_fips_approved,
         )
-        .map_err(HsmError::from)
+        .map_err(gcm_decrypt_error)
     })?;
 
     Ok(bytes_written)
+}
+
+/// Maps a bulk (fast path) AES-GCM decryption failure: the device's
+/// `TAG_MISMATCH` completion, which the DDI reports as
+/// `DdiStatus::AesGcmDecryptTagDoesNotMatch`, is
+/// [`HsmError::AesGcmTagMismatch`]. Bulk GCM keys are device-resident, so
+/// the status cannot come from a masked-key envelope.
+fn gcm_decrypt_error(err: DdiError) -> HsmError {
+    match err {
+        DdiError::DdiStatus(DdiStatus::AesGcmDecryptTagDoesNotMatch) => HsmError::AesGcmTagMismatch,
+        err => HsmError::from(err),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gcm_tbor_text_limit_follows_the_padded_aad_layout() {
+        assert_eq!(GCM_DATA_MAX_LEN, 16 * 1024);
+        for (aad_len, max) in [
+            (0, Some(16384)),
+            (1, Some(16352)),
+            (16, Some(16352)),
+            (17, Some(16352)),
+            (32, Some(16352)),
+            (33, Some(16320)),
+            (49, Some(16320)),
+            (16353, Some(0)),
+            (16368, Some(0)),
+            (16369, Some(0)),
+            (16384, Some(0)),
+            (16385, None),
+            (usize::MAX, None),
+        ] {
+            assert_eq!(gcm_tbor_max_text_len(aad_len), max, "aad_len {aad_len}");
+        }
+    }
 }

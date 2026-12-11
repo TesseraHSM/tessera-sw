@@ -1,0 +1,19 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+# tsra_ksp_admin: Crypto Officer administration of the Microsoft Tessera HSM
+# Key Storage Provider (root pinning, PSK rotation, partition provisioning,
+# status). Windows only; elsewhere the binary only reports that.
+
+[package]
+edition = "2024"
+name = "tsra_ksp_admin"
+version = "0.1.0"
+
+[target.'cfg(windows)'.dependencies]
+clap = { features = ["derive"], workspace = true }
+hex.workspace = true
+tsra_ksp.workspace = true
+
+[lints]
+workspace = true

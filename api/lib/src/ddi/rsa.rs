@@ -385,6 +385,57 @@ pub(crate) fn rsa_sign(
     rsa_mod_exp(key, DdiRsaOpType::Sign, data, signature)
 }
 
+// Pin the public message limit to the wire schema.
+const _: () = assert!(crate::HSM_RSA_DEVICE_SIGN_MAX_MSG_LEN == RSA_SIGN_MESSAGE_MAX_LEN);
+
+/// Signs `message` with TBOR `RsaSign` on an extended session: the device
+/// hashes the message with `hash_algo` (a TBOR `HashAlgo` selector), applies
+/// the `padding` encoding (a TBOR `RsaPadding`; PSS with `salt_len` salt
+/// bytes drawn by the device) and signs with the masked private key.
+///
+/// Writes the big-endian signature to the start of `signature` and returns
+/// its length, the modulus length.
+#[resiliency_key_op(key = "key")]
+pub(crate) fn rsa_sign_message_tbor(
+    key: &HsmRsaPrivateKey,
+    padding: u8,
+    hash_algo: u8,
+    salt_len: Option<u16>,
+    message: &[u8],
+    signature: &mut [u8],
+) -> HsmResult<usize> {
+    let len = key.size();
+    let out = signature.get_mut(..len).ok_or(HsmError::BufferTooSmall)?;
+    let req = TborRsaSignReq {
+        session_id: key.session().ex_session_id()?,
+        masked_key: key.masked_key_vec()?,
+        padding,
+        hash_algo,
+        salt_len,
+        message_index: 0,
+        message_len: u16::try_from(message.len()).map_err(|_| HsmError::InvalidArgument)?,
+    };
+    // An empty message carries no OOB descriptor.
+    let mut items = [TborOobItem::In(message)];
+    let items: &mut [TborOobItem<'_>] = if message.is_empty() {
+        &mut []
+    } else {
+        &mut items
+    };
+    let rev = key.api_rev();
+    let resp = key.with_dev(|dev| {
+        dev.exec_op_tbor_oob(rev, &req, items, &mut None)
+            .map_err(HsmError::from)
+    })?;
+    if resp.signature.len() != len {
+        return Err(HsmError::InternalError);
+    }
+    out.copy_from_slice(&resp.signature);
+    // Signatures come in the device's operand order.
+    WireOrder::of(&key.session()).convert_in_place(out);
+    Ok(len)
+}
+
 /// Generates a key report (attestation) for the specified RSA private key.
 ///
 /// Uses a resident key ID for legacy MBOR sessions and the masked key blob
