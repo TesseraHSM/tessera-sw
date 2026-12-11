@@ -4,12 +4,13 @@
 //! TCM ECC error-injection / recovery integration tests, driven through the
 //! opaque `TestAction` payload path.
 //!
-//! Each test opens a session, injects a TCM double-bit ECC error with
+//! Each test uses the setup session from `common_setup`, injects a TCM
+//! double-bit ECC error with
 //! [`DdiTestAction::TriggerEccError`] — whose parameters travel as the opaque
 //! [`DdiTestActionEccErrorInfo`] body inside the `TestAction` payload — then
 //! waits for the SP to recover the CP and confirms the device is healthy
-//! again (close the faulted session, re-provision, re-open, and read the API
-//! revision).
+//! again (close that faulted session, re-provision, re-open, and read the
+//! API revision).
 //!
 //! Behaviour on this firmware:
 //! - Requires firmware built with `tsra_test_hooks`;
@@ -32,14 +33,6 @@ use tsra_ddi_mbor_test_hooks::DdiTestActionEccErrorType;
 use tsra_ddi_mbor_test_hooks::DdiTestActionSocCpuId;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
-use tsra_ddi_mbor_types::*;
-
-const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
-
-fn close_setup_session(dev: &<DdiTest as Ddi>::Dev, session_id: u16) {
-    let resp = helper_close_session(dev, Some(session_id), Some(REV));
-    assert!(resp.is_ok(), "Failed to close setup session: {resp:?}");
-}
 
 /// Inject a double-bit ECC error into the Admin (CP0) DTCM; CP1 handles it.
 #[test]
@@ -47,14 +40,14 @@ fn test_trigger_dtcm_ecc_error_admin() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_ecc_error(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionEccErrorType::DtcmDoubleBit,
                 DdiTestActionSocCpuId::Admin,
             );
@@ -68,14 +61,14 @@ fn test_trigger_dtcm_ecc_error_hsm() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_ecc_error(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionEccErrorType::DtcmDoubleBit,
                 DdiTestActionSocCpuId::Hsm,
             );
@@ -91,14 +84,14 @@ fn test_trigger_itcm_ecc_error() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_ecc_error(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionEccErrorType::ItcmDoubleBit,
                 DdiTestActionSocCpuId::Hsm,
             );
@@ -109,30 +102,22 @@ fn test_trigger_itcm_ecc_error() {
 /// Inject an ECC error of `ecc_error_type` into `cpu_id`, then confirm the
 /// device recovers.
 ///
-/// Callers have already checked for a device with `tsra_test_hooks`.
+/// Runs on the setup session `session_id` that `common_setup` opened on
+/// `dev`; callers have already checked for `tsra_test_hooks` on it.
 fn trigger_ecc_error(
-    device_path: String,
+    dev: &mut <DdiTest as Ddi>::Dev,
+    session_id: u16,
     ecc_error_type: DdiTestActionEccErrorType,
     cpu_id: DdiTestActionSocCpuId,
 ) {
-    let ddi = TsraDdi::default();
-    let mut dev = ddi.open_dev(device_path.as_str()).unwrap();
-
-    // Open a session using the credential established by `common_setup`.
-    let (encrypted_credential, pub_key) =
-        encrypt_userid_pin_for_open_session(&dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
-    let resp = helper_open_session(&dev, None, Some(REV), encrypted_credential, pub_key);
-    assert!(resp.is_ok(), "resp {:?}", resp);
-    let session_id = resp.unwrap().hdr.sess_id.unwrap();
-
     assert!(
-        credential_established(&dev),
+        credential_established(dev),
         "before injection: credential must be established"
     );
 
     // Inject the error. Parameters ride in the opaque `TestAction` payload.
     let resp = helper_test_action_cmd(
-        &dev,
+        dev,
         session_id,
         TestActionRequest::TriggerEccError(DdiTestActionEccErrorInfo {
             ecc_error_type,
@@ -149,5 +134,5 @@ fn trigger_ecc_error(
     );
 
     // Wait for recovery; the reset erases the credential.
-    wait_and_verify_recovery(&mut dev, session_id, Some(true));
+    wait_and_verify_recovery(dev, session_id, Some(true));
 }

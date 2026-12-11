@@ -4,7 +4,8 @@
 //! GDMA error-injection / recovery integration tests, driven through the
 //! opaque `TestAction` payload path.
 //!
-//! Each test opens a session and sends [`DdiTestAction::TriggerGdmaError`].
+//! Each test sends [`DdiTestAction::TriggerGdmaError`] on the setup session
+//! from `common_setup`.
 //! The firmware arms the error and replies, so the reply's own GDMA transfer
 //! hits it and the command fails. The test then waits for recovery and
 //! confirms the device is healthy (close the session, re-provision, re-open,
@@ -32,14 +33,6 @@ use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
 use tsra_ddi_mbor_test_hooks::DdiTestActionGDMAErrorType;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
-use tsra_ddi_mbor_types::*;
-
-const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
-
-fn close_setup_session(dev: &<DdiTest as Ddi>::Dev, session_id: u16) {
-    let resp = helper_close_session(dev, Some(session_id), Some(REV));
-    assert!(resp.is_ok(), "Failed to close setup session: {resp:?}");
-}
 
 /// Data-structure error (length mismatch); non-fatal.
 #[test]
@@ -47,14 +40,14 @@ fn test_trigger_gdma_data_structure_error() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_gdma_error(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionGDMAErrorType::GdmaDataStructureErrorBit,
             );
         },
@@ -67,14 +60,14 @@ fn test_trigger_gdma_data_access_error() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_gdma_error(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionGDMAErrorType::GdmaDataAccessErrorBit,
             );
         },
@@ -87,14 +80,14 @@ fn test_trigger_gdma_delivery_queue_error() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_gdma_error(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionGDMAErrorType::GdmaDeliveryQueueErrorBit,
             );
         },
@@ -107,14 +100,14 @@ fn test_trigger_gdma_completion_queue_error() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_gdma_error(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionGDMAErrorType::GdmaCompletionQueueErrorBit,
             );
         },
@@ -123,25 +116,20 @@ fn test_trigger_gdma_completion_queue_error() {
 
 /// Inject `gdma_error_type`, then confirm the device recovers.
 ///
-/// Callers have already checked for a device with `tsra_test_hooks`.
-fn trigger_gdma_error(device_path: String, gdma_error_type: DdiTestActionGDMAErrorType) {
-    let ddi = TsraDdi::default();
-    let mut dev = ddi.open_dev(device_path.as_str()).unwrap();
-
-    // Open a session using the credential established by `common_setup`.
-    let (encrypted_credential, pub_key) =
-        encrypt_userid_pin_for_open_session(&dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
-    let resp = helper_open_session(&dev, None, Some(REV), encrypted_credential, pub_key);
-    assert!(resp.is_ok(), "resp {:?}", resp);
-    let session_id = resp.unwrap().hdr.sess_id.unwrap();
-
+/// Runs on the setup session `session_id` that `common_setup` opened on
+/// `dev`; callers have already checked for `tsra_test_hooks` on it.
+fn trigger_gdma_error(
+    dev: &mut <DdiTest as Ddi>::Dev,
+    session_id: u16,
+    gdma_error_type: DdiTestActionGDMAErrorType,
+) {
     assert!(
-        credential_established(&dev),
+        credential_established(dev),
         "before injection: credential must be established"
     );
 
     let resp = helper_test_action_cmd(
-        &dev,
+        dev,
         session_id,
         TestActionRequest::TriggerGdmaError(gdma_error_type),
     );
@@ -167,5 +155,5 @@ fn trigger_gdma_error(device_path: String, gdma_error_type: DdiTestActionGDMAErr
     // A fatal error resets the device, which erases the credential; the
     // non-fatal data-structure error leaves it in place.
     let reset_expected = gdma_error_type != DdiTestActionGDMAErrorType::GdmaDataStructureErrorBit;
-    wait_and_verify_recovery(&mut dev, session_id, Some(reset_expected));
+    wait_and_verify_recovery(dev, session_id, Some(reset_expected));
 }

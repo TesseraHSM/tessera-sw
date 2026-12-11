@@ -4,7 +4,8 @@
 //! Crash-injection / recovery integration tests, driven through the opaque
 //! `TestAction` payload path.
 //!
-//! Each test opens a session, injects a crash into a named SoC core with
+//! Each test uses the setup session from `common_setup`, injects a crash
+//! into a named SoC core with
 //! [`DdiTestAction::TriggerCrash`] — whose parameters travel as the opaque
 //! [`DdiTestActionCrashReqInfo`] body inside the `TestAction` payload — then
 //! waits for the firmware and driver to recover and confirms the device is
@@ -39,27 +40,20 @@ use tsra_ddi_mbor_test_hooks::TestActionRequest;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
-const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
-
-fn close_setup_session(dev: &<DdiTest as Ddi>::Dev, session_id: u16) {
-    let resp = helper_close_session(dev, Some(session_id), Some(REV));
-    assert!(resp.is_ok(), "Failed to close setup session: {resp:?}");
-}
-
 /// Trigger a hard fault in the Admin core.
 #[test]
 fn test_trigger_hard_fault_crash_admin() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Admin,
                 DdiTestActionCrashType::HardFault,
             );
@@ -73,14 +67,14 @@ fn test_trigger_panic_in_admin() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Admin,
                 DdiTestActionCrashType::Panic,
             );
@@ -94,14 +88,14 @@ fn test_trigger_hang_crash_admin() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Admin,
                 DdiTestActionCrashType::Hang,
             );
@@ -115,14 +109,14 @@ fn test_trigger_explicit_fault_crash_admin() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Admin,
                 DdiTestActionCrashType::ExplicitCrash,
             );
@@ -136,14 +130,14 @@ fn test_trigger_hard_fault_crash_hsm() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Hsm,
                 DdiTestActionCrashType::HardFault,
             );
@@ -157,14 +151,14 @@ fn test_trigger_panic_in_hsm() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Hsm,
                 DdiTestActionCrashType::Panic,
             );
@@ -178,14 +172,14 @@ fn test_trigger_explicit_fault_crash_hsm() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Hsm,
                 DdiTestActionCrashType::ExplicitCrash,
             );
@@ -199,14 +193,14 @@ fn test_trigger_hard_fault_crash_fp0() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Fp0,
                 DdiTestActionCrashType::HardFault,
             );
@@ -220,14 +214,14 @@ fn test_trigger_hard_fault_crash_fp1() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Fp1,
                 DdiTestActionCrashType::HardFault,
             );
@@ -241,14 +235,14 @@ fn test_trigger_hard_fault_crash_fp2() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Fp2,
                 DdiTestActionCrashType::HardFault,
             );
@@ -262,14 +256,14 @@ fn test_trigger_explicit_fault_crash_fp2() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Fp2,
                 DdiTestActionCrashType::ExplicitCrash,
             );
@@ -283,14 +277,14 @@ fn test_trigger_hang_in_fp2() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Fp2,
                 DdiTestActionCrashType::Hang,
             );
@@ -304,14 +298,14 @@ fn test_trigger_hang_in_fp1() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Fp1,
                 DdiTestActionCrashType::Hang,
             );
@@ -325,14 +319,14 @@ fn test_trigger_hang_in_fp0() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            close_setup_session(dev, session_id);
             trigger_crash(
-                path.to_string(),
+                dev,
+                session_id,
                 DdiTestActionSocCpuId::Fp0,
                 DdiTestActionCrashType::Hang,
             );
@@ -343,27 +337,19 @@ fn test_trigger_hang_in_fp0() {
 /// Inject a crash into `cpu_id` of the requested `crash_type`, then confirm
 /// the device recovers.
 ///
-/// Callers have already checked for a device with `tsra_test_hooks`. FP
+/// Runs on the setup session `session_id` that `common_setup` opened on
+/// `dev`; callers have already checked for `tsra_test_hooks` on it. FP
 /// cores are skipped on firmware built without `bulk_crypto`, which refuses
 /// to crash them.
 fn trigger_crash(
-    device_path: String,
+    dev: &mut <DdiTest as Ddi>::Dev,
+    session_id: u16,
     cpu_id: DdiTestActionSocCpuId,
     crash_type: DdiTestActionCrashType,
 ) {
-    let ddi = TsraDdi::default();
-    let mut dev = ddi.open_dev(device_path.as_str()).unwrap();
-
-    // Open a session using the credential established by `common_setup`.
-    let (encrypted_credential, pub_key) =
-        encrypt_userid_pin_for_open_session(&dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
-    let resp = helper_open_session(&dev, None, Some(REV), encrypted_credential, pub_key);
-    assert!(resp.is_ok(), "resp {:?}", resp);
-    let session_id = resp.unwrap().hdr.sess_id.unwrap();
-
     // Inject the crash. Parameters ride in the opaque `TestAction` payload.
     let resp = helper_test_action_cmd(
-        &dev,
+        dev,
         session_id,
         TestActionRequest::TriggerCrash(DdiTestActionCrashReqInfo { crash_type, cpu_id }),
     );
@@ -392,5 +378,5 @@ fn trigger_crash(
     );
 
     // Wait for recovery and prove the device is usable again.
-    wait_and_verify_recovery(&mut dev, session_id, None);
+    wait_and_verify_recovery(dev, session_id, None);
 }
