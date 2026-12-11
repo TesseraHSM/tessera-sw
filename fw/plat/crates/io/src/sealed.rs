@@ -146,6 +146,8 @@ pub const fn sealed_msg_capacity(frame_capacity: usize) -> usize {
 /// [`HsmError::SessionTransportError`] if the frame is malformed, the
 /// session has no transport key, the tag does not verify, or the padding
 /// is invalid.
+/// A Pending session's tag mismatch retains
+/// [`HsmError::AesGcmDecryptTagDoesNotMatch`] for core PSK accounting.
 pub async fn sealed_open<P>(
     pal: &P,
     io: &P::Io,
@@ -178,7 +180,18 @@ where
     data[..TRANSPORT_AAD_LEN].copy_from_slice(&binding.aad(false));
     pal.gcm_decrypt_in_place(io, key.key(), iv, TRANSPORT_AAD_LEN, tag, data)
         .await
-        .map_err(|_| HsmError::SessionTransportError)?;
+        .map_err(|error| {
+            if error == HsmError::AesGcmDecryptTagDoesNotMatch
+                && matches!(
+                    pal.session_state(io, id),
+                    tsra_fw_hsm_pal_traits::HsmSessionState::Pending
+                )
+            {
+                error
+            } else {
+                HsmError::SessionTransportError
+            }
+        })?;
     let len = unpad(&data[TRANSPORT_AAD_LEN..]).ok_or(HsmError::SessionTransportError)?;
     Ok((len, binding))
 }

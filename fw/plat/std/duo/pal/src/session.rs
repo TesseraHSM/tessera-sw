@@ -890,6 +890,24 @@ mod session_transport_tests {
         let (io, sqe) = secure_io(secure_sqe(id, &tag, &ct, &mut []));
         assert!(matches!(
             pal.transport_recv_payload(&io, &sqe).await,
+            Err(HsmError::AesGcmDecryptTagDoesNotMatch)
+        ));
+
+        pal.session_promote(
+            &io,
+            id,
+            &[1u8; SESSION_API_REV_SIZE],
+            HsmApiRevision::new(2, 0),
+            dma(&[2u8; SESSION_PARAM_KEY_LEN]),
+            dma(&[3u8; SESSION_MASKING_KEY_LEN]),
+            dma(&[4u8; SESSION_AUTH_BINDING_LEN]),
+            dma(&H2M),
+            dma(&M2H),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            pal.transport_recv_payload(&io, &sqe).await,
             Err(HsmError::SessionTransportError)
         ));
     }

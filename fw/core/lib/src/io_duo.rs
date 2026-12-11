@@ -186,11 +186,16 @@ impl<P: HsmPal> Hsm<P> {
         {
             *credential_guard = Some(self.pal().partition_lock(io).await?);
         }
+        let request = if channel == DuoOp::TborSecure {
+            crate::session::recv_request(self.pal(), io).await
+        } else {
+            self.pal().recv_request(io).await
+        };
         let HsmRequest {
             buf: mut allocation,
             len: src_len,
             resp_capacity: dst_len,
-        } = self.pal().recv_request(io).await?;
+        } = request?;
         let sqe_session_id = io.sqe().session_id().unwrap_or(0);
 
         let (opcode, body_sess_id, req_head) = {

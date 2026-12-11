@@ -122,6 +122,29 @@ fn psk_change_happy_co() {
 }
 
 #[test]
+fn psk_change_wrong_psk_attempts_trigger_shared_lockout() {
+    let ctx = TestCtx::new();
+    for _ in 0..1_000 {
+        let pending = ctx
+            .session_open_init_with_options(
+                SessionOpenInitOptions::new(CU, SessionSuite::EcdhP384).with_psk(&ROTATED_PSK),
+            )
+            .expect("init before the first lockout threshold");
+        assert!(ctx.session_open_finish(pending).is_err());
+    }
+
+    for role in [CU, CO] {
+        let error = ctx
+            .session_open_init_with_options(SessionOpenInitOptions::new(
+                role,
+                SessionSuite::EcdhP384,
+            ))
+            .expect_err("correct credentials must not bypass partition lockout");
+        assert_fw_rejects(&error, TborStatus::LoginFailed);
+    }
+}
+
+#[test]
 fn psk_change_seven_cu_bootstrap_sessions_have_one_winner() {
     let ctx = TestCtx::new();
     let contexts: Vec<_> = (0..7).map(|_| TestCtx::new_with_path(ctx.path())).collect();

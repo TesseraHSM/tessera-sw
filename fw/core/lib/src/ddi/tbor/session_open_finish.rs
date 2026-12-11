@@ -22,6 +22,7 @@
 //! sit on the async stack.
 
 use tsra_fw_core_crypto_aead_envelope::open as aead_open;
+use tsra_fw_core_crypto_aead_envelope::peek as aead_peek;
 use tsra_fw_core_crypto_aead_envelope::AeadAlg;
 use tsra_fw_core_crypto_key_masking::aead::mask as mask_key;
 use tsra_fw_core_crypto_key_masking::aead::masked_blob_len;
@@ -90,7 +91,6 @@ pub(crate) async fn handle<'p, P: HsmPal>(
             seed_envelope,
             bmk_session: recovery,
         } = parse_request(cmd_buf.request_mut())?;
-
         let HandshakeState {
             hs,
             t1,
@@ -99,6 +99,7 @@ pub(crate) async fn handle<'p, P: HsmPal>(
             m2h,
             reopen,
         } = load_pending_state(pal, io, alloc, sess_id)?;
+        crate::session::check_psk_login(pal, io)?;
 
         // Record the session's teardown inverse up front: any failure below
         // (fin/envelope auth, key derivation, promote, response, or the CQE
@@ -113,13 +114,21 @@ pub(crate) async fn handle<'p, P: HsmPal>(
             undo.push_session_destroy(sess_id)?;
         }
 
-        verify_fin(pal, io, alloc, hs, t1, fin).await?;
+        if let Err(error) = verify_fin(pal, io, alloc, hs, t1, fin).await {
+            return crate::session::record_psk_auth_result(pal, io, Err(error));
+        }
         crate::session::validate_auth_binding(pal, io, alloc, sess_id, auth_binding).await?;
 
         // ── Derive param_key, use it to open the seed envelope ────
         let param_key = alloc.dma_alloc(SESSION_PARAM_KEY_LEN)?;
         hkdf_expand_labeled_into(pal, io, alloc, hs, SESSION_PARAM_KEY_LABEL, param_key).await?;
-        let seed = open_seed_envelope(pal, io, param_key, seed_envelope).await?;
+        let seed = match open_seed_envelope(pal, io, param_key, seed_envelope).await {
+            Ok(seed) => seed,
+            Err(error) => {
+                return crate::session::record_psk_auth_result(pal, io, Err(error));
+            }
+        };
+        crate::session::record_psk_auth_result(pal, io, Ok(()))?;
 
         // The masking key is **random**, not derived from `hs`: the host
         // computes `hs` too, so a masking key expanded from it would let
@@ -298,10 +307,11 @@ async fn verify_fin<P: HsmPal>(
 /// `param_key`.  Returns the 32-byte plaintext seed as a `&HsmDmaBuf`
 /// sub-view of the envelope buffer (which was decrypted in place).
 ///
-/// Any AEAD failure (bad magic, unsupported alg, tag mismatch) or a
-/// wrong-length plaintext is treated as a session-establishment
-/// authentication failure ([`HsmError::SessionAuthFailure`]); the undo
-/// log then destroys the Pending session.
+/// Invalid framing, a tag mismatch, or a wrong-length plaintext is treated
+/// as a session-establishment authentication failure. Backend errors retain
+/// their original status and are not counted as bad credentials. The caller
+/// retains the Pending transport keys until the sealed error reply is sent;
+/// the undo log then destroys the slot or restores it to renegotiation.
 async fn open_seed_envelope<'a, P: HsmPal>(
     pal: &P,
     io: &P::Io,
@@ -312,10 +322,15 @@ async fn open_seed_envelope<'a, P: HsmPal>(
     // buffer; the destructured `seed_envelope` is a `&mut HsmDmaBuf`
     // sub-view of the parent `req_buf`, so no scratch copy is
     // needed.
+    // Separate host framing rejection from backend errors such as InvalidArg.
+    aead_peek(seed_envelope).map_err(|_| HsmError::SessionAuthFailure)?;
     let result = aead_open(pal, io, param_key, seed_envelope).await;
     let view = match result {
         Ok(v) => v,
-        Err(_) => return Err(HsmError::SessionAuthFailure),
+        Err(HsmError::AesGcmDecryptTagDoesNotMatch) => {
+            return Err(HsmError::SessionAuthFailure);
+        }
+        Err(error) => return Err(error),
     };
 
     if view.payload.len() != SEED_LEN {

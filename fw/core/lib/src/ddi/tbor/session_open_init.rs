@@ -136,6 +136,7 @@ pub(crate) async fn handle<'p, P: HsmPal>(
                 return Err(HsmError::InvalidPermissions);
             }
         }
+        crate::session::check_psk_login(pal, io)?;
 
         // ── Identity + PSK material (all on the scoped allocator) ──
         let psk = load_psk(pal, io, alloc, psk_id)?;

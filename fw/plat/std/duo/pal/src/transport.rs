@@ -103,7 +103,18 @@ impl StdHsmPal {
                     data,
                 )
                 .await
-                .map_err(|_| HsmError::SessionTransportError)?;
+                .map_err(|error| {
+                    if error == HsmError::AesGcmDecryptTagDoesNotMatch
+                        && matches!(
+                            self.session_state(io, HsmSessId::from(sqe.session_id())),
+                            HsmSessionState::Pending
+                        )
+                    {
+                        error
+                    } else {
+                        HsmError::SessionTransportError
+                    }
+                })?;
             io.transport_binding.set(Some(binding));
         }
         Ok(HsmRequest {
