@@ -33,6 +33,7 @@ use tsra_crypto::EncapsulateOp;
 use tsra_crypto::ImportableKey;
 use tsra_crypto::MlKemAlgo;
 use tsra_crypto::MlKemPublicKey;
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_test_harness::pqc::MlKemParams;
 use tsra_ddi_tbor_test_harness::pqc::ML_KEM_1024;
 use tsra_ddi_tbor_test_harness::pqc::ML_KEM_512;
@@ -41,8 +42,11 @@ use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_types::TborEccGenerateKeyReq;
 use tsra_ddi_tbor_types::TborMlKemDecapsulateReq;
 use tsra_ddi_tbor_types::TborMlKemGenerateKeyReq;
+use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::ECC_CURVE_P256;
 use tsra_ddi_tbor_types::KEY_USAGE_SIGN;
+use tsra_ddi_tbor_types::MASKED_MLKEM_KEY_MAX_LEN;
+use tsra_ddi_tbor_types::MLKEM_CIPHERTEXT_MAX_LEN;
 
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
 
@@ -51,6 +55,40 @@ const SCOPE_LOCAL: u8 = 0b011;
 
 /// Masked shared secret: 32-byte secret plus the 232-byte AEAD envelope.
 const MASKED_SHARED_SECRET_LEN: usize = 232 + 32;
+
+/// Uno PQC driver INVALID_BUFFER_SIZE (PAL facility 0x08F,
+/// PQC component 13, error 5).
+const UNO_PQC_INVALID_BUFFER_SIZE: TborStatus = TborStatus(0x08F0_D005);
+
+/// Oversized fields may be rejected by the host encoder or firmware decoder.
+/// Reject unrelated transport and response-decode errors.
+fn assert_oversized_request_rejected(ctx: &TestCtx, req: &TborMlKemDecapsulateReq) {
+    assert!(
+        req.masked_key.len() > MASKED_MLKEM_KEY_MAX_LEN
+            || req.ciphertext.len() > MLKEM_CIPHERTEXT_MAX_LEN,
+        "test requires an oversized request field"
+    );
+    match ctx.tbor(req) {
+        Err(DdiError::TborEncodeError)
+        | Err(DdiError::TborStatus(TborStatus::TborInvalidFixedLength)) => {}
+        Err(err) => panic!("unexpected oversized-request rejection: {err:?}"),
+        Ok(_) => panic!("oversized request unexpectedly accepted"),
+    }
+}
+
+/// Checks the specific ciphertext-length rejection on the std and Uno PALs.
+fn assert_invalid_ciphertext_length(ctx: &TestCtx, req: &TborMlKemDecapsulateReq) {
+    if req.ciphertext.len() > MLKEM_CIPHERTEXT_MAX_LEN {
+        assert_oversized_request_rejected(ctx, req);
+        return;
+    }
+
+    match ctx.tbor(req) {
+        Err(DdiError::TborStatus(TborStatus::InvalidArg | UNO_PQC_INVALID_BUFFER_SIZE)) => {}
+        Err(err) => panic!("unexpected ciphertext-length rejection: {err:?}"),
+        Ok(_) => panic!("invalid ciphertext length unexpectedly accepted"),
+    }
+}
 
 /// Device generates the key and decapsulates; the host encapsulates
 /// against the published encapsulation key using an independent
@@ -569,19 +607,14 @@ fn kem_rejects_invalid_ct_lengths(p: &MlKemParams) {
         let mut bad = ct.clone();
         bad.resize(len, 0);
 
-        let result = ctx.tbor(&TborMlKemDecapsulateReq {
-            session_id: session.session_id,
-            scope: SCOPE_LOCAL,
-            masked_key: key.masked_key.clone(),
-            ciphertext: bad,
-        });
-
-        assert!(
-            result.is_err(),
-            "{}: accepted invalid ciphertext length {len}, \
-             expected {}",
-            p.name,
-            p.ciphertext_len,
+        assert_invalid_ciphertext_length(
+            &ctx,
+            &TborMlKemDecapsulateReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                masked_key: key.masked_key.clone(),
+                ciphertext: bad,
+            },
         );
     }
 
@@ -698,40 +731,41 @@ fn kem_rejects_corrupted_masked_key(p: &MlKemParams) {
 
     assert!(len > 4, "masked key is unexpectedly short");
 
-    let positions = [0, 3, len / 4, len / 2, len - 1];
-
-    for position in positions {
+    for (position, expected) in [
+        (0, TborStatus::InvalidArg),
+        (3, TborStatus::InvalidArg),
+        (len / 4, TborStatus::AesGcmDecryptTagDoesNotMatch),
+        (len / 2, TborStatus::AesGcmDecryptTagDoesNotMatch),
+        (len - 1, TborStatus::AesGcmDecryptTagDoesNotMatch),
+    ] {
         let mut corrupted = key.masked_key.clone();
         corrupted[position] ^= 0x01;
 
-        let result = ctx.tbor(&TborMlKemDecapsulateReq {
-            session_id: session.session_id,
-            scope: SCOPE_LOCAL,
-            masked_key: corrupted,
-            ciphertext: ct.clone(),
-        });
-
-        assert!(
-            result.is_err(),
-            "{}: accepted corrupted masked key at byte {position}",
-            p.name,
+        ctx.expect_fw_reject(
+            &TborMlKemDecapsulateReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                masked_key: corrupted,
+                ciphertext: ct.clone(),
+            },
+            expected,
         );
     }
 
-    let invalid_lengths = [0, 1, len / 2, len - 1];
-
-    for bad_len in invalid_lengths {
-        let result = ctx.tbor(&TborMlKemDecapsulateReq {
-            session_id: session.session_id,
-            scope: SCOPE_LOCAL,
-            masked_key: key.masked_key[..bad_len].to_vec(),
-            ciphertext: ct.clone(),
-        });
-
-        assert!(
-            result.is_err(),
-            "{}: accepted truncated masked key, length={bad_len}",
-            p.name,
+    for (bad_len, expected) in [
+        (0, TborStatus::InvalidArg),
+        (1, TborStatus::InvalidArg),
+        (len / 2, TborStatus::MaskedKeyDecodeFailed),
+        (len - 1, TborStatus::MaskedKeyDecodeFailed),
+    ] {
+        ctx.expect_fw_reject(
+            &TborMlKemDecapsulateReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                masked_key: key.masked_key[..bad_len].to_vec(),
+                ciphertext: ct.clone(),
+            },
+            expected,
         );
     }
 
@@ -836,18 +870,15 @@ fn mlkem_decaps_recovers_after_invalid_request() {
 
         let ct = kem_interop_host_encaps(p, &key.pub_key);
 
-        for round in 0..3 {
-            let result = ctx.tbor(&TborMlKemDecapsulateReq {
-                session_id: session.session_id,
-                scope: SCOPE_LOCAL,
-                masked_key: key.masked_key.clone(),
-                ciphertext: Vec::new(),
-            });
-
-            assert!(
-                result.is_err(),
-                "{} round {round}: accepted empty ciphertext",
-                p.name,
+        for _ in 0..3 {
+            assert_invalid_ciphertext_length(
+                &ctx,
+                &TborMlKemDecapsulateReq {
+                    session_id: session.session_id,
+                    scope: SCOPE_LOCAL,
+                    masked_key: key.masked_key.clone(),
+                    ciphertext: Vec::new(),
+                },
             );
 
             let rsp = ctx
@@ -901,18 +932,14 @@ fn mlkem_rejects_cross_parameter_ciphertexts() {
 
             let ct = kem_interop_host_encaps(ct_params, &other_key.pub_key);
 
-            let result = ctx.tbor(&TborMlKemDecapsulateReq {
-                session_id: session.session_id,
-                scope: SCOPE_LOCAL,
-                masked_key: key.masked_key.clone(),
-                ciphertext: ct,
-            });
-
-            assert!(
-                result.is_err(),
-                "accepted {} ciphertext with {} private key",
-                ct_params.name,
-                key_params.name,
+            assert_invalid_ciphertext_length(
+                &ctx,
+                &TborMlKemDecapsulateReq {
+                    session_id: session.session_id,
+                    scope: SCOPE_LOCAL,
+                    masked_key: key.masked_key.clone(),
+                    ciphertext: ct,
+                },
             );
         }
 
@@ -1020,23 +1047,14 @@ fn kem_session_key_rejects_other_session(p: &MlKemParams) {
 
     // Negative test: session A's masked private key must not
     // be usable in session B.
-    let result = ctx.tbor(&TborMlKemDecapsulateReq {
-        session_id: session_b.session_id,
-        scope: SCOPE_SESSION,
-        masked_key: key_a.masked_key,
-        ciphertext: ct_a,
-    });
-
-    println!(
-        "{} cross-session ML-KEM decapsulation result: {:?}",
-        p.name,
-        result.as_ref().err(),
-    );
-
-    assert!(
-        result.is_err(),
-        "{}: Session-scope key from session A was accepted in session B",
-        p.name,
+    ctx.expect_fw_reject(
+        &TborMlKemDecapsulateReq {
+            session_id: session_b.session_id,
+            scope: SCOPE_SESSION,
+            masked_key: key_a.masked_key,
+            ciphertext: ct_a,
+        },
+        TborStatus::AesGcmDecryptTagDoesNotMatch,
     );
 
     // Recovery check: the rejected request must not invalidate
@@ -1172,20 +1190,20 @@ fn kem_rejects_wrong_masked_object(p: &MlKemParams) {
             .expect("valid ML-KEM decapsulation");
         assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
 
-        for (what, blob) in [
-            ("ECC private key", ecc.masked_key),
-            ("ML-KEM shared secret", rsp.masked_shared_secret),
+        // ECC has the wrong key kind. ML-KEM shared secrets currently
+        // carry the producing key's kind but fail the private-key length check.
+        for (blob, expected) in [
+            (ecc.masked_key, TborStatus::InvalidKeyType),
+            (rsp.masked_shared_secret, TborStatus::InvalidArg),
         ] {
-            let result = ctx.tbor(&TborMlKemDecapsulateReq {
-                session_id: session.session_id,
-                scope,
-                masked_key: blob,
-                ciphertext: ct.clone(),
-            });
-            assert!(
-                result.is_err(),
-                "{}: accepted {what} as decapsulation key at scope {scope:#04x}",
-                p.name,
+            ctx.expect_fw_reject(
+                &TborMlKemDecapsulateReq {
+                    session_id: session.session_id,
+                    scope,
+                    masked_key: blob,
+                    ciphertext: ct.clone(),
+                },
+                expected,
             );
 
             let rsp = ctx
@@ -1247,22 +1265,26 @@ fn kem_rejects_extended_masked_key(p: &MlKemParams) {
             .expect("valid decapsulation before extension tests");
         assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
 
-        for extra in [1usize, 2, 32] {
+        for (extra, expected) in [
+            (1usize, TborStatus::MaskedKeyDecodeFailed),
+            (2, TborStatus::MaskedKeyDecodeFailed),
+            (32, TborStatus::AesGcmDecryptTagDoesNotMatch),
+        ] {
             for byte in [0x00u8, 0xFF] {
                 let mut extended = key.masked_key.clone();
                 extended.resize(extended.len() + extra, byte);
 
-                let result = ctx.tbor(&TborMlKemDecapsulateReq {
+                let bad = TborMlKemDecapsulateReq {
                     session_id: session.session_id,
                     scope,
                     masked_key: extended,
                     ciphertext: ct.clone(),
-                });
-                assert!(
-                    result.is_err(),
-                    "{}: accepted {extra} trailing bytes ({byte:#04x}) at scope {scope:#04x}",
-                    p.name,
-                );
+                };
+                if bad.masked_key.len() > MASKED_MLKEM_KEY_MAX_LEN {
+                    assert_oversized_request_rejected(&ctx, &bad);
+                } else {
+                    ctx.expect_fw_reject(&bad, expected);
+                }
             }
         }
 
@@ -1325,13 +1347,15 @@ fn kem_mixed_parameter_interleaving(scope: u8) {
             let mut malformed = ct.clone();
             malformed.truncate(p.ciphertext_len - 1);
 
-            let result = ctx.tbor(&TborMlKemDecapsulateReq {
-                session_id: session.session_id,
-                scope,
-                masked_key: masked_key.clone(),
-                ciphertext: malformed,
-            });
-            assert!(result.is_err(), "{}: accepted truncated ciphertext", p.name);
+            assert_invalid_ciphertext_length(
+                &ctx,
+                &TborMlKemDecapsulateReq {
+                    session_id: session.session_id,
+                    scope,
+                    masked_key: masked_key.clone(),
+                    ciphertext: malformed,
+                },
+            );
 
             let mut tampered = ct.clone();
             tampered[p.ciphertext_len / 2] ^= 0x80;

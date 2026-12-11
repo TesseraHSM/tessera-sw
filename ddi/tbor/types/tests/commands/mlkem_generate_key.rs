@@ -9,6 +9,7 @@
 //! The command is in-session: each test brings up a finalized CO
 //! session and binds the request to it, as the ECC/AES tests do.
 
+use tsra_ddi_tbor_codec::EncodeError;
 use tsra_ddi_tbor_codec::RequestView;
 use tsra_ddi_tbor_test_harness::pqc::assert_not_truncated_at_page;
 use tsra_ddi_tbor_test_harness::pqc::MlKemParams;
@@ -19,6 +20,7 @@ use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_types::SessionControlKind;
 use tsra_ddi_tbor_types::TborMlKemGenerateKeyReq;
 use tsra_ddi_tbor_types::TborOpReq;
+use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::TBOR_OP_MLKEM_GENERATE_KEY;
 
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
@@ -163,7 +165,10 @@ fn mlkem_generate_key_wire_rejects_short_buffer() {
     let mut buf = [0u8; 1];
 
     assert!(
-        req.encode_request(&mut buf, (1, 1)).is_err(),
+        matches!(
+            req.encode_request(&mut buf, (1, 1)),
+            Err(EncodeError::BufferTooSmall)
+        ),
         "encoding should reject an insufficient buffer"
     );
 }
@@ -174,13 +179,14 @@ fn mlkem_generate_key_rejects_invalid_key_kind() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
-    let result = ctx.tbor(&TborMlKemGenerateKeyReq {
-        session_id: session.session_id,
-        scope: SCOPE_LOCAL,
-        key_kind: 0xFF,
-    });
-
-    assert!(result.is_err(), "invalid key kind should be rejected");
+    ctx.expect_fw_reject(
+        &TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            key_kind: 0xFF,
+        },
+        TborStatus::InvalidArg,
+    );
 }
 
 /// Rejects all key kinds outside the supported ML-KEM parameter sets.
@@ -200,15 +206,13 @@ fn mlkem_generate_key_rejects_unsupported_key_kinds() {
             continue;
         }
 
-        let result = ctx.tbor(&TborMlKemGenerateKeyReq {
-            session_id: session.session_id,
-            scope: SCOPE_LOCAL,
-            key_kind,
-        });
-
-        assert!(
-            result.is_err(),
-            "unsupported key kind {key_kind:#04x} was accepted"
+        ctx.expect_fw_reject(
+            &TborMlKemGenerateKeyReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                key_kind,
+            },
+            TborStatus::InvalidArg,
         );
     }
 }
@@ -220,13 +224,14 @@ fn mlkem_generate_key_rejects_invalid_scope() {
     let session = finalized_co_session(&ctx);
 
     for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
-        let result = ctx.tbor(&TborMlKemGenerateKeyReq {
-            session_id: session.session_id,
-            scope: 0xFF,
-            key_kind: p.key_kind,
-        });
-
-        assert!(result.is_err(), "{} accepted invalid scope 0xFF", p.name);
+        ctx.expect_fw_reject(
+            &TborMlKemGenerateKeyReq {
+                session_id: session.session_id,
+                scope: 0xFF,
+                key_kind: p.key_kind,
+            },
+            TborStatus::UnsupportedKeyScope,
+        );
     }
 }
 
@@ -236,13 +241,14 @@ fn mlkem_generate_key_rejects_zero_scope() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
-    let result = ctx.tbor(&TborMlKemGenerateKeyReq {
-        session_id: session.session_id,
-        scope: 0x00,
-        key_kind: ML_KEM_768.key_kind,
-    });
-
-    assert!(result.is_err(), "reserved scope 0x00 should be rejected");
+    ctx.expect_fw_reject(
+        &TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: 0x00,
+            key_kind: ML_KEM_768.key_kind,
+        },
+        TborStatus::UnsupportedKeyScope,
+    );
 }
 
 /// Rejects a scope outside the three-bit scope range.
@@ -251,15 +257,13 @@ fn mlkem_generate_key_rejects_out_of_range_scope() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
-    let result = ctx.tbor(&TborMlKemGenerateKeyReq {
-        session_id: session.session_id,
-        scope: 0x08,
-        key_kind: ML_KEM_768.key_kind,
-    });
-
-    assert!(
-        result.is_err(),
-        "out-of-range scope 0x08 should be rejected"
+    ctx.expect_fw_reject(
+        &TborMlKemGenerateKeyReq {
+            session_id: session.session_id,
+            scope: 0x08,
+            key_kind: ML_KEM_768.key_kind,
+        },
+        TborStatus::UnsupportedKeyScope,
     );
 }
 
@@ -270,13 +274,14 @@ fn mlkem_generate_key_rejects_invalid_session_id() {
     let _session = finalized_co_session(&ctx);
 
     for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
-        let result = ctx.tbor(&TborMlKemGenerateKeyReq {
-            session_id: u16::MAX,
-            scope: SCOPE_LOCAL,
-            key_kind: p.key_kind,
-        });
-
-        assert!(result.is_err(), "{} accepted an invalid session ID", p.name);
+        ctx.expect_session_reject(
+            &TborMlKemGenerateKeyReq {
+                session_id: u16::MAX,
+                scope: SCOPE_LOCAL,
+                key_kind: p.key_kind,
+            },
+            TborStatus::FileHandleSessionIdDoesNotMatch,
+        );
     }
 }
 
@@ -420,10 +425,7 @@ fn mlkem_generate_key_recovers_after_invalid_key_kind() {
         key_kind: 0xFF,
     };
 
-    assert!(
-        ctx.tbor(&req).is_err(),
-        "invalid key kind should be rejected"
-    );
+    ctx.expect_fw_reject(&req, TborStatus::InvalidArg);
 
     req.key_kind = ML_KEM_768.key_kind;
 
@@ -447,7 +449,7 @@ fn mlkem_generate_key_recovers_after_invalid_scope() {
         key_kind: ML_KEM_768.key_kind,
     };
 
-    assert!(ctx.tbor(&req).is_err(), "invalid scope should be rejected");
+    ctx.expect_fw_reject(&req, TborStatus::UnsupportedKeyScope);
 
     req.scope = SCOPE_LOCAL;
 
@@ -471,10 +473,7 @@ fn mlkem_generate_key_recovers_after_invalid_session() {
         key_kind: ML_KEM_768.key_kind,
     };
 
-    assert!(
-        ctx.tbor(&req).is_err(),
-        "invalid session ID should be rejected"
-    );
+    ctx.expect_session_reject(&req, TborStatus::FileHandleSessionIdDoesNotMatch);
 
     req.session_id = session.session_id;
 
@@ -626,7 +625,10 @@ fn mlkem_generate_key_wire_one_byte_short_all_parameter_sets() {
         let mut short = vec![0u8; len - 1];
 
         assert!(
-            req.encode_request(&mut short, (1, 1)).is_err(),
+            matches!(
+                req.encode_request(&mut short, (1, 1)),
+                Err(EncodeError::BufferTooSmall)
+            ),
             "{} accepted a one-byte-short buffer",
             p.name
         );
@@ -830,12 +832,14 @@ fn mlkem_generate_key_rejects_local_scope_with_high_bits() {
     for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
         for high_bit in [0x08u8, 0x10, 0x20, 0x40, 0x80] {
             let scope = SCOPE_LOCAL | high_bit;
-            let result = ctx.tbor(&TborMlKemGenerateKeyReq {
-                session_id: session.session_id,
-                scope,
-                key_kind: p.key_kind,
-            });
-            assert!(result.is_err(), "{} accepted scope {scope:#04x}", p.name);
+            ctx.expect_fw_reject(
+                &TborMlKemGenerateKeyReq {
+                    session_id: session.session_id,
+                    scope,
+                    key_kind: p.key_kind,
+                },
+                TborStatus::UnsupportedKeyScope,
+            );
         }
     }
 }
@@ -853,23 +857,39 @@ fn mlkem_generate_key_recovers_after_mixed_invalid_requests() {
             key_kind: p.key_kind,
         };
         let mut previous = ctx.tbor(&valid).expect("generate baseline keypair");
-        let invalid_fields = [
-            (session.session_id, SCOPE_LOCAL, 0xFF),
-            (session.session_id, 0xFF, p.key_kind),
-            (u16::MAX, SCOPE_LOCAL, p.key_kind),
+        let invalid_requests = [
+            (
+                TborMlKemGenerateKeyReq {
+                    session_id: session.session_id,
+                    scope: SCOPE_LOCAL,
+                    key_kind: 0xFF,
+                },
+                TborStatus::InvalidArg,
+            ),
+            (
+                TborMlKemGenerateKeyReq {
+                    session_id: session.session_id,
+                    scope: 0xFF,
+                    key_kind: p.key_kind,
+                },
+                TborStatus::UnsupportedKeyScope,
+            ),
+            (
+                TborMlKemGenerateKeyReq {
+                    session_id: u16::MAX,
+                    scope: SCOPE_LOCAL,
+                    key_kind: p.key_kind,
+                },
+                TborStatus::FileHandleSessionIdDoesNotMatch,
+            ),
         ];
 
-        for (session_id, scope, key_kind) in invalid_fields {
-            let result = ctx.tbor(&TborMlKemGenerateKeyReq {
-                session_id,
-                scope,
-                key_kind,
-            });
-            assert!(
-                result.is_err(),
-                "{} accepted invalid request: session={session_id:#06x}, scope={scope:#04x}, kind={key_kind:#04x}",
-                p.name
-            );
+        for (invalid, expected) in invalid_requests {
+            if expected == TborStatus::FileHandleSessionIdDoesNotMatch {
+                ctx.expect_session_reject(&invalid, expected);
+            } else {
+                ctx.expect_fw_reject(&invalid, expected);
+            }
 
             let resp = ctx.tbor(&valid).expect("generate after rejected request");
             assert_eq!(resp.pub_key.len(), p.pub_key_len);

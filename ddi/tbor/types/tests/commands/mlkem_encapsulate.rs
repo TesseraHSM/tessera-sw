@@ -234,13 +234,14 @@ fn mlkem_encapsulate_rejects_empty_public_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
-    let result = ctx.tbor(&TborMlKemEncapsulateReq {
-        session_id: session.session_id,
-        scope: SCOPE_LOCAL,
-        pub_key: Vec::new(),
-    });
-
-    assert!(result.is_err(), "empty public key must be rejected");
+    ctx.expect_fw_reject(
+        &TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            pub_key: Vec::new(),
+        },
+        TborStatus::InvalidArg,
+    );
 }
 
 /// Rejects a one-byte ML-KEM public key.
@@ -249,13 +250,14 @@ fn mlkem_encapsulate_rejects_one_byte_public_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
-    let result = ctx.tbor(&TborMlKemEncapsulateReq {
-        session_id: session.session_id,
-        scope: SCOPE_LOCAL,
-        pub_key: vec![0x11],
-    });
-
-    assert!(result.is_err(), "one-byte public key must be rejected");
+    ctx.expect_fw_reject(
+        &TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            pub_key: vec![0x11],
+        },
+        TborStatus::InvalidArg,
+    );
 }
 
 /// Rejects a generated public key with its final byte removed.
@@ -265,25 +267,19 @@ fn reject_truncated_public_key_case(p: &MlKemParams) {
 
     let mut pub_key = generate_encapsulation_public_key(&ctx, session.session_id, p);
 
-    let original_len = pub_key.len();
-
     assert!(
         pub_key.pop().is_some(),
         "{} generated public key is empty",
         p.name
     );
 
-    let result = ctx.tbor(&TborMlKemEncapsulateReq {
-        session_id: session.session_id,
-        scope: SCOPE_LOCAL,
-        pub_key,
-    });
-
-    assert!(
-        result.is_err(),
-        "{} truncated public key must be rejected: length {}",
-        p.name,
-        original_len - 1
+    ctx.expect_fw_reject(
+        &TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            pub_key,
+        },
+        TborStatus::InvalidArg,
     );
 }
 
@@ -313,19 +309,21 @@ fn reject_oversized_public_key_case(p: &MlKemParams) {
     let mut pub_key = generate_encapsulation_public_key(&ctx, session.session_id, p);
 
     pub_key.push(0x00);
-    let invalid_len = pub_key.len();
+    // An overlong ML-KEM-1024 key exceeds the wire schema's maximum;
+    // smaller invalid lengths reach the handler's parameter-set check.
+    let expected = if pub_key.len() > ML_KEM_1024.pub_key_len {
+        TborStatus::TborInvalidFixedLength
+    } else {
+        TborStatus::InvalidArg
+    };
 
-    let result = ctx.tbor(&TborMlKemEncapsulateReq {
-        session_id: session.session_id,
-        scope: SCOPE_LOCAL,
-        pub_key,
-    });
-
-    assert!(
-        result.is_err(),
-        "{} oversized public key must be rejected: length {}",
-        p.name,
-        invalid_len
+    ctx.expect_fw_reject(
+        &TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            pub_key,
+        },
+        expected,
     );
 }
 
@@ -352,16 +350,18 @@ fn reject_noncanonical_public_key_case(p: &MlKemParams, public_key_len: usize) {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
-    let result = ctx.tbor(&TborMlKemEncapsulateReq {
-        session_id: session.session_id,
-        scope: SCOPE_LOCAL,
-        pub_key: vec![0xFF; public_key_len],
-    });
-
-    assert!(
-        result.is_err(),
-        "{} noncanonical public key must be rejected",
+    assert_eq!(
+        public_key_len, p.pub_key_len,
+        "{} public key length",
         p.name
+    );
+    ctx.expect_fw_reject(
+        &TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: SCOPE_LOCAL,
+            pub_key: vec![0xFF; public_key_len],
+        },
+        TborStatus::InvalidArg,
     );
 }
 
@@ -391,13 +391,14 @@ fn mlkem_encapsulate_rejects_invalid_session_id() {
 
     let pub_key = generate_encapsulation_public_key(&ctx, session.session_id, &ML_KEM_512);
 
-    let result = ctx.tbor(&TborMlKemEncapsulateReq {
-        session_id: u16::MAX,
-        scope: SCOPE_LOCAL,
-        pub_key,
-    });
-
-    assert!(result.is_err(), "invalid session ID must be rejected");
+    ctx.expect_session_reject(
+        &TborMlKemEncapsulateReq {
+            session_id: u16::MAX,
+            scope: SCOPE_LOCAL,
+            pub_key,
+        },
+        TborStatus::FileHandleSessionIdDoesNotMatch,
+    );
 }
 
 /// Rejects encapsulation using an invalid key scope.
@@ -408,13 +409,14 @@ fn mlkem_encapsulate_rejects_invalid_scope() {
 
     let pub_key = generate_encapsulation_public_key(&ctx, session.session_id, &ML_KEM_512);
 
-    let result = ctx.tbor(&TborMlKemEncapsulateReq {
-        session_id: session.session_id,
-        scope: 0xFF,
-        pub_key,
-    });
-
-    assert!(result.is_err(), "invalid key scope must be rejected");
+    ctx.expect_fw_reject(
+        &TborMlKemEncapsulateReq {
+            session_id: session.session_id,
+            scope: 0xFF,
+            pub_key,
+        },
+        TborStatus::UnsupportedKeyScope,
+    );
 }
 
 /// Verifies that repeated encapsulation produces fresh ciphertexts.
@@ -611,14 +613,7 @@ fn reject_coefficient_boundaries_case(p: &MlKemParams) {
         for index in indices {
             let mut mutated = req.clone();
             set_encapsulation_coefficient(&mut mutated.pub_key, index, value);
-            let result = ctx.tbor(&mutated);
-            assert!(
-                result.is_err(),
-                "{} accepted noncanonical coefficient {} at index {}",
-                p.name,
-                value,
-                index
-            );
+            ctx.expect_fw_reject(&mutated, TborStatus::InvalidArg);
         }
     }
 
@@ -697,13 +692,12 @@ fn reject_additional_public_key_lengths_case(p: &MlKemParams, expected_len: usiz
         assert!(![800, 1184, 1568].contains(&len));
         let mut mutated = req.clone();
         mutated.pub_key.resize(len, 0);
-        let result = ctx.tbor(&mutated);
-        assert!(
-            result.is_err(),
-            "{} accepted invalid public-key length {}",
-            p.name,
-            len
-        );
+        let expected = if len > ML_KEM_1024.pub_key_len {
+            TborStatus::TborInvalidFixedLength
+        } else {
+            TborStatus::InvalidArg
+        };
+        ctx.expect_fw_reject(&mutated, expected);
     }
 
     let _ = checked_encapsulation(&ctx, &req, p);

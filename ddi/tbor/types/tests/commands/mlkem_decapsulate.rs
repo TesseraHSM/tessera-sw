@@ -17,6 +17,7 @@
 //! cannot compare them directly; it asserts a well-formed decapsulation
 //! instead.  Agreement is checked once unmasking is available.
 
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_codec::RequestView;
 use tsra_ddi_tbor_test_harness::pqc::assert_not_truncated_at_page;
 use tsra_ddi_tbor_test_harness::pqc::MlKemParams;
@@ -42,6 +43,10 @@ use crate::commands::sd_sealing_key_gen::finalized_co_session;
 
 /// `KeyScope::Local` discriminant.
 const SCOPE_LOCAL: u8 = 0b011;
+
+/// Uno's PQC driver reports INVALID_BUFFER_SIZE for a ciphertext length
+/// mismatch (PAL facility 0x08F, PQC component 13, error 5).
+const UNO_PQC_INVALID_BUFFER_SIZE: TborStatus = TborStatus(0x08F0_D005);
 
 /// Host-only: opcode, in-session control and TOC arity.
 #[test]
@@ -147,13 +152,34 @@ fn assert_decapsulated(ctx: &TestCtx, req: &TborMlKemDecapsulateReq, label: &str
     assert_not_truncated_at_page(&resp.masked_shared_secret, label);
 }
 
-/// Use a generic rejection assertion only where the exact status is not
-/// established. This includes inputs that may fail in the host codec.
-fn assert_decapsulation_rejected(ctx: &TestCtx, req: &TborMlKemDecapsulateReq, label: &str) {
+/// An oversized field may be rejected by the host encoder or the firmware
+/// wire decoder. No unrelated transport or response-decode error may pass.
+fn assert_oversized_request_rejected(ctx: &TestCtx, req: &TborMlKemDecapsulateReq) {
     assert!(
-        ctx.tbor(req).is_err(),
-        "{label}: invalid decapsulation accepted"
+        req.masked_key.len() > MASKED_MLKEM_KEY_MAX_LEN
+            || req.ciphertext.len() > MLKEM_CIPHERTEXT_MAX_LEN,
+        "test requires an oversized request field"
     );
+    match ctx.tbor(req) {
+        Err(DdiError::TborEncodeError)
+        | Err(DdiError::TborStatus(TborStatus::TborInvalidFixedLength)) => {}
+        Err(err) => panic!("unexpected oversized-request rejection: {err:?}"),
+        Ok(_) => panic!("oversized request unexpectedly accepted"),
+    }
+}
+
+/// Check the specific parameter-set length rejection on either PAL.
+fn assert_invalid_ciphertext_length(ctx: &TestCtx, req: &TborMlKemDecapsulateReq) {
+    if req.ciphertext.len() > MLKEM_CIPHERTEXT_MAX_LEN {
+        assert_oversized_request_rejected(ctx, req);
+        return;
+    }
+
+    match ctx.tbor(req) {
+        Err(DdiError::TborStatus(TborStatus::InvalidArg | UNO_PQC_INVALID_BUFFER_SIZE)) => {}
+        Err(err) => panic!("unexpected ciphertext-length rejection: {err:?}"),
+        Ok(_) => panic!("invalid ciphertext length unexpectedly accepted"),
+    }
 }
 
 /// Happy path for each supported parameter set.
@@ -193,7 +219,7 @@ fn masking_case(p: &MlKemParams) {
     let mut tampered = req.clone();
     let last = tampered.masked_key.len() - 1;
     tampered.masked_key[last] ^= 0x01;
-    assert_decapsulation_rejected(&ctx, &tampered, "corrupted masked-key tag");
+    ctx.expect_fw_reject(&tampered, TborStatus::AesGcmDecryptTagDoesNotMatch);
 
     assert_decapsulated(&ctx, &req, p.name);
 }
@@ -269,7 +295,7 @@ fn decapsulate_invalid_ciphertext_length_case(p: &MlKemParams) {
             ciphertext: vec![0x42; len],
             ..req.clone()
         };
-        assert_decapsulation_rejected(&ctx, &bad, &format!("{}: ciphertext length {len}", p.name));
+        assert_invalid_ciphertext_length(&ctx, &bad);
     }
     assert_decapsulated(&ctx, &req, p.name);
 }
@@ -306,11 +332,7 @@ fn mlkem_decapsulate_rejects_cross_parameter_set_ciphertexts() {
                 ciphertext: ct_req.ciphertext.clone(),
                 ..(*key_req).clone()
             };
-            assert_decapsulation_rejected(
-                &ctx,
-                &bad,
-                &format!("{} key with {} ciphertext", params[i].name, params[j].name),
-            );
+            assert_invalid_ciphertext_length(&ctx, &bad);
         }
         assert_decapsulated(&ctx, key_req, params[i].name);
     }
@@ -323,12 +345,18 @@ fn invalid_masked_key_lengths_case(p: &MlKemParams) {
     let req = decapsulate_request(&ctx, session.session_id, p);
     let key_len = req.masked_key.len();
 
-    for len in [0, 1, 4, key_len / 2, key_len - 1] {
+    for (len, expected) in [
+        (0, TborStatus::InvalidArg),
+        (1, TborStatus::InvalidArg),
+        (4, TborStatus::InvalidArg),
+        (key_len / 2, TborStatus::MaskedKeyDecodeFailed),
+        (key_len - 1, TborStatus::MaskedKeyDecodeFailed),
+    ] {
         let bad = TborMlKemDecapsulateReq {
             masked_key: req.masked_key[..len].to_vec(),
             ..req.clone()
         };
-        assert_decapsulation_rejected(&ctx, &bad, &format!("{}: masked-key length {len}", p.name));
+        ctx.expect_fw_reject(&bad, expected);
     }
     assert_decapsulated(&ctx, &req, p.name);
 }
@@ -355,14 +383,16 @@ fn corrupted_masked_key_case(p: &MlKemParams) {
     let req = decapsulate_request(&ctx, session.session_id, p);
     let len = req.masked_key.len();
 
-    for offset in [0, 3, len / 4, len / 2, len * 3 / 4] {
+    for (offset, expected) in [
+        (0, TborStatus::InvalidArg),
+        (3, TborStatus::InvalidArg),
+        (len / 4, TborStatus::AesGcmDecryptTagDoesNotMatch),
+        (len / 2, TborStatus::AesGcmDecryptTagDoesNotMatch),
+        (len * 3 / 4, TborStatus::AesGcmDecryptTagDoesNotMatch),
+    ] {
         let mut bad = req.clone();
         bad.masked_key[offset] ^= 0x01;
-        assert_decapsulation_rejected(
-            &ctx,
-            &bad,
-            &format!("{}: masked key offset {offset}", p.name),
-        );
+        ctx.expect_fw_reject(&bad, expected);
     }
     assert_decapsulated(&ctx, &req, p.name);
 }
@@ -389,14 +419,18 @@ fn extended_masked_key_case(p: &MlKemParams) {
     let session = finalized_co_session(&ctx);
     let req = decapsulate_request(&ctx, session.session_id, p);
 
-    for extra in [1, 4, 16] {
+    for (extra, expected) in [
+        (1, TborStatus::MaskedKeyDecodeFailed),
+        (4, TborStatus::MaskedKeyDecodeFailed),
+        (16, TborStatus::AesGcmDecryptTagDoesNotMatch),
+    ] {
         let mut bad = req.clone();
         bad.masked_key.resize(req.masked_key.len() + extra, 0xA5);
-        assert_decapsulation_rejected(
-            &ctx,
-            &bad,
-            &format!("{}: {extra} appended key bytes", p.name),
-        );
+        if bad.masked_key.len() > MASKED_MLKEM_KEY_MAX_LEN {
+            assert_oversized_request_rejected(&ctx, &bad);
+        } else {
+            ctx.expect_fw_reject(&bad, expected);
+        }
     }
     assert_decapsulated(&ctx, &req, p.name);
 }
@@ -426,12 +460,12 @@ fn fabricated_masked_key_case(p: &MlKemParams) {
     let mut fake_aead = vec![0xA5; len];
     fake_aead[..4].copy_from_slice(b"AEAD");
 
-    for (label, masked_key) in [("zeroed", vec![0; len]), ("fabricated AEAD", fake_aead)] {
+    for masked_key in [vec![0; len], fake_aead] {
         let bad = TborMlKemDecapsulateReq {
             masked_key,
             ..req.clone()
         };
-        assert_decapsulation_rejected(&ctx, &bad, &format!("{}: {label} masked key", p.name));
+        ctx.expect_fw_reject(&bad, TborStatus::InvalidArg);
     }
     assert_decapsulated(&ctx, &req, p.name);
 }
@@ -462,7 +496,7 @@ fn mlkem_decapsulate_rejects_invalid_session_id() {
         session_id: u16::MAX,
         ..req.clone()
     };
-    assert_decapsulation_rejected(&ctx, &bad, "invalid session ID");
+    ctx.expect_session_reject(&bad, TborStatus::FileHandleSessionIdDoesNotMatch);
     assert_decapsulated(&ctx, &req, "valid session after invalid session ID");
 }
 
@@ -476,7 +510,7 @@ fn mlkem_decapsulate_rejects_invalid_scope() {
         scope: u8::MAX,
         ..req.clone()
     };
-    assert_decapsulation_rejected(&ctx, &bad, "invalid key scope");
+    ctx.expect_fw_reject(&bad, TborStatus::UnsupportedKeyScope);
     assert_decapsulated(&ctx, &req, "valid scope after invalid scope");
 }
 
@@ -648,7 +682,7 @@ fn interleaved_keys_case(p: &MlKemParams) {
 
     assert_decapsulated(&ctx, &a, "interleaved key A");
     assert_decapsulated(&ctx, &b, "interleaved key B");
-    assert_decapsulation_rejected(&ctx, &bad_a, "interleaved corrupted key A");
+    ctx.expect_fw_reject(&bad_a, TborStatus::AesGcmDecryptTagDoesNotMatch);
     assert_decapsulated(&ctx, &b, "key B after rejection of key A");
     assert_decapsulated(&ctx, &a, "key A after rejection");
     assert_decapsulated(&ctx, &b, "interleaved key B again");
@@ -692,7 +726,7 @@ fn recovery_after_masked_key_rejection_case(p: &MlKemParams) {
     let mut bad = req.clone();
     let last = bad.masked_key.len() - 1;
     bad.masked_key[last] ^= 0x01;
-    assert_decapsulation_rejected(&ctx, &bad, "corrupted masked key");
+    ctx.expect_fw_reject(&bad, TborStatus::AesGcmDecryptTagDoesNotMatch);
     assert_decapsulated(&ctx, &req, "valid request after masked-key rejection");
 }
 
@@ -720,7 +754,7 @@ fn recovery_after_invalid_ciphertext_length_case(p: &MlKemParams) {
     assert_decapsulated(&ctx, &req, "valid request before length rejection");
     let mut bad = req.clone();
     bad.ciphertext.truncate(p.ciphertext_len - 1);
-    assert_decapsulation_rejected(&ctx, &bad, "short ciphertext");
+    assert_invalid_ciphertext_length(&ctx, &bad);
     assert_decapsulated(&ctx, &req, "valid request after length rejection");
 }
 
