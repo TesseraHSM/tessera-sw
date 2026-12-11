@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 [package]
-edition = "2021"
+edition = "2024"
 name = "tsra_fw_hsm_core_tracing"
 version = "0.1.0"
 
@@ -11,16 +11,23 @@ doctest = false
 test = false
 
 [features]
+## Debug-log output: on a bare-metal target, `error!`, `warn!`, and `info!`
+## go to the debug-log frontend, which records or drops each call by the
+## platform's log policy, whatever the `level-*` features.
+debug-log = []
 default = []
 
-## Log level threshold (compile-time). Only messages at or above the
-## selected level are compiled in. Default (no feature): error only.
-## Enable exactly one:
+## Log level threshold for text output (compile-time). Only messages at or
+## above the selected level print. With no level feature, nothing prints.
+## Enable at most one:
 level-debug = [] # debug + info + warn + error
-level-error = [] # error only (default when tracing is on)
+level-error = [] # error only
 level-info = []  # info + warn + error
 level-trace = [] # all levels
 level-warn = []  # warn + error
+
+[dependencies]
+tsra_fw_hsm_pal_traits.workspace = true
 
 [lints]
 workspace = true
