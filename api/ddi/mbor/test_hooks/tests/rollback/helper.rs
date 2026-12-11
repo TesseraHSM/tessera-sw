@@ -2,13 +2,14 @@
 // Licensed under the MIT License.
 
 //! Shared capacity checks for the native rollback tests.
-//! Before arming TriggerIoFailure, TestCapabilities is queried; firmware
-//! without `tsra_test_hooks` skips the scenario after cleanup.
+//! Each test first calls [`has_test_capabilities`] on its setup session and
+//! returns when the firmware lacks `tsra_test_hooks`, so these helpers treat
+//! TriggerIoFailure as supported.
 //!
 //! Test flow:
 //! 1. Prepare and track command-specific input keys, then create outputs until
 //!    the vault is full (NotEnoughSpace or DefragmentationNeeded). Retain one output and delete another to free an allocation.
-//! 2. Arm TriggerIoFailure (skip if unsupported) and require InvalidKeyType
+//! 2. Arm TriggerIoFailure and require InvalidKeyType
 //!    from the next creation.
 //! 3. Retry in the same session: exactly one creation must succeed before
 //!    the vault is full again, checking rollback before teardown can hide leaks.
@@ -23,9 +24,7 @@ use tsra_ddi::Ddi;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_codec::MborByteArray;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
-use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
-use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 use crate::common::*;
@@ -45,7 +44,7 @@ pub fn check_key_rollback<T>(
     setup: impl FnOnce(&<DdiTest as Ddi>::Dev, &mut Vec<u16>) -> T,
     create: impl Fn(&<DdiTest as Ddi>::Dev, &T) -> Result<u16, DdiError>,
 ) {
-    let _ = check_key_rollback_with_verify(
+    check_key_rollback_with_verify(
         dev,
         session_id,
         setup,
@@ -58,8 +57,6 @@ pub fn check_key_rollback<T>(
     );
 }
 
-/// Returns false if the scenario was skipped because the firmware lacks
-/// `tsra_test_hooks`.
 pub fn check_key_rollback_with_verify<T, K: Copy + std::fmt::Debug>(
     dev: &mut <DdiTest as Ddi>::Dev,
     session_id: u16,
@@ -67,7 +64,7 @@ pub fn check_key_rollback_with_verify<T, K: Copy + std::fmt::Debug>(
     create: impl Fn(&<DdiTest as Ddi>::Dev, &T) -> Result<K, DdiError>,
     key_id: impl Fn(K) -> u16,
     verify: impl Fn(&<DdiTest as Ddi>::Dev, &T, K, K),
-) -> bool {
+) {
     let rev = Some(DdiApiRev { major: 1, minor: 0 });
     let mut input_keys = Vec::new();
     let mut keys = Vec::new();
@@ -93,9 +90,7 @@ pub fn check_key_rollback_with_verify<T, K: Copy + std::fmt::Debug>(
             .expect("free one allocation");
         keys.pop();
 
-        if !arm_io_failure(dev, session_id) {
-            return false;
-        }
+        arm_io_failure(dev, session_id);
 
         let failed = create(dev, &input);
         if let Ok(key_id) = &failed {
@@ -117,7 +112,6 @@ pub fn check_key_rollback_with_verify<T, K: Copy + std::fmt::Debug>(
             "Expected exactly one reclaimed allocation, got {full_again:?}"
         );
         verify(dev, &input, retained, recovered);
-        true
     }));
 
     // Attempt every deletion before resuming an assertion panic.
@@ -127,31 +121,20 @@ pub fn check_key_rollback_with_verify<T, K: Copy + std::fmt::Debug>(
         .chain(input_keys)
         .filter_map(|key_id| helper_delete_key(dev, Some(session_id), rev, key_id).err())
         .collect();
-    let ran = outcome.unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
     assert!(cleanup_errors.is_empty(), "Key cleanup: {cleanup_errors:?}");
-    ran
 }
 
-/// Arms TriggerIoFailure. Returns false, after printing a skip message, when
-/// TestCapabilities reports no `tsra_test_hooks`. The query runs before
-/// arming, so it cannot consume the armed failure.
-pub fn arm_io_failure(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> bool {
-    let caps = helper_test_capabilities(dev, session_id);
-    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
-        println!("Firmware has no test-capability query; skipping.");
-        return false;
-    }
-    let caps = caps.expect("TestCapabilities");
-    if caps & TEST_CAP_TSRA_TEST_HOOKS == 0 {
-        println!("Firmware is not built with tsra_test_hooks; skipping.");
-        return false;
-    }
+/// Arms TriggerIoFailure for the partition's next IO. Callers have already
+/// passed [`has_test_capabilities`], so any error fails the test.
+pub fn arm_io_failure(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) {
     let resp = helper_test_action_cmd(dev, session_id, TestActionRequest::TriggerIoFailure);
     assert_eq!(
         resp.expect("arm rollback injection").hdr.status,
         DdiStatus::Success
     );
-    true
 }
 
 pub fn kdf_input(dev: &<DdiTest as Ddi>::Dev, session_id: u16, keys: &mut Vec<u16>) -> u16 {

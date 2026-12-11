@@ -3,7 +3,8 @@
 
 //! Requires Uno firmware with `tsra_test_hooks` and exclusive partition access.
 //! Uses separate native handles; capacity is checked before session cleanup.
-//! Firmware without `tsra_test_hooks` is skipped when TriggerIoFailure is armed.
+//! Firmware without `tsra_test_hooks` is skipped by the capability check that
+//! runs first on the setup session.
 //!
 //! Test flow:
 //! 1. Establish a fresh credential, open a control session, and create a
@@ -25,6 +26,7 @@ use std::panic::AssertUnwindSafe;
 use test_with_tracing::test;
 use tsra_ddi::Ddi;
 use tsra_ddi::DdiError;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 use crate::common::*;
@@ -48,6 +50,10 @@ fn test_open_session_with_rollback_after_exhaust_sessions() {
         common_setup,
         common_cleanup,
         |dev, ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             let rev = Some(DdiApiRev { major: 1, minor: 0 });
             let mut sessions = Vec::new();
             let mut target = None;
@@ -101,9 +107,7 @@ fn test_open_session_with_rollback_after_exhaust_sessions() {
                     TEST_SESSION_SEED,
                 );
                 let nonce = credential.nonce;
-                if !helper::arm_io_failure(dev, session_id) {
-                    return;
-                }
+                helper::arm_io_failure(dev, session_id);
                 let failed =
                     helper_open_session(target_dev, None, rev, credential.clone(), public.clone());
                 if let Ok(resp) = &failed {

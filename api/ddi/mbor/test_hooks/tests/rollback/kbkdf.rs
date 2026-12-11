@@ -2,6 +2,8 @@
 // Licensed under the MIT License.
 
 //! Requires Uno firmware with `tsra_test_hooks` and exclusive partition access.
+//! Firmware without `tsra_test_hooks` is skipped by the capability check that
+//! runs first on the setup session.
 //!
 //! Test flow:
 //! 1. Establish a fresh credential and open a session. Generate two ECC key
@@ -17,6 +19,7 @@
 
 use test_with_tracing::test;
 use tsra_ddi_mbor_codec::MborByteArray;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 use crate::common::*;
@@ -28,6 +31,10 @@ fn test_kbkdf_with_rollback_after_exhaust_keys() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             helper::check_key_rollback(
                 dev,
                 session_id,

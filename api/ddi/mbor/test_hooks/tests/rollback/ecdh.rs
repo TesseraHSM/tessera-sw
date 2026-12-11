@@ -3,7 +3,8 @@
 
 //! Requires Uno firmware with `tsra_test_hooks` and exclusive partition access.
 //! Capacity is checked before session cleanup so teardown cannot hide a leak.
-//! Firmware without `tsra_test_hooks` is skipped when TriggerIoFailure is armed.
+//! Firmware without `tsra_test_hooks` is skipped by the capability check that
+//! runs first on the setup session.
 //!
 //! Test flow:
 //! 1. Establish a fresh credential and open a session. Generate a private input
@@ -23,6 +24,7 @@ use std::panic::AssertUnwindSafe;
 use test_with_tracing::test;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_codec::MborByteArray;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 use crate::common::*;
@@ -34,6 +36,10 @@ fn test_ecdh_with_rollback_after_exhaust_keys() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             let rev = Some(DdiApiRev { major: 1, minor: 0 });
             let mut input_keys = Vec::new();
             let mut secrets = Vec::new();
@@ -85,9 +91,7 @@ fn test_ecdh_with_rollback_after_exhaust_keys() {
                     .expect("free one ECDH allocation");
                 secrets.pop();
 
-                if !helper::arm_io_failure(dev, session_id) {
-                    return;
-                }
+                helper::arm_io_failure(dev, session_id);
 
                 let failed = derive(dev);
                 if let Ok(resp) = &failed {

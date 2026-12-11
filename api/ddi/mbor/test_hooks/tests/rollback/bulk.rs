@@ -1,8 +1,9 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! Requires physical Uno firmware with `tsra_test_hooks` and exclusive partition access.
-//! Virtual devices and firmware without `tsra_test_hooks` are skipped.
+//! Requires Uno firmware with `tsra_test_hooks` and exclusive partition access.
+//! Firmware without `tsra_test_hooks` is skipped by the capability check that
+//! runs first on the setup session.
 //!
 //! These tests exercise the host-visible DDI contract independently of the
 //! firmware's bulk engine. Firmware must support bulk key creation and bulk
@@ -38,6 +39,7 @@ use tsra_ddi::DdiAesXtsParams;
 use tsra_ddi::DdiDev;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_codec::MborByteArray;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 use crate::common::*;
@@ -45,42 +47,67 @@ use crate::helper;
 
 #[test]
 fn test_aes_bulk_rollback() {
-    ddi_dev_test(common_setup, common_cleanup, |dev, ddi, path, _| {
-        check_bulk_cases(dev, ddi, path, DdiOp::AesGenerateKey);
-    });
+    ddi_dev_test(
+        common_setup,
+        common_cleanup,
+        |dev, ddi, path, session_id| {
+            check_bulk_cases(dev, ddi, path, session_id, DdiOp::AesGenerateKey);
+        },
+    );
 }
 
 #[test]
 fn test_hkdf_bulk_rollback() {
-    ddi_dev_test(common_setup, common_cleanup, |dev, ddi, path, _| {
-        check_bulk_cases(dev, ddi, path, DdiOp::HkdfDerive);
-    });
+    ddi_dev_test(
+        common_setup,
+        common_cleanup,
+        |dev, ddi, path, session_id| {
+            check_bulk_cases(dev, ddi, path, session_id, DdiOp::HkdfDerive);
+        },
+    );
 }
 
 #[test]
 fn test_kbkdf_bulk_rollback() {
-    ddi_dev_test(common_setup, common_cleanup, |dev, ddi, path, _| {
-        check_bulk_cases(dev, ddi, path, DdiOp::KbkdfCounterHmacDerive);
-    });
+    ddi_dev_test(
+        common_setup,
+        common_cleanup,
+        |dev, ddi, path, session_id| {
+            check_bulk_cases(dev, ddi, path, session_id, DdiOp::KbkdfCounterHmacDerive);
+        },
+    );
 }
 
 #[test]
 fn test_rsa_unwrap_bulk_rollback() {
-    ddi_dev_test(common_setup, common_cleanup, |dev, ddi, path, _| {
-        check_bulk_cases(dev, ddi, path, DdiOp::RsaUnwrap);
-    });
+    ddi_dev_test(
+        common_setup,
+        common_cleanup,
+        |dev, ddi, path, session_id| {
+            check_bulk_cases(dev, ddi, path, session_id, DdiOp::RsaUnwrap);
+        },
+    );
 }
 
 #[test]
 fn test_unmask_bulk_rollback() {
-    ddi_dev_test(common_setup, common_cleanup, |dev, ddi, path, _| {
-        check_bulk_cases(dev, ddi, path, DdiOp::UnmaskKey);
-    });
+    ddi_dev_test(
+        common_setup,
+        common_cleanup,
+        |dev, ddi, path, session_id| {
+            check_bulk_cases(dev, ddi, path, session_id, DdiOp::UnmaskKey);
+        },
+    );
 }
 
-fn check_bulk_cases(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str, op: DdiOp) {
-    if get_device_kind(dev) != DdiDeviceKind::Physical {
-        println!("Skipped bulk rollback test for virtual device.");
+fn check_bulk_cases(
+    dev: &mut <DdiTest as Ddi>::Dev,
+    ddi: &DdiTest,
+    path: &str,
+    setup_session_id: u16,
+    op: DdiOp,
+) {
+    if !has_test_capabilities(dev, setup_session_id, TEST_CAP_TSRA_TEST_HOOKS) {
         return;
     }
     let rev = Some(DdiApiRev { major: 1, minor: 0 });
@@ -98,7 +125,7 @@ fn check_bulk_cases(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str, 
             DdiAesKeySize::AesXtsBulk256,
         ] {
             let kind: DdiKeyType = size.try_into().ok().expect("bulk key type");
-            let ran = helper::check_key_rollback_with_verify(
+            helper::check_key_rollback_with_verify(
                 &mut bulk_dev,
                 session_id,
                 |dev, keys| {
@@ -129,9 +156,6 @@ fn check_bulk_cases(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str, 
                     }
                 },
             );
-            if !ran {
-                break;
-            }
         }
     }));
     let closed = helper_close_session(&bulk_dev, Some(session_id), rev);

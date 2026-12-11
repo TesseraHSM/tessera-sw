@@ -1,9 +1,11 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! Physical Uno firmware with `tsra_test_hooks` and exclusive partition access.
+//! Requires Uno firmware with `tsra_test_hooks` and exclusive partition access.
 //! Simulates migration with NSSR, preserving both native handles and session IDs.
-//! Virtual devices and firmware without `tsra_test_hooks` are skipped.
+//! Firmware without `tsra_test_hooks` is skipped by the capability check that
+//! runs first on the setup session; that session is then closed and the
+//! partition erased before the test provisions its own state.
 //!
 //! Test flow:
 //! 1. Provision the partition and open control and target sessions on separate
@@ -29,6 +31,7 @@ use tsra_ddi::Ddi;
 use tsra_ddi::DdiDev;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_codec::MborByteArray;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 use crate::common::*;
@@ -74,14 +77,13 @@ fn establish_with_bmk(
 #[test]
 fn test_reopen_session_with_rollback_after_migration() {
     ddi_dev_test(
-        |_, _, _| 0,
+        common_setup,
         common_cleanup,
-        |dev, ddi, path, _| {
-            if get_device_kind(dev) != DdiDeviceKind::Physical {
-                println!("ReopenSession rollback migration test requires a physical device.");
+        |dev, ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
-            common_cleanup(dev, ddi, path, None);
+            common_cleanup(dev, ddi, path, Some(session_id));
             let dev2 = ddi.open_dev(path).expect("open second native handle");
             let setup_dev = ddi.open_dev(path).expect("open provisioning handle");
             let rev = Some(DdiApiRev { major: 1, minor: 0 });
@@ -147,9 +149,7 @@ fn test_reopen_session_with_rollback_after_migration() {
                 );
                 let nonce = credential.nonce;
                 // The armed failure is consumed by the partition's next IO.
-                if !helper::arm_io_failure(dev, first.data.sess_id) {
-                    return;
-                }
+                helper::arm_io_failure(dev, first.data.sess_id);
                 let failed = helper_reopen_session(
                     &dev2,
                     second.data.sess_id,
