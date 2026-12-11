@@ -137,6 +137,20 @@ TEST_F(aes_cbc, raw_cbc_of_the_empty_message_is_empty)
     }
 }
 
+TEST_F(aes_cbc, a_one_mib_message_round_trips_in_one_call)
+{
+    // CBC has no length limit of its own (XTS has 8 KiB), so a long message
+    // goes through one C_Encrypt and comes back whole.
+    constexpr size_t kOneMib = 1024 * 1024;
+    std::vector<CK_BYTE> big = pattern(kOneMib);
+    std::vector<CK_BYTE> ct, back;
+    ASSERT_CKR_OK(crypt_oneshot(s_, true, &raw_, key_, big, ct));
+    EXPECT_EQ(big.size(), ct.size()) << "raw CBC adds nothing";
+    EXPECT_NE(big, ct) << "the ciphertext differs from the plaintext";
+    ASSERT_CKR_OK(crypt_oneshot(s_, false, &raw_, key_, ct, back));
+    EXPECT_EQ(big, back);
+}
+
 TEST_F(aes_cbc, same_input_same_iv_gives_same_ciphertext)
 {
     // The IV seed is re-applied on every call, so probing and retrying never
@@ -310,6 +324,13 @@ TEST_F(aes_cbc, bad_arguments_terminate_the_operation)
     ASSERT_CKR_OK(p11()->C_DecryptInit(s_, &pad_, key_));
     EXPECT_CKR(CKR_ARGUMENTS_BAD, p11()->C_Decrypt(s_, ct.data(), 48, nullptr, nullptr));
     EXPECT_CKR(CKR_OPERATION_NOT_INITIALIZED, p11()->C_Decrypt(s_, ct.data(), 48, nullptr, &need));
+
+    ASSERT_CKR_OK(p11()->C_DecryptInit(s_, &pad_, key_));
+    need = sizeof(out);
+    EXPECT_CKR(CKR_ARGUMENTS_BAD, p11()->C_Decrypt(s_, nullptr, 48, out, &need))
+        << "a length without the ciphertext";
+    EXPECT_CKR(CKR_OPERATION_NOT_INITIALIZED, p11()->C_Decrypt(s_, ct.data(), 48, nullptr, &need))
+        << "the bad argument terminated the decryption";
 }
 
 TEST_F(aes_cbc, wrong_session_does_not_touch_the_operation)
@@ -323,6 +344,24 @@ TEST_F(aes_cbc, wrong_session_does_not_touch_the_operation)
     EXPECT_CKR_OK(p11()->C_Encrypt(s_, plain_.data(), 40, nullptr, &need))
         << "the operation on the real session is still alive";
     EXPECT_EQ(48u, need);
+}
+
+TEST_F(aes_cbc, wrong_session_does_not_touch_a_decryption)
+{
+    std::vector<CK_BYTE> ct;
+    ASSERT_NO_FATAL_FAILURE(encrypt_plain_pad(ct));
+    ASSERT_CKR_OK(p11()->C_DecryptInit(s_, &pad_, key_));
+    CK_ULONG need = 0;
+    EXPECT_CKR(
+        CKR_SESSION_HANDLE_INVALID,
+        p11()->C_Decrypt(kInvalidSession, ct.data(), 48, nullptr, &need)
+    ) << "a handle no session has";
+    std::vector<CK_BYTE> back(48);
+    CK_ULONG len = static_cast<CK_ULONG>(back.size());
+    ASSERT_CKR_OK(p11()->C_Decrypt(s_, ct.data(), 48, back.data(), &len))
+        << "the decryption on the real session is still alive";
+    back.resize(len);
+    EXPECT_EQ(plain_, back);
 }
 
 TEST_F(aes_cbc, data_call_without_init_is_not_initialized)

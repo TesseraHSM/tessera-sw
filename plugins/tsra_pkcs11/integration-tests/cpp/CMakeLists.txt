@@ -68,6 +68,7 @@ get_filename_component(TSRA_REPO_ROOT "${TSRA_PKCS11_ROOT}/../.." ABSOLUTE)
 set(SOURCE
     main.cpp
     smoke_tests.cpp
+    library_tests.cpp
     config_tests.cpp
     interface_tests.cpp
     host_crypto_tests.cpp
@@ -83,12 +84,19 @@ set(SOURCE
     session/login_tests.cpp
     session/op_lifecycle_tests.cpp
     session/logout_tests.cpp
+    session/session_tests.cpp
     object/attr_tests.cpp
     object/persist_tests.cpp
     object/policy_tests.cpp
+    object/data_object_tests.cpp
     unwrap/pair_tests.cpp
     unwrap/unwrap_tests.cpp
     unwrap/kat_tests.cpp
+    derive/derive_tests.cpp
+    unwrap/private_tests.cpp
+    rsa/sign_tests.cpp
+    rsa/oaep_tests.cpp
+    hmac/hmac_tests.cpp
 )
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -97,6 +105,9 @@ set(WYCHEPROOF_INC
     ${WYCHEPROOF_OUT}/aes_kwp.inc
     ${WYCHEPROOF_OUT}/aes_cbc_pkcs5.inc
     ${WYCHEPROOF_OUT}/aes_gcm.inc
+    ${WYCHEPROOF_OUT}/ecdh_ecpoint.inc
+    ${WYCHEPROOF_OUT}/ecdh_shared.inc
+    ${WYCHEPROOF_OUT}/rsa_oaep.inc
 )
 add_custom_command(
     OUTPUT ${WYCHEPROOF_INC}
@@ -107,6 +118,16 @@ add_custom_command(
         ${WYCHEPROOF_VECTORS}/aes_kwp_test.json
         ${WYCHEPROOF_VECTORS}/aes_cbc_pkcs5_test.json
         ${WYCHEPROOF_VECTORS}/aes_gcm_test.json
+        ${WYCHEPROOF_VECTORS}/ecdh_secp256r1_ecpoint_test.json
+        ${WYCHEPROOF_VECTORS}/ecdh_secp384r1_ecpoint_test.json
+        ${WYCHEPROOF_VECTORS}/ecdh_secp521r1_ecpoint_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_2048_sha256_mgf1sha256_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_2048_sha384_mgf1sha384_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_2048_sha512_mgf1sha512_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_3072_sha256_mgf1sha256_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_3072_sha512_mgf1sha512_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_4096_sha256_mgf1sha256_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_4096_sha512_mgf1sha512_test.json
     COMMENT "Converting the Wycheproof vectors"
     VERBATIM
 )

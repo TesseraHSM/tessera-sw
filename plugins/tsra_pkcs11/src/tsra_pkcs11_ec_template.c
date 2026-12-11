@@ -10,19 +10,19 @@
 #include "tsra_pkcs11_digest.h"
 #include "tsra_pkcs11_template.h"
 
+#include <limits.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 /* DER tags this file reads or writes. */
 #define DER_OCTET_STRING 0x04
 #define DER_BIT_STRING 0x03
 #define DER_SEQUENCE 0x30
-/* A length byte with this bit set counts the length bytes that follow. */
-#define DER_LONG_FORM 0x80
 /* The most length bytes read: every length here is below 64 KiB. */
 #define DER_MAX_LEN_BYTES 2
-/* The first byte of an uncompressed point (SEC 1). */
-#define EC_POINT_UNCOMPRESSED 0x04
+/* A DER header with a short-form length: the tag and one length byte. */
+#define DER_HEADER_SHORT 2
 
 /* The DER named-curve OIDs (RFC 5480): CKA_EC_PARAMS and the curve in the
  * device's public key info. */
@@ -38,13 +38,24 @@ typedef struct
     const CK_BYTE *oid;
     CK_ULONG oid_len;
     CK_ULONG coord_len;
+    CK_ULONG bits;
 } curve_info;
 
 static const curve_info CURVES[] = {
-    { TSRA_PKCS11_CURVE_P256, OID_P256, sizeof(OID_P256), 32 },
-    { TSRA_PKCS11_CURVE_P384, OID_P384, sizeof(OID_P384), 48 },
-    { TSRA_PKCS11_CURVE_P521, OID_P521, sizeof(OID_P521), 66 },
+    { TSRA_PKCS11_CURVE_P256, OID_P256, sizeof(OID_P256), 32, EC_P256_BITS },
+    { TSRA_PKCS11_CURVE_P384, OID_P384, sizeof(OID_P384), 48, EC_P384_BITS },
+    { TSRA_PKCS11_CURVE_P521, OID_P521, sizeof(OID_P521), 66, EC_P521_BITS },
 };
+
+_Static_assert(
+    (sizeof(OID_P256) <= EC_PARAMS_DER_MAX) && (sizeof(OID_P384) <= EC_PARAMS_DER_MAX) &&
+        (sizeof(OID_P521) <= EC_PARAMS_DER_MAX),
+    "EC_PARAMS_DER_MAX holds every curve OID"
+);
+_Static_assert(
+    sizeof(OID_EC_PUBLIC_KEY) == (DER_HEADER_SHORT + OID_EC_PUBLIC_KEY_LEN),
+    "OID_EC_PUBLIC_KEY_LEN is the OID's content, and EC_SPKI_DER_MAX counts 9 bytes for it"
+);
 
 static const curve_info *find_curve(tsra_pkcs11_ec_curve_t curve)
 {
@@ -151,23 +162,125 @@ static CK_ULONG uncompressed_len(const curve_info *c)
     return (c != NULL) ? (1 + (2 * c->coord_len)) : 0;
 }
 
-CK_RV tsra_pkcs11_ec_point_check(const void *value, CK_ULONG len, tsra_pkcs11_ec_curve_t curve)
+CK_ULONG tsra_pkcs11_ec_point_len(tsra_pkcs11_ec_curve_t curve)
+{
+    return uncompressed_len(find_curve(curve));
+}
+
+bool tsra_pkcs11_ec_point_from_der(
+    const void *value,
+    CK_ULONG len,
+    tsra_pkcs11_ec_curve_t curve,
+    const CK_BYTE **point
+)
 {
     const curve_info *c = find_curve(curve);
-    if ((value == NULL) || (c == NULL))
+    if ((value == NULL) || (c == NULL) || (point == NULL))
     {
-        return CKR_ATTRIBUTE_VALUE_INVALID;
+        return false;
     }
     const CK_BYTE *p = (const CK_BYTE *)value;
     const CK_BYTE *end = p + len;
     CK_BYTE tag = 0;
+    const CK_BYTE *inner = NULL;
+    CK_ULONG inner_len = 0;
+    if (!der_next(&p, end, &tag, &inner, &inner_len) || (tag != DER_OCTET_STRING) || (p != end) ||
+        (inner_len != uncompressed_len(c)) || (inner[0] != EC_POINT_UNCOMPRESSED))
+    {
+        return false;
+    }
+    *point = inner;
+    return true;
+}
+
+CK_RV tsra_pkcs11_ec_point_check(const void *value, CK_ULONG len, tsra_pkcs11_ec_curve_t curve)
+{
     const CK_BYTE *point = NULL;
-    CK_ULONG point_len = 0;
-    if (!der_next(&p, end, &tag, &point, &point_len) || (tag != DER_OCTET_STRING) || (p != end) ||
+    return tsra_pkcs11_ec_point_from_der(value, len, curve, &point) ? CKR_OK
+                                                                    : CKR_ATTRIBUTE_VALUE_INVALID;
+}
+
+CK_ULONG tsra_pkcs11_ec_curve_bits(tsra_pkcs11_ec_curve_t curve)
+{
+    const curve_info *c = find_curve(curve);
+    return (c != NULL) ? c->bits : 0;
+}
+
+const CK_BYTE *tsra_pkcs11_ec_curve_params(tsra_pkcs11_ec_curve_t curve, CK_ULONG *len)
+{
+    const curve_info *c = find_curve(curve);
+    if (len != NULL)
+    {
+        *len = (c != NULL) ? c->oid_len : 0;
+    }
+    return (c != NULL) ? c->oid : NULL;
+}
+
+/*
+ * Write the DER header of an element of `tag` with `len` content bytes at `p`
+ * and return its length. Every length here is below 256 (EC_SPKI_DER_MAX), so
+ * the long form takes one length byte.
+ */
+static CK_ULONG der_header(CK_BYTE *p, CK_BYTE tag, CK_ULONG len)
+{
+    CK_ULONG h = 0;
+    p[h++] = tag;
+    if (len >= DER_LONG_FORM)
+    {
+        p[h++] = DER_LONG_FORM | 1;
+    }
+    p[h++] = (CK_BYTE)len;
+    return h;
+}
+
+_Static_assert(EC_SPKI_DER_MAX <= UINT8_MAX, "der_header writes one length byte");
+
+CK_ULONG tsra_pkcs11_der_size(CK_ULONG len)
+{
+    CK_ULONG len_bytes = 1;
+    if (len >= DER_LONG_FORM)
+    {
+        for (CK_ULONG l = len; l > 0; l >>= CHAR_BIT)
+        {
+            len_bytes++;
+        }
+    }
+    return 1 + len_bytes + len; /* the tag byte, the length, the content */
+}
+
+CK_RV tsra_pkcs11_ec_spki_from_point(
+    tsra_pkcs11_ec_curve_t curve,
+    const CK_BYTE *point,
+    CK_ULONG point_len,
+    CK_BYTE *out,
+    CK_ULONG *out_len
+)
+{
+    const curve_info *c = find_curve(curve);
+    if ((point == NULL) || (out == NULL) || (out_len == NULL) || (c == NULL) ||
         (point_len != uncompressed_len(c)) || (point[0] != EC_POINT_UNCOMPRESSED))
     {
-        return CKR_ATTRIBUTE_VALUE_INVALID;
+        return CKR_ARGUMENTS_BAD;
     }
+    /* SEQUENCE { SEQUENCE { id-ecPublicKey, curve }, BIT STRING { 0, point } } */
+    CK_ULONG alg_len = sizeof(OID_EC_PUBLIC_KEY) + c->oid_len;
+    CK_ULONG bits_len = 1 + point_len;
+    CK_ULONG seq_len = tsra_pkcs11_der_size(alg_len) + tsra_pkcs11_der_size(bits_len);
+    if (*out_len < tsra_pkcs11_der_size(seq_len))
+    {
+        *out_len = tsra_pkcs11_der_size(seq_len);
+        return CKR_BUFFER_TOO_SMALL;
+    }
+    CK_ULONG k = der_header(out, DER_SEQUENCE, seq_len);
+    k += der_header(out + k, DER_SEQUENCE, alg_len);
+    memcpy(out + k, OID_EC_PUBLIC_KEY, sizeof(OID_EC_PUBLIC_KEY));
+    k += sizeof(OID_EC_PUBLIC_KEY);
+    memcpy(out + k, c->oid, c->oid_len);
+    k += c->oid_len;
+    k += der_header(out + k, DER_BIT_STRING, bits_len);
+    out[k++] = 0; /* no unused bits */
+    memcpy(out + k, point, point_len);
+    *out_len = k + point_len;
     return CKR_OK;
 }
 
@@ -266,10 +379,7 @@ static CK_RV check_common(const CK_ATTRIBUTE *tmpl, CK_ULONG i, const char **why
         *why = "a generated key takes no key material or EC point";
         return CKR_TEMPLATE_INCONSISTENT;
     }
-    /* The sign init reads a stored list back into a buffer of this size. */
-    if ((a->type == CKA_ALLOWED_MECHANISMS) &&
-        ((a->ulValueLen == 0) ||
-         ((a->ulValueLen / sizeof(CK_MECHANISM_TYPE)) > KEYGEN_MAX_ALLOWED_MECHS)))
+    if ((a->type == CKA_ALLOWED_MECHANISMS) && !tsra_pkcs11_allowed_mechs_ok(a))
     {
         return CKR_ATTRIBUTE_VALUE_INVALID;
     }

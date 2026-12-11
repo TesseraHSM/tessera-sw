@@ -12,14 +12,17 @@
 //! the API revision).
 //!
 //! It uses this crate's harness (`resp.hdr.sess_id`,
-//! `helper_common_establish_credential_no_unwrap`, `get_device_kind`).
+//! `helper_common_establish_credential_no_unwrap`).
 //!
 //! Behaviour on this firmware:
-//! - Requires a **physical** device — virtual/mock devices are skipped.
-//! - Requires firmware built with `tsra_test_hooks`; otherwise `TriggerCrash`
-//!   returns [`DdiStatus::UnsupportedCmd`] and the case is skipped.
+//! - Requires firmware built with `tsra_test_hooks`;
+//!   [`common::has_test_capabilities`] checks it first, on the setup
+//!   session, and skips the case otherwise (production images and the
+//!   socket simulator have no test hooks).
 //! - HSM crash requests execute locally; Admin requests use HSM-to-Admin
-//!   GSRAM IPC, and FP0/FP1/FP2 requests use HSM-to-FP PSRAM IPC.
+//!   GSRAM IPC, and FP0/FP1/FP2 requests use HSM-to-FP PSRAM IPC. Only
+//!   `bulk_crypto` firmware serves FP crashes; other builds answer
+//!   [`DdiStatus::UnsupportedCmd`] and the FP cases are skipped.
 
 #![allow(clippy::unwrap_used)]
 
@@ -33,6 +36,7 @@ use tsra_ddi_mbor_test_hooks::DdiTestActionCrashReqInfo;
 use tsra_ddi_mbor_test_hooks::DdiTestActionCrashType;
 use tsra_ddi_mbor_test_hooks::DdiTestActionSocCpuId;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
 const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
@@ -49,6 +53,10 @@ fn test_trigger_hard_fault_crash_admin() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -66,6 +74,10 @@ fn test_trigger_panic_in_admin() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -83,6 +95,10 @@ fn test_trigger_hang_crash_admin() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -100,6 +116,10 @@ fn test_trigger_explicit_fault_crash_admin() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -117,6 +137,10 @@ fn test_trigger_hard_fault_crash_hsm() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -134,6 +158,10 @@ fn test_trigger_panic_in_hsm() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -151,6 +179,10 @@ fn test_trigger_explicit_fault_crash_hsm() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -168,6 +200,10 @@ fn test_trigger_hard_fault_crash_fp0() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -185,6 +221,10 @@ fn test_trigger_hard_fault_crash_fp1() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -202,6 +242,10 @@ fn test_trigger_hard_fault_crash_fp2() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -219,6 +263,10 @@ fn test_trigger_explicit_fault_crash_fp2() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -236,6 +284,10 @@ fn test_trigger_hang_in_fp2() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -253,6 +305,10 @@ fn test_trigger_hang_in_fp1() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -270,6 +326,10 @@ fn test_trigger_hang_in_fp0() {
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
             close_setup_session(dev, session_id);
             trigger_crash(
                 path.to_string(),
@@ -283,8 +343,9 @@ fn test_trigger_hang_in_fp0() {
 /// Inject a crash into `cpu_id` of the requested `crash_type`, then confirm
 /// the device recovers.
 ///
-/// Physical-device only; virtual devices and firmware without
-/// `tsra_test_hooks` (or without support for the requested core) are skipped.
+/// Callers have already checked for a device with `tsra_test_hooks`. FP
+/// cores are skipped on firmware built without `bulk_crypto`, which refuses
+/// to crash them.
 fn trigger_crash(
     device_path: String,
     cpu_id: DdiTestActionSocCpuId,
@@ -292,11 +353,6 @@ fn trigger_crash(
 ) {
     let ddi = TsraDdi::default();
     let mut dev = ddi.open_dev(device_path.as_str()).unwrap();
-
-    if get_device_kind(&mut dev) == DdiDeviceKind::Virtual {
-        println!("Skipped crash test for virtual device.");
-        return;
-    }
 
     // Open a session using the credential established by `common_setup`.
     let (encrypted_credential, pub_key) =
@@ -312,12 +368,20 @@ fn trigger_crash(
         TestActionRequest::TriggerCrash(DdiTestActionCrashReqInfo { crash_type, cpu_id }),
     );
 
-    // A clean `UnsupportedCmd` means no crash happened: either the firmware
-    // lacks `tsra_test_hooks` or it does not implement crashing this core.
-    // Skip rather than assert a recovery that never had a crash to recover
-    // from.
+    // Test hooks are present (checked up front), so the only expected
+    // refusal is an FP crash on firmware without `bulk_crypto`: no crash
+    // happened, so there is nothing to recover from.
     if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &resp {
-        println!("TriggerCrash for {cpu_id:?} not supported by this firmware; skipping.");
+        assert!(
+            matches!(
+                cpu_id,
+                DdiTestActionSocCpuId::Fp0
+                    | DdiTestActionSocCpuId::Fp1
+                    | DdiTestActionSocCpuId::Fp2
+            ),
+            "TriggerCrash for {cpu_id:?} must be supported: {resp:?}"
+        );
+        println!("TriggerCrash for {cpu_id:?} needs bulk_crypto firmware; skipping.");
         return;
     }
 
