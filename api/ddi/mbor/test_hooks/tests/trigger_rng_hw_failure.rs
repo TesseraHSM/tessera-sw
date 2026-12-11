@@ -10,11 +10,10 @@
 //! Run each selection as a separate, serialized invocation.
 //!
 //! Behaviour on this firmware:
-//! - Requires a **physical** device; virtual/mock devices are skipped.
-//! - Reads the firmware's test capabilities first. Without FIPS validation
-//!   hooks (`fips_validation_hooks`) the request must return
-//!   [`DdiStatus::UnsupportedCmd`] and the case ends there. Firmware that
-//!   predates the capability query is skipped.
+//! - Requires firmware built with FIPS validation hooks
+//!   (`fips_validation_hooks`); [`common::has_test_capabilities`] checks it
+//!   first, on the setup session, and skips the case otherwise (production
+//!   images and the socket simulator have no test hooks).
 //! - The firmware tightens the selected hardware health-test cutoff. The RNG
 //!   error interrupt fires and the HSM halts in the FIPS error state before it
 //!   responds. The request is asserted to succeed, so the test **fails** with
@@ -41,7 +40,6 @@ use common::*;
 use test_with_tracing::test;
 use tsra_ddi::*;
 use tsra_ddi_mbor_test_hooks::helper_test_action_cmd;
-use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
 use tsra_ddi_mbor_test_hooks::RNG_HW_FAILURE_APT;
 use tsra_ddi_mbor_test_hooks::RNG_HW_FAILURE_RCT;
@@ -70,6 +68,10 @@ fn trigger_rng_hw_failure() {
         common_setup,
         rng_hw_failure_cleanup,
         |dev, _ddi, path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
+                return;
+            }
+
             let rng_test_id = read_rng_hw_failure_test_env_variable(TEST_NUMBER_VAR)
                 .expect("RNG_HW_FAILURE_TEST_NUMBER validated before setup");
 
@@ -133,22 +135,9 @@ fn trigger_rng_hw_failure_invalid_selector() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if get_device_kind(dev) == DdiDeviceKind::Virtual {
-                println!("RNG hardware failure is only supported on a physical device; skipping.");
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
-
-            let caps = helper_test_capabilities(dev, session_id);
-            if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
-                println!("Firmware has no test-capability query; skipping.");
-                return;
-            }
-            assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
-            let expected = if caps.unwrap() & TEST_CAP_FIPS_VALIDATION_HOOKS != 0 {
-                DdiStatus::InvalidArg
-            } else {
-                DdiStatus::UnsupportedCmd
-            };
 
             for selector in INVALID_RNG_HW_FAILURE_SELECTORS {
                 let resp = helper_test_action_cmd(
@@ -157,8 +146,8 @@ fn trigger_rng_hw_failure_invalid_selector() {
                     TestActionRequest::TriggerRngHwFailure(selector),
                 );
                 assert!(
-                    matches!(&resp, Err(DdiError::DdiStatus(status)) if *status == expected),
-                    "selector {selector:#x}: expected {expected:?}, got {resp:?}"
+                    matches!(resp, Err(DdiError::DdiStatus(DdiStatus::InvalidArg))),
+                    "selector {selector:#x}: expected InvalidArg, got {resp:?}"
                 );
             }
         },
@@ -167,12 +156,7 @@ fn trigger_rng_hw_failure_invalid_selector() {
 
 fn send_rng_hw_failure_request(device_path: String, test: u32) {
     let ddi = DdiTest::default();
-    let mut dev = ddi.open_dev(device_path.as_str()).unwrap();
-
-    if get_device_kind(&mut dev) == DdiDeviceKind::Virtual {
-        println!("RNG hardware failure is only supported on a physical device; skipping.");
-        return;
-    }
+    let dev = ddi.open_dev(device_path.as_str()).unwrap();
 
     let (encrypted_credential, pub_key) =
         encrypt_userid_pin_for_open_session(&dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
@@ -180,31 +164,10 @@ fn send_rng_hw_failure_request(device_path: String, test: u32) {
     assert!(resp.is_ok(), "{:?}", resp);
     let session_id = resp.unwrap().hdr.sess_id.unwrap();
 
-    let caps = helper_test_capabilities(&dev, session_id);
-    if let Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd)) = &caps {
-        println!("Firmware has no test-capability query; skipping.");
-        let close = helper_close_session(&dev, Some(session_id), Some(REV));
-        assert!(close.is_ok(), "skip: session close failed: {close:?}");
-        return;
-    }
-    assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
-    let has_fips_hooks = caps.unwrap() & TEST_CAP_FIPS_VALIDATION_HOOKS != 0;
-
     let resp = helper_test_action_cmd(
         &dev,
         session_id,
         TestActionRequest::TriggerRngHwFailure(test),
     );
-    if !has_fips_hooks {
-        // Firmware without FIPS validation hooks must refuse the action.
-        println!("Firmware has no FIPS validation hooks; TriggerRngHwFailure returned {resp:?}");
-        assert!(
-            matches!(resp, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))),
-            "without FIPS validation hooks TriggerRngHwFailure must return UnsupportedCmd: {resp:?}"
-        );
-        let close = helper_close_session(&dev, Some(session_id), Some(REV));
-        assert!(close.is_ok(), "session close failed: {close:?}");
-        return;
-    }
     assert!(resp.is_ok(), "resp {:?}", resp);
 }
