@@ -60,6 +60,10 @@
 //! `TestCapabilities` is TestAction value 28, enabled by either feature; it
 //! replaces the standalone opcode 2009. The host package and firmware must
 //! use the same action selectors and payload schemas.
+//!
+//! `TriggerNegativePctFailure` uses TestAction value 15 with the payload
+//! `{1: neg_pct_skip_cnt: u8, 2: pct_kind: u32}`, both required, and requires
+//! both `tsra_test_hooks` and `fips_validation_hooks`; see [`neg_pct`].
 
 use core::future::Future;
 use core::pin::Pin;
