@@ -423,7 +423,7 @@ pub(crate) fn execute_with_retry<T>(
 pub(crate) fn is_io_abort_error<T>(result: &HsmResult<T>) -> bool {
     matches!(
         result,
-        Err(HsmError::IoAborted) | Err(HsmError::IoAbortInProgress)
+        Err(HsmError::IoAborted) | Err(HsmError::IoAbortInProgress) | Err(HsmError::DeviceNotReady)
     )
 }
 
@@ -531,6 +531,9 @@ pub(crate) fn key_needs_restoration(err: &HsmError) -> bool {
 ///   conditions (e.g., live migration or firmware crash recovery).
 /// - `KeyNotFound` — the key handle may have been invalidated mid-call
 ///   by a concurrent resiliency event.
+/// - `CredentialsNotEstablished` / `PartitionNotProvisioned` — the
+///   partition lost its state; recovery restores it before the session
+///   and key, as for every other retryable error.
 ///
 /// Note: `InvalidPermissions` and `InvalidKeyType` are not retried.
 /// The pre-DDI epoch guard prevents the ABA problem where a stale
@@ -545,6 +548,8 @@ pub(crate) fn is_key_op_retryable_error(err: &HsmError) -> bool {
             | HsmError::IoAbortInProgress
             | HsmError::DeviceNotReady
             | HsmError::KeyNotFound
+            | HsmError::CredentialsNotEstablished
+            | HsmError::PartitionNotProvisioned
     )
 }
 
@@ -1202,5 +1207,34 @@ mod tests {
         );
         assert_eq!(result, Ok(42));
         assert_eq!(call_count.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn reserved_resiliency_statuses_are_retried_by_every_retry_loop() {
+        use tsra_ddi::DdiError;
+        use tsra_ddi::ResiliencyCategory;
+        use tsra_ddi_mbor_types::DdiStatus;
+
+        for category in ResiliencyCategory::ALL {
+            let status = category.statuses().next().expect("reserved status");
+            let err = HsmError::from(DdiError::DdiStatus(DdiStatus(status)));
+            assert!(is_key_op_retryable_error(&err), "{category:?}: {err:?}");
+            if category != ResiliencyCategory::ReopenSession
+                && category != ResiliencyCategory::RestoreKey
+            {
+                // Before a session or key exists, only these apply.
+                let result: HsmResult<()> = Err(err);
+                assert!(is_init_retryable_error(&result), "{category:?}");
+                assert!(is_open_session_retryable_error(&result), "{category:?}");
+                assert!(is_cert_chain_retryable_error(&result), "{category:?}");
+            }
+        }
+        let retry = HsmError::from(DdiError::DdiError(
+            ResiliencyCategory::Retry
+                .completions()
+                .next()
+                .expect("reserved completion"),
+        ));
+        assert!(is_io_abort_error::<()>(&Err(retry)));
     }
 }

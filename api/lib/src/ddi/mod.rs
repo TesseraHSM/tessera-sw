@@ -174,8 +174,16 @@ pub(crate) fn require_tbor_rev(rev: HsmApiRev) -> HsmResult<()> {
 /// mapped 1:1 (by variant/name) to a dedicated `HsmError` variant so callers can
 /// distinguish CPT-originated failures instead of collapsing them into
 /// `DdiCmdFailure`.
+///
+/// A reserved resiliency status ([`ResiliencyCategory`]) maps to the error
+/// that already drives its category's recovery, so firmware can start
+/// returning one without an SDK update.
 impl From<DdiError> for HsmError {
     fn from(err: DdiError) -> Self {
+        if let Some(category) = err.resiliency_category() {
+            tracing::warn!(?err, ?category, "Reserved resiliency status");
+            return resiliency_category_error(category);
+        }
         match err {
             DdiError::DriverError(DriverError::IoAborted) => HsmError::IoAborted,
             DdiError::DriverError(DriverError::IoAbortInProgress) => HsmError::IoAbortInProgress,
@@ -305,6 +313,18 @@ impl From<DdiError> for HsmError {
                 HsmError::DdiCmdFailure
             }
         }
+    }
+}
+
+/// Returns the error that drives `category`'s recovery in the resiliency
+/// retry loops (see `crate::resiliency`).
+fn resiliency_category_error(category: ResiliencyCategory) -> HsmError {
+    match category {
+        ResiliencyCategory::Retry => HsmError::DeviceNotReady,
+        ResiliencyCategory::ReopenSession => HsmError::SessionNeedsRenegotiation,
+        ResiliencyCategory::RestorePartition => HsmError::CredentialsNotEstablished,
+        ResiliencyCategory::RestoreKey => HsmError::KeyNotFound,
+        ResiliencyCategory::Aborted => HsmError::IoAborted,
     }
 }
 
@@ -467,6 +487,39 @@ mod tests {
             )),
             HsmError::MaskedKeyAuthenticationFailed
         );
+    }
+
+    #[test]
+    fn reserved_resiliency_statuses_map_to_their_recovery_error() {
+        for (category, expected) in [
+            (ResiliencyCategory::Retry, HsmError::DeviceNotReady),
+            (
+                ResiliencyCategory::ReopenSession,
+                HsmError::SessionNeedsRenegotiation,
+            ),
+            (
+                ResiliencyCategory::RestorePartition,
+                HsmError::CredentialsNotEstablished,
+            ),
+            (ResiliencyCategory::RestoreKey, HsmError::KeyNotFound),
+            (ResiliencyCategory::Aborted, HsmError::IoAborted),
+        ] {
+            for status in category.statuses() {
+                for err in [
+                    DdiError::DdiStatus(DdiStatus(status)),
+                    DdiError::TborStatus(TborStatus(status)),
+                ] {
+                    assert_eq!(HsmError::from(err), expected, "{status:#x}");
+                }
+            }
+            for completion in category.completions() {
+                assert_eq!(
+                    HsmError::from(DdiError::DdiError(completion)),
+                    expected,
+                    "{completion:#x}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -355,8 +355,8 @@ impl HsmPartitionManager {
     /// stored in the partition handle and used by all subsequent
     /// operations (including sessions opened from it).
     ///
-    /// If the device returns a transient IO-abort error
-    /// ([`HsmError::IoAborted`] or [`HsmError::IoAbortInProgress`]),
+    /// If the device returns a transient error ([`HsmError::IoAborted`],
+    /// [`HsmError::IoAbortInProgress`] or [`HsmError::DeviceNotReady`]),
     /// the operation is automatically retried with exponential backoff
     /// (up to 5 retries, i.e. 6 attempts in total). This handles transient driver
     /// states during live migration or firmware crash recovery.

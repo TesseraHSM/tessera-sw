@@ -843,6 +843,61 @@ pub enum DdiStatus {
 
     /// Seal op attempted before a successful secure_init_bk3 (Phase 4)
     Bk3NotSecurelyProvisioned = 141557996,
+
+    // Reserved resiliency statuses (0x08700200..=0x08700224), five per
+    // recovery category at a stride of 8. Firmware returns none of them
+    // yet; see `tsra_ddi_interface::ResiliencyCategory` for the host's
+    // recovery.
+    /// Reserved: back off and resend the request.
+    ResiliencyRetry1 = 141558272,
+    /// Reserved: back off and resend the request.
+    ResiliencyRetry2 = 141558273,
+    /// Reserved: back off and resend the request.
+    ResiliencyRetry3 = 141558274,
+    /// Reserved: back off and resend the request.
+    ResiliencyRetry4 = 141558275,
+    /// Reserved: back off and resend the request.
+    ResiliencyRetry5 = 141558276,
+    /// Reserved: reopen the session, then resend the request.
+    ResiliencyReopenSession1 = 141558280,
+    /// Reserved: reopen the session, then resend the request.
+    ResiliencyReopenSession2 = 141558281,
+    /// Reserved: reopen the session, then resend the request.
+    ResiliencyReopenSession3 = 141558282,
+    /// Reserved: reopen the session, then resend the request.
+    ResiliencyReopenSession4 = 141558283,
+    /// Reserved: reopen the session, then resend the request.
+    ResiliencyReopenSession5 = 141558284,
+    /// Reserved: restore the partition, then resend the request.
+    ResiliencyRestorePartition1 = 141558288,
+    /// Reserved: restore the partition, then resend the request.
+    ResiliencyRestorePartition2 = 141558289,
+    /// Reserved: restore the partition, then resend the request.
+    ResiliencyRestorePartition3 = 141558290,
+    /// Reserved: restore the partition, then resend the request.
+    ResiliencyRestorePartition4 = 141558291,
+    /// Reserved: restore the partition, then resend the request.
+    ResiliencyRestorePartition5 = 141558292,
+    /// Reserved: restore the key, then resend the request.
+    ResiliencyRestoreKey1 = 141558296,
+    /// Reserved: restore the key, then resend the request.
+    ResiliencyRestoreKey2 = 141558297,
+    /// Reserved: restore the key, then resend the request.
+    ResiliencyRestoreKey3 = 141558298,
+    /// Reserved: restore the key, then resend the request.
+    ResiliencyRestoreKey4 = 141558299,
+    /// Reserved: restore the key, then resend the request.
+    ResiliencyRestoreKey5 = 141558300,
+    /// Reserved: aborted with an unknown outcome.
+    ResiliencyAborted1 = 141558304,
+    /// Reserved: aborted with an unknown outcome.
+    ResiliencyAborted2 = 141558305,
+    /// Reserved: aborted with an unknown outcome.
+    ResiliencyAborted3 = 141558306,
+    /// Reserved: aborted with an unknown outcome.
+    ResiliencyAborted4 = 141558307,
+    /// Reserved: aborted with an unknown outcome.
+    ResiliencyAborted5 = 141558308,
 }
 
 /// DDI Key Class

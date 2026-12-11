@@ -130,7 +130,7 @@ Condition: only retries when `resiliency_config.is_some()`.
 
 **Applied to:** `HsmPartitionManager::open_partition()`
 
-Retries on `IoAborted` / `IoAbortInProgress` during device open.
+Retries on `IoAborted` / `IoAbortInProgress` / `DeviceNotReady` during device open.
 Handles transient driver states during live migration startup.
 
 ### `#[resiliency_open_session(partition = "...")]`
@@ -346,19 +346,42 @@ the SDK retry policy; a socket endpoint may front real hardware.
 
 ### Retryable Errors by Context
 
-| Error                          | init | open_session | key_op | cert_chain |
-|--------------------------------|------|--------------|--------|------------|
-| IoAborted                      | ✓    | ✓            | ✓      | ✓          |
-| IoAbortInProgress              | ✓    | ✓            | ✓      | ✓          |
-| DeviceNotReady                 | ✓    | ✓            | ✓      | ✓          |
-| CredentialsNotEstablished      | ✓    | ✓            |        | ✓          |
-| NonceMismatch                  | ✓    | ✓            |        |            |
-| PartitionNotProvisioned        | ✓    | ✓            |        | ✓          |
-| EccVerifyFailed                | ✓    |              |        |            |
-| SessionNeedsRenegotiation      |      |              | ✓      |            |
-| PendingKeyGeneration           |      |              | ✓      |            |
-| KeyNotFound                    |      |              | ✓      |            |
-| CertChainChanged               |      |              |        | ✓          |
+| Error                          | open_part | init | open_session | key_op | cert_chain |
+|--------------------------------|-----------|------|--------------|--------|------------|
+| IoAborted                      | ✓         | ✓    | ✓            | ✓      | ✓          |
+| IoAbortInProgress              | ✓         | ✓    | ✓            | ✓      | ✓          |
+| DeviceNotReady                 | ✓         | ✓    | ✓            | ✓      | ✓          |
+| CredentialsNotEstablished      |           | ✓    | ✓            | ✓      | ✓          |
+| NonceMismatch                  |           | ✓    | ✓            |        |            |
+| PartitionNotProvisioned        |           | ✓    | ✓            | ✓      | ✓          |
+| EccVerifyFailed                |           | ✓    |              |        |            |
+| SessionNeedsRenegotiation      |           |      |              | ✓      |            |
+| PendingKeyGeneration           |           |      |              | ✓      |            |
+| KeyNotFound                    |           |      |              | ✓      |            |
+| CertChainChanged               |           |      |              |        | ✓          |
+
+### Reserved Resiliency Statuses
+
+Firmware reserves five statuses per recovery category that it does not
+return yet. The SDK already maps each to the error that drives its
+category's recovery (see the table above), so firmware can start returning
+a reserved status, for example to work around a firmware bug, without an
+SDK update. The SDK logs a warning whenever it receives one.
+
+| Category          | SDK recovery                                         | DDI status                  | Completion        | Maps to                     |
+|-------------------|------------------------------------------------------|-----------------------------|-------------------|-----------------------------|
+| Retry             | Back off, resend                                     | `0x08700200..=0x08700204`   | `0x0D0..=0x0D4`   | `DeviceNotReady`            |
+| Reopen session    | Reopen the session, resend                           | `0x08700208..=0x0870020C`   | `0x0D8..=0x0DC`   | `SessionNeedsRenegotiation` |
+| Restore partition | Restore the partition, reopen sessions, restore keys, resend | `0x08700210..=0x08700214` | `0x0E0..=0x0E4` | `CredentialsNotEstablished` |
+| Restore key       | Restore the key from its masked blob, resend         | `0x08700218..=0x0870021C`   | `0x0E8..=0x0EC`   | `KeyNotFound`               |
+| Aborted           | Outcome unknown: recover, resend only if safe        | `0x08700220..=0x08700224`   | `0x0F0..=0x0F4`   | `IoAborted`                 |
+
+A reserved status arrives as an MBOR or TBOR response status
+(`HsmError::Resiliency*` in firmware) or, when the firmware cannot encode a
+response (for example a protected request it cannot decrypt), as the
+completion status at the same offset. `tsra_ddi::ResiliencyCategory`
+classifies both. Codes 5 to 7 of each category are unassigned and are
+not classified.
 
 ### "Already Established" Errors
 

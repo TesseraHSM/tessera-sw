@@ -390,6 +390,34 @@ pub enum TborStatus {
     MlDsaVerifyFailed = 0x0870010D,
     /// An RSA signature failed verification.
     RsaVerifyFailed = 0x0870010E,
+    // Reserved resiliency statuses (mirror of `HsmError::Resiliency*`).
+    // Firmware returns none of them yet; see
+    // `tsra_ddi_interface::ResiliencyCategory` for the host's recovery.
+    ResiliencyRetry1 = 0x08700200,
+    ResiliencyRetry2 = 0x08700201,
+    ResiliencyRetry3 = 0x08700202,
+    ResiliencyRetry4 = 0x08700203,
+    ResiliencyRetry5 = 0x08700204,
+    ResiliencyReopenSession1 = 0x08700208,
+    ResiliencyReopenSession2 = 0x08700209,
+    ResiliencyReopenSession3 = 0x0870020A,
+    ResiliencyReopenSession4 = 0x0870020B,
+    ResiliencyReopenSession5 = 0x0870020C,
+    ResiliencyRestorePartition1 = 0x08700210,
+    ResiliencyRestorePartition2 = 0x08700211,
+    ResiliencyRestorePartition3 = 0x08700212,
+    ResiliencyRestorePartition4 = 0x08700213,
+    ResiliencyRestorePartition5 = 0x08700214,
+    ResiliencyRestoreKey1 = 0x08700218,
+    ResiliencyRestoreKey2 = 0x08700219,
+    ResiliencyRestoreKey3 = 0x0870021A,
+    ResiliencyRestoreKey4 = 0x0870021B,
+    ResiliencyRestoreKey5 = 0x0870021C,
+    ResiliencyAborted1 = 0x08700220,
+    ResiliencyAborted2 = 0x08700221,
+    ResiliencyAborted3 = 0x08700222,
+    ResiliencyAborted4 = 0x08700223,
+    ResiliencyAborted5 = 0x08700224,
 }
 
 impl core::fmt::Debug for TborStatus {

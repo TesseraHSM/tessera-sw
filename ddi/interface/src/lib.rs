@@ -6,10 +6,12 @@
 //! Device Driver Interface (DDI) interface library
 
 mod error;
+mod resiliency;
 
 use std::cmp::Ordering;
 
 pub use error::DdiError;
+pub use resiliency::ResiliencyCategory;
 use tsra_ddi_mbor_types::DdiAesOp;
 use tsra_ddi_mbor_types::DdiDeviceKind;
 use tsra_ddi_mbor_types::DdiOpReq;

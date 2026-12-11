@@ -484,6 +484,47 @@ pub enum HsmError {
     /// This logical session already committed its one permitted PSK change.
     PskChangeAlreadyUsed = 0x08700114,
 
+    // Reserved resiliency statuses: five per recovery category at a stride
+    // of 8 (see `resiliency_reserved_offset`). Firmware returns none of them
+    // yet, but hosts already map each to its category's recovery, so
+    // firmware can start returning one to steer host recovery without a
+    // host update. A code reported as a completion status keeps its offset
+    // (`tsra_fw_hsm_io::status::HostStatus::RESILIENCY_RETRY`).
+    /// Reserved: the host backs off and resends the request.
+    ResiliencyRetry1 = 0x08700200,
+    ResiliencyRetry2 = 0x08700201,
+    ResiliencyRetry3 = 0x08700202,
+    ResiliencyRetry4 = 0x08700203,
+    ResiliencyRetry5 = 0x08700204,
+    /// Reserved: the host reopens the session, then resends the request.
+    ResiliencyReopenSession1 = 0x08700208,
+    ResiliencyReopenSession2 = 0x08700209,
+    ResiliencyReopenSession3 = 0x0870020A,
+    ResiliencyReopenSession4 = 0x0870020B,
+    ResiliencyReopenSession5 = 0x0870020C,
+    /// Reserved: the host restores the partition's credentials or
+    /// provisioning, reopens its sessions and restores its keys, then
+    /// resends the request.
+    ResiliencyRestorePartition1 = 0x08700210,
+    ResiliencyRestorePartition2 = 0x08700211,
+    ResiliencyRestorePartition3 = 0x08700212,
+    ResiliencyRestorePartition4 = 0x08700213,
+    ResiliencyRestorePartition5 = 0x08700214,
+    /// Reserved: the host restores the key from its masked blob, then
+    /// resends the request.
+    ResiliencyRestoreKey1 = 0x08700218,
+    ResiliencyRestoreKey2 = 0x08700219,
+    ResiliencyRestoreKey3 = 0x0870021A,
+    ResiliencyRestoreKey4 = 0x0870021B,
+    ResiliencyRestoreKey5 = 0x0870021C,
+    /// Reserved: the request was aborted with an unknown outcome; the host
+    /// recovers, then resends only a request that is safe to repeat.
+    ResiliencyAborted1 = 0x08700220,
+    ResiliencyAborted2 = 0x08700221,
+    ResiliencyAborted3 = 0x08700222,
+    ResiliencyAborted4 = 0x08700223,
+    ResiliencyAborted5 = 0x08700224,
+
     // Firmware-internal diagnostic codes logged by the CPU fault and panic
     // exception handlers (`tsra_fw_uno_fault`). These are not DDI protocol
     // statuses: they use the PAL diagnostic facility (`0x08F`) to stay clear of
@@ -553,6 +594,32 @@ pub enum HsmError {
 impl core::fmt::Debug for HsmError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "HsmError({:#010x})", self.0)
+    }
+}
+
+impl HsmError {
+    /// Number of reserved resiliency categories.
+    const RESILIENCY_CATEGORIES: u32 = 5;
+
+    /// Reserved resiliency statuses per category.
+    const RESILIENCY_RESERVED_PER_CATEGORY: u32 = 5;
+
+    /// Distance between the first statuses of adjacent categories.
+    const RESILIENCY_CATEGORY_STRIDE: u32 = 8;
+
+    /// Returns the offset of a reserved resiliency status from
+    /// [`ResiliencyRetry1`](Self::ResiliencyRetry1), or `None` for any
+    /// other status. The offset divided by 8 selects the category (retry,
+    /// reopen session, restore partition, restore key, aborted).
+    pub const fn resiliency_reserved_offset(self) -> Option<u32> {
+        let offset = self.0.wrapping_sub(Self::ResiliencyRetry1.0);
+        if offset < Self::RESILIENCY_CATEGORIES * Self::RESILIENCY_CATEGORY_STRIDE
+            && offset % Self::RESILIENCY_CATEGORY_STRIDE < Self::RESILIENCY_RESERVED_PER_CATEGORY
+        {
+            Some(offset)
+        } else {
+            None
+        }
     }
 }
 
@@ -648,5 +715,70 @@ mod tests {
         assert_eq!(u32::from(HsmError::CryptoCptHwErr), 0x090A0400);
         assert_eq!(u32::from(HsmError::CryptoCptInstErr), 0x090A0500);
         assert_eq!(u32::from(HsmError::CryptoCptSwWarn), 0x090A0600);
+    }
+
+    #[test]
+    fn resiliency_reserved_statuses_have_stable_offsets() {
+        // Hosts classify these numeric values; they must never move.
+        let categories = [
+            [
+                HsmError::ResiliencyRetry1,
+                HsmError::ResiliencyRetry2,
+                HsmError::ResiliencyRetry3,
+                HsmError::ResiliencyRetry4,
+                HsmError::ResiliencyRetry5,
+            ],
+            [
+                HsmError::ResiliencyReopenSession1,
+                HsmError::ResiliencyReopenSession2,
+                HsmError::ResiliencyReopenSession3,
+                HsmError::ResiliencyReopenSession4,
+                HsmError::ResiliencyReopenSession5,
+            ],
+            [
+                HsmError::ResiliencyRestorePartition1,
+                HsmError::ResiliencyRestorePartition2,
+                HsmError::ResiliencyRestorePartition3,
+                HsmError::ResiliencyRestorePartition4,
+                HsmError::ResiliencyRestorePartition5,
+            ],
+            [
+                HsmError::ResiliencyRestoreKey1,
+                HsmError::ResiliencyRestoreKey2,
+                HsmError::ResiliencyRestoreKey3,
+                HsmError::ResiliencyRestoreKey4,
+                HsmError::ResiliencyRestoreKey5,
+            ],
+            [
+                HsmError::ResiliencyAborted1,
+                HsmError::ResiliencyAborted2,
+                HsmError::ResiliencyAborted3,
+                HsmError::ResiliencyAborted4,
+                HsmError::ResiliencyAborted5,
+            ],
+        ];
+        for (category, codes) in categories.iter().enumerate() {
+            for (index, code) in codes.iter().enumerate() {
+                let offset = (category * 8 + index) as u32;
+                assert_eq!(u32::from(*code), 0x08700200 + offset);
+                assert_eq!(code.resiliency_reserved_offset(), Some(offset));
+            }
+        }
+    }
+
+    #[test]
+    fn other_statuses_are_not_resiliency_reserved() {
+        for code in [
+            HsmError::PskChangeAlreadyUsed,
+            HsmError::SessionNeedsRenegotiation,
+            HsmError::from(0x08700205),
+            HsmError::from(0x08700207),
+            HsmError::from(0x08700225),
+            HsmError::from(0x08700228),
+            HsmError::from(0x087001FF),
+            HsmError::InvalidArg,
+        ] {
+            assert_eq!(code.resiliency_reserved_offset(), None, "{code:?}");
+        }
     }
 }
