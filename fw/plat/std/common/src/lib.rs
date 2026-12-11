@@ -18,5 +18,6 @@
 
 pub mod buf_pool;
 pub mod drivers;
+pub mod seed;
 mod tracing;
 pub mod worker;

@@ -98,6 +98,12 @@ Unknown keys are an error. Test keys:
 - `server_bin`: path to a standalone `ddi_sock_server` binary for tests
   that spawn one; xtask sets it.
 
+Emulator device identity is configured separately with
+`TSRA_EMU_ARGS="uds_file=/path/to/device.uds"`. Without a seed file, each
+emulator instance uses a fresh ephemeral UDS. See the
+[socket server's device UDS configuration](ddi/sock/server/README.md#device-uds)
+for the file format, Windows usage, and lifecycle.
+
 ### API Revision Modes
 
 `tsra_api_tests` (Rust and C++) selects the session API at runtime from
