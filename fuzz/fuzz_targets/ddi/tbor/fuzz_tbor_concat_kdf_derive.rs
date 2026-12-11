@@ -350,7 +350,9 @@ fn expected_outcome(
 /// socket ownership gate's session rejection. Other errors always panic.
 fn assert_rejection(err: &DdiError, expected: TborStatus) {
     match err {
-        DdiError::DdiError(code) => assert_eq!(*code, expected.0, "wrong backend status"),
+        DdiError::DdiError(code) if expected != TborStatus::SessionTransportError => {
+            assert_eq!(*code, expected.0, "wrong backend status");
+        }
         _ => assertions::assert_session_rejects(err, expected),
     }
 }
@@ -543,7 +545,7 @@ fn run(input: &FuzzInput<'_>, ctx: &TestCtx) {
             );
             assert!(resp.masked_key.len() <= CONCAT_MASKED_KEY_MAX_LEN);
         }
-        (Err(err), Err(status)) => assert_rejection(&err, status),
+        (Err(err), Err(status)) => assert_rejection(&err, ctx.device_status(&req, status)),
         (Ok(_), Err(_status)) => {
             panic!("invalid request succeeded unexpectedly")
         }

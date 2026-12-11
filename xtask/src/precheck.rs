@@ -14,11 +14,17 @@ use crate::clippy::Clippy;
 #[cfg(not(target_os = "windows"))]
 use crate::common::with_test_arg;
 #[cfg(not(target_os = "windows"))]
+use crate::common::API_REV_1_0;
+#[cfg(not(target_os = "windows"))]
+use crate::common::API_REV_2_0;
+#[cfg(not(target_os = "windows"))]
 use crate::common::TEST_ARGS_ENV;
 use crate::copyright::Copyright;
 use crate::coverage::Coverage;
 use crate::coverage_report::CoverageReport;
 use crate::fmt::Fmt;
+#[cfg(not(target_os = "windows"))]
+use crate::fuzz_smoke::FuzzSmoke;
 use crate::fw_precheck::FwPrecheck;
 use crate::nextest::Nextest;
 use crate::nextest_report::NextestReport;
@@ -68,6 +74,12 @@ struct Stage {
     /// Run nextest-report
     #[clap(long)]
     nextest_report: bool,
+    /// Run fuzz smoke tests against Uno firmware
+    #[clap(long)]
+    fuzz_smoke_uno: bool,
+    /// Run fuzz smoke tests against Duo firmware
+    #[clap(long)]
+    fuzz_smoke_duo: bool,
     /// Run firmware precheck after all other stages
     #[clap(long)]
     fw_precheck: bool,
@@ -89,10 +101,12 @@ impl Stage {
         self.nextest_min = self.nextest_min || other.nextest_min;
         self.nextest_full = self.nextest_full || other.nextest_full;
         self.nextest_report = self.nextest_report || other.nextest_report;
+        self.fuzz_smoke_uno = self.fuzz_smoke_uno || other.fuzz_smoke_uno;
+        self.fuzz_smoke_duo = self.fuzz_smoke_duo || other.fuzz_smoke_duo;
         self.fw_precheck = self.fw_precheck || other.fw_precheck;
     }
 
-    /// Return a Stage instance with minimal checks enabled (fmt, clippy, nextest_min and fw_precheck)
+    /// Return a Stage instance with minimal checks enabled (fmt, clippy, nextest_min, and fw_precheck)
     fn min() -> Stage {
         Stage {
             setup: false,
@@ -108,6 +122,8 @@ impl Stage {
             nextest_min: true,
             nextest_full: false,
             nextest_report: false,
+            fuzz_smoke_uno: false,
+            fuzz_smoke_duo: false,
             fw_precheck: true,
         }
     }
@@ -131,6 +147,8 @@ impl Stage {
             nextest_min: false,
             nextest_full: true,
             nextest_report: false, // nextest report is optional (intended only for CI)
+            fuzz_smoke_uno: true,
+            fuzz_smoke_duo: true,
             fw_precheck: true,
         }
     }
@@ -152,6 +170,8 @@ impl Stage {
             nextest_min: false, // subset of nextest_full
             nextest_full: true,
             nextest_report: true,
+            fuzz_smoke_uno: true,
+            fuzz_smoke_duo: true,
             fw_precheck: true,
         }
     }
@@ -165,7 +185,8 @@ pub struct Precheck {
     #[clap(flatten)]
     stage: Option<Stage>,
     /// Run the full set of checks:
-    /// setup, copyright, validate_members, audit, fmt, clippy, nextest_full, fw_precheck
+    /// setup, copyright, validate_members, audit, fmt, clippy, nextest_full,
+    /// fuzz_smoke_uno, fuzz_smoke_duo, fw_precheck
     #[clap(
         long,
         conflicts_with = "all",
@@ -408,6 +429,32 @@ impl Xtask for Precheck {
                 additional_obj_paths: self.additional_obj_paths.clone(),
             }
             .run(ctx.clone())?;
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            if stage.fuzz_smoke_uno {
+                FuzzSmoke {
+                    transport: Some("sock".to_string()),
+                    api_rev: Some(API_REV_1_0.to_string()),
+                }
+                .run(ctx.clone())?;
+            }
+
+            if stage.fuzz_smoke_duo {
+                FuzzSmoke {
+                    transport: Some("sock".to_string()),
+                    api_rev: Some(API_REV_2_0.to_string()),
+                }
+                .run(ctx.clone())?;
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            if stage.fuzz_smoke_uno || stage.fuzz_smoke_duo {
+                println!("Fuzz smoke tests are not supported on Windows");
+            }
         }
 
         if stage.fw_precheck {

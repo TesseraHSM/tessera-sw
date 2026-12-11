@@ -234,18 +234,8 @@ fn create_peer_backup(ctx: &TestCtx, key_scope: common::KeyScope) -> Option<Peer
         Err(err) => panic!("bootstrap SD sealing-key generation failed: {err}"),
     };
     let mut sealing_pub = [0u8; RAW_PUB_LEN];
-    for (dst, src) in sealing_pub[..COORD_LEN]
-        .iter_mut()
-        .zip(sealing_key.pub_key[..COORD_LEN].iter().rev())
-    {
-        *dst = *src;
-    }
-    for (dst, src) in sealing_pub[COORD_LEN..]
-        .iter_mut()
-        .zip(sealing_key.pub_key[COORD_LEN..].iter().rev())
-    {
-        *dst = *src;
-    }
+    sealing_pub[..COORD_LEN].copy_from_slice(&dev_rev(&sealing_key.pub_key[..COORD_LEN]));
+    sealing_pub[COORD_LEN..].copy_from_slice(&dev_rev(&sealing_key.pub_key[COORD_LEN..]));
 
     let key_report = ctx
         .tbor(&TborKeyReportReq {
@@ -288,18 +278,8 @@ fn create_peer_backup(ctx: &TestCtx, key_scope: common::KeyScope) -> Option<Peer
             .expect("SecurityDomain-scope KeyReport should succeed")
             .report;
         let mut public_key = [0u8; RAW_PUB_LEN];
-        for (dst, src) in public_key[..COORD_LEN]
-            .iter_mut()
-            .zip(sealing_key.pub_key[..COORD_LEN].iter().rev())
-        {
-            *dst = *src;
-        }
-        for (dst, src) in public_key[COORD_LEN..]
-            .iter_mut()
-            .zip(sealing_key.pub_key[COORD_LEN..].iter().rev())
-        {
-            *dst = *src;
-        }
+        public_key[..COORD_LEN].copy_from_slice(&dev_rev(&sealing_key.pub_key[..COORD_LEN]));
+        public_key[COORD_LEN..].copy_from_slice(&dev_rev(&sealing_key.pub_key[COORD_LEN..]));
         (
             sealing_key,
             build_evidence(&pid_pub, &public_key, &sata, &pota, &report),
@@ -430,7 +410,7 @@ fuzz_target!(|input: FuzzInput| {
             Err(err) if req.session_id != backup.session_id => {
                 assertions::assert_session_rejects(
                     &err,
-                    TborStatus::FileHandleSessionIdDoesNotMatch,
+                    ctx.device_status(&req, TborStatus::FileHandleSessionIdDoesNotMatch),
                 );
             }
             Err(DdiError::TborStatus(_)) if !must_succeed => {}

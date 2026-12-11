@@ -279,8 +279,7 @@ fn check_response(req: &TborEccGenerateKeyReq, resp: &TborEccGenerateKeyResp) ->
 
 /// Sign a bounded digest and verify it against the returned public key.
 ///
-/// Reverse padded wire coordinates into host order, stripping only signature
-/// padding as in the existing ECC-sign target (P-521: 68 -> 66 bytes).
+/// Convert padded wire coordinates into host order, stripping signature padding.
 fn check_signing_key(
     ctx: &TestCtx,
     req: &TborEccGenerateKeyReq,
@@ -294,8 +293,12 @@ fn check_signing_key(
             session_id: req.session_id,
             hash_algo: HASH_ALGO_SHA256,
             masked_key: resp.masked_key.clone(),
-            input: ecc_sign_input(curve.wire_sig_len() / 2, 4, &digest)
-                .expect("bounded ECC signing layout"),
+            input: ecc_sign_input(
+                curve.wire_coord_len(),
+                if device_is_little_endian() { 4 } else { 8 },
+                &digest,
+            )
+            .expect("bounded ECC signing layout"),
         })
         .expect("generated signing key must be usable")
         .signature;
@@ -304,14 +307,11 @@ fn check_signing_key(
     let wire_coord = curve.wire_pub_key_len() / 2;
     let mut pub_be = Vec::with_capacity(resp.pub_key.len());
     for coord in resp.pub_key.chunks_exact(wire_coord) {
-        pub_be.extend(coord.iter().rev().copied());
+        pub_be.extend(dev_coord_to_host_be(coord));
     }
     let public = EccPublicKey::from_hsm_bytes(&pub_be).expect("import generated public key");
-    let mut sig_be = Vec::with_capacity(curve.coord_len() * 2);
-    for coord in signature.chunks_exact(wire_coord) {
-        sig_be.extend(coord[..curve.coord_len()].iter().rev().copied());
-    }
-    let digest_be: Vec<u8> = digest.iter().rev().copied().collect();
+    let sig_be = curve.wire_pair_to_be(&signature);
+    let digest_be = dev_rev(&digest);
     assert!(
         Verifier::verify(&mut EccAlgo::default(), &public, &digest_be, &sig_be)
             .expect("host verification must run"),
@@ -334,8 +334,12 @@ fn check_derivation_key(
             session_id: req.session_id,
             hash_algo: HASH_ALGO_SHA256,
             masked_key: resp.masked_key.clone(),
-            input: ecc_sign_input(curve.wire_sig_len() / 2, 4, &[0; 32])
-                .expect("bounded ECC signing layout"),
+            input: ecc_sign_input(
+                curve.wire_coord_len(),
+                if device_is_little_endian() { 4 } else { 8 },
+                &[0; 32],
+            )
+            .expect("bounded ECC signing layout"),
         },
         TborStatus::InvalidPermissions,
     );

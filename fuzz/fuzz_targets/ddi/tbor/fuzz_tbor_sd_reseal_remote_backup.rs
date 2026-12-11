@@ -141,24 +141,14 @@ fn build_reseal_evidence(
     }
 }
 
-/// Convert a wire-LE P-384 public key into big-endian `x || y` bytes for
+/// Convert a device-order P-384 public key into big-endian `x || y` bytes for
 /// certificate generation.
 fn public_key_from_wire(pub_key: &[u8]) -> [u8; RAW_PUB_LEN] {
     assert_eq!(pub_key.len(), RAW_PUB_LEN);
 
     let mut raw = [0u8; RAW_PUB_LEN];
-    for (dst, src) in raw[..COORD_LEN]
-        .iter_mut()
-        .zip(pub_key[..COORD_LEN].iter().rev())
-    {
-        *dst = *src;
-    }
-    for (dst, src) in raw[COORD_LEN..]
-        .iter_mut()
-        .zip(pub_key[COORD_LEN..].iter().rev())
-    {
-        *dst = *src;
-    }
+    raw[..COORD_LEN].copy_from_slice(&dev_rev(&pub_key[..COORD_LEN]));
+    raw[COORD_LEN..].copy_from_slice(&dev_rev(&pub_key[COORD_LEN..]));
     raw
 }
 

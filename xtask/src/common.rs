@@ -91,8 +91,17 @@ fn set_test_arg(sh: &Shell, key: &str, value: &str, overwrite: bool) {
 /// Transport values accepted by `--transport`.
 pub const TRANSPORTS: [&str; 2] = ["sock", "ioctl"];
 
+/// API revision 1.0 value accepted by `--api-rev`.
+pub const API_REV_1_0: &str = "1_0";
+
+/// API revision 1.1 value accepted by `--api-rev`.
+pub const API_REV_1_1: &str = "1_1";
+
+/// API revision 2.0 value accepted by `--api-rev`.
+pub const API_REV_2_0: &str = "2_0";
+
 /// API revision values accepted by `--api-rev`.
-pub const API_REVS: [&str; 3] = ["1_0", "1_1", "2_0"];
+pub const API_REVS: [&str; 3] = [API_REV_1_0, API_REV_1_1, API_REV_2_0];
 
 /// Add the requested transport/API revision selection to `TSRA_TEST_ARGS` for the
 /// test processes and, when the effective transport is `sock` (the
