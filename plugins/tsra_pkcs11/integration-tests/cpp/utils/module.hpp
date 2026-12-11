@@ -14,10 +14,12 @@
 /// session objects it created, logs out and closes the session, so no state
 /// leaks between cases and a single-process run stays idempotent.
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <ostream>
 #include <stdexcept>
 #include <string>
@@ -53,6 +55,8 @@ inline std::ostream &operator<<(std::ostream &os, Ckr c)
 
 /// The slot every test uses (the first TSRA partition).
 constexpr CK_SLOT_ID kSlot = 0;
+/// A slot ID beyond any device count.
+constexpr CK_SLOT_ID kInvalidSlot = 88888;
 /// A session handle no module ever hands out.
 constexpr CK_SESSION_HANDLE kInvalidSession = 0xDEADBEEF;
 /// An object handle no module ever hands out.
@@ -209,6 +213,56 @@ inline CK_RV get_bytes(
     return rv;
 }
 
+/// A CKA_LABEL entry for `label`, without its terminating NUL.
+inline CK_ATTRIBUTE label_attr(const char *label)
+{
+    return { CKA_LABEL, const_cast<char *>(label), static_cast<CK_ULONG>(std::strlen(label)) };
+}
+
+/// C_CreateObject of a CKO_DATA object with `token`, `priv` and `label`, and a
+/// CKA_VALUE of `value` unless it is empty.
+inline CK_RV create_data(
+    CK_SESSION_HANDLE s,
+    CK_BBOOL token,
+    CK_BBOOL priv,
+    const char *label,
+    CK_OBJECT_HANDLE *out,
+    const std::string &value = std::string()
+)
+{
+    CK_OBJECT_CLASS cls = CKO_DATA;
+    CK_ATTRIBUTE tmpl[] = {
+        { CKA_CLASS, &cls, sizeof(cls) },
+        { CKA_TOKEN, &token, sizeof(token) },
+        { CKA_PRIVATE, &priv, sizeof(priv) },
+        label_attr(label),
+        { CKA_VALUE, const_cast<char *>(value.data()), static_cast<CK_ULONG>(value.size()) },
+    };
+    const CK_ULONG n = static_cast<CK_ULONG>(std::size(tmpl)) - (value.empty() ? 1 : 0);
+    return p11()->C_CreateObject(s, tmpl, n, out);
+}
+
+/// Every handle an unfiltered search of `s` returns, drained `page` handles at
+/// a time into `out`. Returns the first failing call's code, with `out`
+/// holding what the search returned before it.
+inline CK_RV find_all(CK_SESSION_HANDLE s, CK_ULONG page, std::vector<CK_OBJECT_HANDLE> &out)
+{
+    out.clear();
+    CK_RV rv = p11()->C_FindObjectsInit(s, nullptr, 0);
+    if (rv != CKR_OK)
+    {
+        return rv;
+    }
+    std::vector<CK_OBJECT_HANDLE> batch(page);
+    CK_ULONG n = 0;
+    while (((rv = p11()->C_FindObjects(s, batch.data(), page, &n)) == CKR_OK) && (n > 0))
+    {
+        out.insert(out.end(), batch.begin(), batch.begin() + std::min(n, page));
+    }
+    const CK_RV final_rv = p11()->C_FindObjectsFinal(s);
+    return (rv != CKR_OK) ? rv : final_rv;
+}
+
 /// C_Login as CKU_USER with the test PIN.
 inline CK_RV login_user(CK_SESSION_HANDLE s)
 {
@@ -261,18 +315,9 @@ inline void abandon_operations(CK_SESSION_HANDLE s)
 /// session it never closed, so a long single-process run stays idempotent.
 inline void destroy_session_objects(CK_SESSION_HANDLE s)
 {
-    if (p11()->C_FindObjectsInit(s, nullptr, 0) != CKR_OK)
-    {
-        return;
-    }
+    constexpr CK_ULONG kBatch = 64;
     std::vector<CK_OBJECT_HANDLE> all;
-    CK_OBJECT_HANDLE batch[64];
-    CK_ULONG n = 0;
-    while ((p11()->C_FindObjects(s, batch, 64, &n) == CKR_OK) && (n > 0))
-    {
-        all.insert(all.end(), batch, batch + n);
-    }
-    (void)p11()->C_FindObjectsFinal(s);
+    (void)find_all(s, kBatch, all); /* whatever the search returned */
     for (CK_OBJECT_HANDLE h : all)
     {
         CK_BBOOL token = CK_FALSE;

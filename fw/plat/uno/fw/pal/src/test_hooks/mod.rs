@@ -16,9 +16,10 @@
 //! Nothing above the PAL knows any of this exists: the opcode is in no
 //! core table and the wire types are in no core crate. Test actions are
 //! enabled independently by `tsra_test_hooks` and
-//! `fips_validation_hooks`. `TestCapabilities` is answered in every build,
-//! so a host can tell which of them an image has; with neither feature it
-//! reports none, and every other custom opcode is rejected.
+//! `fips_validation_hooks`; `TestAction` exists only when at least one is.
+//! A production image (neither feature) claims no opcode here, so every
+//! test-hook request, `TestCapabilities` included, answers
+//! `UnsupportedCmd`.
 //!
 //! # Layout
 //!
@@ -26,7 +27,8 @@
 //! - [`mbor_dispatch`] — the router: it decodes the envelope once, checks
 //!   the opcode, and hands the request data to the matching handler.
 //! - [`test_action`] — the `TestAction` (`DdiOp` 2004) handler.
-//! - [`test_capabilities`] — the `TestCapabilities` (`DdiOp` 2009) handler.
+//! - [`test_capabilities`] — the `TestCapabilities` action: which hook
+//!   features this image has.
 //! - [`get_priv_key`] / [`raw_key_import`] — FIPS-validation action handlers.
 //! - [`get_rng`] — the `GetRng` FIPS-validation action handler.
 //! - [`neg_pct`] — `TriggerNegativePctFailure` support; requires both
@@ -34,11 +36,11 @@
 //!
 //! # Test hooks are in-session commands
 //!
-//! The core classifies any opcode it does not know as
-//! `DdiSessionKind::User`, and the IO layer runs session validation
-//! before dispatch. So a request sent without a live session fails that
-//! check and never reaches this module — it surfaces as a session error
-//! rather than anything from here. Host-side callers already
+//! The core classifies any opcode it does not know as in-session (the `_`
+//! arm of `sess_ctrl_from_mbor_op`), and the IO layer runs session
+//! validation before dispatch. So a request sent without a live session
+//! fails that check and never reaches this module — it surfaces as a
+//! session error rather than anything from here. Host-side callers already
 //! open a session first, so this is a constraint to know about rather
 //! than one to work around.
 //!
@@ -54,12 +56,10 @@
 //!
 //! `GetPrivKey`, `RawKeyImport`, and `GetRng` use TestAction values 25, 26,
 //! and 27, respectively, enabled only by `fips_validation_hooks`. Their legacy
-//! standalone opcodes 2005, 2008, and 2007 are not accepted. The host package
-//! and firmware must use the same action selectors and payload schemas.
-//!
-//! `TriggerNegativePctFailure` uses TestAction value 15 with the payload
-//! `{1: neg_pct_skip_cnt: u8, 2: pct_kind: u32}`, both required, and requires
-//! both `tsra_test_hooks` and `fips_validation_hooks`; see [`neg_pct`].
+//! standalone opcodes 2005, 2008, and 2007 are not accepted.
+//! `TestCapabilities` is TestAction value 28, enabled by either feature; it
+//! replaces the standalone opcode 2009. The host package and firmware must
+//! use the same action selectors and payload schemas.
 
 use core::future::Future;
 use core::pin::Pin;
@@ -68,6 +68,7 @@ use core::task::Poll;
 
 #[cfg(feature = "tsra_test_hooks")]
 mod clear_user_credentials;
+#[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 mod common;
 #[cfg(feature = "fips_validation_hooks")]
 mod get_priv_key;
@@ -81,13 +82,18 @@ mod negative_self_test;
 mod raw_key_import;
 #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 mod test_action;
+#[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 mod test_capabilities;
 #[cfg(feature = "tsra_test_hooks")]
 mod trigger_crash;
 
+#[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 use common::ReqHdr;
+#[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 use tsra_fw_ddi_mbor::MborDecode;
+#[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 use tsra_fw_ddi_mbor::MborDecoder;
+#[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 use tsra_fw_ddi_mbor::MborMap;
 use tsra_fw_hsm_pal_traits::HsmDmaBuf;
 use tsra_fw_hsm_pal_traits::HsmError;
@@ -112,16 +118,20 @@ impl<F: Future> Future for Outlined<&mut F> {
 #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 const DDI_OP_TEST_ACTION: u32 = 2004;
 
-/// `TestCapabilities`, answered in every build, production included.
-const DDI_OP_TEST_CAPABILITIES: u32 = 2009;
-
+#[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 fn handles_opcode(opcode: u32) -> bool {
-    match opcode {
-        #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
-        DDI_OP_TEST_ACTION => true,
-        DDI_OP_TEST_CAPABILITIES => true,
-        _ => false,
-    }
+    opcode == DDI_OP_TEST_ACTION
+}
+
+/// Production image (no hook feature): claim nothing, so every request the
+/// core offers here answers [`HsmError::UnsupportedCmd`].
+#[cfg(not(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks")))]
+pub(crate) async fn mbor_dispatch<'p>(
+    _pal: &'p UnoHsmPal,
+    _io: &UnoHsmIo,
+    _req: &mut HsmDmaBuf,
+) -> HsmResult<&'p HsmDmaBuf> {
+    Err(HsmError::UnsupportedCmd)
 }
 
 /// Route an MBOR request the core did not claim.
@@ -143,6 +153,7 @@ fn handles_opcode(opcode: u32) -> bool {
 /// - `Err(HsmError::UnsupportedCmd)` — not handled here.
 /// - `Err(HsmError::DdiDecodeFailed)` — claimed, but the envelope or
 ///   request data is malformed.
+#[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 pub(crate) async fn mbor_dispatch<'p>(
     pal: &'p UnoHsmPal,
     io: &UnoHsmIo,
@@ -183,12 +194,8 @@ pub(crate) async fn mbor_dispatch<'p>(
         // The decoder is now positioned at the request data map; the selected
         // handler owns it from here.
         match hdr.op {
-            #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
             DDI_OP_TEST_ACTION => {
                 test_action::dispatch(pal, io, &hdr, &mut decoder, request_len).await
-            }
-            DDI_OP_TEST_CAPABILITIES => {
-                test_capabilities::dispatch(pal, io, &hdr, &mut decoder, request_len)
             }
             _ => Err(HsmError::UnsupportedCmd),
         }

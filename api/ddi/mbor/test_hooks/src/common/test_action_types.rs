@@ -84,6 +84,9 @@ pub enum DdiTestAction {
     RawKeyImport = 26,
     /// Generate random bytes for validation.
     GetRng = 27,
+    /// Report which test-only features the firmware image has: the
+    /// `TEST_CAP_*` bitmap, in the response `result`.
+    TestCapabilities = 28,
 }
 
 /// Crash type used by [`DdiTestAction::TriggerCrash`].

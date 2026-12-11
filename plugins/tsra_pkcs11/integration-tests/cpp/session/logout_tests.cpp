@@ -8,7 +8,6 @@
 /// objects alone. A surviving public key still works after the next login. It
 /// also ends a search, whose handles were collected while logged in.
 
-#include <cstring>
 #include <gtest/gtest.h>
 
 #include "utils/aes_helpers.hpp"
@@ -17,26 +16,6 @@
 
 namespace
 {
-
-/// C_CreateObject of a CKO_DATA object. It carries no CKA_VALUE: the file
-/// store refuses a private token object with a plaintext value.
-CK_RV create_data(
-    CK_SESSION_HANDLE s,
-    CK_BBOOL token,
-    CK_BBOOL priv,
-    const char *label,
-    CK_OBJECT_HANDLE *out
-)
-{
-    CK_OBJECT_CLASS cls = CKO_DATA;
-    CK_ATTRIBUTE tmpl[] = {
-        { CKA_CLASS, &cls, sizeof(cls) },
-        { CKA_TOKEN, &token, sizeof(token) },
-        { CKA_PRIVATE, &priv, sizeof(priv) },
-        { CKA_LABEL, const_cast<char *>(label), static_cast<CK_ULONG>(std::strlen(label)) },
-    };
-    return p11()->C_CreateObject(s, tmpl, sizeof(tmpl) / sizeof(tmpl[0]), out);
-}
 
 /// Whether `obj` is a valid handle for session `s`.
 CK_RV probe(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE obj)
