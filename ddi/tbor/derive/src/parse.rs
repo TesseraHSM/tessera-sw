@@ -16,7 +16,8 @@ use syn::PathArguments;
 use syn::Type;
 
 /// Allowed struct-level option names, for error messages.
-const STRUCT_OPTS: &str = "`response`, `resp = T`, `opcode = N`, `session_ctrl = variant`";
+const STRUCT_OPTS: &str = "`response`, `resp = T`, `opcode = N`, `session_ctrl = variant`, \
+                           `reopen = field`, `plain_close`";
 
 /// Allowed field-level option names, for error messages.
 const FIELD_OPTS: &str = "`session_id`, `key_id`, `min_len = N`, `max_len = N`, `align = N`";
@@ -42,6 +43,13 @@ pub struct StructAttrs {
     /// `no_session`, `open`, `close`, or `in_session`.  Stored as
     /// the matching CamelCase ident for code generation.
     pub session_ctrl: Option<Ident>,
+    /// Field holding the id of a stale session the request reopens, or
+    /// `u16::MAX` for a fresh session (`#[tbor(reopen = field)]`).  A reopen
+    /// is a plaintext request bound in-session to that session.
+    pub reopen: Option<Ident>,
+    /// Plaintext close of the session in the `session_id` field
+    /// (`#[tbor(plain_close)]`), bound to that session as a close.
+    pub plain_close: bool,
 }
 
 impl StructAttrs {
@@ -57,6 +65,8 @@ impl StructAttrs {
         let mut resp: Option<Path> = None;
         let mut opcode: Option<syn::Expr> = None;
         let mut session_ctrl: Option<Ident> = None;
+        let mut reopen: Option<Ident> = None;
+        let mut plain_close: Option<()> = None;
 
         let parser = syn::meta::parser(|m| {
             if m.path.is_ident("response") {
@@ -76,6 +86,11 @@ impl StructAttrs {
                     )
                 })?;
                 set_once(&mut session_ctrl, &m, "session_ctrl", variant)
+            } else if m.path.is_ident("reopen") {
+                let field: Ident = m.value()?.parse()?;
+                set_once(&mut reopen, &m, "reopen", field)
+            } else if m.path.is_ident("plain_close") {
+                set_once(&mut plain_close, &m, "plain_close", ())
             } else {
                 Err(unknown_option(&m, "#[tbor]", STRUCT_OPTS))
             }
@@ -105,6 +120,21 @@ impl StructAttrs {
             ));
         }
 
+        if response.is_some() && (reopen.is_some() || plain_close.is_some()) {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "#[tbor(response)] does not accept `reopen = ...` or `plain_close` \
+                 (session control lives on the request)",
+            ));
+        }
+
+        if reopen.is_some() && plain_close.is_some() {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "`reopen = ...` is mutually exclusive with `plain_close`",
+            ));
+        }
+
         let kind = if response.is_some() {
             StructKind::Response
         } else {
@@ -116,6 +146,8 @@ impl StructAttrs {
             resp,
             opcode,
             session_ctrl,
+            reopen,
+            plain_close: plain_close.is_some(),
         })
     }
 }

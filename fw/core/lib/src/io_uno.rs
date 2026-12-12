@@ -44,6 +44,12 @@
 //! `ChangePsk` require the SQE to carry the targeted slot's
 //! `session_id`; `CloseSession` is classified as `Close` so the CQE
 //! reflects the slot teardown.
+//!
+//! [`OP_TBOR_PLAIN`] carries the two plaintext TBOR commands that are
+//! bound to an existing session: a reopen's `OpenSessionInit` (in-session)
+//! and a stale slot's `CloseSession` (close). Their SQE names the session,
+//! so a driver that binds sessions to handles admits them only from the
+//! handle holding it.
 
 use tsra_fw_ddi_mbor_api::DdiDecoder;
 use tsra_fw_ddi_mbor_types::DdiOp;
@@ -81,7 +87,7 @@ impl<P: HsmPal> Hsm<P> {
 
         let op_result = match io.sqe().opcode() {
             OP_MBOR => self.handle_mbor_op(&mut io).await,
-            OP_TBOR => {
+            OP_TBOR | OP_TBOR_PLAIN => {
                 self.handle_tbor_op(&mut io, &mut undo, &mut credential_guard)
                     .await
             }
@@ -347,7 +353,7 @@ impl<P: HsmPal> Hsm<P> {
         })
     }
 
-    /// Handles an [`OP_TBOR`] IO command.
+    /// Handles an [`OP_TBOR`] or [`OP_TBOR_PLAIN`] IO command.
     ///
     /// Parses TBOR framing and dispatches by raw `u8` opcode, using the
     /// opcode's session policy and a shared exchange allocation.
@@ -383,6 +389,7 @@ impl<P: HsmPal> Hsm<P> {
         } = self.pal().recv_request(io).await?;
         let sqe_ctrl = io.sqe().session_ctrl();
         let sqe_session_id = io.sqe().session_id();
+        let plaintext_session = io.sqe().opcode() == OP_TBOR_PLAIN;
 
         // Parse once before growing or reborrowing the request storage; the
         // exchange carries this parse's head, kept in the IO's scratch heap,
@@ -444,32 +451,41 @@ impl<P: HsmPal> Hsm<P> {
                 .log_as("core", HsmError::InternalError)?,
             req_head,
         );
-        let session_ctrl = sess_ctrl_from_tbor_opcode(opcode);
-        let dispatch_result =
-            if Self::validate_tbor_session_flags(session_ctrl, sqe_ctrl, sqe_session_id).is_err() {
-                Err(HsmError::InvalidArg)
-            } else {
-                ddi::tbor::dispatch(
-                    self.pal(),
-                    io,
-                    &mut exchange,
-                    opcode,
-                    sqe_session_id.unwrap_or(0),
-                    body_sess_id,
-                    undo,
-                )
-                .await
-            };
+        let expected_ctrl = tbor_session_ctrl(plaintext_session, opcode);
+        let session_ctrl = expected_ctrl.unwrap_or(sqe_ctrl);
+        let dispatch_result = if expected_ctrl.is_none()
+            || Self::validate_tbor_session_flags(session_ctrl, sqe_ctrl, sqe_session_id).is_err()
+        {
+            Err(HsmError::InvalidArg)
+        } else {
+            ddi::tbor::dispatch(
+                self.pal(),
+                io,
+                &mut exchange,
+                opcode,
+                sqe_session_id.unwrap_or(0),
+                body_sess_id,
+                undo,
+            )
+            .await
+        };
         // Session ids are exposed only after successful dispatch and response
         // validation. Preserve the existing close/open CQE semantics. A
         // successful `SessionOpenFinish` also reports its id: the request is
-        // sealed, so this is how the driver learns the slot is now Active.
+        // sealed, so this is how the driver learns the slot is now Active. A
+        // reopen's in-session `SessionOpenInit` reports the slot it reopened.
         let ddi_failed = dispatch_result.is_err();
         let (id, closed) = match &dispatch_result {
             Ok(out) => match session_ctrl {
                 HsmSessCtrl::Open => (out.session_id, false),
                 HsmSessCtrl::Close => (sqe_session_id, true),
-                HsmSessCtrl::InSession if opcode == ddi::tbor::opcode::SESSION_OPEN_FINISH => {
+                HsmSessCtrl::InSession
+                    if matches!(
+                        opcode,
+                        ddi::tbor::opcode::SESSION_OPEN_FINISH
+                            | ddi::tbor::opcode::SESSION_OPEN_INIT
+                    ) =>
+                {
                     (sqe_session_id, false)
                 }
                 _ => (None, false),
@@ -575,12 +591,6 @@ impl<P: HsmPal> Hsm<P> {
         sqe_ctrl: HsmSessCtrl,
         sqe_session_id: Option<u16>,
     ) -> HsmResult<()> {
-        if expected == HsmSessCtrl::Close
-            && sqe_ctrl == HsmSessCtrl::NoSession
-            && sqe_session_id.is_some()
-        {
-            return Ok(());
-        }
         if sqe_ctrl != expected {
             return Err(HsmError::InvalidArg);
         }
@@ -624,6 +634,21 @@ fn flush_session_completion<'s>(sess_id: u16, result: HsmResult<()>) -> HsmResul
             ddi_failed: false,
         }),
         Err(err) => Err(err).log_as("core", HsmError::InternalError),
+    }
+}
+
+/// Session control a TBOR request must declare: its opcode's own or, for
+/// an [`OP_TBOR_PLAIN`] request, that of the session binding it carries —
+/// in-session for a reopen's `SessionOpenInit`, close for a `SessionClose`.
+/// `None` for any other opcode under [`OP_TBOR_PLAIN`].
+fn tbor_session_ctrl(plaintext_session: bool, opcode: u8) -> Option<HsmSessCtrl> {
+    if !plaintext_session {
+        return Some(sess_ctrl_from_tbor_opcode(opcode));
+    }
+    match opcode {
+        ddi::tbor::opcode::SESSION_OPEN_INIT => Some(HsmSessCtrl::InSession),
+        ddi::tbor::opcode::SESSION_CLOSE => Some(HsmSessCtrl::Close),
+        _ => None,
     }
 }
 
@@ -741,6 +766,33 @@ mod session_gate_tests {
 
     fn flush_sqe(ctrl: HsmSessCtrl, id: Option<u16>) -> TestSqe {
         TestSqe { ctrl, id }
+    }
+
+    #[test]
+    fn plaintext_session_requests_carry_their_binding() {
+        use ddi::tbor::opcode;
+
+        assert_eq!(
+            tbor_session_ctrl(true, opcode::SESSION_OPEN_INIT),
+            Some(HsmSessCtrl::InSession)
+        );
+        assert_eq!(
+            tbor_session_ctrl(true, opcode::SESSION_CLOSE),
+            Some(HsmSessCtrl::Close)
+        );
+        for op in [
+            opcode::API_REV,
+            opcode::SESSION_OPEN_FINISH,
+            opcode::PSK_CHANGE,
+            opcode::AES_ENCRYPT_DECRYPT,
+        ] {
+            assert_eq!(tbor_session_ctrl(true, op), None);
+        }
+        // Over the TBOR opcode, an open stays a sessionless open.
+        assert_eq!(
+            tbor_session_ctrl(false, opcode::SESSION_OPEN_INIT),
+            Some(HsmSessCtrl::Open)
+        );
     }
 
     #[test]

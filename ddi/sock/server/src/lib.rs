@@ -68,6 +68,7 @@ use tsra_fw_hsm_io::CqeDw1;
 use tsra_fw_hsm_io::OP_FLUSH;
 use tsra_fw_hsm_io::OP_MBOR;
 use tsra_fw_hsm_io::OP_TBOR;
+use tsra_fw_hsm_io::OP_TBOR_PLAIN;
 use tsra_fw_hsm_io::SessionFlags;
 use tsra_fw_hsm_io::SqeBuilder;
 
@@ -330,14 +331,12 @@ impl Connection {
             let session_flags = SessionFlags::from(submission.sqe[11]);
             let session_id = submission.sqe[12] as u16;
             let session_ctrl = session_flags.ctrl();
-            let tbor_reopen = (op == OP_TBOR && session_ctrl == u8::from(SessionControlKind::Open))
-                .then(|| tbor_reopen_target(&submission.payload))
-                .flatten();
-            let plain_close = op == OP_TBOR
-                && session_ctrl == u8::from(SessionControlKind::NoSession)
-                && session_flags.id_valid()
-                && tsra_ddi_tbor_types::codec::RequestView::parse(&submission.payload)
-                    .is_ok_and(|view| view.opcode() == 0x05);
+            // A reopen is a plaintext request bound in-session to its stale
+            // session, so only the connection holding that session can send it.
+            let tbor_reopen = (op == OP_TBOR_PLAIN
+                && session_ctrl == u8::from(SessionControlKind::InSession))
+            .then(|| tbor_reopen_target(&submission.payload))
+            .flatten();
             let scoped = session_ctrl == u8::from(SessionControlKind::InSession)
                 || session_ctrl == u8::from(SessionControlKind::Close);
             if scoped && !session_flags.id_valid() {
@@ -357,7 +356,6 @@ impl Connection {
             let lifecycle = session_ctrl == u8::from(SessionControlKind::Open)
                 || session_ctrl == u8::from(SessionControlKind::Close)
                 || op == OP_FLUSH
-                || plain_close
                 || tbor_reopen.is_some()
                 || reopen;
             if !lifecycle {
@@ -382,7 +380,7 @@ impl Connection {
             // Serialize slot mutations through firmware completion and ownership
             // publication; ordinary in-session commands can still run concurrently.
             let mut sessions = server.sessions.write().await;
-            if ((scoped || reopen || plain_close) && !state.owns_session(session_id, &sessions))
+            if ((scoped || reopen) && !state.owns_session(session_id, &sessions))
                 || tbor_reopen.is_some_and(|id| !state.owns_session(id, &sessions))
             {
                 return Ok(ResponseFrame::Submit(transport_error(

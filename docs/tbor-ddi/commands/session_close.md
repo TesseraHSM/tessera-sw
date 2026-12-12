@@ -17,8 +17,11 @@ Officer slot) may be closed and later reopened via a fresh
 
 Active and Pending TBOR sessions require protected close. An explicit plaintext
 close is allowed only for `NeedsRenegotiation`, without reopening merely to
-discard it. Uno uses `NoSession` control with a valid SQE session ID; Duo uses
-the plaintext TBOR channel. Both still check supported header revision and
+discard it. The host submits it with `Close` control naming the slot, so a
+driver that binds sessions to handles admits it only from the handle holding
+the session. Uno carries it under the plaintext TBOR SQE opcode (`3`), Duo on
+the plain TBOR channel, each with the slot's SQE session ID. Both still check
+supported header revision and
 SQE/body ID agreement, but do not consult missing negotiated-revision or
 transport-key material. State is rechecked under the lifecycle lock, so a stale
 plaintext close cannot tear down a newly Active session in a reused slot.

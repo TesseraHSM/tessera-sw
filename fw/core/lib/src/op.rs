@@ -22,6 +22,11 @@ pub const OP_FLUSH: u16 = 1;
 /// TBOR opcode — IO command carrying a TBOR-encoded DDI body.
 pub const OP_TBOR: u16 = 2;
 
+/// Plaintext TBOR opcode — a TBOR command bound to a session but never
+/// sealed: a session reopen's `SessionOpenInit` (in-session control) or the
+/// `SessionClose` of a stale session (close control).
+pub const OP_TBOR_PLAIN: u16 = 3;
+
 // ── Duo opcodes ─────────────────────────────────────────────────────
 
 /// Duo SQE opcode.

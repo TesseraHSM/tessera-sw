@@ -25,6 +25,7 @@ pub use op::DuoOp;
 pub use op::OP_FLUSH;
 pub use op::OP_MBOR;
 pub use op::OP_TBOR;
+pub use op::OP_TBOR_PLAIN;
 pub(crate) use op::*;
 use tsra_fw_hsm_core_tracing::*;
 use tsra_fw_hsm_pal_traits::*;

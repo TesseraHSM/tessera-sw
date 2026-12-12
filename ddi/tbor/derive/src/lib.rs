@@ -27,6 +27,8 @@
 //! | `#[tbor(opcode = N, session_ctrl = <v>)]` | **request — both required.** Sets the wire opcode and the SQE `session_flags.ctrl` byte; `session_ctrl` is one of `no_session`, `open`, `close`, `in_session` |
 //! | `#[tbor(opcode = N, session_ctrl = <v>, resp = TborFooResp)]` | request with explicit response type |
 //! | `#[tbor(response)]` | response (no `session_ctrl`, no `opcode`) |
+//! | `#[tbor(..., session_ctrl = open, reopen = field)]` | plaintext open that reopens the stale session in `field` unless it is `u16::MAX`; see `TborOpReq::plaintext_session` |
+//! | `#[tbor(..., session_ctrl = no_session, plain_close)]` | plaintext close of the session in the `#[tbor(session_id)]` field |
 //!
 //! `OpResp` defaults to a `Req → Resp` name swap when `resp` is
 //! omitted.  A request struct without `session_ctrl` or `opcode` is
@@ -204,6 +206,50 @@ fn gen_request(
         }
     };
 
+    let plaintext_session_impl = if let Some(field) = &attrs.reopen {
+        if ctrl_variant != "Open" {
+            return Err(syn::Error::new(
+                field.span(),
+                "`reopen = ...` requires `session_ctrl = open`",
+            ));
+        }
+        quote! {
+            fn plaintext_session(
+                &self,
+            ) -> ::core::option::Option<(::tsra_ddi_tbor_types::SessionControlKind, u16)> {
+                (self.#field != u16::MAX).then_some((
+                    ::tsra_ddi_tbor_types::SessionControlKind::InSession,
+                    self.#field,
+                ))
+            }
+        }
+    } else if attrs.plain_close {
+        if ctrl_variant != "NoSession" {
+            return Err(syn::Error::new(
+                name.span(),
+                "`plain_close` requires `session_ctrl = no_session`",
+            ));
+        }
+        let field = session_id_field.as_ref().ok_or_else(|| {
+            syn::Error::new(
+                name.span(),
+                "`plain_close` requires a `#[tbor(session_id)]` field",
+            )
+        })?;
+        quote! {
+            fn plaintext_session(
+                &self,
+            ) -> ::core::option::Option<(::tsra_ddi_tbor_types::SessionControlKind, u16)> {
+                ::core::option::Option::Some((
+                    ::tsra_ddi_tbor_types::SessionControlKind::Close,
+                    self.#field,
+                ))
+            }
+        }
+    } else {
+        quote! {}
+    };
+
     Ok(quote! {
         impl ::tsra_ddi_tbor_types::TborOpReq for #name {
             const OPCODE: u8 = #opcode;
@@ -211,6 +257,7 @@ fn gen_request(
 
             #get_session_id_impl
             #session_ctrl_impl
+            #plaintext_session_impl
 
             fn encode_request<'__b>(
                 &self,

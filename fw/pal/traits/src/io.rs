@@ -90,6 +90,12 @@ pub trait HsmSqe {
     /// Returns the session control the SQE declares;
     /// [`Unspecified`](HsmSessCtrl::Unspecified) if the IO protocol has none.
     fn session_ctrl(&self) -> HsmSessCtrl;
+
+    /// Whether the request travels sealed under its session's transport
+    /// keys. Platforms that seal requests override this.
+    fn sealed(&self) -> bool {
+        false
+    }
 }
 
 /// A completion queue entry.

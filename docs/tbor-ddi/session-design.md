@@ -1233,8 +1233,11 @@ application exchange as SessionClose; access control for that path also
 depends on the backend, driver, and partition binding.
 
 For TBOR slots in `NeedsRenegotiation` only, explicit plaintext close is also
-permitted. Uno marks it with `NoSession` plus a valid SQE ID; Duo uses plaintext
-TBOR. Supported header revision and SQE/body ID agreement are still required.
+permitted. The host submits it with `Close` control naming the slot, so a
+driver that binds sessions to handles admits it only from the handle holding
+the session. Uno carries it under the plaintext TBOR SQE opcode (`3`), Duo on
+the plain TBOR channel, each with the slot's SQE ID. Supported header revision
+and SQE/body ID agreement are still required.
 Missing negotiated-revision and channel keys are not consulted. The lifecycle
 lock covers the authoritative state check through deferred destruction, so
 plaintext cleanup cannot close an Active or Pending replacement.
@@ -1252,6 +1255,14 @@ derivation, protected Finish and promotion pipeline. `reopen_id = 65535` selects
 fresh open; another value targets the existing stale slot and must match its
 role. Reopen appends `"TSRA-REOPEN-v1:" || BE16(reopen_id)` to the signed
 transcript before hashing.
+
+Reopen Init travels in plaintext like a fresh open, but the host submits it
+with `InSession` control naming the stale slot, so a driver that binds
+sessions to handles admits reopen only from the handle holding the session.
+Uno carries it under the plaintext TBOR SQE opcode (`3`), Duo on the plain
+TBOR channel, each with the slot's SQE ID. Firmware rejects a reopen whose SQE
+does not name the target slot. Recovery Finish is protected like a fresh
+Finish.
 
 The SDK retains the original seed in zeroizing memory with `bmk_session`.
 Recovery Finish encrypts that seed under its fresh `param_key` and sends the

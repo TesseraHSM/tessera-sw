@@ -71,8 +71,11 @@ impl SessionType {
 /// generated client-side and shipped AEAD-encrypted in
 /// [`TborSessionOpenFinishReq`](crate::TborSessionOpenFinishReq).
 /// `reopen_id` selects recovery of an existing stale logical session;
-/// fresh open and recovery share this handshake.
-#[tbor(opcode = TBOR_OP_SESSION_OPEN_INIT, session_ctrl = open)]
+/// fresh open and recovery share this handshake. Both travel in plaintext;
+/// a recovery is bound in-session to the stale session (see
+/// [`TborOpReq::plaintext_session`](crate::TborOpReq::plaintext_session)),
+/// so only the handle that holds the session can reopen it.
+#[tbor(opcode = TBOR_OP_SESSION_OPEN_INIT, session_ctrl = open, reopen = reopen_id)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TborSessionOpenInitReq {
     /// Existing stale slot to recover, or `u16::MAX` for a fresh session.
@@ -119,4 +122,30 @@ pub struct TborSessionOpenInitResp {
     /// `T1`, raw big-endian `r ‖ s`.
     #[tbor(min_len = 96, max_len = 96)]
     pub sig: Vec<u8>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SessionControlKind;
+    use crate::TborOpReq;
+
+    #[test]
+    fn reopen_is_a_plaintext_request_bound_to_the_stale_session() {
+        let fresh = TborSessionOpenInitReq::default();
+        assert_eq!(fresh.plaintext_session(), None);
+        assert_eq!(fresh.session_ctrl(), SessionControlKind::Open);
+
+        let reopen = TborSessionOpenInitReq {
+            reopen_id: 3,
+            ..Default::default()
+        };
+        assert_eq!(
+            reopen.plaintext_session(),
+            Some((SessionControlKind::InSession, 3))
+        );
+        // The command itself stays an open, so it is never sealed.
+        assert_eq!(reopen.session_ctrl(), SessionControlKind::Open);
+        assert_eq!(reopen.get_session_id(), None);
+    }
 }

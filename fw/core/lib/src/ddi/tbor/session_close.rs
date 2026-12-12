@@ -13,6 +13,9 @@
 //! VM→HSM transport key, and the dispatcher requires the SQE session id
 //! to match the body's.  A caller without the session's keys cannot
 //! close it.
+//!
+//! The one exception is a stale (renegotiating) slot, whose keys are gone:
+//! it may be closed in plaintext, still naming the slot in its SQE.
 
 use tsra_fw_ddi_tbor_types::TborSessionCloseReq;
 use tsra_fw_ddi_tbor_types::TborSessionCloseResp;
@@ -21,7 +24,6 @@ use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmIo;
 use tsra_fw_hsm_pal_traits::HsmPal;
 use tsra_fw_hsm_pal_traits::HsmResult;
-use tsra_fw_hsm_pal_traits::HsmSessCtrl;
 use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmSessionState;
 use tsra_fw_hsm_pal_traits::HsmSqe;
@@ -42,7 +44,7 @@ pub(crate) async fn handle<'p, P: HsmPal>(
     let req = TborSessionCloseReq::decode(cmd_buf.request())?;
     let session_id: u16 = req.session_id().into();
     let id = HsmSessId::from(session_id);
-    if io.sqe().session_ctrl() == HsmSessCtrl::NoSession
+    if !io.sqe().sealed()
         && !matches!(
             pal.session_state(io, id),
             HsmSessionState::NeedsRenegotiation

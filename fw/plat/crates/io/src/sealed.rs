@@ -14,6 +14,9 @@
 //! iv        = salt(4) ‖ seq(8)          // salt and counter of the sender
 //! ```
 //!
+//! Requests under [`OP_TBOR_PLAIN`](crate::OP_TBOR_PLAIN) name a session
+//! but are never sealed.
+//!
 //! The plaintext is padded to whole AES blocks, so the engine never takes
 //! a partial-block path; the padding count is its last byte, encrypted
 //! and authenticated with the message. An implicit 32-byte AAD binds the
@@ -97,8 +100,8 @@ impl SessionTransportBinding {
     }
 }
 
-/// Whether `sqe`'s request and response travel in a sealed frame: a TBOR
-/// command that runs within (or closes) a session.
+/// Whether `sqe`'s request and response travel in a sealed frame: an
+/// [`OP_TBOR`] command that runs within (or closes) a session.
 #[inline]
 pub fn sqe_is_sealed(sqe: &SqeEntry) -> bool {
     sqe.opcode() == OP_TBOR

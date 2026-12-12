@@ -21,7 +21,9 @@ which connection owns each session (`SessionOwner`); a connection may only
 submit TBOR/bulk operations against sessions it itself opened, so other
 clients' concurrent sessions are unaffected. An operation against a session
 owned by a different connection fails with `TRANSPORT_SESSION_NOT_OWNED`
-rather than succeeding or corrupting that session.
+rather than succeeding or corrupting that session. That includes a session
+reopen's `SessionOpenInit` and the plaintext close of a stale session, which
+arrive under the plaintext TBOR opcode naming their session.
 
 When a connection disconnects, only *its own* sessions are cleaned up (each is
 flush-closed), not the whole partition. An in-band `RequestFrame::Reset`

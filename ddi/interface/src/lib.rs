@@ -199,6 +199,38 @@ pub struct DdiDeviceInfo {
     pub model: DdiDeviceModel,
 }
 
+/// Session fields of a TBOR request submitted through a device driver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TborDriverSession {
+    /// Session control flow.
+    pub ctrl: tsra_ddi_tbor_types::SessionControlKind,
+    /// Session the request names, if any.
+    pub id: Option<u16>,
+    /// Submit under the plaintext session operation rather than the TBOR one.
+    pub plaintext_op: bool,
+}
+
+/// Session fields for submitting `req` through a device driver.
+///
+/// A plaintext request bound to a session
+/// ([`TborOpReq::plaintext_session`]) goes out under the plaintext session
+/// operation with the binding's control and session id, which the driver
+/// accepts only from the handle holding the session.
+pub fn tbor_driver_session<T: TborOpReq>(req: &T) -> TborDriverSession {
+    match req.plaintext_session() {
+        Some((ctrl, id)) => TborDriverSession {
+            ctrl,
+            id: Some(id),
+            plaintext_op: true,
+        },
+        None => TborDriverSession {
+            ctrl: req.session_ctrl(),
+            id: req.get_session_id(),
+            plaintext_op: false,
+        },
+    }
+}
+
 /// AES-GCM IV and tag carried in the SQE/CQE of a Duo secure command.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DdiTransportSeal {

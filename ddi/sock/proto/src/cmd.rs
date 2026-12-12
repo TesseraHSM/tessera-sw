@@ -41,6 +41,11 @@ pub const OP_MBOR: u16 = 0;
 /// SQE opcode of a TBOR command.
 pub const OP_TBOR: u16 = 2;
 
+/// SQE opcode of a plaintext TBOR command bound to a session: a session
+/// reopen (in-session control) or the close of a stale session (close
+/// control). Never sealed.
+pub const OP_TBOR_PLAIN: u16 = 3;
+
 /// Command dword (SQE DW0): op[9:0], set[13:10], psdt[15:14], id[31:16].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CmdDword(u32);

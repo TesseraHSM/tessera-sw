@@ -61,6 +61,8 @@ All test names below are relative to the
 | Rejected session suite does not consume session state | ✅ | `open_session::rejected_suite_does_not_consume_session_slot` | Valid session succeeds after unsupported suite rejection |
 | Rejected public key does not consume session state | ✅ | `open_session::rejected_pk_init_does_not_consume_session_slot` | Valid session succeeds after invalid `pk_init` rejection |
 | Pending Phase-1 session blocks a second open on the same fd | ✅ | `open_session::pending_session_blocks_second_open_on_same_fd` | Emulator/native drivers only; socket connections permit multiple sessions |
+| Reopen names its stale session in the SQE | ✅ | `open_session::session_reopen_must_name_its_session` | A reopen submitted like a fresh open is rejected |
+| Reopen and plaintext stale close need the handle holding the session | ✅ | `open_session::session_reopen_and_stale_close_need_the_handle_holding_the_session` | The holding handle still recovers the session |
 | Multiple Pending and Active sessions on one socket connection | ✅ (sock) | `open_session::socket_connection_supports_multiple_sessions` | Both sessions finish and close independently |
 | Malformed `pk_init` (length / curve) | ⚠️ | — | Spec arm exists in handler; no negative test |
 

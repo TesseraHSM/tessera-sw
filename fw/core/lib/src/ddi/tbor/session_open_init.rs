@@ -28,7 +28,9 @@
 //! host to the HSM.
 //!
 //! A non-sentinel `reopen_id` recovers an existing stale slot through the
-//! same handshake, with masking-key recovery deferred to Finish.
+//! same handshake, with masking-key recovery deferred to Finish. The SQE
+//! must name that slot, so a driver that binds sessions to handles admits
+//! the reopen only from the handle holding the session.
 //!
 //! On any error after the Pending slot is reserved, the dispatcher's undo
 //! walk destroys a fresh slot or restores a recovery slot to renegotiation.
@@ -119,6 +121,15 @@ pub(crate) async fn handle<'p, P: HsmPal>(
             pk_init,
         } = parse_request(cmd_buf.request())?;
         let reopen = (reopen_id != u16::MAX).then(|| HsmSessId::from(reopen_id));
+        match (reopen, io.sqe().session_id()) {
+            (Some(_), Some(sqe_id)) if sqe_id == reopen_id => {}
+            (Some(_), Some(_)) => return Err(HsmError::InvalidArg),
+            (Some(_), None) => return Err(HsmError::SessionExpected),
+            (None, _) if io.sqe().session_ctrl() == HsmSessCtrl::InSession => {
+                return Err(HsmError::SessionNotExpected)
+            }
+            (None, _) => {}
+        }
         if let Some(id) = reopen {
             if id.role() != role
                 || !matches!(

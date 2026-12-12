@@ -222,6 +222,13 @@ impl HsmSqe for StdSqe {
             Self::Bulk(e) => e.session_ctrl(),
         }
     }
+
+    fn sealed(&self) -> bool {
+        match self {
+            Self::Cmd(e) => e.sealed(),
+            Self::Bulk(e) => e.sealed(),
+        }
+    }
 }
 
 /// A completion entry of either queue kind.

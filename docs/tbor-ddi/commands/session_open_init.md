@@ -38,7 +38,7 @@ at byte 32.
 
 | Offset | Field | Type | Description |
 |---|---|---|---|
-| 12 | `reopen_id` | `uint16` (inline) | `65535` for fresh open; otherwise existing stale slot. |
+| 12 | `reopen_id` | `uint16` (inline) | `65535` for fresh open; otherwise existing stale slot, which the SQE must also name. |
 | 16 | `psk_id` | `uint8` (inline) | `0` = Crypto Officer; `1` = Crypto User. |
 | 20 | `session_type` | `uint8` (inline) | `0` = Encrypted; all other values are rejected. |
 | 24 | `suite_id` | `uint8` (inline) | `0x01`; all other identifiers are unsupported. |
@@ -77,6 +77,12 @@ same migrated slot. Active and fresh Pending targets are rejected. An abandoned
 recovery Pending may be replaced; fresh opens cannot evict it. Recovery lineage
 is authenticated by Finish using the saved envelope and retained fingerprint.
 
+A reopen travels in plaintext like a fresh open, but the host submits it with
+`InSession` control naming the target slot, so a driver that binds sessions to
+handles admits it only from the handle holding the session. Uno carries it
+under the plaintext TBOR SQE opcode (`3`), Duo on the plain TBOR channel, each
+with the slot's SQE session ID.
+
 The revision integers come from the header but are encoded big-endian in the
 transcript, unlike their little-endian wire representation. The host verifies
 using its original local revision, suite, role, type, and ephemeral public key.
@@ -100,7 +106,9 @@ transcript, key derivation, transport, and storage layouts.
 | `InvalidPskId` | `psk_id` is neither 0 nor 1. |
 | `InvalidSessionType` | `session_type` is not 0. |
 | `UnsupportedSessionSuite` | Suite is not implemented. |
-| `InvalidArg` | Malformed ephemeral public key or incorrect length. |
+| `InvalidArg` | Malformed ephemeral public key or incorrect length; reopen whose SQE names another session. |
+| `SessionExpected` | Reopen whose SQE names no session. |
+| `SessionNotExpected` | Fresh open sent with `InSession` control. |
 | `EccPointValidationFailed` | Invalid P-384 point. |
 | `PartitionNotEnabled` | Partition is not enabled. |
 | `PartitionNotProvisioned` | Identity key is unavailable. |

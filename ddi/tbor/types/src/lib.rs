@@ -223,6 +223,18 @@ pub trait TborOpReq: Sized {
         SessionControlKind::NoSession
     }
 
+    /// Session that a plaintext request acts on, with the session control
+    /// that binds it there: `InSession` to reopen a stale session, `Close`
+    /// to close one. `None` for every other request.
+    ///
+    /// The request itself is not sealed ([`Self::session_ctrl`] stays `Open`
+    /// or `NoSession`). Transports submit it naming that session, so a driver
+    /// that binds sessions to handles accepts it only from the handle holding
+    /// the session.
+    fn plaintext_session(&self) -> Option<(SessionControlKind, u16)> {
+        None
+    }
+
     /// Encode this request into `buf` and return the encoded message
     /// slice. The slice borrows from `buf` for the duration of the call.
     fn encode_request<'b>(

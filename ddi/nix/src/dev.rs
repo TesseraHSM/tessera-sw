@@ -175,6 +175,10 @@ const APP_CMD_ID: u32 = 0xCD1D_DEAD;
 /// dispatcher (see `fw/core/lib/src/op.rs::OP_TBOR`).
 const OP_TBOR: u16 = 2;
 
+/// SQE opcode of a plaintext TBOR request bound to a session (a session
+/// reopen or the close of a stale session); firmware never unseals it.
+const OP_TBOR_PLAIN: u16 = 3;
+
 /// Secure IOCTL capability probe; does not submit a device command.
 const TSRA_TBOR_TRANSPORT_OP_PROBE: u32 = 0;
 /// TBOR request/response encrypted under the session transport keys.
@@ -1101,9 +1105,16 @@ impl DdiNixDev {
         inner.hdr.app_cmd_id = APP_CMD_ID;
         inner.hdr.timeout = TSRA_IOCTL_TIMEOUT_MS;
 
+        // Session fields come from the TBOR request type.
+        let session = tsra_ddi_interface::tbor_driver_session(req);
+
         // OP_TBOR routes the request through `handle_tbor_op` instead
         // of `handle_mbor_op`.
-        inner.in_data.opc = OP_TBOR;
+        inner.in_data.opc = if session.plaintext_op {
+            OP_TBOR_PLAIN
+        } else {
+            OP_TBOR
+        };
         // `command_set` (`sqe.cmd.set` on the wire) selects between
         // the legacy session flow (`Generic == 0x0`) and the new
         // Large-Data-Transfer flow (`0x1`). Firmware uses this to
@@ -1114,13 +1125,11 @@ impl DdiNixDev {
             TsraCpCmdSet::Generic
         };
 
-        // Session control flags come from the TBOR request type.
-        let session_ctrl = req.session_ctrl();
         inner
             .in_data
             .session_control_flags
-            .set_kind(u8::from(session_ctrl));
-        if let Some(sid) = req.get_session_id() {
+            .set_kind(u8::from(session.ctrl));
+        if let Some(sid) = session.id {
             inner.in_data.session_id = sid;
             inner
                 .in_data

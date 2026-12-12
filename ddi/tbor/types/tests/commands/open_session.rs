@@ -34,14 +34,16 @@ fn session_reopen_rejects_another_slots_valid_recovery_material() {
     use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 
     let ctx = TestCtx::new();
+    // A handle holds one session; the other slot lives on its own handle.
+    let peer = TestCtx::new_with_path(ctx.path());
     let first = ctx
         .session_open_init(CU, SessionSuite::EcdhP384)
         .expect("first init");
     let first = ctx.session_open_finish(first).expect("first finish");
-    let other = ctx
+    let other = peer
         .session_open_init(CU, SessionSuite::EcdhP384)
         .expect("other init");
-    let other = ctx.session_open_finish(other).expect("other finish");
+    let other = peer.session_open_finish(other).expect("other finish");
     ctx.erase().expect("migration");
     let opts = || SessionOpenInitOptions::new(CU, first.suite).for_reopen(first.session_id);
     let pending = ctx
@@ -65,10 +67,103 @@ fn session_reopen_rejects_another_slots_valid_recovery_material() {
         .expect("correct lineage succeeds");
     ctx.session_close(first.session_id)
         .expect("close recovered");
-    ctx.tbor(&tsra_ddi_tbor_types::TborSessionClosePlainReq {
+    peer.tbor(&tsra_ddi_tbor_types::TborSessionClosePlainReq {
         session_id: other.session_id,
     })
     .expect("close stale peer");
+}
+
+#[test]
+fn session_reopen_and_stale_close_need_the_handle_holding_the_session() {
+    use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+    use tsra_ddi_tbor_types::TborSessionClosePlainReq;
+
+    let ctx = TestCtx::new();
+    let intruder = TestCtx::new_with_path(ctx.path());
+    let pending = ctx
+        .session_open_init(CU, SessionSuite::EcdhP384)
+        .expect("init");
+    let original = ctx.session_open_finish(pending).expect("finish");
+    ctx.erase().expect("migration");
+    let opts = || SessionOpenInitOptions::new(CU, original.suite).for_reopen(original.session_id);
+    assert!(
+        intruder.session_open_init_with_options(opts()).is_err(),
+        "another handle cannot reopen the session"
+    );
+    assert!(
+        intruder
+            .tbor(&TborSessionClosePlainReq {
+                session_id: original.session_id,
+            })
+            .is_err(),
+        "another handle cannot close the session"
+    );
+    let pending = ctx
+        .session_open_init_with_options(opts())
+        .expect("holder reopens");
+    ctx.session_reopen_finish(pending, &original)
+        .expect("recovery finish");
+    ctx.session_close(original.session_id)
+        .expect("close recovered");
+}
+
+/// A reopen `SessionOpenInit` submitted like a fresh open, without naming
+/// the session it reopens.
+struct UnboundReopenInit(TborSessionOpenInitReq);
+
+impl tsra_ddi_tbor_types::TborOpReq for UnboundReopenInit {
+    const OPCODE: u8 = <TborSessionOpenInitReq as tsra_ddi_tbor_types::TborOpReq>::OPCODE;
+    type OpResp = <TborSessionOpenInitReq as tsra_ddi_tbor_types::TborOpReq>::OpResp;
+
+    fn session_ctrl(&self) -> tsra_ddi_tbor_types::SessionControlKind {
+        tsra_ddi_tbor_types::TborOpReq::session_ctrl(&self.0)
+    }
+
+    fn encode_request<'b>(
+        &self,
+        buf: &'b mut [u8],
+        api_rev: (u16, u16),
+    ) -> Result<&'b [u8], tsra_ddi_tbor_types::codec::EncodeError> {
+        tsra_ddi_tbor_types::TborOpReq::encode_request(&self.0, buf, api_rev)
+    }
+}
+
+#[test]
+fn session_reopen_must_name_its_session() {
+    use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+
+    let ctx = TestCtx::new();
+    let pending = ctx
+        .session_open_init(CU, SessionSuite::EcdhP384)
+        .expect("init");
+    let original = ctx.session_open_finish(pending).expect("finish");
+    ctx.erase().expect("migration");
+    // From a handle holding no session, a reopen sent as a fresh open would
+    // pass any handle check; it must still be refused.
+    let fresh = TestCtx::new_with_path(ctx.path());
+    let pk_init = SessionInitiator::generate(SessionSuite::EcdhP384, (1, 1))
+        .expect("initiator")
+        .pk_init()
+        .to_vec();
+    let unbound = UnboundReopenInit(TborSessionOpenInitReq {
+        reopen_id: original.session_id,
+        psk_id: CU,
+        pk_init,
+        ..Default::default()
+    });
+    assert!(
+        fresh.tbor(&unbound).is_err(),
+        "reopen without its session rejected"
+    );
+    let pending = ctx
+        .session_open_init_with_options(
+            SessionOpenInitOptions::new(CU, original.suite).for_reopen(original.session_id),
+        )
+        .expect("holder reopens");
+    ctx.session_reopen_finish(pending, &original)
+        .expect("recovery finish");
+    ctx.session_close(original.session_id)
+        .expect("close recovered");
 }
 
 #[test]

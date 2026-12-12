@@ -83,6 +83,7 @@ use tsra_ddi_sock_proto::cmd::SessionFlags;
 use tsra_ddi_sock_proto::cmd::SqeBuilder;
 use tsra_ddi_sock_proto::cmd::OP_MBOR;
 use tsra_ddi_sock_proto::cmd::OP_TBOR;
+use tsra_ddi_sock_proto::cmd::OP_TBOR_PLAIN;
 use tsra_ddi_sock_proto::duo::DuoCqe;
 use tsra_ddi_sock_proto::duo::DuoOp;
 use tsra_ddi_sock_proto::duo::DuoRawCqe;
@@ -899,8 +900,7 @@ impl DdiSockDev {
         oob_items: Vec<OobItem>,
     ) -> DdiResult<(T::OpResp, Vec<Vec<u8>>)> {
         // ── 1. Encode the TBOR request.
-        let session_ctrl = req.session_ctrl();
-        let session_id = req.get_session_id();
+        let plaintext_session = req.plaintext_session();
 
         let mut buf = vec![0u8; DST_CAP as usize];
         let req_len = {
@@ -912,12 +912,24 @@ impl DdiSockDev {
         // ── 2. Build the SQE and exchange it over the socket.
         let (resp_buf, out_items) = match self.model()? {
             DdiDeviceModel::Uno => {
-                self.submit(OP_TBOR, u8::from(session_ctrl), session_id, buf, oob_items)?
+                let (op, ctrl, id) = match plaintext_session {
+                    Some((ctrl, id)) => (OP_TBOR_PLAIN, ctrl, Some(id)),
+                    None => (OP_TBOR, req.session_ctrl(), req.get_session_id()),
+                };
+                self.submit(op, u8::from(ctrl), id, buf, oob_items)?
             }
             DdiDeviceModel::Duo => {
                 check_oob_items(&oob_items)?;
                 let sqe = self
-                    .duo_sqe(DuoOp::Tbor, session_id.unwrap_or(0), buf.len(), DST_CAP)
+                    .duo_sqe(
+                        DuoOp::Tbor,
+                        plaintext_session
+                            .map(|(_, id)| id)
+                            .or(req.get_session_id())
+                            .unwrap_or(0),
+                        buf.len(),
+                        DST_CAP,
+                    )
                     .oob_len((oob_items.len() * 16) as u32)
                     .build();
                 let (payload, out_items, _) = self.submit_duo(sqe, buf, oob_items)?;

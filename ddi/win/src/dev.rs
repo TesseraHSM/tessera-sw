@@ -1348,6 +1348,9 @@ impl DdiDev for DdiWinDev {
         /// SQE opcode that routes the command through the firmware's
         /// TBOR dispatcher (see `fw/core/lib/src/op.rs::OP_TBOR`).
         const OP_TBOR: u16 = 2;
+        /// SQE opcode of a plaintext TBOR request bound to a session (a
+        /// session reopen or the close of a stale session).
+        const OP_TBOR_PLAIN: u16 = 3;
 
         // Determine whether this TBOR call needs to route through
         // the driver's Large-Data-Transfer path. When `oob_items` is
@@ -1390,9 +1393,17 @@ impl DdiDev for DdiWinDev {
         generic.ioctl_hdr.flags = 0;
 
         generic.context = 0;
+        // Session fields come from the TBOR request type; each request
+        // declares its own kind so the transport layer doesn't need a
+        // central opcode->ctrl table.
+        let session = tsra_ddi_interface::tbor_driver_session(req);
         // OP_TBOR is THE flag the firmware uses to route the request
         // through the TBOR dispatcher instead of `handle_mbor_op`.
-        generic.opc = OP_TBOR;
+        generic.opc = if session.plaintext_op {
+            OP_TBOR_PLAIN
+        } else {
+            OP_TBOR
+        };
         generic.cmdset = if use_data_xfer {
             TSRA_CP_CMD_DATA_XFER
         } else {
@@ -1404,12 +1415,8 @@ impl DdiDev for DdiWinDev {
         generic.user_buffers.dst_length = resp_buf.len() as u32;
         generic.user_buffers.dst_buf = resp_buf.as_mut_ptr();
 
-        // Session control flags come from the TBOR request type;
-        // each request declares its own kind so the transport layer
-        // doesn't need a central opcode->ctrl table.
-        let session_ctrl = req.session_ctrl();
-        generic.session_control.set_kind(u8::from(session_ctrl));
-        if let Some(sid) = req.get_session_id() {
+        generic.session_control.set_kind(u8::from(session.ctrl));
+        if let Some(sid) = session.id {
             generic.session_id = sid;
             generic.session_control.set_session_id_is_valid(true);
         }

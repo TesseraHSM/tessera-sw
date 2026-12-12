@@ -87,6 +87,11 @@ pub const OP_FLUSH: u16 = 1;
 /// TBOR opcode — standard IO command carrying a TBOR-encoded DDI body.
 pub const OP_TBOR: u16 = 2;
 
+/// Plaintext TBOR opcode — a TBOR command bound to a session but never
+/// sealed: a session reopen's `SessionOpenInit` (in-session control) or the
+/// `SessionClose` of a stale session (close control).
+pub const OP_TBOR_PLAIN: u16 = 3;
+
 // ── SQE bitfield dwords ─────────────────────────────────────────────
 
 /// Command dword (SQE DW0) bitfield.
@@ -700,6 +705,11 @@ impl HsmSqe for SqeEntry {
     #[inline]
     fn session_ctrl(&self) -> HsmSessCtrl {
         sess_ctrl_from_wire(self.view().session_flags().ctrl())
+    }
+
+    #[inline]
+    fn sealed(&self) -> bool {
+        sealed::sqe_is_sealed(self)
     }
 }
 

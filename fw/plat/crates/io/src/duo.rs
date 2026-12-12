@@ -635,6 +635,11 @@ impl HsmSqe for DuoSqeEntry {
             _ => HsmSessCtrl::Unspecified,
         }
     }
+
+    #[inline]
+    fn sealed(&self) -> bool {
+        matches!(self.view().op(), Ok(DuoOp::TborSecure))
+    }
 }
 
 /// A Duo completion queue entry.
