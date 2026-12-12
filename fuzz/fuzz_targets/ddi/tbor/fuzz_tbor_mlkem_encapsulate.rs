@@ -20,7 +20,9 @@ use std::sync::Once;
 use libfuzzer_sys::arbitrary::*;
 use libfuzzer_sys::*;
 use tsra_crypto as crypto;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_codec::*;
+use tsra_ddi_tbor_test_harness::assertions::Rejection;
 use tsra_ddi_tbor_test_harness::pqc::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
@@ -492,25 +494,25 @@ fn expected_rejection(
     request: &EncapsulateRequest,
     bound_session: Option<u16>,
     lifecycle: Lifecycle,
-) -> Option<TborStatus> {
+) -> Option<Rejection> {
     let req = &request.req;
     let Some(bound_session) = bound_session else {
-        return Some(TborStatus::SessionNotFound);
+        return Some(DdiStatus::FileHandleNoExistingSession.into());
     };
     if req.session_id != bound_session {
-        return Some(TborStatus::FileHandleSessionIdDoesNotMatch);
+        return Some(DdiStatus::FileHandleSessionIdDoesNotMatch.into());
     }
     if lifecycle == Lifecycle::DefaultPsk {
-        return Some(TborStatus::DefaultPskMustRotate);
+        return Some(TborStatus::DefaultPskMustRotate.into());
     }
     if req.pub_key.len() > MLKEM_PUB_KEY_MAX_LEN {
-        return Some(TborStatus::TborInvalidFixedLength);
+        return Some(TborStatus::TborInvalidFixedLength.into());
     }
     if !PARAMS.iter().any(|p| p.pub_key_len == req.pub_key.len()) {
-        return Some(TborStatus::InvalidArg);
+        return Some(TborStatus::InvalidArg.into());
     }
     if request.gap != 0 {
-        return Some(TborStatus::TborNonCanonicalLayout);
+        return Some(TborStatus::TborNonCanonicalLayout.into());
     }
     let canonical = canonical_public_key(&req.pub_key);
     assert_eq!(
@@ -519,7 +521,7 @@ fn expected_rejection(
         "independent coefficient predicate disagrees with host ML-KEM import",
     );
     if !canonical {
-        return Some(TborStatus::InvalidArg);
+        return Some(TborStatus::InvalidArg.into());
     }
     let available = match req.scope {
         common::KEY_SCOPE_SESSION => true,
@@ -532,7 +534,7 @@ fn expected_rejection(
     if available {
         None
     } else {
-        Some(TborStatus::UnsupportedKeyScope)
+        Some(TborStatus::UnsupportedKeyScope.into())
     }
 }
 
@@ -544,12 +546,8 @@ fn check_request(
     lifecycle: Lifecycle,
 ) {
     let expected = expected_rejection(request, bound_session, lifecycle);
-    if let Some(status) = expected {
-        if bound_session != Some(request.req.session_id) {
-            ctx.expect_session_reject(request, status);
-        } else {
-            ctx.expect_fw_reject(request, status);
-        }
+    if let Some(rejection) = expected {
+        ctx.expect_session_reject(request, rejection);
         return;
     }
     let p = PARAMS
