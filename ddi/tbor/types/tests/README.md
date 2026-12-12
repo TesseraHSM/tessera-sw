@@ -53,9 +53,10 @@ TSRA_TEST_ARGS="transport=sock;sock=tcp://127.0.0.1:1234" cargo nextest run \
 ```
 
 Tests reset the endpoint's shared partition. Use a dedicated server without
-other clients. Socket connections permit multiple sessions; per-file-handle
-limit tests apply only to the native drivers. Invalid or closed socket
-session IDs can be rejected by the ownership gate before reaching firmware.
+other clients. On Uno, a socket connection holds one session at a time, like
+a native driver file handle, so the per-handle limit tests run there too.
+Invalid or closed socket session IDs can be rejected by the ownership gate
+before reaching firmware.
 
 ## Spec coverage matrix
 

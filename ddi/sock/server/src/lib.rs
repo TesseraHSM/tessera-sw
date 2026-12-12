@@ -52,6 +52,7 @@ use tsra_ddi_sock_proto::Request;
 use tsra_ddi_sock_proto::RequestFrame;
 use tsra_ddi_sock_proto::Response;
 use tsra_ddi_sock_proto::ResponseFrame;
+use tsra_ddi_sock_proto::TRANSPORT_SESSION_LIMIT_REACHED;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NEEDS_RENEGOTIATION;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NOT_OWNED;
 use tsra_ddi_tbor_types::SessionControlKind;
@@ -273,6 +274,14 @@ impl ConnectionState {
             .iter()
             .any(|session| session.id == id && session.is_current(sessions))
     }
+
+    /// Whether this connection holds a session in any state. Like a hardware
+    /// file handle, a connection holds at most one session at a time.
+    fn holds_session(&self, sessions: &HashMap<u16, SessionOwner>) -> bool {
+        self.sessions
+            .iter()
+            .any(|session| session.is_current(sessions))
+    }
 }
 
 impl Connection {
@@ -385,6 +394,14 @@ impl Connection {
             {
                 return Ok(ResponseFrame::Submit(transport_error(
                     TRANSPORT_SESSION_NOT_OWNED,
+                )));
+            }
+            // The hardware driver refuses any session open on a handle that
+            // already holds a session, before it reaches firmware.
+            if session_ctrl == u8::from(SessionControlKind::Open) && state.holds_session(&sessions)
+            {
+                return Ok(ResponseFrame::Submit(transport_error(
+                    TRANSPORT_SESSION_LIMIT_REACHED,
                 )));
             }
             let finish = tbor_in_session && is_pending(&sessions, session_id);

@@ -146,8 +146,8 @@ TSRA_DDI_ARGS="transport=sock;sock=tcp://127.0.0.1:1234" cargo nextest run \
 `TSRA_DDI_ARGS=transport=sock` also selects socket-specific session expectations
 and skips hardware-only MBOR bulk crypto tests. Tests of the removed
 `key_tag`/named-key lookup feature are disabled.
-Connections may own multiple sessions; cloned device handles share their
-connection and sessions. A different connection cannot use those sessions.
+Cloned device handles share their connection and its sessions. A different
+connection cannot use those sessions.
 
 ## Other Transports
 

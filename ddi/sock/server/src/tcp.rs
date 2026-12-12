@@ -602,10 +602,15 @@ mod tests {
                 DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch)
             ));
 
-            let replacement = open_init(&owner, 0);
-            replacement.finish(&owner);
+            // The failed slot still holds the owner's one session, so the
+            // replacement uses its own connection, as on hardware.
+            let other = DdiSock::default()
+                .open_dev(&endpoint)
+                .expect("replacement socket");
+            let replacement = open_init(&other, 0);
+            replacement.finish(&other);
             assert!(matches!(
-                bulk_error(&owner, replacement.session_id),
+                bulk_error(&other, replacement.session_id),
                 DdiError::FpError(status)
                     if status == u32::from(tsra_fw_hsm_bulk::sts::INVALID_FIELD_GCM)
             ));
@@ -944,21 +949,40 @@ mod tests {
     }
 
     #[test]
-    fn one_connection_can_own_multiple_sessions() {
+    fn one_connection_holds_one_session() {
         with_session_clients(|endpoint, _hsm| {
             let owner = DdiSock::default()
                 .open_dev(&endpoint)
                 .expect("owner socket");
             owner.erase().expect("initial reset");
+            // Like a hardware file handle, a connection holding a session,
+            // pending or active, refuses another until it closes.
             let co = open_init(&owner, 0);
+            assert_session_limit(&owner, 1);
             co.finish(&owner);
+            assert_session_limit(&owner, 1);
+            co.close(&owner);
             let cu = open_init(&owner, 1);
             cu.finish(&owner);
-            assert_ne!(co.session_id, cu.session_id);
-            for session in [co, cu] {
-                session.close(&owner);
-            }
+            cu.close(&owner);
         });
+    }
+
+    fn assert_session_limit(device: &DdiSockDev, psk_id: u8) {
+        let request = TborSessionOpenInitReq {
+            psk_id,
+            pk_init: SessionInitiator::generate(SessionSuite::EcdhP384, revision(device))
+                .expect("ephemeral")
+                .pk_init()
+                .to_vec(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            device.exec_op_tbor(revision(device), &request, None, &mut None),
+            Err(DdiError::TborStatus(
+                TborStatus::FileHandleSessionLimitReached
+            ))
+        ));
     }
 
     #[test]

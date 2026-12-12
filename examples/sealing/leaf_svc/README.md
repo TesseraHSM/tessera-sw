@@ -43,9 +43,8 @@ at the same endpoint: creation and recovery reset that partition. Each joined
 leaf instance also needs its own DDI server. Opening another connection does not
 allocate another partition.
 
-Each session belongs to the connection that opened it. Multiple sessions per
-connection are supported, but commands cannot use, finish, reopen, or close
-another connection's session. Reused slots invalidate the previous owner's
+Each session belongs to the connection that opened it. Commands cannot use,
+finish, reopen, or close another connection's session. Reused slots invalidate the previous owner's
 lease. Reset preserves active-session ownership for reopening on the same
 connection and discards pending handshakes.
 

@@ -99,10 +99,12 @@ use tsra_ddi_sock_proto::ResponseFrame;
 use tsra_ddi_sock_proto::MAX_DMA_BUFFER;
 use tsra_ddi_sock_proto::MAX_OOB_ITEM;
 use tsra_ddi_sock_proto::MAX_OOB_ITEMS;
+use tsra_ddi_sock_proto::TRANSPORT_SESSION_LIMIT_REACHED;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NEEDS_RENEGOTIATION;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NOT_OWNED;
 use tsra_ddi_tbor_types::TborOpReq;
 use tsra_ddi_tbor_types::TborResp;
+use tsra_ddi_tbor_types::TborStatus;
 
 /// Default endpoint on Unix.
 #[cfg(unix)]
@@ -615,6 +617,9 @@ impl DdiSockDev {
             TRANSPORT_SESSION_NEEDS_RENEGOTIATION => {
                 Err(DdiError::DdiStatus(DdiStatus::SessionNeedsRenegotiation))
             }
+            TRANSPORT_SESSION_LIMIT_REACHED => Err(DdiError::DdiStatus(
+                DdiStatus::FileHandleSessionLimitReached,
+            )),
             status => Err(DdiError::DdiError(status)),
         }
     }
@@ -916,7 +921,8 @@ impl DdiSockDev {
                     Some((ctrl, id)) => (OP_TBOR_PLAIN, ctrl, Some(id)),
                     None => (OP_TBOR, req.session_ctrl(), req.get_session_id()),
                 };
-                self.submit(op, u8::from(ctrl), id, buf, oob_items)?
+                self.submit(op, u8::from(ctrl), id, buf, oob_items)
+                    .map_err(tbor_session_limit)?
             }
             DdiDeviceModel::Duo => {
                 check_oob_items(&oob_items)?;
@@ -932,7 +938,9 @@ impl DdiSockDev {
                     )
                     .oob_len((oob_items.len() * 16) as u32)
                     .build();
-                let (payload, out_items, _) = self.submit_duo(sqe, buf, oob_items)?;
+                let (payload, out_items, _) = self
+                    .submit_duo(sqe, buf, oob_items)
+                    .map_err(tbor_session_limit)?;
                 (payload, out_items)
             }
         };
@@ -1479,6 +1487,17 @@ fn bulk_dir(mode: DdiAesOp) -> BulkDir {
 
 fn invalid_data(msg: &'static str) -> DdiError {
     DdiError::IoError(std::io::Error::new(std::io::ErrorKind::InvalidData, msg))
+}
+
+/// Reports the connection's session limit with the TBOR status for a TBOR
+/// command, as the hardware backends do.
+fn tbor_session_limit(err: DdiError) -> DdiError {
+    match err {
+        DdiError::DdiStatus(DdiStatus::FileHandleSessionLimitReached) => {
+            DdiError::TborStatus(TborStatus::FileHandleSessionLimitReached)
+        }
+        other => other,
+    }
 }
 
 /// Map a wire-protocol error to a [`DdiError`].

@@ -25,6 +25,10 @@ rather than succeeding or corrupting that session. That includes a session
 reopen's `SessionOpenInit` and the plaintext close of a stale session, which
 arrive under the plaintext TBOR opcode naming their session.
 
+On Uno, a connection holds one session at a time, as a driver file handle
+does: an open on a connection that holds a session in any state fails with
+`TRANSPORT_SESSION_LIMIT_REACHED` before it reaches firmware.
+
 When a connection disconnects, only *its own* sessions are cleaned up (each is
 flush-closed), not the whole partition. An in-band `RequestFrame::Reset`
 (sent by `tsra_ddi_sock`'s client before each test, and available to any
