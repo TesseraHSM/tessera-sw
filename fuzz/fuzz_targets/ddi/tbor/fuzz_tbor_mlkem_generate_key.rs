@@ -16,6 +16,8 @@ mod common;
 
 use libfuzzer_sys::arbitrary::*;
 use libfuzzer_sys::*;
+use tsra_ddi_mbor_types::DdiStatus;
+use tsra_ddi_tbor_test_harness::assertions::Rejection;
 use tsra_ddi_tbor_test_harness::pqc::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
@@ -204,21 +206,21 @@ fn expected_rejection(
     closed: bool,
     default_psk: bool,
     fixture: FixtureState,
-) -> Option<TborStatus> {
+) -> Option<Rejection> {
     if closed {
-        return Some(TborStatus::SessionNotFound);
+        return Some(DdiStatus::FileHandleNoExistingSession.into());
     }
     if req.session_id != active_id {
-        return Some(TborStatus::FileHandleSessionIdDoesNotMatch);
+        return Some(DdiStatus::FileHandleSessionIdDoesNotMatch.into());
     }
     if default_psk {
-        return Some(TborStatus::DefaultPskMustRotate);
+        return Some(TborStatus::DefaultPskMustRotate.into());
     }
     if !matches!(
         req.key_kind,
         MLKEM_KEY_KIND_512_SEED | MLKEM_KEY_KIND_768_SEED | MLKEM_KEY_KIND_1024_SEED
     ) {
-        return Some(TborStatus::InvalidArg);
+        return Some(TborStatus::InvalidArg.into());
     }
     let available = match req.scope {
         common::KEY_SCOPE_SESSION => true,
@@ -231,7 +233,7 @@ fn expected_rejection(
     if available {
         None
     } else {
-        Some(TborStatus::UnsupportedKeyScope)
+        Some(TborStatus::UnsupportedKeyScope.into())
     }
 }
 
@@ -312,11 +314,8 @@ fuzz_target!(|input: FuzzInput| {
         let req = input.request(active_id, fixture);
         let expected = expected_rejection(&req, active_id, closed, default_psk, fixture);
         match expected {
-            Some(status) if closed || req.session_id != active_id => {
-                ctx.expect_session_reject(&req, status);
-            }
-            Some(status) => {
-                ctx.expect_fw_reject(&req, status);
+            Some(rejection) => {
+                ctx.expect_session_reject(&req, rejection);
             }
             None => {
                 let resp = ctx

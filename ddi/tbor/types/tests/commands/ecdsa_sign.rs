@@ -6,6 +6,7 @@
 use test_with_tracing::test;
 use tsra_crypto::HashAlgo;
 use tsra_crypto::Hasher;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::dev_rev;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 use tsra_ddi_tbor_test_harness::SessionSuite;
@@ -411,7 +412,7 @@ fn ecdsa_sign_rejects_invalid_session_id() {
             message_len: 0,
         };
 
-        ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
+        ctx.expect_session_reject(&req, DdiStatus::FileHandleSessionIdDoesNotMatch);
     });
 }
 
@@ -443,7 +444,7 @@ fn ecdsa_sign_rejects_closed_session() {
         message_len: 0,
     };
 
-    ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
+    ctx.expect_session_reject(&req, DdiStatus::FileHandleNoExistingSession);
 }
 
 /// Verifies that signatures authenticate the original message and reject modified messages.

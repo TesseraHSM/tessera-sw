@@ -18,7 +18,9 @@ use libfuzzer_sys::arbitrary::*;
 use libfuzzer_sys::*;
 use tsra_crypto::*;
 use tsra_ddi_interface::*;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_codec::*;
+use tsra_ddi_tbor_test_harness::assertions::Rejection;
 use tsra_ddi_tbor_test_harness::pqc::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
@@ -180,7 +182,7 @@ impl<'a> Arbitrary<'a> for FuzzInput {
 #[derive(Debug)]
 enum Expected {
     Success,
-    Reject(TborStatus),
+    Reject(Rejection),
     /// Header, metadata framing, scope, or authentication rejection only.
     BadEnvelope,
 }
@@ -280,15 +282,15 @@ fn expected(
 ) -> Expected {
     let req = request.req;
     if !active {
-        return Expected::Reject(TborStatus::SessionNotFound);
+        return Expected::Reject(DdiStatus::FileHandleNoExistingSession.into());
     }
     if req.session_id != sid {
-        return Expected::Reject(TborStatus::FileHandleSessionIdDoesNotMatch);
+        return Expected::Reject(DdiStatus::FileHandleSessionIdDoesNotMatch.into());
     }
     if req.masked_key.len() > MASKED_MLDSA_KEY_MAX_LEN
         || req.mu.len() != tsra_ddi_tbor_types::MLDSA_MU_LEN
     {
-        return Expected::Reject(TborStatus::TborInvalidFixedLength);
+        return Expected::Reject(TborStatus::TborInvalidFixedLength.into());
     }
     if ![
         MLDSA_HEDGE_PREFERRED,
@@ -297,18 +299,18 @@ fn expected(
     ]
     .contains(&req.hedge)
     {
-        return Expected::Reject(TborStatus::InvalidArg);
+        return Expected::Reject(TborStatus::InvalidArg.into());
     }
     if request.shifted {
-        return Expected::Reject(TborStatus::TborNonCanonicalLayout);
+        return Expected::Reject(TborStatus::TborNonCanonicalLayout.into());
     }
     if wrong_kind {
-        return Expected::Reject(TborStatus::InvalidKeyType);
+        return Expected::Reject(TborStatus::InvalidKeyType.into());
     }
     if equivalent_key(&req.masked_key, pristine) {
         Expected::Success
     } else if auth_only {
-        Expected::Reject(TborStatus::AesGcmDecryptTagDoesNotMatch)
+        Expected::Reject(TborStatus::AesGcmDecryptTagDoesNotMatch.into())
     } else {
         Expected::BadEnvelope
     }
@@ -524,12 +526,11 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
                 if req.hedge == MLDSA_HEDGE_DETERMINISTIC => {}
             Err(err) => panic!("valid ML-DSA scenario {scenario:?} failed: {err}"),
         },
-        Expected::Reject(status) => {
+        Expected::Reject(rejection) => {
             let err = result.expect_err("invalid ML-DSA sign unexpectedly succeeded");
-            if !active || req.session_id != sid {
-                assertions::assert_session_rejects(&err, ctx.device_status(&request, status));
-            } else {
-                assertions::assert_fw_rejects(&err, status);
+            match rejection {
+                Rejection::Host(status) => ctx.assert_unknown_session_rejects(&err, status),
+                Rejection::Fw(status) => assertions::assert_fw_rejects(&err, status),
             }
         }
         Expected::BadEnvelope => {
