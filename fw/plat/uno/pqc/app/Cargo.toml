@@ -16,3 +16,6 @@ cortex-m = { features = ["critical-section-single-core"], workspace = true }
 cortex-m-rt = { features = ["device"], workspace = true }
 pqc_ml = { workspace = true }
 zeroize = { workspace = true }
+
+[lints]
+workspace = true

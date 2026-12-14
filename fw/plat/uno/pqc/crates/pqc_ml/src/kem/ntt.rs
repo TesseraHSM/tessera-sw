@@ -47,43 +47,46 @@ const Q_NEG: i32 = -(Q as i32);
 ///
 /// # Safety
 /// `xp` and `yp` must each be valid for `pairs * 2` `i16` writes and word
-/// aligned, and must not overlap.
+/// aligned, initialized, and must not overlap; `pairs` must be nonzero.
 #[allow(unsafe_code)]
 #[cfg(target_arch = "arm")]
 #[inline(always)]
 unsafe fn ct_butterfly_pairs(xp: *mut i16, yp: *mut i16, zeta: i16, pairs: usize) {
-    core::arch::asm!(
-        "2:",
-        "ldr    {xw}, [{xp}]",
-        "ldr    {yw}, [{yp}]",
-        "smulbb {p0}, {yw}, {z}",
-        "smultb {p1}, {yw}, {z}",
-        "mul    {t0}, {p0}, {qinv}",
-        "mul    {t1}, {p1}, {qinv}",
-        "smlabb {p0}, {t0}, {q}, {p0}",
-        "smlabb {p1}, {t1}, {q}, {p1}",
-        "pkhtb  {tw}, {p1}, {p0}, asr #16",
-        "ssub16 {p0}, {xw}, {tw}",
-        "sadd16 {p1}, {xw}, {tw}",
-        "str    {p0}, [{yp}], #4",
-        "str    {p1}, [{xp}], #4",
-        "subs   {n}, {n}, #1",
-        "bne    2b",
-        xp = inout(reg) xp => _,
-        yp = inout(reg) yp => _,
-        n = inout(reg) pairs => _,
-        z = in(reg) zeta as i32,
-        qinv = in(reg) QINV_P,
-        q = in(reg) Q_NEG,
-        xw = out(reg) _,
-        yw = out(reg) _,
-        p0 = out(reg) _,
-        p1 = out(reg) _,
-        t0 = out(reg) _,
-        t1 = out(reg) _,
-        tw = out(reg) _,
-        options(nostack),
-    );
+    // SAFETY: The caller provides disjoint, initialized, word-aligned regions covering all nonzero pairs.
+    unsafe {
+        core::arch::asm!(
+            "2:",
+            "ldr    {xw}, [{xp}]",
+            "ldr    {yw}, [{yp}]",
+            "smulbb {p0}, {yw}, {z}",
+            "smultb {p1}, {yw}, {z}",
+            "mul    {t0}, {p0}, {qinv}",
+            "mul    {t1}, {p1}, {qinv}",
+            "smlabb {p0}, {t0}, {q}, {p0}",
+            "smlabb {p1}, {t1}, {q}, {p1}",
+            "pkhtb  {tw}, {p1}, {p0}, asr #16",
+            "ssub16 {p0}, {xw}, {tw}",
+            "sadd16 {p1}, {xw}, {tw}",
+            "str    {p0}, [{yp}], #4",
+            "str    {p1}, [{xp}], #4",
+            "subs   {n}, {n}, #1",
+            "bne    2b",
+            xp = inout(reg) xp => _,
+            yp = inout(reg) yp => _,
+            n = inout(reg) pairs => _,
+            z = in(reg) zeta as i32,
+            qinv = in(reg) QINV_P,
+            q = in(reg) Q_NEG,
+            xw = out(reg) _,
+            yw = out(reg) _,
+            p0 = out(reg) _,
+            p1 = out(reg) _,
+            t0 = out(reg) _,
+            t1 = out(reg) _,
+            tw = out(reg) _,
+            options(nostack),
+        )
+    };
 }
 
 /// Forward NTT (in-place). Kyber's 128-point NTT.

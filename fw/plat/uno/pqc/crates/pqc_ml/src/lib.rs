@@ -26,24 +26,30 @@ pub(crate) unsafe fn fast_zero(p: *mut u8, n: usize) {
         let bursts = left / 32;
         if bursts != 0 {
             // r6/r7 are left out because the compiler reserves them.
-            core::arch::asm!(
-                "2:",
-                "stmia {d}!, {{r0, r1, r2, r3, r4, r5, r8, r9}}",
-                "subs  {n}, {n}, #1",
-                "bne   2b",
-                d = inout(reg) q,
-                n = inout(reg) bursts => _,
-                in("r0") 0, in("r1") 0, in("r2") 0, in("r3") 0,
-                in("r4") 0, in("r5") 0, in("r8") 0, in("r9") 0,
-                options(nostack),
-            );
+            // SAFETY: The caller provides word-aligned writable memory covering all nonzero 32-byte bursts.
+            unsafe {
+                core::arch::asm!(
+                    "2:",
+                    "stmia {d}!, {{r0, r1, r2, r3, r4, r5, r8, r9}}",
+                    "subs  {n}, {n}, #1",
+                    "bne   2b",
+                    d = inout(reg) q,
+                    n = inout(reg) bursts => _,
+                    in("r0") 0, in("r1") 0, in("r2") 0, in("r3") 0,
+                    in("r4") 0, in("r5") 0, in("r8") 0, in("r9") 0,
+                    options(nostack),
+                )
+            };
             left -= bursts * 32;
         }
     }
 
     while left != 0 {
-        core::ptr::write_volatile(q, 0);
-        q = q.add(1);
+        // SAFETY: q stays within the caller's writable n-byte region, advancing at most one byte past its end.
+        unsafe {
+            core::ptr::write_volatile(q, 0);
+            q = q.add(1);
+        }
         left -= 1;
     }
 }
