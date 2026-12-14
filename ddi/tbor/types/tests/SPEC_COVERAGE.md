@@ -63,6 +63,7 @@ All test names below are relative to the
 | Pending Phase-1 session blocks a second open on the same fd | ✅ | `open_session::pending_session_blocks_second_open_on_same_fd` | Native drivers and Uno socket connections |
 | Reopen names its stale session in the SQE | ✅ | `open_session::session_reopen_must_name_its_session` | A reopen submitted like a fresh open is rejected |
 | Reopen and plaintext stale close need the handle holding the session | ✅ | `open_session::session_reopen_and_stale_close_need_the_handle_holding_the_session` | The holding handle still recovers the session |
+| A recovery in progress survives fresh opens | ✅ 🔁 | `open_session::session_reopen_pending_survives_fresh_opens` | CU opens alongside it; the single CO slot stays reserved (`VaultSessionLimitReached`) |
 | Malformed `pk_init` (length / curve) | ⚠️ | — | Spec arm exists in handler; no negative test |
 
 ## `SessionOpenFinish` (opcode out-of-session, phase 2 of handshake)
@@ -71,6 +72,10 @@ All test names below are relative to the
 |---|---|---|---|
 | Phase-2 MAC bit-flip → `SessionAuthFailure` | ✅ | `open_session::session_open_finish_mac_tampered_emu` | Also: FW destroys the pending slot on MAC mismatch |
 | Phase-2 `seed_envelope` tamper → `SessionAuthFailure` | ✅ | `open_session::session_open_finish_seed_envelope_tampered_emu` | Syntactically valid header, bogus IV/CT/tag |
+| Recovery MAC bit-flip → `SessionAuthFailure`, then retry succeeds | ✅ | `open_session::session_reopen_with_tampered_mac_is_retryable` | |
+| Recovery Finish without the saved envelope → `InvalidArg` | ✅ | `open_session::session_reopen_rejects_finish_without_recovery_material` | The recovery can still be retried |
+| Fresh Finish carrying recovery material → `InvalidArg` | ✅ | `open_session::session_open_finish_rejects_recovery_material` | |
+| A session survives repeated migrations | ✅ 🔁 | `open_session::session_reopen_survives_repeated_migrations` | CO and CU; recovers from the latest envelope and keeps its masked keys |
 | Unknown `session_id` → FW rejection | 🟡 | `open_session::session_open_finish_unknown_session_id_emu` | Asserts `DdiError::DdiError(_)`; specific status not pinned |
 | Second `Finish` against an already-completed slot → FW rejection | 🟡 | `open_session::open_session_double_finish_emu` | Asserts `DdiError::DdiError(_)` |
 | Failed Phase-2 MAC authentication reclaims the pending CU slot | ✅ | `open_session::failed_finish_mac_reclaims_session_state` | Exhausts all CU slots on fresh fds to prove the failed pending slot did not leak |

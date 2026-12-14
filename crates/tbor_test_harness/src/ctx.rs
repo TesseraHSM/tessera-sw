@@ -164,6 +164,17 @@ impl TestCtx {
         crate::session::session_reopen_finish(&self.dev, pending, original)
     }
 
+    /// [`Self::session_reopen_finish`] shipping a caller-supplied
+    /// `mac_fin`, e.g. for the MAC-tamper negative-path tests.
+    pub fn session_reopen_finish_with_mac(
+        &self,
+        pending: PendingHandshake,
+        original: &SessionHandshake,
+        mac_fin: [u8; 48],
+    ) -> DdiResult<SessionHandshake> {
+        crate::session::session_reopen_finish_with_mac(&self.dev, pending, original, mac_fin)
+    }
+
     /// Issue an `OP_TBOR` request and return the raw `DdiResult`.
     ///
     /// Use this when the test needs to inspect both `Ok` and `Err`

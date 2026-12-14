@@ -382,6 +382,162 @@ fn session_reopen_rejects_active_and_fresh_pending_slots() {
     ctx.session_close(id).expect("active session survives");
 }
 
+#[test]
+fn session_reopen_survives_repeated_migrations() {
+    use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+    use tsra_ddi_tbor_types::*;
+
+    for role in [CO, CU] {
+        let ctx = TestCtx::new();
+        let pending = ctx
+            .session_open_init(role, SessionSuite::EcdhP384)
+            .expect("init");
+        let mut session = ctx.session_open_finish(pending).expect("finish");
+        let psk = [0xA7; PSK_LEN];
+        ctx.psk_change(&session, &psk).expect("rotate");
+        let masked_key = crate::commands::aes_generate_key::generate_key(
+            &ctx,
+            session.session_id,
+            crate::commands::common::SCOPE_SESSION,
+            AES_KEY_SIZE_256,
+        );
+        let request = TborAesEncryptDecryptReq {
+            session_id: session.session_id,
+            op: AES_OP_ENCRYPT,
+            mode: AES_MODE_CBC,
+            iv: vec![0; 16],
+            msg: vec![0x42; 32],
+            masked_key,
+        };
+        let before = ctx.tbor(&request).expect("use key before migration");
+        for migration in 1..=2 {
+            ctx.erase().expect("migration");
+            let pending = ctx
+                .session_open_init_with_options(
+                    SessionOpenInitOptions::new(role, session.suite).for_reopen(session.session_id),
+                )
+                .expect("recovery init");
+            // Recover from the latest masking-key envelope, as the SDK does.
+            session = ctx
+                .session_reopen_finish(pending, &session)
+                .expect("recovery finish");
+            ctx.psk_change(&session, &psk)
+                .expect("rotate after migration");
+            assert_eq!(
+                ctx.tbor(&request).expect("use original masked key"),
+                before,
+                "migration {migration}"
+            );
+        }
+        ctx.session_close(session.session_id).expect("close");
+    }
+}
+
+#[test]
+fn session_reopen_rejects_finish_without_recovery_material() {
+    use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+
+    let ctx = TestCtx::new();
+    let pending = ctx
+        .session_open_init(CU, SessionSuite::EcdhP384)
+        .expect("init");
+    let original = ctx.session_open_finish(pending).expect("finish");
+    ctx.erase().expect("migration");
+    let opts = || SessionOpenInitOptions::new(CU, original.suite).for_reopen(original.session_id);
+    let pending = ctx
+        .session_open_init_with_options(opts())
+        .expect("recovery init");
+    let err = ctx
+        .session_open_finish(pending)
+        .expect_err("recovery finish without the saved envelope rejected");
+    assert_fw_rejects(&err, TborStatus::InvalidArg);
+    let pending = ctx
+        .session_open_init_with_options(opts())
+        .expect("retry init");
+    ctx.session_reopen_finish(pending, &original)
+        .expect("recovery still succeeds");
+    ctx.session_close(original.session_id).expect("close");
+}
+
+#[test]
+fn session_open_finish_rejects_recovery_material() {
+    let ctx = TestCtx::new();
+    let pending = ctx
+        .session_open_init(CU, SessionSuite::EcdhP384)
+        .expect("init");
+    let earlier = ctx.session_open_finish(pending).expect("finish");
+    ctx.session_close(earlier.session_id).expect("close");
+    let pending = ctx
+        .session_open_init(CU, SessionSuite::EcdhP384)
+        .expect("fresh init");
+    let err = ctx
+        .session_reopen_finish(pending, &earlier)
+        .expect_err("fresh session refuses recovery material");
+    assert_fw_rejects(&err, TborStatus::InvalidArg);
+}
+
+#[test]
+fn session_reopen_pending_survives_fresh_opens() {
+    use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+
+    for role in [CO, CU] {
+        let ctx = TestCtx::new();
+        let pending = ctx
+            .session_open_init(role, SessionSuite::EcdhP384)
+            .expect("init");
+        let original = ctx.session_open_finish(pending).expect("finish");
+        ctx.erase().expect("migration");
+        let pending = ctx
+            .session_open_init_with_options(
+                SessionOpenInitOptions::new(role, original.suite).for_reopen(original.session_id),
+            )
+            .expect("recovery init");
+        let other = TestCtx::new_with_path(ctx.path());
+        let fresh = other.open_session(role, SessionSuite::EcdhP384);
+        if role == CO {
+            // The single CO slot stays reserved for the recovery.
+            let err = fresh.expect_err("fresh CO open cannot evict the recovery");
+            assert_fw_rejects(&err, TborStatus::VaultSessionLimitReached);
+        } else {
+            let fresh = fresh.expect("fresh CU open alongside the recovery");
+            assert_ne!(fresh.session_id(), original.session_id);
+            fresh.close().expect("close fresh session");
+        }
+        ctx.session_reopen_finish(pending, &original)
+            .expect("recovery completes");
+        ctx.session_close(original.session_id)
+            .expect("close recovered");
+    }
+}
+
+#[test]
+fn session_reopen_with_tampered_mac_is_retryable() {
+    use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+
+    let ctx = TestCtx::new();
+    let pending = ctx
+        .session_open_init(CU, SessionSuite::EcdhP384)
+        .expect("init");
+    let original = ctx.session_open_finish(pending).expect("finish");
+    ctx.erase().expect("migration");
+    let opts = || SessionOpenInitOptions::new(CU, original.suite).for_reopen(original.session_id);
+    let pending = ctx
+        .session_open_init_with_options(opts())
+        .expect("recovery init");
+    let mut mac_fin = build_mac_fin(&pending).expect("mac");
+    mac_fin[0] ^= 1;
+    let err = ctx
+        .session_reopen_finish_with_mac(pending, &original, mac_fin)
+        .expect_err("tampered MAC rejected");
+    assert_fw_rejects(&err, TborStatus::SessionAuthFailure);
+    let pending = ctx
+        .session_open_init_with_options(opts())
+        .expect("retry init");
+    ctx.session_reopen_finish(pending, &original)
+        .expect("retry succeeds");
+    ctx.session_close(original.session_id).expect("close");
+}
+
 /// A raw `SessionOpenInit` request for a CU session.
 fn raw_init_req(session_type: u8, suite_id: u8, pk_init: Vec<u8>) -> TborSessionOpenInitReq {
     TborSessionOpenInitReq {

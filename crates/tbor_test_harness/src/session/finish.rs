@@ -105,11 +105,21 @@ pub fn session_reopen_finish(
     pending: PendingHandshake,
     original: &SessionHandshake,
 ) -> Result<SessionHandshake, DdiError> {
-    let mac = build_mac_fin(&pending)?;
+    let mac_fin = build_mac_fin(&pending)?;
+    session_reopen_finish_with_mac(dev, pending, original, mac_fin)
+}
+
+/// [`session_reopen_finish`] shipping a caller-supplied `mac_fin`.
+pub fn session_reopen_finish_with_mac(
+    dev: &TestDev,
+    pending: PendingHandshake,
+    original: &SessionHandshake,
+    mac_fin: [u8; 48],
+) -> Result<SessionHandshake, DdiError> {
     finish(
         dev,
         pending,
-        mac,
+        mac_fin,
         original.seed.clone(),
         &original.bmk_session,
     )
