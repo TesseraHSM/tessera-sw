@@ -67,7 +67,7 @@ fn raw_coord_len(curve: u8) -> usize {
     }
 }
 
-fn packed_input(curve: u8, digest: &[u8], signature: &[u8]) -> Vec<u8> {
+pub(crate) fn packed_input(curve: u8, digest: &[u8], signature: &[u8]) -> Vec<u8> {
     let sign_coord_len = wire_coord_len(raw_coord_len(curve));
     let verify_coord_len = if curve == ECC_CURVE_P521 && !device_is_little_endian() {
         72

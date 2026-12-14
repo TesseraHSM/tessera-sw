@@ -202,6 +202,32 @@ including another `PskChange`.
 | E4: Every ordinary CU opcode is rejected before and after bootstrap rotation | ✅ | `default_psk_gate::cu_bootstrap_blocks_*` | 40 independently named tests; `DefaultPskMustRotate` before rotation, `DefaultPskChanged` after |
 | E5: `ApiRev` is out-of-session | ✅ | `default_psk_gate::default_psk_gate_api_rev_bypass_emu` |  |
 
+## Partition reset / NSSR (cross-cutting)
+
+`commands::nssr` holds one row per TBOR opcode (see its module docs for
+the three-checkpoint contract); `nssr::guard` fails when an opcode
+declared in `src/` has no row.
+
+| Requirement | Status | Test | Notes |
+|---|---|---|---|
+| Every declared opcode has an NSSR row | ✅ | `nssr::guard::nssr_every_tbor_opcode_has_a_row` | Scans `#[tbor(opcode = …)]` in `src/` |
+| In-session opcode: stale session → `SessionNeedsRenegotiation`; reopened under the default PSK → `DefaultPskMustRotate`; after `PskChange` + re-provisioning, works on pre-reset keys | ✅ | `nssr::keys::nssr_*`, `nssr::sd_darc::nssr_*` | Via `assert_in_session_contract` / `assert_gated` |
+| No-session opcodes answer after the reset: partition `Enabled`, new identity key, re-issued leaf | ✅ | `nssr::no_session::nssr_*` |  |
+| `PartInit` after the reset re-derives the pre-reset PTA key | ✅ | `nssr::lifecycle::nssr_part_init` |  |
+| Reset between `PartInit` and `PartFinal` → `PartFinal` is `InvalidArg`; restart from `PartInit` | ✅ | `nssr::lifecycle::nssr_part_final` |  |
+| Reset discards a Pending open: its sealed Finish fails as a transport error; the host restarts | ✅ | `nssr::lifecycle::nssr_session_open_finish` | Or the socket ownership rejection |
+| Reset between reopen Init and Finish → the Finish is refused as stale; the host restarts the reopen | ✅ | `nssr::lifecycle::nssr_between_reopen_init_and_finish` |  |
+| CO open while its slot awaits reopen → `VaultSessionLimitReached` | ✅ | `nssr::lifecycle::nssr_session_open_init` | CO has one slot |
+| Reopen keyed with the pre-reset PSK fails at Finish (`SessionTransportError`); a retry under the default PSK recovers | ✅ 🔁 | `nssr::lifecycle::nssr_reopen_needs_the_default_psk` | Both roles; two resets in a row |
+| Protected close of a stale session → `SessionNeedsRenegotiation`; plaintext close discards it; a reopened session closes under the default PSK | ✅ | `nssr::lifecycle::nssr_session_close` | Both roles |
+| `PskChange` allowed under the default PSK, one-shot (`PskChangeAlreadyUsed`), re-armed by the reset | ✅ | `nssr::lifecycle::nssr_psk_change` |  |
+| Session keys work after reopen + `PskChange`; Local and Ephemeral keys → `UnsupportedKeyScope` until re-provisioning, then Local restored, Ephemeral lost (`AesGcmDecryptTagDoesNotMatch`) | ✅ 🔁 | `nssr::keys::nssr_key_scopes_after_recovery` |  |
+| CU session recovers on its own handle | ✅ | `nssr::lifecycle::nssr_cu_session_recovers` |  |
+| Recovery through a fresh CO session (plaintext close + re-bootstrap); `KeyReport` works | ✅ | `nssr::lifecycle::nssr_recover_through_fresh_co_session` | Session-scope keys are lost on this path |
+| SD restored from local / remote / peer backups | ✅ | `nssr::sd_darc::nssr_sd_restore_{local,remote,peer}_backup` |  |
+| Reseal and peer backups made after recovery carry the pre-reset BKS3 | ✅ | `nssr::sd_darc::nssr_sd_reseal_remote_backup`, `nssr::sd_darc::nssr_sd_create_peer_backup` | The SD is restored from them |
+| Reset between `PartFinal` and SD creation strands the backing policy (`InvalidArg`) | ✅ | `nssr::sd_darc::nssr_before_sd_create_strands_backing_policy` | Identity key regenerated |
+
 ## Host-side TBOR codec (no FW round-trip required)
 
 | Requirement | Status | Test | Notes |

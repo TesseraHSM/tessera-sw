@@ -39,7 +39,7 @@ use tsra_ddi_tbor_types::RSA_ENCRYPT_PADDING_PKCS1V15;
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
 use crate::commands::unwrap_key::unwrap_with_usage;
 
-fn import_rsa(
+pub(crate) fn import_rsa(
     ctx: &TestCtx,
     session_id: u16,
     modulus_len: usize,
@@ -58,7 +58,7 @@ fn import_rsa(
     (masked, private, public)
 }
 
-fn request(
+pub(crate) fn request(
     session_id: u16,
     masked_key: &[u8],
     op: u8,
@@ -78,7 +78,7 @@ fn request(
     }
 }
 
-fn host_encrypt(
+pub(crate) fn host_encrypt(
     public: &RsaPublicKey,
     padding: u8,
     hash: Option<HashAlgo>,

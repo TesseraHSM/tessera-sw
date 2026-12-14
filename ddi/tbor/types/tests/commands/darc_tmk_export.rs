@@ -33,7 +33,7 @@ pub(crate) struct ExportReady {
     pub(crate) pid_chain: Vec<Vec<u8>>,
 }
 
-fn descriptors(items: &[&[u8]]) -> Vec<CertDescriptor> {
+pub(crate) fn descriptors(items: &[&[u8]]) -> Vec<CertDescriptor> {
     items
         .iter()
         .enumerate()
@@ -93,11 +93,12 @@ pub(crate) fn sd_initialized_session_with_data() -> ExportReady {
 }
 
 pub(crate) fn gen_masked_tmk(ready: &ExportReady) -> [u8; MASKED_TMK_LEN] {
-    ready
-        .ctx
-        .tbor(&TborDarcTmkGenReq {
-            session_id: ready.session.session_id,
-        })
+    masked_tmk(&ready.ctx, ready.session.session_id)
+}
+
+/// A fresh TMK, masked under the SD masking key.
+pub(crate) fn masked_tmk(ctx: &TestCtx, session_id: u16) -> [u8; MASKED_TMK_LEN] {
+    ctx.tbor(&TborDarcTmkGenReq { session_id })
         .expect("DarcTmkGen")
         .masked_tmk
         .as_slice()
@@ -111,10 +112,15 @@ pub(crate) struct KexKey {
 }
 
 pub(crate) fn mint_kex(ready: &ExportReady) -> KexKey {
-    let kex = ready
-        .ctx
+    kex_key(&ready.ctx, ready.session.session_id)
+}
+
+/// A Local-scope DARC key-exchange key, its public key as raw big-endian
+/// `X ‖ Y` (the certificate-leaf format).
+pub(crate) fn kex_key(ctx: &TestCtx, session_id: u16) -> KexKey {
+    let kex = ctx
         .tbor(&TborDarcKexKeyGenReq {
-            session_id: ready.session.session_id,
+            session_id,
             scope: SCOPE_LOCAL,
         })
         .expect("DarcKexKeyGen");

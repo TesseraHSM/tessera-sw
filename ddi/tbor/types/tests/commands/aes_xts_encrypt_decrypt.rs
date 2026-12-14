@@ -40,7 +40,7 @@ use crate::commands::sd_sealing_key_gen::finalized_co_session;
 use crate::commands::unwrap_key::unwrap;
 
 /// Builds a request over `data_len` bytes in `dul`-byte data units.
-fn req(
+pub(crate) fn req(
     session_id: u16,
     op: u8,
     key: &[u8],

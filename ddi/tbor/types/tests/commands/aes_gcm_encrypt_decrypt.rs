@@ -66,7 +66,7 @@ fn in_block(aad: &[u8], text: &[u8]) -> Vec<u8> {
 }
 
 /// Builds a host-IV request for `aad` + `text_len` bytes of text.
-fn req(
+pub(crate) fn req(
     session_id: u16,
     op: u8,
     masked_key: &[u8],
