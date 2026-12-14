@@ -146,6 +146,7 @@ impl<'a> TokenIter<'a> {
         }
     }
 
+    #[allow(clippy::unwrap_used)]
     pub fn next(&mut self) -> TokenKind<'a> {
         let (next, span) = if self.fifo.is_empty() {
             self.next_token_raw()
