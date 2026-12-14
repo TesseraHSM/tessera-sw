@@ -4,9 +4,9 @@
 //! Integration tests for the `TestAction::RawKeyImport` FIPS-validation hook.
 //!
 //! These drive raw key material into the device and read it back with
-//! `GetPrivKey`. They only run on a physical device whose firmware is
-//! built with `fips_validation_hooks`; otherwise they skip (either
-//! because the device is virtual or the op answers `UnsupportedCmd`).
+//! `GetPrivKey`. They only run on a device whose firmware is built with
+//! `fips_validation_hooks`; [`common::has_test_capabilities`] checks it
+//! first, on the setup session, and skips the case otherwise.
 //!
 #![allow(clippy::unwrap_used)]
 
@@ -20,6 +20,7 @@ use test_with_tracing::test;
 use tsra_crypto::Rng;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_test_hooks::helper_raw_key_import;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_FIPS_VALIDATION_HOOKS;
 use tsra_ddi_mbor_types::DdiApiRev;
 use tsra_ddi_mbor_types::DdiKeyAvailability;
 use tsra_ddi_mbor_types::DdiKeyType;
@@ -31,8 +32,8 @@ fn test_raw_key_import_invalid_session() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, _path, _session_id| {
-            if !require_physical_device(dev) {
+        |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -56,7 +57,7 @@ fn test_raw_key_import_secret256() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -79,7 +80,7 @@ fn test_raw_key_import_secret384() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -102,7 +103,7 @@ fn test_raw_key_import_secret521() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -125,7 +126,7 @@ fn test_raw_key_import_hmacsha256() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -148,7 +149,7 @@ fn test_raw_key_import_hmacsha384() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -171,7 +172,7 @@ fn test_raw_key_import_hmacsha512() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -194,7 +195,7 @@ fn test_raw_key_import_var_hmacsha256() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -219,7 +220,7 @@ fn test_raw_key_import_var_hmacsha384() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -244,7 +245,7 @@ fn test_raw_key_import_var_hmacsha512() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -269,7 +270,7 @@ fn test_raw_key_import_invalid_key_availability() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -291,7 +292,7 @@ fn test_raw_key_import_invalid_key_type_aes_bulk_key() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -313,7 +314,7 @@ fn test_raw_key_import_invalid_key_type_rsa3kprivate() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -335,7 +336,7 @@ fn test_raw_key_import_unwrapping_key() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) || !require_raw_key_import(dev, session_id) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -363,7 +364,7 @@ fn test_raw_key_import_invalid_key_usage() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -383,7 +384,7 @@ fn test_raw_key_import_rsa2k_decrypt_unsupported_key_usage() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -403,7 +404,7 @@ fn test_raw_key_import_invalid_key_type_rsa4kprivate() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -425,7 +426,7 @@ fn test_raw_key_import_aes256_unsupported_key() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -447,7 +448,7 @@ fn test_raw_key_import_multiple_keys_and_validate() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -479,8 +480,8 @@ fn test_raw_key_import_no_session() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, _path, _session_id| {
-            if !require_physical_device(dev) {
+        |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -506,7 +507,7 @@ fn test_raw_key_import_fixed_hmac_rejects_derive() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -528,7 +529,7 @@ fn test_raw_key_import_fixed_hmac_readback_normalizes_type_and_preserves_bytes()
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -550,7 +551,7 @@ fn test_raw_key_import_fixed_hmac_masked_key_round_trip_normalizes_type() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) || !require_raw_key_import(dev, session_id) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -595,7 +596,7 @@ fn test_raw_key_import_fixed_hmac_rejects_noncanonical_lengths() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) || !require_raw_key_import(dev, session_id) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -626,7 +627,7 @@ fn test_raw_key_import_var_hmac_readback_preserves_type_and_bytes() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -648,7 +649,7 @@ fn test_raw_key_import_rsa2k_rejects_replacement() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) || !require_raw_key_import(dev, session_id) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 

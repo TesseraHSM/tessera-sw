@@ -429,6 +429,23 @@ static void test_predicates(void)
         ok &= !token_set(neither[i], CK_TRUE);
     }
     CHECK(ok, "public components and caller attributes are neither");
+
+    static const CK_ATTRIBUTE_TYPE usages[] = {
+        CKA_ENCRYPT,      CKA_DECRYPT, CKA_WRAP,   CKA_UNWRAP,         CKA_SIGN,
+        CKA_SIGN_RECOVER, CKA_VERIFY,  CKA_DERIVE, CKA_VERIFY_RECOVER,
+    };
+    ok = 1;
+    for (size_t i = 0; i < COUNT(usages); i++)
+    {
+        ok &= tsra_pkcs11_attr_is_usage(usages[i]);
+    }
+    CHECK(ok, "the nine usage flags are usages");
+    ok = 1;
+    for (size_t i = 0; i < COUNT(neither); i++)
+    {
+        ok &= !tsra_pkcs11_attr_is_usage(neither[i]);
+    }
+    CHECK(ok && !tsra_pkcs11_attr_is_usage(CKA_LOCAL), "other attributes are not");
 }
 
 int main(void)

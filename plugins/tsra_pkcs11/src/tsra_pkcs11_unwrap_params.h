@@ -6,6 +6,7 @@
 #include "tsra_pkcs11_attr_policy.h"
 #include "tsra_pkcs11_compat.h"
 #include "tsra_pkcs11_digest.h"
+#include "tsra_pkcs11_ec_template.h"
 #include "tsra_pkcs11_template.h"
 
 #include <limits.h>
@@ -43,6 +44,9 @@ extern "C"
 
 /* The header of the SDK's AES-XTS container. */
 #define AES_XTS_BLOB_HEADER 16
+
+/* The content octets of rsaEncryption, 1.2.840.113549.1.1.1 (RFC 3279). */
+#define OID_RSA_ENCRYPTION_LEN 9
 
 /* What tsra_pkcs11_unwrap_params_check takes from CK_RSA_AES_KEY_WRAP_PARAMS. */
 typedef struct

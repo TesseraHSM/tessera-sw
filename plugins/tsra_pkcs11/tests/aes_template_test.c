@@ -544,6 +544,15 @@ static void test_check_reject(void)
         check_with((CK_ATTRIBUTE)BOOL_ATTR(CKA_TRUSTED, g_false)) == CKR_OK,
         "CKA_TRUSTED=FALSE, the default -> CKR_OK"
     );
+    CHECK(
+        check_with((CK_ATTRIBUTE)BOOL_ATTR(CKA_ALWAYS_AUTHENTICATE, g_true)) ==
+            CKR_ATTRIBUTE_VALUE_INVALID,
+        "CKA_ALWAYS_AUTHENTICATE=TRUE -> CKR_ATTRIBUTE_VALUE_INVALID (no context-specific login)"
+    );
+    CHECK(
+        check_with((CK_ATTRIBUTE)BOOL_ATTR(CKA_ALWAYS_AUTHENTICATE, g_false)) == CKR_OK,
+        "CKA_ALWAYS_AUTHENTICATE=FALSE -> CKR_OK"
+    );
 
     /* Key material cannot be supplied to a generator. */
     CK_BYTE material[AES256_KEY_BYTES] = { 0 };
@@ -769,6 +778,13 @@ static void test_build(void)
         tsra_pkcs11_keygen_build_template(&bad, NULL, 0, true, &fill, full, &n) ==
             CKR_ARGUMENTS_BAD,
         "policy above KEYGEN_MAX_KEY_MECHS -> CKR_ARGUMENTS_BAD"
+    );
+    bad = *pol;
+    bad.usage_count = KEYGEN_MAX_KEY_USAGES + 1;
+    CHECK(
+        tsra_pkcs11_keygen_build_template(&bad, NULL, 0, true, &fill, full, &n) ==
+            CKR_ARGUMENTS_BAD,
+        "policy above KEYGEN_MAX_KEY_USAGES -> CKR_ARGUMENTS_BAD"
     );
 
     /* Empty caller template: every default is appended. */
