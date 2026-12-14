@@ -396,7 +396,7 @@ fn ecdsa_sign_rejects_extended_masked_key() {
     });
 }
 
-/// Rejects signing requests with an invalid session ID.
+/// Rejects a signing session ID that differs from the handle's active session.
 #[test]
 fn ecdsa_sign_rejects_invalid_session_id() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
@@ -410,7 +410,7 @@ fn ecdsa_sign_rejects_invalid_session_id() {
             message_len: 0,
         };
 
-        ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
+        ctx.expect_session_reject(&req, TborStatus::FileHandleSessionIdDoesNotMatch);
     });
 }
 

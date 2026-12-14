@@ -521,7 +521,7 @@ fn rsa_sign_rejects_tampered_masked_keys() {
     }
 }
 
-/// Rejects signing requests with an invalid session ID.
+/// Rejects a signing session ID that differs from the handle's active session.
 #[test]
 fn rsa_sign_rejects_invalid_session_id() {
     let ctx = TestCtx::new();
@@ -539,7 +539,7 @@ fn rsa_sign_rejects_invalid_session_id() {
         message_len: 0,
     };
 
-    ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
+    ctx.expect_session_reject(&req, TborStatus::FileHandleSessionIdDoesNotMatch);
 }
 
 /// Signs the message selected by a non-zero OOB descriptor index.

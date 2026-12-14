@@ -799,7 +799,7 @@ fn rsa_verify_accepts_binary_message_length_boundaries() {
     }
 }
 
-/// Rejects verification requests using an invalid session ID.
+/// Rejects a verification session ID that differs from the handle's active session.
 #[test]
 fn rsa_verify_rejects_invalid_session_id() {
     let ctx = TestCtx::new();
@@ -828,7 +828,7 @@ fn rsa_verify_rejects_invalid_session_id() {
 
     req.session_id = u16::MAX;
 
-    ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
+    ctx.expect_session_reject(&req, TborStatus::FileHandleSessionIdDoesNotMatch);
 }
 
 /// Confirms successful verification remains possible after repeated failures.

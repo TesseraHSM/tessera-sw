@@ -655,7 +655,7 @@ fn ecdsa_verify_rejects_invalid_hash_algorithm() {
     });
 }
 
-/// Verifies that ECDSA verification rejects an invalid session identifier.
+/// Rejects a verification session ID that differs from the handle's active session.
 #[test]
 fn ecdsa_verify_rejects_invalid_session_id() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
@@ -683,7 +683,7 @@ fn ecdsa_verify_rejects_invalid_session_id() {
                 message_len: message.len() as u16,
                 signature: sign.signature,
             },
-            TborStatus::SessionNotFound,
+            TborStatus::FileHandleSessionIdDoesNotMatch,
         );
     });
 }
