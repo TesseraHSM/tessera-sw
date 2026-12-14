@@ -92,6 +92,8 @@ fn rebound_caller_report(role: u8) {
     let caller = if role == CO_PSK_ID {
         co
     } else {
+        ctx.session_close(co.session_id)
+            .expect("close provisioning CO before CU init");
         let pending = ctx
             .session_open_init(role, SessionSuite::EcdhP384)
             .expect("CU init");

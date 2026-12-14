@@ -149,7 +149,7 @@ fuzz_target!(|input: FuzzInput| {
                     panic!("Crash Detected: {err}")
                 }
                 Err(err) if !input.use_valid_header => {
-                    assertions::assert_session_rejects(
+                    ctx.assert_unknown_session_rejects(
                         &err,
                         TborStatus::FileHandleSessionIdDoesNotMatch,
                     );

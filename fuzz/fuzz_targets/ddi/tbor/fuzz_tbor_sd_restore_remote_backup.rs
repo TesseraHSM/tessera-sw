@@ -411,6 +411,7 @@ fn mutate_request(
 /// Panics on an unexpected result, an unexpected error, or an invalid successful
 /// response.
 fn validate_response(
+    ctx: &TestCtx,
     input: &FuzzInput,
     changed: bool,
     result: Result<TborSdRestoreRemoteBackupResp, DdiError>,
@@ -428,7 +429,7 @@ fn validate_response(
 
     match result {
         Err(err) if matches!(input.target, MutationTarget::SessionId) => {
-            assertions::assert_session_rejects(&err, TborStatus::FileHandleSessionIdDoesNotMatch);
+            ctx.assert_unknown_session_rejects(&err, TborStatus::FileHandleSessionIdDoesNotMatch);
         }
         Err(DdiError::TborStatus(_)) if !must_succeed => {}
         Err(err) => panic!("SdRestoreRemoteBackup unexpected error: {err:?}"),
@@ -475,7 +476,7 @@ fuzz_target!(|input: FuzzInput| {
         let oob = evidence.oob();
         let result = ctx.tbor_oob(&req, &oob);
 
-        validate_response(&input, changed, result);
+        validate_response(ctx, &input, changed, result);
 
         ctx.session_close(fixture.session_id)
             .expect("restore session close should succeed");

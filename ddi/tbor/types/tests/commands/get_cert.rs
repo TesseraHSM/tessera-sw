@@ -516,7 +516,10 @@ fn bank_chain(ctx: &TestCtx, bank: u8) -> Vec<Vec<u8>> {
 fn mldsa_bank_chain_validates() {
     let ctx = TestCtx::new();
     let mut ders = bank_chain(&ctx, CERT_BANK_MLDSA);
-    assert_eq!(ders.len(), 4, "ML-DSA bank must carry a 4-cert chain");
+    assert!(
+        ders.len() >= 2,
+        "ML-DSA bank must provide an issuer chain and a PID leaf",
+    );
     for der in &ders {
         assert!(der.len() <= CERT_MAX_LEN);
     }

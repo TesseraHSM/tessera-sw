@@ -18,7 +18,7 @@ use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi_interface::DdiError;
-use tsra_ddi_tbor_test_harness::assertions::assert_session_rejects;
+use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -128,7 +128,7 @@ fn check_request(
         }
         (Expected::Success, Err(DdiError::TborStatus(TborStatus::PendingKeyGeneration))) => None,
         (Expected::Reject(status), Err(err)) => {
-            assert_session_rejects(&err, status);
+            assert_fw_rejects(&err, ctx.device_status(&request, status));
             None
         }
         (Expected::Success, Err(err)) => {

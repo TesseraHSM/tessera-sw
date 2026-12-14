@@ -20,6 +20,7 @@
 //! Cross-test isolation comes from `open_dev`'s NSSR; no
 //! per-test cleanup is required.
 
+use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::CO_PSK_ID as CO;
@@ -114,7 +115,7 @@ fn session_close_unknown_id() {
     let err = ctx
         .session_close(0xFFFF)
         .expect_err("close of unknown id must fail");
-    ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+    assert_fw_rejects(&err, TborStatus::SessionNotFound);
 }
 
 #[test]
@@ -131,7 +132,7 @@ fn session_close_double_close() {
     let err = ctx
         .session_close(session_id)
         .expect_err("second close against the same id must fail");
-    ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+    assert_fw_rejects(&err, TborStatus::SessionNotFound);
 }
 
 // ---------------------------------------------------------------------------

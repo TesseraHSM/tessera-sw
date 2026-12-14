@@ -144,6 +144,10 @@ static void test_params(void)
             tsra_pkcs11_ec_coord_len(CURVES[i].curve) == CURVES[i].coord,
             "its coordinate (and r and s) length"
         );
+        CHECK(
+            tsra_pkcs11_ec_point_len(CURVES[i].curve) == (1 + (2 * CURVES[i].coord)),
+            "its uncompressed point length"
+        );
     }
     CHECK(
         (tsra_pkcs11_ec_params_curve(OID_SECP256K1, sizeof(OID_SECP256K1), &curve) ==
@@ -229,6 +233,23 @@ static void test_params(void)
         "a NULL output -> refused"
     );
     CHECK(tsra_pkcs11_ec_coord_len(TSRA_PKCS11_CURVE_NONE) == 0, "no curve: no coordinate");
+    CHECK(tsra_pkcs11_ec_point_len(TSRA_PKCS11_CURVE_NONE) == 0, "no curve: no point");
+    /* A tag byte, then one length byte below DER_LONG_FORM, else a count byte
+     * and as many bytes as the length takes. */
+    CHECK(tsra_pkcs11_der_size(0) == 2, "an empty DER element is its tag and length");
+    CHECK(
+        tsra_pkcs11_der_size(DER_LONG_FORM - 1) == (2 + (DER_LONG_FORM - 1)),
+        "the longest short-form length takes one byte"
+    );
+    CHECK(
+        tsra_pkcs11_der_size(DER_LONG_FORM) == (3 + DER_LONG_FORM),
+        "the shortest long-form length takes a count byte and one byte"
+    );
+    CHECK(tsra_pkcs11_der_size(UINT8_MAX + 1) == (4 + UINT8_MAX + 1), "256 takes two length bytes");
+    CHECK(
+        tsra_pkcs11_der_size(UINT16_MAX + 1) == (5 + UINT16_MAX + 1),
+        "65536 takes three length bytes"
+    );
 }
 
 static void test_point(void)
@@ -369,6 +390,29 @@ static void test_raw_len_and_mechs(void)
             (tsra_pkcs11_sign_mech_find(CKM_ECDSA_SHA3_256) == NULL) &&
             (tsra_pkcs11_sign_mech_find(CKM_AES_CBC) == NULL),
         "SHA-224, SHA-3 and cipher mechanisms are not signed"
+    );
+    static const struct
+    {
+        CK_MECHANISM_TYPE mech;
+        CK_KEY_TYPE key_type;
+    } hmac[] = {
+        { CKM_SHA256_HMAC, CKK_SHA256_HMAC },
+        { CKM_SHA384_HMAC, CKK_SHA384_HMAC },
+        { CKM_SHA512_HMAC, CKK_SHA512_HMAC },
+    };
+    all = true;
+    for (size_t i = 0; i < COUNT(hmac); i++)
+    {
+        m = tsra_pkcs11_sign_mech_find(hmac[i].mech);
+        all = all && (m != NULL) && (m->mech == hmac[i].mech) &&
+              (m->key_type == hmac[i].key_type) && m->multipart;
+    }
+    CHECK(all, "CKM_SHA256/384/512_HMAC: the HMAC key type of their hash, multi-part");
+    CHECK(
+        (tsra_pkcs11_sign_mech_find(CKM_SHA_1_HMAC) == NULL) &&
+            (tsra_pkcs11_sign_mech_find(CKM_SHA224_HMAC) == NULL) &&
+            (tsra_pkcs11_sign_mech_find(CKM_SHA256_HMAC_GENERAL) == NULL),
+        "SHA-1 and SHA-224 HMAC and the _GENERAL variants are not signed"
     );
 }
 

@@ -672,14 +672,15 @@ impl HsmGdmaController for UnoHsmPal {
 }
 
 impl UnoHsmPal {
-    pub(crate) async fn copy_to_host_sgl_exact(
+    /// DMA-read the SGL descriptors into `scratch`, checking each before proceeding.
+    pub(crate) async fn copy_host_sgl_descriptors(
         &self,
         io: &UnoHsmIo,
         scratch: &mut HsmDmaBuf,
-        src: &HsmDmaBuf,
         desc: &[u8; 16],
+        len: usize,
     ) -> HsmResult<()> {
-        tsra_fw_hsm_io::validate_exact_sgl(desc, src.len(), async |addr| {
+        tsra_fw_hsm_io::copy_sgl_descriptors(desc, len, async |addr| {
             self.gdma
                 .copy_mem(
                     host_sgl_block(addr, SGL_DESC_LEN),
@@ -693,7 +694,18 @@ impl UnoHsmPal {
             let bytes: &[u8] = &scratch[..SGL_DESC_LEN as usize];
             bytes.try_into().map_err(|_| HsmError::InternalError)
         })
-        .await?;
+        .await
+    }
+
+    pub(crate) async fn copy_to_host_sgl_exact(
+        &self,
+        io: &UnoHsmIo,
+        scratch: &mut HsmDmaBuf,
+        src: &HsmDmaBuf,
+        desc: &[u8; 16],
+    ) -> HsmResult<()> {
+        self.copy_host_sgl_descriptors(io, scratch, desc, src.len())
+            .await?;
         HostSgl::new(desc, src.len())?
             .write_from(self, io, scratch, src)
             .await

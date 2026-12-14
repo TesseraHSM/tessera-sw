@@ -1,0 +1,14 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+#
+# LeakSanitizer suppressions for the functional tests under ASan: leaks inside
+# the SDK that the module cannot avoid. An entry goes when the SDK stops
+# leaking.
+#
+# RSA-OAEP encryption with a label. The SDK copies the label with
+# OPENSSL_malloc and passes it to openssl-sys's
+# EVP_PKEY_CTX_set0_rsa_oaep_label, which is a control that leaves the copy to
+# the caller on OpenSSL 3, and never frees it. The SDK's crypto crate
+# allocates with OPENSSL_malloc nowhere else. The match is on that allocation
+# frame, the one the fast unwinder still sees through the SDK's Rust code.
+leak:openssl_sys7openssl6crypto14OPENSSL_malloc*11tsra_crypto

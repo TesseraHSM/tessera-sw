@@ -534,7 +534,10 @@ fuzz_target!(|input: FuzzInput| {
             // Host encoding failures never reach the device's session policy.
             (Err(DdiError::TborEncodeError), false) => {}
             (Err(err), false) if input.invalid_session => {
-                ctx.assert_unknown_session_rejects(err, TborStatus::SessionNotFound);
+                ctx.assert_unknown_session_rejects(
+                    err,
+                    TborStatus::FileHandleSessionIdDoesNotMatch,
+                );
             }
             (Err(err), false) if is_expected_validation_error(err) => {}
             (Err(err), false) => panic!("unexpected RsaModExp failure: {err:?}"),

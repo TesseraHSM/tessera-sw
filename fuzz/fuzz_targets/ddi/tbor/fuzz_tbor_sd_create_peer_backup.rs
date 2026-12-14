@@ -441,7 +441,7 @@ fuzz_target!(|input: FuzzInput| {
                     let err = ctx
                         .sd_oob(&req, &oob)
                         .expect_err("closed session must be rejected");
-                    assertions::assert_session_rejects(&err, status);
+                    assertions::assert_fw_rejects(&err, ctx.device_status(&req, status));
                 } else {
                     ctx.expect_sd_reject(&req, &oob, status);
                 }

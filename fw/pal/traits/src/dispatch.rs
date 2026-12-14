@@ -46,8 +46,8 @@
 //! the detail most likely to cost an implementer an afternoon.
 //!
 //! **MBOR** — an opcode the core does not know is classified
-//! `DdiSessionKind::User` (the `_` arm of `From<DdiOp> for
-//! DdiSessionKind`), and `validate_session` / `validate_session_live`
+//! `InSession` (the `_` arm of `sess_ctrl_from_mbor_op`), and
+//! `validate_session` / `validate_session_live`
 //! run before dispatch. A custom MBOR command is therefore **an
 //! in-session command whether or not it wants to be**: sent without a
 //! live session it fails validation and surfaces as that error, never

@@ -310,7 +310,7 @@ fuzz_target!(|input: FuzzInput| {
             }
             (Expected::Reject(status), Err(err)) => {
                 let status = ctx.device_status(&req, status);
-                assert_session_rejects(&err, status);
+                assert_fw_rejects(&err, status);
             }
         }
 

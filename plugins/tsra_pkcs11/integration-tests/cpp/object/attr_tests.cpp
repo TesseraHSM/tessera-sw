@@ -42,7 +42,7 @@ CK_RV make_data(
         { CKA_PRIVATE, &g_false, sizeof(g_false) },
         { CKA_MODIFIABLE, &modifiable, sizeof(modifiable) },
         { CKA_VALUE, g_value, sizeof(g_value) },
-        { CKA_LABEL, const_cast<char *>(label), static_cast<CK_ULONG>(std::strlen(label)) },
+        label_attr(label),
     };
     return p11()->C_CreateObject(s, tmpl, sizeof(tmpl) / sizeof(tmpl[0]), out);
 }
@@ -60,9 +60,7 @@ std::string read_label(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h)
 
 CK_RV set_label(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h, const char *label)
 {
-    CK_ATTRIBUTE a = { CKA_LABEL,
-                       const_cast<char *>(label),
-                       static_cast<CK_ULONG>(std::strlen(label)) };
+    CK_ATTRIBUTE a = label_attr(label);
     return p11()->C_SetAttributeValue(s, h, &a, 1);
 }
 
