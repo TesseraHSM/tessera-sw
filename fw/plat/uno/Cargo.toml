@@ -13,6 +13,9 @@ tsra_log_map = { path = "crates/log_map" }
 tsra_reggen = { path = "crates/reggen" }
 tsra_systemrdl = { path = "crates/systemrdl" }
 
+# firmware crates
+tsra_fw_hsm_core_tracing_contract = { path = "../../core/tracing/contract" }
+
 # crates.io dependencies
 anyhow = "1"
 clap = { features = ["derive", "env"], version = "4.6.1" }

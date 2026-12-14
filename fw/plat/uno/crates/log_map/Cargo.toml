@@ -9,5 +9,8 @@ version = "0.1.0"
 [lib]
 doctest = false
 
+[dependencies]
+tsra_fw_hsm_core_tracing_contract.workspace = true
+
 [lints]
 workspace = true

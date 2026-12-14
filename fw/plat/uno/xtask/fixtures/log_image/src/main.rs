@@ -240,12 +240,12 @@ fn fail_case(value: u32) {
     }
     #[cfg(fail_case = "strict_text_only")]
     tsra_fw_uno_debug_log::__strict_info!(
-        tsra_fw_hsm_pal_traits::HsmTextOnlyLog;
+        tsra_fw_hsm_core_tracing_contract::HsmTextOnlyLog;
         "fixture", "text only"
     );
     #[cfg(fail_case = "strict_build_policy")]
     tsra_fw_uno_debug_log::__strict_info!(
-        tsra_fw_hsm_pal_traits::HsmBuildLogPolicy;
+        tsra_fw_hsm_core_tracing_contract::HsmBuildLogPolicy;
         "fixture", "build policy"
     );
     #[cfg(fail_case = "repeat_in_crate")]

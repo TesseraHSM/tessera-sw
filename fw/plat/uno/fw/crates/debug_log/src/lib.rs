@@ -161,9 +161,9 @@ pub use tsra_fw_hsm_core_tracing::__strict_error;
 pub use tsra_fw_hsm_core_tracing::__strict_info;
 #[doc(hidden)]
 pub use tsra_fw_hsm_core_tracing::__strict_warn;
-use tsra_fw_hsm_pal_traits::HsmBuildLogPolicy;
-use tsra_fw_hsm_pal_traits::HsmLogPolicy;
-use tsra_fw_hsm_pal_traits::HsmLogValue;
+use tsra_fw_hsm_core_tracing_contract::HsmBuildLogPolicy;
+use tsra_fw_hsm_core_tracing_contract::HsmLogPolicy;
+use tsra_fw_hsm_core_tracing_contract::HsmLogValue;
 
 // `DECODER_PLACEHOLDERS`, from `build.rs`.
 include!(concat!(env!("OUT_DIR"), "/decoder.rs"));
@@ -216,9 +216,10 @@ pub fn __hsm_log_words(token: usize, words: &[u64]) {
     <UnoLogPolicy as HsmLogPolicy>::record(core::ptr::without_provenance(token), words);
 }
 
-// The definition and `fw/pal/traits`'s declaration must both have this type.
+// The definition and the declaration in `tsra_fw_hsm_core_tracing_contract`
+// must both have this type.
 const _: fn(usize, &[u64]) = __hsm_log_words;
-const _: unsafe fn(usize, &[u64]) = tsra_fw_hsm_pal_traits::__hsm_log_words;
+const _: unsafe fn(usize, &[u64]) = tsra_fw_hsm_core_tracing_contract::__hsm_log_words;
 
 const _: () = assert!(
     HsmBuildLogPolicy::RECORDS,

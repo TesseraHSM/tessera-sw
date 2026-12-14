@@ -27,6 +27,9 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 
+use tsra_fw_hsm_core_tracing_contract::message_ok;
+use tsra_fw_hsm_core_tracing_contract::target_ok;
+
 mod header;
 
 pub use header::PLACEHOLDERS;
@@ -218,10 +221,10 @@ impl Key {
     }
 
     /// Checks each field against the rules that the debug-log frontend
-    /// applies for debug-log output. Its copies are `target_ok`, `message_ok`,
-    /// and `placeholders` in `fw/core/tracing/src/__dl.rs`; change both
-    /// together. The Uno log crate also checks, when it compiles, that the
-    /// build's placeholders are the ones in `PLACEHOLDERS`.
+    /// applies for debug-log output. The target and message rules and the
+    /// placeholder syntax come from `tsra_fw_hsm_core_tracing_contract`, as
+    /// the frontend's do. The Uno log crate also checks, when it compiles,
+    /// that the build's placeholders are the ones in `PLACEHOLDERS`.
     pub fn check(&self) -> Result<(), Error> {
         let crate_ok = !self.crate_name.is_empty()
             && self
@@ -231,24 +234,13 @@ impl Key {
         if !crate_ok {
             return Err(Error::new(format!("bad crate name {:?}", self.crate_name)));
         }
-        let target_ok = !self.target.is_empty()
-            && self
-                .target
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-        if !target_ok {
+        if !target_ok(&self.target) {
             return Err(Error::new(format!(
                 "bad target {:?}: it must match [a-z0-9_]+",
                 self.target
             )));
         }
-        let bytes = self.message.as_bytes();
-        let message_ok = !bytes.is_empty()
-            && bytes.last() != Some(&b' ')
-            && !bytes
-                .iter()
-                .any(|&b| b == b'"' || b == b'\\' || b.is_ascii_control());
-        if !message_ok {
+        if !message_ok(&self.message) {
             return Err(Error::new(format!(
                 "bad message {:?}: it can't be empty, end with a space, or hold a double quote, a backslash, or a control character",
                 self.message

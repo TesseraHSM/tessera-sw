@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+use tsra_fw_hsm_core_tracing_contract::Piece;
+use tsra_fw_hsm_core_tracing_contract::piece;
+
 use super::Component;
 use super::Error;
 use super::Map;
@@ -37,30 +40,12 @@ pub const PLACEHOLDERS: [(&str, &str); 5] = [
 pub(crate) fn convert(message: &str) -> Result<(String, usize), Error> {
     let mut out = String::new();
     let mut count = 0;
-    let mut chars = message.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '{' if chars.peek() == Some(&'{') => {
-                chars.next();
-                out.push('{');
-            }
-            '}' if chars.peek() == Some(&'}') => {
-                chars.next();
-                out.push('}');
-            }
-            '{' => {
-                let mut spec = String::new();
-                loop {
-                    match chars.next() {
-                        Some('}') => break,
-                        Some(ch) => spec.push(ch),
-                        None => {
-                            return Err(Error::new(format!(
-                                "an unclosed placeholder in {message:?}"
-                            )));
-                        }
-                    }
-                }
+    let mut at = 0;
+    while let Some((part, next)) = piece(message, at) {
+        match part {
+            Piece::Text { start, end } => out.push_str(&message[start..end].replace('%', "%%")),
+            Piece::Placeholder { start, end } => {
+                let spec = &message[start..end];
                 let Some((_, printf)) = PLACEHOLDERS.iter().find(|(form, _)| *form == spec) else {
                     let forms: Vec<String> = PLACEHOLDERS
                         .iter()
@@ -75,12 +60,16 @@ pub(crate) fn convert(message: &str) -> Result<(String, usize), Error> {
                 out.push_str(printf);
                 count += 1;
             }
-            '}' => {
+            Piece::Unclosed => {
+                return Err(Error::new(format!(
+                    "an unclosed placeholder in {message:?}"
+                )));
+            }
+            Piece::Unpaired => {
                 return Err(Error::new(format!("an unpaired }} in {message:?}")));
             }
-            '%' => out.push_str("%%"),
-            other => out.push(other),
         }
+        at = next;
     }
     Ok((out, count))
 }

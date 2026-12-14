@@ -27,7 +27,7 @@ level-trace = [] # all levels
 level-warn = []  # warn + error
 
 [dependencies]
-tsra_fw_hsm_pal_traits.workspace = true
+tsra_fw_hsm_core_tracing_contract.workspace = true
 
 [lints]
 workspace = true

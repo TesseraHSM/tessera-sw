@@ -71,6 +71,7 @@ members = [
   "fw/core/key-unwrap",
   "fw/core/lib",
   "fw/core/tracing",
+  "fw/core/tracing/contract",
   "fw/core/undo",
   "fw/pal/traits",
   "fw/plat/crates/bulk",
@@ -183,6 +184,7 @@ tsra_fw_hsm_bulk = { path = "fw/plat/crates/bulk" }
 tsra_fw_hsm_byte_order = { path = "fw/core/byte-order" }
 tsra_fw_hsm_core = { path = "fw/core/lib" }
 tsra_fw_hsm_core_tracing = { path = "fw/core/tracing" }
+tsra_fw_hsm_core_tracing_contract = { path = "fw/core/tracing/contract" }
 tsra_fw_hsm_io = { path = "fw/plat/crates/io" }
 tsra_fw_hsm_key_decode = { path = "fw/core/key-decode" }
 tsra_fw_hsm_key_unwrap = { path = "fw/core/key-unwrap" }

@@ -54,9 +54,13 @@
 //! hex digits. The call evaluates each value, and then the error, once for
 //! both outputs, whether it records or drops.
 
-pub use tsra_fw_hsm_pal_traits::HsmBuildLogPolicy;
-pub use tsra_fw_hsm_pal_traits::HsmLogPolicy;
-pub use tsra_fw_hsm_pal_traits::HsmLogValue;
+pub use tsra_fw_hsm_core_tracing_contract::HsmBuildLogPolicy;
+pub use tsra_fw_hsm_core_tracing_contract::HsmLogPolicy;
+pub use tsra_fw_hsm_core_tracing_contract::HsmLogValue;
+use tsra_fw_hsm_core_tracing_contract::Piece;
+pub use tsra_fw_hsm_core_tracing_contract::message_ok;
+use tsra_fw_hsm_core_tracing_contract::piece;
+pub use tsra_fw_hsm_core_tracing_contract::target_ok;
 
 mod sealed {
     /// Seals [`Value`](super::Value).
@@ -253,47 +257,6 @@ pub fn strict_word<P: HsmLogValue<T>, T>(value: &T) -> u64 {
     P::word(value).into()
 }
 
-// The Uno platform's host tools check its message map against copies of
-// `target_ok`, `message_ok`, and `placeholders` (`Key::check` in
-// `fw/plat/uno/crates/log_map`), so a rule that changes here must change
-// there too.
-
-/// Whether a target matches `[a-z0-9_]+`.
-pub const fn target_ok(target: &str) -> bool {
-    let bytes = target.as_bytes();
-    if bytes.is_empty() {
-        return false;
-    }
-    let mut i = 0;
-    while i < bytes.len() {
-        let byte = bytes[i];
-        if !(byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_') {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// Whether a message can be part of a symbol name in a linker script and
-/// be read back from a link error: it isn't empty, doesn't end with a
-/// space, and holds no `"`, `\`, or control character.
-pub const fn message_ok(message: &str) -> bool {
-    let bytes = message.as_bytes();
-    if bytes.is_empty() || bytes[bytes.len() - 1] == b' ' {
-        return false;
-    }
-    let mut i = 0;
-    while i < bytes.len() {
-        let byte = bytes[i];
-        if byte == b'"' || byte == b'\\' || byte.is_ascii_control() {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
 /// Whether `bytes[start..end]` is one of `P`'s placeholders.
 const fn spec_ok<P: HsmLogPolicy>(bytes: &[u8], start: usize, end: usize) -> bool {
     let specs = P::PLACEHOLDERS;
@@ -320,28 +283,14 @@ const fn spec_ok<P: HsmLogPolicy>(bytes: &[u8], start: usize, end: usize) -> boo
 pub const fn placeholders<P: HsmLogPolicy>(message: &str) -> usize {
     let bytes = message.as_bytes();
     let mut count = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        let byte = bytes[i];
-        let doubled = i + 1 < bytes.len() && bytes[i + 1] == byte;
-        if (byte == b'{' || byte == b'}') && doubled {
-            i += 2;
-        } else if byte == b'{' {
-            let start = i + 1;
-            let mut end = start;
-            while end < bytes.len() && bytes[end] != b'}' {
-                end += 1;
-            }
-            if end == bytes.len() || !spec_ok::<P>(bytes, start, end) {
-                return usize::MAX;
-            }
-            count += 1;
-            i = end + 1;
-        } else if byte == b'}' {
-            return usize::MAX;
-        } else {
-            i += 1;
+    let mut at = 0;
+    while let Some((part, next)) = piece(message, at) {
+        match part {
+            Piece::Text { .. } => {}
+            Piece::Placeholder { start, end } if spec_ok::<P>(bytes, start, end) => count += 1,
+            Piece::Placeholder { .. } | Piece::Unclosed | Piece::Unpaired => return usize::MAX,
         }
+        at = next;
     }
     count
 }

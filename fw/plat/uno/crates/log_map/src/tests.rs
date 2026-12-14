@@ -138,6 +138,14 @@ fn a_key_follows_the_debug_log_rules() {
 }
 
 #[test]
+fn a_format_keeps_text_outside_ascii() {
+    assert_eq!(
+        header::format("µs {} °C {{x}}"),
+        Ok("µs %u °C {x}".to_owned())
+    );
+}
+
+#[test]
 fn descriptors_hold_severity_component_and_number() {
     let m =
         map("0\tcore\tE+\tc\tcore\tfailed\n1\tcore\tW\tc\tcore\tslow\n0\tuno\tI\tu\tboot\tready\n");
