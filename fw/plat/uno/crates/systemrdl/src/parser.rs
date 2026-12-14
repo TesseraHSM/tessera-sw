@@ -21,7 +21,7 @@ use crate::token::Token;
 use crate::token::TokenKind;
 use crate::token::Tokens;
 
-fn identifier(i: &mut Tokens) -> Result<String> {
+fn identifier(i: &mut Tokens<'_>) -> Result<String> {
     match i.next_token() {
         Some(Token {
             kind: TokenKind::Identifier(id),

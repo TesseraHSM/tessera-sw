@@ -18,8 +18,10 @@ impl StringArena {
     pub fn add<'a>(&'a self, s: String) -> &'a str {
         let mut map = self.strings.borrow_mut();
         if let Some(existing) = map.get(&s) {
+            // SAFETY: Stored strings are never mutated or removed, so their buffers live as long as self.
             unsafe { std::mem::transmute::<&'_ str, &'a str>(existing.as_str()) }
         } else {
+            // SAFETY: Inserting s preserves its heap buffer, which remains unchanged until self is dropped.
             let slice = unsafe { std::mem::transmute::<&'_ str, &'a str>(s.as_str()) };
             map.insert(s);
             slice
