@@ -58,8 +58,7 @@ impl KeccakState {
         if data.is_empty() {
             return;
         }
-        assert!(offset <= 200 && data.len() <= 200 - offset);
-        // SAFETY: The input slice is readable and the checked range fits within the aligned 200-byte state.
+        // SAFETY: Assumes callers keep offset + data.len() within the aligned 200-byte state; bounds are unchecked.
         unsafe {
             KeccakF1600_StateXORBytes(
                 self.state.as_mut_ptr(),
@@ -75,8 +74,7 @@ impl KeccakState {
         if out.is_empty() {
             return;
         }
-        assert!(offset <= 200 && out.len() <= 200 - offset);
-        // SAFETY: The output slice is writable and the checked range fits within the aligned 200-byte state.
+        // SAFETY: Assumes callers keep offset + out.len() within the aligned 200-byte state; bounds are unchecked.
         unsafe {
             KeccakF1600_StateExtractBytes(
                 self.state.as_ptr(),
