@@ -31,6 +31,8 @@
 //!   features this image has.
 //! - [`trigger_crash`] / [`trigger_ecc_error`] — crash and TCM ECC error
 //!   injection actions; neither completes on success.
+//! - [`trigger_gdma_error`] — GDMA error injection action; the reply's own
+//!   GDMA transfer hits the error.
 //! - [`get_priv_key`] / [`raw_key_import`] — FIPS-validation action handlers.
 //! - [`get_rng`] — the `GetRng` FIPS-validation action handler.
 //!

@@ -33,6 +33,63 @@ use tsra_ddi_mbor_test_hooks::DdiTestActionEccErrorType;
 use tsra_ddi_mbor_test_hooks::DdiTestActionSocCpuId;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
+use tsra_ddi_mbor_types::*;
+
+/// An ECC error type the firmware does not define.
+const UNKNOWN_ECC_ERROR_TYPE: u32 = 0x0102_0304;
+
+/// Types that are defined but not implemented return `UnsupportedCmd`, and
+/// an unknown type returns `InvalidArg`. Nothing is injected, so the device
+/// is not reset and the credential stays in place.
+#[test]
+fn test_trigger_ecc_error_rejected_types() {
+    ddi_dev_test(
+        common_setup,
+        common_cleanup,
+        |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+                return;
+            }
+
+            for (ecc_error_type, expected) in [
+                (
+                    DdiTestActionEccErrorType::GsramDoubleBit,
+                    DdiStatus::UnsupportedCmd,
+                ),
+                (
+                    DdiTestActionEccErrorType::CdmaSingleBit,
+                    DdiStatus::UnsupportedCmd,
+                ),
+                (
+                    DdiTestActionEccErrorType::CdmaEccErrIntrCount,
+                    DdiStatus::UnsupportedCmd,
+                ),
+                (
+                    DdiTestActionEccErrorType(UNKNOWN_ECC_ERROR_TYPE),
+                    DdiStatus::InvalidArg,
+                ),
+            ] {
+                let resp = helper_test_action_cmd(
+                    dev,
+                    session_id,
+                    TestActionRequest::TriggerEccError(DdiTestActionEccErrorInfo {
+                        ecc_error_type,
+                        cpu_id: DdiTestActionSocCpuId::Hsm,
+                    }),
+                );
+                assert!(
+                    matches!(resp, Err(DdiError::DdiStatus(status)) if status == expected),
+                    "TriggerEccError {ecc_error_type:?}: expected {expected:?}, got {resp:?}"
+                );
+            }
+
+            assert!(
+                credential_established(dev),
+                "a rejected TriggerEccError must not reset the device"
+            );
+        },
+    );
+}
 
 /// Inject a double-bit ECC error into the Admin (CP0) DTCM; CP1 handles it.
 #[test]

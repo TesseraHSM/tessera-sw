@@ -1006,6 +1006,10 @@ impl UnoHsmPal {
             self.bulk_fp2_oic.init();
         }
         self.gdma.init();
+        // Admin writes its own TCM ECC enables with whole-register writes
+        // before it sends `Start`, so enable ours here, after that, with a
+        // read-modify-write that keeps Admin's bits.
+        tsra_fw_uno_fault::init_tcm_error_handling();
         self.boot_phase.set(BootPhase::Running);
         boot_status::set(BootStatus::Run);
 
@@ -1620,7 +1624,6 @@ impl HsmPal for UnoHsmPal {
         // enables the NVIC receiver after the Admin handshake; the timer
         // itself is armed only when sending a crash notification.
         Tcon::disable_wakeup_timer1();
-        tsra_fw_uno_fault::init_tcm_error_handling();
         // Recovery boot: only a cold (power-on) boot wipes the partition
         // store. On a warm / fw-update reset the GSRAM-resident store survived,
         // so preserve every partition's persisted state (res_mask, keys, creds,

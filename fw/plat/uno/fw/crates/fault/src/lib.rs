@@ -109,9 +109,14 @@ use tsra_fw_uno_reg_soc::sys_mbx::SYS_MBX_BASE;
 /// Double-bit interrupt enable (bit 1) in a TCM `*_ERR_EN` field.
 const TCM_ERR_EN_DOUBLE_BIT: u32 = 0x2;
 
+/// Double-bit error flag (bit 1) in a TCM status `*_ERR` field; write one to
+/// clear it.
+const TCM_STS_DOUBLE_BIT: u32 = 0x2;
+
 /// Enable CP1's cross-core CP0 DTCM and local ITCM double-bit error IRQs.
 ///
-/// Call once during PAL initialization. Preserves ECC controls for other
+/// Call once, after Admin's `Start`: Admin writes its own TCM ECC enables
+/// with whole-register writes before then. Preserves ECC controls for other
 /// TCM banks, including those configured by Admin.
 pub fn init_tcm_error_handling() {
     Nvic::disable(Interrupt::CP0_DTCM_ERROR);
@@ -129,7 +134,7 @@ pub fn init_tcm_error_handling() {
             + CP0_CTL_ECC::D1TCM_ERR_EN.val(d1 | TCM_ERR_EN_DOUBLE_BIT),
     );
     regs.cp1_sts_tcm_err
-        .write(CP1_STS_TCM_ERR::ITCM_ERR.val(0x2));
+        .write(CP1_STS_TCM_ERR::ITCM_ERR.val(TCM_STS_DOUBLE_BIT));
     regs.cp1_ctl_itcm_uncorrectable
         .write(CP1_CTL_ITCM_UNCORRECTABLE::ERROR_COUNT.val(0));
     let itcm = regs.cp1_ctl_ecc.read(CP1_CTL_ECC::ITCM_ERR_EN);

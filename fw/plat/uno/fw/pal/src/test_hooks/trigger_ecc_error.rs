@@ -14,8 +14,9 @@
 //!   through CP0's ITCM flip mask (the ITCM is shared and controlled by CP0)
 //!   and reads it back. The target core is not used.
 //!
-//! CDMA error types return [`HsmError::UnsupportedCmd`]; other types and
-//! other DTCM target cores return [`HsmError::InvalidArg`].
+//! The GSRAM and CDMA error types are defined but not implemented and return
+//! [`HsmError::UnsupportedCmd`]; unknown types and other DTCM target cores
+//! return [`HsmError::InvalidArg`].
 //!
 //! While a flip mask is set, every write to that TCM is stored with bad ECC.
 //! The injection routines therefore live in GSRAM (input section
@@ -113,7 +114,8 @@ fn decode_request(
             _ => Err(HsmError::InvalidArg),
         },
         DdiTestActionEccErrorType::ItcmDoubleBit => Ok(TcmEccInjection::Itcm),
-        DdiTestActionEccErrorType::CdmaSingleBit
+        DdiTestActionEccErrorType::GsramDoubleBit
+        | DdiTestActionEccErrorType::CdmaSingleBit
         | DdiTestActionEccErrorType::CdmaEccErrIntrCount => Err(HsmError::UnsupportedCmd),
         _ => Err(HsmError::InvalidArg),
     }
@@ -293,7 +295,11 @@ mod gsram {
 
         // SAFETY: each routine is a register-only leaf in GSRAM `HSM_CODE`,
         // checked loaded above. The ERRINJ pointers address the DualCpM7 MMIO
-        // block, and every target is a reserved TCM word nothing else uses.
+        // block. The HSM DTCM and ITCM routines target reserved TCM words
+        // nothing else uses and clear their flip mask before returning.
+        // `AdminDtcm` leaves CP0's D1TCM flip mask set, so Admin's D1TCM writes
+        // get double-bit errors: the intended fault. The SP's recovery warm
+        // reset returns `CP0_CTL_ERRINJ` to 0.
         unsafe {
             match injection {
                 TcmEccInjection::AdminDtcm => uno_gsram_tcm_ecc_arm(

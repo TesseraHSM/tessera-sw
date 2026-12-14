@@ -34,6 +34,12 @@ use tsra_ddi_mbor_test_hooks::DdiTestActionGDMAErrorType;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 
+/// CQE status for a failed host transfer: the firmware maps
+/// `FailedToStartDmaTransaction` to `HostStatus::DMA_TXN_ERROR`
+/// (`fw/plat/crates/io/src/status.rs`), and the driver returns it as
+/// `DdiError::DdiError`.
+const DMA_TXN_ERROR: u32 = 0x0C6;
+
 /// Data-structure error (length mismatch); non-fatal.
 #[test]
 fn test_trigger_gdma_data_structure_error() {
@@ -136,11 +142,11 @@ fn trigger_gdma_error(
 
     // The reply's own GDMA transfer carries the injected error. Accept only
     // the outcome a real injection produces; any other error means nothing
-    // was injected. The failed data-structure transfer surfaces as the DMA
-    // transaction error; a data-access error does too, unless the reset
+    // was injected. The failed data-structure transfer surfaces as
+    // `DMA_TXN_ERROR`; a data-access error does too, unless the reset
     // aborts the IO first.
     println!("TriggerGdmaError {gdma_error_type:?} returned {resp:?}");
-    let dma_error = matches!(resp, Err(DdiError::DdiError(198)));
+    let dma_error = matches!(resp, Err(DdiError::DdiError(DMA_TXN_ERROR)));
     let aborted = matches!(resp, Err(DdiError::DriverError(DriverError::IoAborted)));
     let expected = match gdma_error_type {
         DdiTestActionGDMAErrorType::GdmaDataStructureErrorBit => dma_error,
