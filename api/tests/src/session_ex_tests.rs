@@ -111,6 +111,36 @@ fn open_session_ex_rejects_wrong_root_pin() {
     .expect("correct root pin must still open");
 }
 
+/// A failed handshake releases its slot, so the same partition handle can
+/// open again.
+#[test]
+fn open_session_ex_after_failed_handshake() {
+    if !crate::utils::session::api_rev_at_least(1, 1) {
+        return;
+    }
+    let _guard = PARTITION_LOCK.lock();
+    let (part, rev) = new_partition();
+    let root = test_root_spki_sha384(&part);
+    let wrong_psk = [0xD6; PSK_LEN];
+    assert!(
+        part.open_session_ex(
+            rev,
+            &root,
+            HsmSessionPsk::with_psk(HsmPskId::CU, &wrong_psk),
+            HsmSessionSuite::EcdhP384,
+        )
+        .is_err(),
+        "wrong PSK"
+    );
+    part.open_session_ex(
+        rev,
+        &root,
+        HsmSessionPsk::new(HsmPskId::CU),
+        HsmSessionSuite::EcdhP384,
+    )
+    .expect("the partition handle can open again");
+}
+
 /// Happy path: a CO session under the ECDH P-384 suite returns a
 /// live `HsmSession` over the public API.
 #[test]

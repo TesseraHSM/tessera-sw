@@ -32,6 +32,7 @@ fn cmd_sqe_matches_firmware() {
     let sqe = fw_io::Sqe::from(&raw);
     assert_eq!(sqe.op(), fw_io::OP_TBOR);
     assert_eq!(host_cmd::OP_MBOR, fw_io::OP_MBOR);
+    assert_eq!(host_cmd::OP_FLUSH, fw_io::OP_FLUSH);
     assert_eq!(host_cmd::OP_TBOR_PLAIN, fw_io::OP_TBOR_PLAIN);
     assert_eq!(sqe.cmd_id(), 0xBEEF);
     assert_eq!(host_cmd::CmdDword::from_bits(raw[0]).id(), 0xBEEF);

@@ -38,6 +38,9 @@ pub type RawCqe = [u32; CQE_DWORDS];
 /// SQE opcode of an MBOR command.
 pub const OP_MBOR: u16 = 0;
 
+/// SQE opcode that flushes the session the SQE names.
+pub const OP_FLUSH: u16 = 1;
+
 /// SQE opcode of a TBOR command.
 pub const OP_TBOR: u16 = 2;
 

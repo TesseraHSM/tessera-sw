@@ -947,6 +947,36 @@ impl DdiWinDev {
         Ok(bytes_returned)
     }
 
+    /// Flushes `session_id` on an Uno device: the flush opcode with close
+    /// control and no buffers, as the driver sends when a handle closes. The
+    /// driver then stops tracking the session on this handle.
+    fn flush_session_uno(&self, session_id: u16) -> DdiResult<()> {
+        /// SQE opcode that flushes the session the SQE names.
+        const OP_FLUSH: u16 = 1;
+
+        let mut input = TsraCpGenericIoctlIndata::default();
+        input.ioctl_hdr.ioctl_data_size = mem::size_of::<TsraCpGenericIoctlIndata>() as u32;
+        input.ioctl_hdr.app_cmd_id = APP_CMD_ID_CONTROL_PATH;
+        input.ioctl_hdr.timeout = 100; // in ms
+        input.opc = OP_FLUSH;
+        input.cmdset = TSRA_CP_CMD_SESSION_GENERIC;
+        input
+            .session_control
+            .set_kind(SessionControlKind::Close.into());
+        input.session_control.set_session_id_is_valid(true);
+        input.session_id = session_id;
+        let mut output = TsraCpGenericIoctlOutData::default();
+        self.submit_ioctl(TSRA_IOCTL_CONTROL_PATH_CMD_SESSION, &input, &mut output)?;
+        self.map_ioctl_status_tbor(output.ioctl_status)?;
+        if output.ioctl_status != 0 {
+            return Err(DdiError::WinError(output.ioctl_status));
+        }
+        match DdiError::from_tbor_completion_status(output.status) {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
     fn pci_identity(&self) -> DdiResult<(u16, u16)> {
         let mut info = crate::ddi::TsraCpGetDeviceInfoIoctlOutData::default();
         let returned = self.submit_ioctl(0x400, &(), &mut info)?;
@@ -1540,8 +1570,12 @@ impl DdiDev for DdiWinDev {
     }
 
     fn flush_session(&self, session_id: u16) -> DdiResult<()> {
-        self.exec_secure_ioctl(2, session_id, &[], DdiTransportSeal::default())
-            .map(|_| ())
+        match self.discover()?.model {
+            DdiDeviceModel::Uno => self.flush_session_uno(session_id),
+            DdiDeviceModel::Duo => self
+                .exec_secure_ioctl(2, session_id, &[], DdiTransportSeal::default())
+                .map(|_| ()),
+        }
     }
 
     /// Execute AES GCM operation (encryption/decryption) with slice-based buffers

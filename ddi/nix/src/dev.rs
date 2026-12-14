@@ -179,6 +179,9 @@ const OP_TBOR: u16 = 2;
 /// reopen or the close of a stale session); firmware never unseals it.
 const OP_TBOR_PLAIN: u16 = 3;
 
+/// SQE opcode that flushes the session the SQE names.
+const OP_FLUSH: u16 = 1;
+
 /// Secure IOCTL capability probe; does not submit a device command.
 const TSRA_TBOR_TRANSPORT_OP_PROBE: u32 = 0;
 /// TBOR request/response encrypted under the session transport keys.
@@ -1057,6 +1060,36 @@ impl DdiNixDev {
         ))
     }
 
+    /// Flushes `session_id` on an Uno device: the flush opcode with close
+    /// control and no buffers, as the driver sends when a handle closes. The
+    /// driver then stops tracking the session on this handle.
+    fn flush_session_uno(&self, session_id: u16) -> DdiResult<()> {
+        let mut cmd = TsraCpGenericCmd::default();
+        cmd.hdr.ioctl_data_size = mem::size_of::<TsraCpGenericCmd>() as u32;
+        cmd.hdr.app_cmd_id = APP_CMD_ID;
+        cmd.hdr.timeout = TSRA_IOCTL_TIMEOUT_MS;
+        cmd.in_data.opc = OP_FLUSH;
+        cmd.in_data.command_set = TsraCpCmdSet::Generic;
+        cmd.in_data
+            .session_control_flags
+            .set_kind(u8::from(SessionControlKind::Close));
+        cmd.in_data
+            .session_control_flags
+            .set_session_id_is_valid(true);
+        cmd.in_data.session_id = session_id;
+        // SAFETY: `cmd` is a valid, initialized ioctl buffer that carries no
+        // data buffers; the file descriptor stays open for the call.
+        let res = unsafe { tsra_ctrl_cmd_generic_ioctl(self.file.read().as_raw_fd(), &mut cmd) };
+        if res.is_err() {
+            self.map_ioctl_status_tbor(cmd.out_data.ioctl_status)?;
+            res.map_err(DdiError::NixError)?;
+        }
+        match DdiError::from_tbor_completion_status(cmd.out_data.status) {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
     /// Shared TBOR exec path (see [`DdiDev::exec_op_tbor`]). `oob` items
     /// must stay borrowed by the caller for the duration of the call.
     fn exec_tbor<T: TborOpReq>(
@@ -1460,13 +1493,17 @@ impl DdiDev for DdiNixDev {
     }
 
     fn flush_session(&self, session_id: u16) -> DdiResult<()> {
-        self.exec_secure_ioctl(
-            TSRA_TBOR_TRANSPORT_OP_FLUSH_SESSION,
-            session_id,
-            &[],
-            DdiTransportSeal::default(),
-        )
-        .map(|_| ())
+        match self.discover()?.model {
+            DdiDeviceModel::Uno => self.flush_session_uno(session_id),
+            DdiDeviceModel::Duo => self
+                .exec_secure_ioctl(
+                    TSRA_TBOR_TRANSPORT_OP_FLUSH_SESSION,
+                    session_id,
+                    &[],
+                    DdiTransportSeal::default(),
+                )
+                .map(|_| ()),
+        }
     }
 
     /// Execute AES GCM operation (encryption/decryption) with slice-based buffers

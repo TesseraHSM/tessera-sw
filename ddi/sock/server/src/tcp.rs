@@ -1482,13 +1482,34 @@ mod tests {
                 DdiDeviceModel::Uno
             );
             assert!(matches!(
-                device.flush_session(1),
-                Err(DdiError::UnsupportedEncoding)
-            ));
-            assert!(matches!(
                 device.exec_op_tbor_secure(1, &[0; 16], DdiTransportSeal::default(), &mut []),
                 Err(DdiError::UnsupportedEncoding)
             ));
+        });
+    }
+
+    #[test]
+    fn uno_flush_releases_the_connection_session() {
+        with_session_clients(|endpoint, _hsm| {
+            let owner = DdiSock::default()
+                .open_dev(&endpoint)
+                .expect("owner socket");
+            let other = DdiSock::default()
+                .open_dev(&endpoint)
+                .expect("other socket");
+            owner.erase().expect("initial reset");
+            let pending = open_init(&owner, 1);
+            assert_session_limit(&owner, 1);
+            assert!(
+                other.flush_session(pending.session_id).is_err(),
+                "another connection cannot flush the session"
+            );
+            owner
+                .flush_session(pending.session_id)
+                .expect("flush the pending session");
+            let replacement = open_init(&owner, 1);
+            replacement.finish(&owner);
+            replacement.close(&owner);
         });
     }
 }

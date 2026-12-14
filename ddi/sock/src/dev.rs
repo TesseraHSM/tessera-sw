@@ -81,6 +81,7 @@ use tsra_ddi_sock_proto::cmd::Cqe;
 use tsra_ddi_sock_proto::cmd::RawCqe;
 use tsra_ddi_sock_proto::cmd::SessionFlags;
 use tsra_ddi_sock_proto::cmd::SqeBuilder;
+use tsra_ddi_sock_proto::cmd::OP_FLUSH;
 use tsra_ddi_sock_proto::cmd::OP_MBOR;
 use tsra_ddi_sock_proto::cmd::OP_TBOR;
 use tsra_ddi_sock_proto::cmd::OP_TBOR_PLAIN;
@@ -1431,11 +1432,21 @@ impl DdiDev for DdiSockDev {
     }
 
     fn flush_session(&self, session_id: u16) -> DdiResult<()> {
-        if self.model()? != DdiDeviceModel::Duo {
-            return Err(DdiError::UnsupportedEncoding);
+        match self.model()? {
+            DdiDeviceModel::Uno => self
+                .submit(
+                    OP_FLUSH,
+                    u8::from(SessionControlKind::Close),
+                    Some(session_id),
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .map(|_| ()),
+            DdiDeviceModel::Duo => {
+                let sqe = self.duo_sqe(DuoOp::FlushSession, session_id, 0, 0).build();
+                self.submit_duo(sqe, Vec::new(), Vec::new()).map(|_| ())
+            }
         }
-        let sqe = self.duo_sqe(DuoOp::FlushSession, session_id, 0, 0).build();
-        self.submit_duo(sqe, Vec::new(), Vec::new()).map(|_| ())
     }
 }
 

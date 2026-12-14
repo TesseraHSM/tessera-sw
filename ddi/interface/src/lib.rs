@@ -465,7 +465,7 @@ pub trait DdiDev {
         Err(DdiError::UnsupportedEncoding)
     }
 
-    /// Release a Duo session slot without a TBOR close.
+    /// Release a session slot without a TBOR close.
     ///
     /// # Default
     ///
