@@ -75,7 +75,7 @@ fn round_trip(ctx: &TestCtx, input: &FuzzInput) {
             .session_close(session_id)
             .expect_err("SessionClose on a session that failed to open must fail");
         let expected = if ctx.is_duo() {
-            TborStatus::InvalidPermissions
+            TborStatus::SessionNotFound
         } else {
             TborStatus::SessionTransportError
         };

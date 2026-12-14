@@ -88,7 +88,7 @@ fuzz_target!(|ops: Vec<TestAppOps>| {
                             .session_close(pending_session_id)
                             .expect_err("SessionClose on a failed handshake should fail");
                         let expected = if secondary.is_duo() {
-                            TborStatus::InvalidPermissions
+                            TborStatus::SessionNotFound
                         } else {
                             TborStatus::SessionTransportError
                         };
