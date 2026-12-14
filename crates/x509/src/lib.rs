@@ -109,6 +109,7 @@ impl Drop for CertContext {
     #[allow(unsafe_code)]
     fn drop(&mut self) {
         if !self.ptr.is_null() {
+            // SAFETY: This wrapper owns the non-null certificate context and releases it once.
             let _free_result = unsafe { CertFreeCertificateContext(Some(self.ptr)) };
         }
     }
@@ -136,6 +137,7 @@ impl Drop for CertChain {
     #[allow(unsafe_code)]
     fn drop(&mut self) {
         if !self.ptr.is_null() {
+            // SAFETY: This wrapper owns the non-null chain context and releases it once.
             unsafe { CertFreeCertificateChain(self.ptr) };
         }
     }
@@ -153,6 +155,7 @@ struct CertStore {
 impl Drop for CertStore {
     #[allow(unsafe_code)]
     fn drop(&mut self) {
+        // SAFETY: This wrapper owns the successfully opened store and closes it once.
         let _free_result = unsafe { CertCloseStore(Some(self.store), 0) };
     }
 }
@@ -212,9 +215,11 @@ impl X509Certificate {
         // Retrieve the object's DER encodngina and pass it into
         // `CertCreateCertificateContext` to create a new `CERT_CONTEXT`.
         let der: &[u8] = self.as_der();
+        // SAFETY: The DER slice remains valid for the call, which copies its contents.
         let cert_ctx: *mut CERT_CONTEXT =
             unsafe { CertCreateCertificateContext(X509_ASN_ENCODING, der) };
         if cert_ctx.is_null() {
+            // SAFETY: GetLastError reads thread-local state and has no preconditions.
             let err = unsafe { GetLastError() };
             tracing::error!("CertCreateCertificateContext failed: {:?}", err);
             return Err(X509CertificateError::WinCertContextError);
@@ -243,6 +248,7 @@ impl X509CertificateOp for X509Certificate {
         // Call `CryptStringToBinaryA` once to determine how many bytes we need
         // to store the binary data.
         let mut der_len: u32 = 0;
+        // SAFETY: The input slice and writable length are valid; no output buffer is requested.
         let result = unsafe {
             CryptStringToBinaryA(
                 pem_bytes,
@@ -254,6 +260,7 @@ impl X509CertificateOp for X509Certificate {
             )
         };
         if result.is_err() {
+            // SAFETY: GetLastError reads thread-local state and has no preconditions.
             let err = unsafe { GetLastError() };
             tracing::error!("CryptStringToBinaryA (call #1) failed: {:?}", err);
             return Err(X509CertificateError::PemParseError);
@@ -262,6 +269,7 @@ impl X509CertificateOp for X509Certificate {
         // Allocate a buffer of the required size and call
         // `CryptStringToBinaryA` again to retrieve the binary data.
         let mut der = vec![0u8; der_len as usize];
+        // SAFETY: The input is unchanged and the output buffer has the queried capacity.
         let result = unsafe {
             CryptStringToBinaryA(
                 pem_bytes,
@@ -273,6 +281,7 @@ impl X509CertificateOp for X509Certificate {
             )
         };
         if result.is_err() {
+            // SAFETY: GetLastError reads thread-local state and has no preconditions.
             let err = unsafe { GetLastError() };
             tracing::error!("CryptStringToBinaryA (call #2) failed: {:?}", err);
             return Err(X509CertificateError::PemParseError);
@@ -306,12 +315,14 @@ impl X509CertificateOp for X509Certificate {
 
         // Within the `CERT_CONTEXT` object, look for the
         // `CERT_PUBLIC_KEY_INFO`. This contains information on the public key.
+        // SAFETY: The live certificate context owns its initialized CERT_INFO.
         let spki: CERT_PUBLIC_KEY_INFO =
             unsafe { (*(*cert_ctx.ptr).pCertInfo).SubjectPublicKeyInfo };
 
         // Invoke `CryptEncodeObjectEx` once to determine how many bytes we need
         // to store the DER encoding of the public key.
         let mut der_len: u32 = 0;
+        // SAFETY: The context keeps SPKI data alive; the writable length receives the size.
         let encode_result = unsafe {
             CryptEncodeObjectEx(
                 X509_ASN_ENCODING,
@@ -331,6 +342,7 @@ impl X509CertificateOp for X509Certificate {
         // Allocate a buffer and call `CryptEncodeObjectEx` again to retrieve
         // the DER encoding of the public key.
         let mut public_key_blob_data: Vec<u8> = vec![0u8; der_len as usize];
+        // SAFETY: SPKI data remains alive and the output buffer has the queried capacity.
         let encode_result = unsafe {
             CryptEncodeObjectEx(
                 X509_ASN_ENCODING,
@@ -393,6 +405,7 @@ impl X509CertificateOp for X509Certificate {
 
         // Create a memory store for intermediate and root certificates
         let cert_store = CertStore {
+            // SAFETY: The memory-store provider requires no provider-specific parameters.
             store: unsafe {
                 CertOpenStore(
                     CERT_STORE_PROV_MEMORY,
@@ -408,6 +421,7 @@ impl X509CertificateOp for X509Certificate {
         // Add certificates to store
         for cert in chain.iter().rev() {
             let context = cert.create_cert_context()?;
+            // SAFETY: Both handles are live; the store retains its own certificate reference.
             let res = unsafe {
                 CertAddCertificateContextToStore(
                     Some(cert_store.store),
@@ -417,6 +431,7 @@ impl X509CertificateOp for X509Certificate {
                 )
             };
             if res.is_err() {
+                // SAFETY: GetLastError reads thread-local state and has no preconditions.
                 let win_error = unsafe { GetLastError() };
                 tracing::error!("CertAddCertificateContextToStore failed: {:?}", win_error);
                 Err(X509CertificateError::StoreInitError)?;
@@ -431,6 +446,7 @@ impl X509CertificateOp for X509Certificate {
             ..Default::default()
         };
 
+        // SAFETY: The leaf, store, and parameters are live; the output pointer is writable.
         let res = unsafe {
             CertGetCertificateChain(
                 None,
@@ -446,6 +462,7 @@ impl X509CertificateOp for X509Certificate {
 
         if res.is_ok() && !chain_context.ptr.is_null() {
             // Check the chain trust status directly
+            // SAFETY: The successful call returned a non-null context owned by chain_context.
             let chain_trust_status = unsafe { (*chain_context.ptr).TrustStatus.dwErrorStatus };
 
             // Accept chains with no errors or only untrusted root error
@@ -735,6 +752,7 @@ impl Drop for LocalAllocBuf {
     #[allow(unsafe_code)]
     fn drop(&mut self) {
         if !self.ptr.is_null() {
+            // SAFETY: This wrapper owns the LocalAlloc buffer and frees it once.
             unsafe {
                 let _ = windows::Win32::Foundation::LocalFree(Some(
                     windows::Win32::Foundation::HLOCAL(self.ptr),
@@ -757,6 +775,7 @@ fn decode_alloc<T>(
 ) -> Result<(LocalAllocBuf, *const T), X509CertificateError> {
     let mut out_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
     let mut out_len: u32 = 0;
+    // SAFETY: Callers supply a CNG structure identifier; DER and allocation outputs are valid.
     let res = unsafe {
         CryptDecodeObjectEx(
             X509_ASN_ENCODING,
@@ -769,6 +788,7 @@ fn decode_alloc<T>(
         )
     };
     if res.is_err() || out_ptr.is_null() {
+        // SAFETY: GetLastError reads thread-local state and has no preconditions.
         let err = unsafe { GetLastError() };
         tracing::error!("CryptDecodeObjectEx failed: {:?}", err);
         return Err(map_err);
@@ -794,7 +814,9 @@ impl X509CsrOp for X509Csr {
             der_bytes,
             X509CertificateError::CsrDerParseError,
         )?;
+        // SAFETY: X509_CERT decodes to CERT_SIGNED_CONTENT_INFO owned by signed_buf.
         let tbs_blob: CRYPT_INTEGER_BLOB = unsafe { (*signed_ptr).ToBeSigned };
+        // SAFETY: CNG's decoded TBS blob spans cbData initialized bytes owned by signed_buf.
         let tbs_slice: &[u8] =
             unsafe { std::slice::from_raw_parts(tbs_blob.pbData, tbs_blob.cbData as usize) };
         let (_tbs_buf, _tbs_ptr) = decode_alloc::<CERT_REQUEST_INFO>(
@@ -816,7 +838,9 @@ impl X509CsrOp for X509Csr {
             &self.der,
             X509CertificateError::CsrDerParseError,
         )?;
+        // SAFETY: X509_CERT decodes to CERT_SIGNED_CONTENT_INFO owned by signed_buf.
         let tbs_blob: CRYPT_INTEGER_BLOB = unsafe { (*signed_ptr).ToBeSigned };
+        // SAFETY: CNG's decoded TBS blob spans cbData initialized bytes owned by signed_buf.
         let tbs_slice: &[u8] =
             unsafe { std::slice::from_raw_parts(tbs_blob.pbData, tbs_blob.cbData as usize) };
         let (tbs_buf, tbs_ptr) = decode_alloc::<CERT_REQUEST_INFO>(
@@ -825,11 +849,13 @@ impl X509CsrOp for X509Csr {
             X509CertificateError::CsrDerParseError,
         )?;
 
+        // SAFETY: The matching decode returned a CERT_REQUEST_INFO owned by live tbs_buf.
         let spki: CERT_PUBLIC_KEY_INFO = unsafe { (*tbs_ptr).SubjectPublicKeyInfo };
 
         // Two-pass CryptEncodeObjectEx — same idiom as
         // X509Certificate::get_public_key_der above.
         let mut out_len: u32 = 0;
+        // SAFETY: tbs_buf keeps SPKI data alive; the writable length receives the size.
         let res = unsafe {
             CryptEncodeObjectEx(
                 X509_ASN_ENCODING,
@@ -846,6 +872,7 @@ impl X509CsrOp for X509Csr {
             return Err(X509CertificateError::PublicKeyToDerError);
         }
         let mut spki_der: Vec<u8> = vec![0u8; out_len as usize];
+        // SAFETY: SPKI data remains alive and the output buffer has the queried capacity.
         let res = unsafe {
             CryptEncodeObjectEx(
                 X509_ASN_ENCODING,
@@ -881,7 +908,9 @@ impl X509CsrOp for X509Csr {
             &self.der,
             X509CertificateError::CsrDerParseError,
         )?;
+        // SAFETY: X509_CERT decodes to CERT_SIGNED_CONTENT_INFO owned by signed_buf.
         let tbs_blob: CRYPT_INTEGER_BLOB = unsafe { (*signed_ptr).ToBeSigned };
+        // SAFETY: CNG's decoded TBS blob spans cbData initialized bytes owned by signed_buf.
         let tbs_slice: &[u8] =
             unsafe { std::slice::from_raw_parts(tbs_blob.pbData, tbs_blob.cbData as usize) };
         let (tbs_buf, tbs_ptr) = decode_alloc::<CERT_REQUEST_INFO>(
@@ -889,12 +918,14 @@ impl X509CsrOp for X509Csr {
             tbs_slice,
             X509CertificateError::CsrDerParseError,
         )?;
+        // SAFETY: The matching decode returned a CERT_REQUEST_INFO owned by live tbs_buf.
         let mut spki: CERT_PUBLIC_KEY_INFO = unsafe { (*tbs_ptr).SubjectPublicKeyInfo };
 
         let mut der_blob = CRYPT_INTEGER_BLOB {
             cbData: self.der.len() as u32,
             pbData: self.der.as_ptr() as *mut u8,
         };
+        // SAFETY: The flags match the blob and SPKI types; their backing buffers remain live.
         let res = unsafe {
             CryptVerifyCertificateSignatureEx(
                 None,
