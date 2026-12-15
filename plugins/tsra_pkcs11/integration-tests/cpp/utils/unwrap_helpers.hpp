@@ -13,6 +13,7 @@
 /// reaches a key object, and so the way known-answer tests reach the token.
 
 #include <gtest/gtest.h>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,11 @@
 constexpr CK_ULONG kUnwrapKeyBits = 2048;
 /// The OAEP block that starts every CKM_RSA_AES_KEY_WRAP blob.
 constexpr size_t kOaepBlock = kUnwrapKeyBits / 8;
+
+/// An AES key wrap semiblock (RFC 3394), and the shortest key wrap with
+/// padding (RFC 5649): two of them.
+constexpr size_t kSemiblock = 8;
+constexpr size_t kKwpMinLen = 2 * kSemiblock;
 
 /// C_GenerateKeyPair with the one template the token accepts: the
 /// partition's unwrapping key as a public and a private object.
@@ -49,17 +55,22 @@ inline CK_RV gen_unwrapping_pair(
     return p11()->C_GenerateKeyPair(s, &mech, pub_tmpl, 3, priv_tmpl, 2, pub, priv);
 }
 
-/// The OpenSSL name of an OAEP hash mechanism.
+/// The OpenSSL name of a hash mechanism. Any other mechanism throws, which
+/// fails the test, so no test runs with a hash it did not ask for.
 inline const char *md_name(CK_MECHANISM_TYPE hash)
 {
     switch (hash)
     {
+    case CKM_SHA_1:
+        return "SHA1";
+    case CKM_SHA256:
+        return "SHA256";
     case CKM_SHA384:
         return "SHA384";
     case CKM_SHA512:
         return "SHA512";
     default:
-        return "SHA256";
+        throw std::invalid_argument("md_name: not a hash mechanism: " + std::to_string(hash));
     }
 }
 
@@ -169,21 +180,27 @@ inline CK_RV unwrap_key(
     );
 }
 
-/// The number of objects session `s` can see.
+/// The number of objects session `s` can see. A failed search fails the test
+/// instead of counting nothing.
 inline CK_ULONG count_objects(CK_SESSION_HANDLE s)
 {
     CK_ULONG total = 0;
-    if (p11()->C_FindObjectsInit(s, nullptr, 0) != CKR_OK)
+    CK_RV rv = p11()->C_FindObjectsInit(s, nullptr, 0);
+    EXPECT_CKR_OK(rv) << "a failed search counts nothing for the wrong reason";
+    if (rv != CKR_OK)
     {
         return 0;
     }
     CK_OBJECT_HANDLE batch[64];
     CK_ULONG n = 0;
-    while ((p11()->C_FindObjects(s, batch, 64, &n) == CKR_OK) && (n > 0))
+    rv = p11()->C_FindObjects(s, batch, std::size(batch), &n);
+    while ((rv == CKR_OK) && (n > 0))
     {
         total += n;
+        rv = p11()->C_FindObjects(s, batch, std::size(batch), &n);
     }
-    (void)p11()->C_FindObjectsFinal(s);
+    EXPECT_CKR_OK(rv) << "a failed search counts only part of the objects";
+    EXPECT_CKR_OK(p11()->C_FindObjectsFinal(s)) << "the search ends";
     return total;
 }
 

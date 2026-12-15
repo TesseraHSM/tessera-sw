@@ -94,18 +94,12 @@ pub(super) fn retrieve_private_key(
     dev: &<DdiTest as Ddi>::Dev,
     session_id: u16,
     key_id: u16,
-) -> Option<(DdiKeyType, Vec<u8>)> {
-    let resp = helper_get_priv_key(dev, Some(session_id), key_id);
-    if let Err(err) = &resp {
-        if is_unsupported_cmd(err) {
-            return None;
-        }
-    }
-    let resp = resp.unwrap();
-    Some((
+) -> (DdiKeyType, Vec<u8>) {
+    let resp = helper_get_priv_key(dev, Some(session_id), key_id).unwrap();
+    (
         resp.data.key_kind,
         resp.data.key_data.data()[..resp.data.key_data.len()].to_vec(),
-    ))
+    )
 }
 
 pub(super) fn ecc_sign_local(private_key: Vec<u8>, curve: EccCurve, digest: &[u8]) -> Vec<u8> {
@@ -212,9 +206,7 @@ pub(super) fn validate_variable_hmac_key(
     let key_len = random[0] % len_count + min_len;
     let key_id = create_hmac_key(session_id, key_type, dev, Some(key_len));
 
-    let Some((returned_type, raw_key)) = retrieve_private_key(dev, session_id, key_id) else {
-        return;
-    };
+    let (returned_type, raw_key) = retrieve_private_key(dev, session_id, key_id);
     assert_eq!(returned_type, key_type);
     assert_eq!(raw_key.len(), usize::from(key_len));
 

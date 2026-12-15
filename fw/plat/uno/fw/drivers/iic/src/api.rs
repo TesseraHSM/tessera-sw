@@ -4,6 +4,7 @@
 #![allow(unsafe_code)]
 
 use core::future::poll_fn;
+use core::task::Context;
 use core::task::Poll;
 
 use embassy_sync::waitqueue::WakerRegistration;
@@ -53,7 +54,8 @@ struct ChannelState {
 enum IcqPop {
     /// The ICQ is empty.
     Empty,
-    /// A failed entry was consumed and its slot recycled.
+    /// A failed entry was consumed and its slot recycled, or an entry that
+    /// names no receive buffer of this channel was dropped.
     Recycled,
     /// A successful entry was consumed.
     Ready(Received),
@@ -443,20 +445,13 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
     ///
     /// Waits until an ICQ entry is available, copies metadata into the
     /// IO_META sidecar, and returns the IO_SQ slot index. Failed
-    /// entries (status != 0) are silently recycled.
+    /// entries (status != 0) are silently recycled, and entries that name
+    /// no receive buffer of this channel are dropped.
     ///
     /// When done, call [`free_io`](Self::free_io) to return the slot
     /// and grant credit back.
     pub fn recv(&self) -> impl core::future::Future<Output = Received> + '_ {
-        poll_fn(move |cx| {
-            self.state.with(|s| match self.pop(s) {
-                IcqPop::Ready(rx) => Poll::Ready(rx),
-                IcqPop::Empty | IcqPop::Recycled => {
-                    s.waker.register(cx.waker());
-                    Poll::Pending
-                }
-            })
-        })
+        poll_fn(move |cx| self.state.with(|s| poll_icq(cx, s, DEPTH, |s| self.pop(s))))
     }
 
     /// Takes the next successful inbound IO already in the ICQ, without
@@ -480,7 +475,8 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
     /// A successful entry has its metadata persisted into the IO_META
     /// sidecar and its IO_SQ slot index returned. A failed entry
     /// (status != 0) is recycled: its buffer returns to the ISQ and its
-    /// credit to the source queue.
+    /// credit to the source queue. An entry whose buffer address is not one
+    /// of this channel's receive buffers is dropped.
     fn pop(&self, s: &mut ChannelState) -> IcqPop {
         if !self.icq_pending(s) {
             return IcqPop::Empty;
@@ -490,13 +486,36 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
         // SAFETY: The masked consumer index selects an available entry in the ICQ ring.
         let entry = unsafe { read_icq_entry(self.icq_ring.add(icq_slot)) };
 
-        let success = entry.status.success();
-        let index = self.buf_index(entry.buffer_addr());
-
         s.icq_head = (s.icq_head + 1) & Self::MASK;
         self.regs.icq_ch[self.channel as usize]
             .head
             .write(ICQ_CHANNEL_HEAD::HEAD.val(s.icq_head.into()));
+
+        // The buffer address comes from the hardware. Only one of this
+        // channel's receive buffers yields a valid slot index; any other
+        // address would index IO_META and the IO_SQ out of bounds. Drop such
+        // an entry: the buffer is not this channel's to post back to the
+        // ISQ, and nothing in the entry can be trusted to name the queue
+        // whose credit it took.
+        if !isq_addr_in_pool(
+            entry.addr_lo,
+            entry.addr_hi,
+            self.buf_addr(self.config.io_first),
+            self.buf_size,
+            u32::from(self.io_count()),
+        ) {
+            warn!(
+                "iic",
+                "recv dropped entry outside the buffer pool ch={} addr={:#x}:{:#x}",
+                self.channel,
+                entry.addr_hi,
+                entry.addr_lo
+            );
+            return IcqPop::Recycled;
+        }
+
+        let success = entry.status.success();
+        let index = self.buf_index(entry.buffer_addr());
 
         // Skip failed entries — recycle buffer and return credit
         if !success {
@@ -591,6 +610,35 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
     }
 }
 
+/// One [`IicDriver::recv`] poll: consumes ICQ entries with `pop` until one
+/// is ready or the ICQ is empty, but at most `budget` of them.
+///
+/// Entries behind a recycled one may already be in the ICQ with their
+/// interrupt taken, so a recycled entry does not end the poll. A recycled
+/// entry returns its credit, though, so a source whose IOs keep failing can
+/// refill the ICQ as fast as it is drained; the budget keeps such a stream
+/// from holding the cooperative executor. On reaching it the task wakes
+/// itself, so the next poll carries on without another interrupt.
+fn poll_icq(
+    cx: &mut Context<'_>,
+    s: &mut ChannelState,
+    budget: usize,
+    mut pop: impl FnMut(&mut ChannelState) -> IcqPop,
+) -> Poll<Received> {
+    for _ in 0..budget {
+        match pop(s) {
+            IcqPop::Ready(rx) => return Poll::Ready(rx),
+            IcqPop::Recycled => {}
+            IcqPop::Empty => {
+                s.waker.register(cx.waker());
+                return Poll::Pending;
+            }
+        }
+    }
+    cx.waker().wake_by_ref();
+    Poll::Pending
+}
+
 /// Pool slot written to ISQ entry `i` at init: the channel's `count` slots
 /// from `first` in turn. Entries from `count` on repeat earlier slots; they
 /// lie past the posted tail, so the hardware never takes them, but they keep
@@ -626,9 +674,121 @@ fn should_attach(fw_update: bool, already_enabled: bool, ours: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+    use std::task::Wake;
+    use std::task::Waker;
+
     use super::initial_slot;
     use super::isq_addr_in_pool;
+    use super::poll_icq;
     use super::should_attach;
+    use super::ChannelState;
+    use super::Context;
+    use super::IcqPop;
+    use super::Poll;
+    use super::Received;
+    use super::WakerRegistration;
+
+    /// Counts how often the task was woken.
+    struct CountingWaker(AtomicUsize);
+
+    impl Wake for CountingWaker {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn counting_waker() -> (Arc<CountingWaker>, Waker) {
+        let count = Arc::new(CountingWaker(AtomicUsize::new(0)));
+        (count.clone(), Waker::from(count))
+    }
+
+    fn channel_state() -> ChannelState {
+        ChannelState {
+            icq_head: 0,
+            icq_tail: 0,
+            isq_tail: 0,
+            waker: WakerRegistration::new(),
+        }
+    }
+
+    fn ready(index: u16) -> IcqPop {
+        IcqPop::Ready(Received {
+            index,
+            axi_id: 0,
+            queue_id: 0,
+        })
+    }
+
+    /// A run of recycled entries as long as the budget ends the poll, and the
+    /// task wakes itself: the next poll takes the valid entry queued behind
+    /// them without another interrupt.
+    #[test]
+    fn recv_poll_yields_at_budget_then_takes_queued_entry() {
+        const BUDGET: usize = 32;
+        let mut icq: VecDeque<IcqPop> = (0..BUDGET).map(|_| IcqPop::Recycled).collect();
+        icq.push_back(ready(7));
+        let (wakes, waker) = counting_waker();
+        let mut cx = Context::from_waker(&waker);
+        let mut s = channel_state();
+        let mut pops = 0;
+        let mut pop = |_: &mut ChannelState| {
+            pops += 1;
+            icq.pop_front().unwrap_or(IcqPop::Empty)
+        };
+
+        assert!(poll_icq(&mut cx, &mut s, BUDGET, &mut pop).is_pending());
+        assert_eq!(wakes.0.load(Ordering::SeqCst), 1);
+
+        assert!(matches!(
+            poll_icq(&mut cx, &mut s, BUDGET, &mut pop),
+            Poll::Ready(rx) if rx.index == 7
+        ));
+        assert_eq!(pops, BUDGET + 1);
+        assert_eq!(wakes.0.load(Ordering::SeqCst), 1);
+    }
+
+    /// A source whose IOs keep failing refills the ICQ as fast as it drains,
+    /// yet every poll stops after the budget.
+    #[test]
+    fn recv_poll_bounded_while_failed_entries_refill() {
+        const BUDGET: usize = 32;
+        let (wakes, waker) = counting_waker();
+        let mut cx = Context::from_waker(&waker);
+        let mut s = channel_state();
+        for poll in 1..=3 {
+            let mut pops = 0;
+            let p = poll_icq(&mut cx, &mut s, BUDGET, |_| {
+                pops += 1;
+                IcqPop::Recycled
+            });
+            assert!(p.is_pending());
+            assert_eq!(pops, BUDGET);
+            assert_eq!(wakes.0.load(Ordering::SeqCst), poll);
+        }
+    }
+
+    /// Recycled entries followed by an empty ICQ wait for the interrupt
+    /// rather than wake the task.
+    #[test]
+    fn recv_poll_waits_for_interrupt_when_empty() {
+        let mut icq = VecDeque::from([IcqPop::Recycled, IcqPop::Recycled]);
+        let (wakes, waker) = counting_waker();
+        let mut cx = Context::from_waker(&waker);
+        let mut s = channel_state();
+
+        let p = poll_icq(&mut cx, &mut s, 32, |_| {
+            icq.pop_front().unwrap_or(IcqPop::Empty)
+        });
+        assert!(p.is_pending());
+        assert_eq!(wakes.0.load(Ordering::SeqCst), 0);
+
+        s.waker.wake();
+        assert_eq!(wakes.0.load(Ordering::SeqCst), 1);
+    }
 
     /// The first `count` ISQ entries post each of the channel's slots once,
     /// and no entry addresses a slot outside the channel's range.

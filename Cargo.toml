@@ -219,7 +219,7 @@ junit-parser = "1.5.1"
 jzon = "0.12.5"
 libc = "0.2"
 libtest-mimic = "0.8.1"
-lit = "1.0.4"
+lit = { default-features = false, version = "1.0.4" }
 log = "0.4"
 minicbor = "0.19.1"
 nix = { default-features = false, version = "0.29" }
