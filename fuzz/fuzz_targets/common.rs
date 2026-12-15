@@ -117,8 +117,8 @@ pub fn import_rsa_private_key(
         .pub_key;
     assert_eq!(unwrapping_key.len(), 260);
     let mut public_key_be = Vec::with_capacity(unwrapping_key.len());
-    public_key_be.extend(unwrapping_key[..256].iter().rev());
-    public_key_be.extend(unwrapping_key[256..].iter().rev());
+    public_key_be.extend(dev_rev(&unwrapping_key[..256]));
+    public_key_be.extend(dev_rev(&unwrapping_key[256..]));
     let public_key =
         RsaPublicKey::from_hsm_bytes(&public_key_be).expect("parse unwrapping public key");
 
@@ -129,7 +129,7 @@ pub fn import_rsa_private_key(
         &kek,
     )
     .expect("RSA-OAEP wrap AES key");
-    encrypted_kek.reverse();
+    dev_rev_in_place(&mut encrypted_kek);
     let kek = AesKey::from_bytes(&kek).expect("construct AES key-encryption key");
     let encrypted_private_key =
         Encrypter::encrypt_vec(&mut AesKeyWrapPadAlgo::default(), &kek, &private_der)
