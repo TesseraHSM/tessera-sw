@@ -162,15 +162,17 @@ pub fn kdf_input(dev: &<DdiTest as Ddi>::Dev, session_id: u16, keys: &mut Vec<u1
     secret.data.key_id
 }
 
-/// `N` bytes counting up from `seed`, so byte-order bugs change the data.
-pub fn pattern<const N: usize>(seed: u8) -> [u8; N] {
-    core::array::from_fn(|i| seed.wrapping_add(i as u8))
+/// `N` random bytes for test inputs.
+pub fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut buf = [0u8; N];
+    tsra_crypto::Rng::rand_bytes(&mut buf).expect("generate random test data");
+    buf
 }
 
 pub fn assert_aes_key(dev: &<DdiTest as Ddi>::Dev, session_id: u16, key_id: u16) {
     let rev = Some(DdiApiRev { major: 1, minor: 0 });
-    let plaintext: [u8; 16] = pattern(0x42);
-    let iv = MborByteArray::from_slice(&pattern::<16>(0x90)).expect("AES IV");
+    let plaintext: [u8; 16] = random_bytes();
+    let iv = MborByteArray::from_slice(&random_bytes::<16>()).expect("AES IV");
     let encrypted = helper_aes_encrypt_decrypt(
         dev,
         Some(session_id),

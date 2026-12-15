@@ -101,7 +101,7 @@ fn test_ecc_generate_with_rollback_after_exhaust_keys() {
                     Some(session_id),
                     rev,
                     keys[0],
-                    MborByteArray::from_slice(&helper::pattern::<32>(0x5a))
+                    MborByteArray::from_slice(&helper::random_bytes::<32>())
                         .expect("SHA-256 digest"),
                     DdiHashAlgorithm::Sha256,
                 )
