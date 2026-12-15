@@ -136,7 +136,7 @@ impl<'a> Arbitrary<'a> for FuzzInput {
 #[derive(Debug, PartialEq, Eq)]
 enum Expected {
     Success,
-    Reject(Rejection),
+    Reject(TborRejection),
 }
 
 /// Repeat a bounded payload to reach interesting lengths even from short inputs.
@@ -242,8 +242,8 @@ fn check_request(ctx: &TestCtx, req: &TborMlDsaVerifyReq, bound_session: Option<
             panic!("ML-DSA verification unexpectedly succeeded; expected {status:?}");
         }
         (Expected::Reject(rejection), Err(err)) => match rejection {
-            Rejection::Host(status) => ctx.assert_unknown_session_rejects(&err, status),
-            Rejection::Fw(status) => assert_fw_rejects(&err, status),
+            TborRejection::Transport(status) => ctx.assert_unknown_session_rejects(&err, status),
+            TborRejection::Fw(status) => assert_fw_rejects(&err, status),
         },
     }
 }

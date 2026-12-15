@@ -24,7 +24,7 @@ use libfuzzer_sys::*;
 use tsra_crypto::aead_envelope;
 use tsra_ddi_interface::*;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::pqc::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
@@ -235,7 +235,7 @@ impl<'a, const MAX: usize> Arbitrary<'a> for BoundedBytes<MAX> {
 #[derive(Debug)]
 enum Expected {
     Success,
-    Status(Rejection),
+    Status(TborRejection),
     /// Arbitrary or altered envelopes may fail framing, scope resolution,
     /// or authentication; an authenticated forgery has negligible probability.
     BadKey,
@@ -605,8 +605,10 @@ fn check_result(
         Expected::Status(rejection) => {
             let err = result.expect_err("invalid decapsulation unexpectedly succeeded");
             match rejection {
-                Rejection::Host(status) => ctx.assert_unknown_session_rejects(&err, status),
-                Rejection::Fw(status) => assertions::assert_fw_rejects(&err, status),
+                TborRejection::Transport(status) => {
+                    ctx.assert_unknown_session_rejects(&err, status)
+                }
+                TborRejection::Fw(status) => assertions::assert_fw_rejects(&err, status),
             }
         }
         Expected::BadKey => {

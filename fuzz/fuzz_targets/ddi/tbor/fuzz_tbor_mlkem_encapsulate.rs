@@ -22,7 +22,7 @@ use libfuzzer_sys::*;
 use tsra_crypto as crypto;
 use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_codec::*;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::pqc::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
@@ -494,7 +494,7 @@ fn expected_rejection(
     request: &EncapsulateRequest,
     bound_session: Option<u16>,
     lifecycle: Lifecycle,
-) -> Option<Rejection> {
+) -> Option<TborRejection> {
     let req = &request.req;
     let Some(bound_session) = bound_session else {
         return Some(DdiStatus::FileHandleNoExistingSession.into());

@@ -12,7 +12,7 @@ mod common;
 use libfuzzer_sys::fuzz_target;
 use tsra_crypto::aead_envelope::*;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -232,12 +232,16 @@ fn expected_outcome(
     req: &TborHmacGenerateKeyReq,
     active_session_id: u16,
     input: &FuzzInput<'_>,
-) -> Result<(), Rejection> {
+) -> Result<(), TborRejection> {
     if input.scenario == Scenario::ClosedSession {
-        return Err(Rejection::Host(DdiStatus::FileHandleNoExistingSession));
+        return Err(TborRejection::Transport(
+            DdiStatus::FileHandleNoExistingSession,
+        ));
     }
     if req.session_id != active_session_id {
-        return Err(Rejection::Host(DdiStatus::FileHandleSessionIdDoesNotMatch));
+        return Err(TborRejection::Transport(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        ));
     }
     if input.scenario == Scenario::DefaultPsk {
         return Err(TborStatus::DefaultPskMustRotate.into());

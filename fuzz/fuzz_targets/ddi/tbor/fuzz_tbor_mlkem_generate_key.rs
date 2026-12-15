@@ -17,7 +17,7 @@ mod common;
 use libfuzzer_sys::arbitrary::*;
 use libfuzzer_sys::*;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::pqc::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
@@ -206,7 +206,7 @@ fn expected_rejection(
     closed: bool,
     default_psk: bool,
     fixture: FixtureState,
-) -> Option<Rejection> {
+) -> Option<TborRejection> {
     if closed {
         return Some(DdiStatus::FileHandleNoExistingSession.into());
     }

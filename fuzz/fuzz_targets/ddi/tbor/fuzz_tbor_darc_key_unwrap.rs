@@ -172,7 +172,7 @@ impl CoseMutation {
 #[derive(Clone, Copy, Debug)]
 enum Expected {
     Success,
-    Reject(Rejection),
+    Reject(TborRejection),
 }
 
 /// Big-endian field elements and independently computed wire public key.

@@ -20,7 +20,7 @@ use tsra_crypto::*;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_test_helpers::*;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_session_ex_crypto::seal_key_report_auth;
@@ -391,7 +391,7 @@ fn make_key(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) -> Key
 #[derive(Clone, Copy, Debug)]
 enum Expected {
     Success,
-    Status(Rejection),
+    Status(TborRejection),
     /// Arbitrary envelopes may fail framing, metadata, scope resolution, or GCM.
     MalformedKey,
 }

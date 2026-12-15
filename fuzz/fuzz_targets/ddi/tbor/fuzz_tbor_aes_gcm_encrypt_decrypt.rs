@@ -20,7 +20,7 @@ use libfuzzer_sys::*;
 use tsra_crypto::*;
 use tsra_ddi_interface::*;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -83,7 +83,7 @@ impl<'a> Arbitrary<'a> for FuzzInput {
 #[derive(Debug)]
 enum Expected {
     Success,
-    Status(Rejection),
+    Status(TborRejection),
     /// Arbitrary envelopes may fail framing, scope selection or authentication,
     /// but must never mask transport, driver or response-decoding failures.
     BadKey,
@@ -270,7 +270,7 @@ fn expected(
     scenario: u8,
     authentic: bool,
 ) -> Expected {
-    fn reject(status: impl Into<Rejection>) -> Expected {
+    fn reject(status: impl Into<TborRejection>) -> Expected {
         Expected::Status(status.into())
     }
     if active_sid.is_none() {
