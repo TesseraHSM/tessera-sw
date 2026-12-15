@@ -10,6 +10,7 @@ use clap::Parser;
 use xshell::cmd;
 use xshell::Shell;
 
+use crate::common::API_REV_2_0;
 use crate::Xtask;
 use crate::XtaskCtx;
 
@@ -58,8 +59,8 @@ impl Xtask for FuzzSmoke {
 
         for (index, target) in targets.split_whitespace().enumerate() {
             // Skip MBOR targets for the effective device revision.
-            if api_rev == Some("2_0") && target.starts_with("fuzz_mbor_") {
-                println!("Skipping {target} for API revision 2_0: MBOR targets are not supported on duo firmware");
+            if api_rev == Some(API_REV_2_0) && target.starts_with("fuzz_mbor_") {
+                println!("Skipping {target} for API revision {API_REV_2_0}: MBOR targets are not supported on duo firmware");
                 continue;
             }
 
