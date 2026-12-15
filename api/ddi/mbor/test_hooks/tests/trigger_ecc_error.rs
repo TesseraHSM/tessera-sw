@@ -38,9 +38,10 @@ use tsra_ddi_mbor_types::*;
 /// An ECC error type the firmware does not define.
 const UNKNOWN_ECC_ERROR_TYPE: u32 = 0x0102_0304;
 
-/// Types that are defined but not implemented return `UnsupportedCmd`, and
-/// an unknown type returns `InvalidArg`. Nothing is injected, so the device
-/// is not reset and the credential stays in place.
+/// Types that are defined but not implemented return `UnsupportedCmd`; an
+/// unknown type, or a DTCM error on a core without one, returns `InvalidArg`.
+/// Nothing is injected, so the device is not reset and the credential stays
+/// in place.
 #[test]
 fn test_trigger_ecc_error_rejected_types() {
     ddi_dev_test(
@@ -51,21 +52,31 @@ fn test_trigger_ecc_error_rejected_types() {
                 return;
             }
 
-            for (ecc_error_type, expected) in [
+            for (ecc_error_type, cpu_id, expected) in [
                 (
                     DdiTestActionEccErrorType::GsramDoubleBit,
+                    DdiTestActionSocCpuId::Hsm,
                     DdiStatus::UnsupportedCmd,
                 ),
                 (
                     DdiTestActionEccErrorType::CdmaSingleBit,
+                    DdiTestActionSocCpuId::Hsm,
                     DdiStatus::UnsupportedCmd,
                 ),
                 (
                     DdiTestActionEccErrorType::CdmaEccErrIntrCount,
+                    DdiTestActionSocCpuId::Hsm,
                     DdiStatus::UnsupportedCmd,
                 ),
                 (
                     DdiTestActionEccErrorType(UNKNOWN_ECC_ERROR_TYPE),
+                    DdiTestActionSocCpuId::Hsm,
+                    DdiStatus::InvalidArg,
+                ),
+                // Only Admin and HSM have a DTCM to inject into.
+                (
+                    DdiTestActionEccErrorType::DtcmDoubleBit,
+                    DdiTestActionSocCpuId::Fp0,
                     DdiStatus::InvalidArg,
                 ),
             ] {
@@ -74,12 +85,12 @@ fn test_trigger_ecc_error_rejected_types() {
                     session_id,
                     TestActionRequest::TriggerEccError(DdiTestActionEccErrorInfo {
                         ecc_error_type,
-                        cpu_id: DdiTestActionSocCpuId::Hsm,
+                        cpu_id,
                     }),
                 );
                 assert!(
                     matches!(resp, Err(DdiError::DdiStatus(status)) if status == expected),
-                    "TriggerEccError {ecc_error_type:?}: expected {expected:?}, got {resp:?}"
+                    "TriggerEccError {ecc_error_type:?} on {cpu_id:?}: expected {expected:?}, got {resp:?}"
                 );
             }
 
