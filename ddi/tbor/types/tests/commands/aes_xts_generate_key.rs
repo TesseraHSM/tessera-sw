@@ -62,6 +62,7 @@ fn roundtrip(ctx: &TestCtx, session_id: u16, scope: u8) {
 
 mod tests {
     use test_with_tracing::test;
+    use tsra_ddi_mbor_types::DdiStatus;
     use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
     use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
     use tsra_ddi_tbor_types::TborStatus;
@@ -121,7 +122,7 @@ mod tests {
         let ctx = TestCtx::new();
         let _session = finalized_co_session(&ctx);
         let req = generate_xts_key_req(u16::MAX, SCOPE_LOCAL);
-        ctx.expect_session_reject(&req, TborStatus::FileHandleSessionIdDoesNotMatch);
+        ctx.expect_session_reject(&req, DdiStatus::FileHandleSessionIdDoesNotMatch);
     }
 
     /// A zero session id is accepted after PartFinal and

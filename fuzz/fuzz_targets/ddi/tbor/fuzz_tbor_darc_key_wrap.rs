@@ -17,6 +17,7 @@ mod common;
 use libfuzzer_sys::*;
 use tsra_crypto::*;
 use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_fw_core_crypto_key_masking::aead::*;
@@ -570,15 +571,19 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
         }
         Scenario::MismatchedSession => {
             req.session_id ^= 1;
-            Some(TborStatus::FileHandleSessionIdDoesNotMatch)
+            ctx.expect_session_reject(&req, DdiStatus::FileHandleSessionIdDoesNotMatch);
+            session.close().expect("close early-gate session");
+            return;
         }
         Scenario::ArbitrarySession if input.session_id != req.session_id => {
             req.session_id = input.session_id;
-            Some(TborStatus::FileHandleSessionIdDoesNotMatch)
+            ctx.expect_session_reject(&req, DdiStatus::FileHandleSessionIdDoesNotMatch);
+            session.close().expect("close early-gate session");
+            return;
         }
         Scenario::ClosedSession => {
             session.close().expect("close before export");
-            assert_rejection(ctx, &req, TborStatus::SessionNotFound);
+            ctx.expect_session_reject(&req, DdiStatus::FileHandleNoExistingSession);
             return;
         }
         _ => None,

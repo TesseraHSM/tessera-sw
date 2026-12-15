@@ -9,6 +9,7 @@ mod common;
 use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::x509_fixture::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::tbor_int::U16;
@@ -409,11 +410,13 @@ fuzz_target!(|input: FuzzInput| {
             | Fault::OversizedReportLength
             | Fault::ReportIndexOutOfRange => Some(TborStatus::InvalidArg),
             Fault::ActiveCuSession => Some(TborStatus::InvalidPermissions),
-            Fault::InactiveCoSession => Some(TborStatus::SessionNotFound),
             _ => None,
         };
+        // The transport rejects a request for the closed session before firmware.
+        let host_reject = matches!(input.fault, Fault::InactiveCoSession)
+            .then_some(DdiStatus::FileHandleNoExistingSession);
 
-        let should_succeed = expected_reject.is_none();
+        let should_succeed = expected_reject.is_none() && host_reject.is_none();
         let missing_oob = matches!(input.fault, Fault::MissingOob);
         if should_succeed {
             let oob = evidence.oob_slices();
@@ -425,20 +428,19 @@ fuzz_target!(|input: FuzzInput| {
             for _ in 0..calls {
                 checked_success(ctx, &req, &oob);
             }
+        } else if let Some(status) = host_reject {
+            let oob = evidence.oob_slices();
+            let err = ctx
+                .tbor_oob(&req, &oob)
+                .expect_err("closed session must be rejected");
+            ctx.assert_rejects(&req, &err, status);
         } else {
             let status = expected_reject.expect("rejection classification set above");
             if missing_oob {
                 ctx.expect_fw_reject(&req, status);
             } else {
                 let oob = evidence.oob_slices();
-                if matches!(input.fault, Fault::InactiveCoSession) {
-                    let err = ctx
-                        .tbor_oob(&req, &oob)
-                        .expect_err("closed session must be rejected");
-                    assertions::assert_session_rejects(&err, ctx.device_status(&req, status));
-                } else {
-                    ctx.expect_fw_reject_oob(&req, &oob, status);
-                }
+                ctx.expect_fw_reject_oob(&req, &oob, status);
             }
         }
 

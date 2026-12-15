@@ -11,6 +11,7 @@ use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi_interface::*;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
@@ -71,7 +72,7 @@ fn round_trip(ctx: &TestCtx, input: &FuzzInput) {
         let err = ctx
             .session_close(session_id)
             .expect_err("SessionClose on a session that failed to open must fail");
-        ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+        ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleNoExistingSession);
     }
 }
 

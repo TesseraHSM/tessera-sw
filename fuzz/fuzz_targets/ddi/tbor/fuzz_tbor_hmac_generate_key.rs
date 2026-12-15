@@ -11,6 +11,8 @@ mod common;
 
 use libfuzzer_sys::fuzz_target;
 use tsra_crypto::aead_envelope::*;
+use tsra_ddi_mbor_types::DdiStatus;
+use tsra_ddi_tbor_test_harness::assertions::Rejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -230,32 +232,32 @@ fn expected_outcome(
     req: &TborHmacGenerateKeyReq,
     active_session_id: u16,
     input: &FuzzInput<'_>,
-) -> Result<(), TborStatus> {
+) -> Result<(), Rejection> {
     if input.scenario == Scenario::ClosedSession {
-        return Err(TborStatus::SessionNotFound);
+        return Err(Rejection::Host(DdiStatus::FileHandleNoExistingSession));
     }
     if req.session_id != active_session_id {
-        return Err(TborStatus::FileHandleSessionIdDoesNotMatch);
+        return Err(Rejection::Host(DdiStatus::FileHandleSessionIdDoesNotMatch));
     }
     if input.scenario == Scenario::DefaultPsk {
-        return Err(TborStatus::DefaultPskMustRotate);
+        return Err(TborStatus::DefaultPskMustRotate.into());
     }
     if req.key_label.len() > TBOR_KEY_LABEL_MAX_LEN {
-        return Err(TborStatus::TborInvalidFixedLength);
+        return Err(TborStatus::TborInvalidFixedLength.into());
     }
     if req.scope != common::KEY_SCOPE_SESSION && input.partition == PartitionState::BeforeFinal {
-        return Err(TborStatus::InvalidArg);
+        return Err(TborStatus::InvalidArg.into());
     }
     let (min, max, _) = hmac_variant(req.hash_algo).ok_or(TborStatus::InvalidArg)?;
     if !(min..=max).contains(&req.key_length) {
-        return Err(TborStatus::InvalidKeyLength);
+        return Err(TborStatus::InvalidKeyLength.into());
     }
     match req.scope {
         common::KEY_SCOPE_SESSION | common::KEY_SCOPE_EPHEMERAL | common::KEY_SCOPE_LOCAL => Ok(()),
         common::KEY_SCOPE_SECURITY_DOMAIN if input.partition == PartitionState::SecurityDomain => {
             Ok(())
         }
-        _ => Err(TborStatus::UnsupportedKeyScope),
+        _ => Err(TborStatus::UnsupportedKeyScope.into()),
     }
 }
 
@@ -307,13 +309,8 @@ fn run(input: &FuzzInput<'_>) {
         };
         match expected {
             Ok(()) => assert_success(ctx, &req, input.msg),
-            Err(status) => {
-                if input.scenario == Scenario::ClosedSession || req.session_id != active_session_id
-                {
-                    ctx.expect_session_reject(&req, status);
-                } else {
-                    ctx.expect_fw_reject(&req, status);
-                }
+            Err(rejection) => {
+                ctx.expect_session_reject(&req, rejection);
                 if session.is_some() && input.scenario != Scenario::DefaultPsk {
                     let follow_up = TborHmacGenerateKeyReq {
                         session_id: active_session_id,

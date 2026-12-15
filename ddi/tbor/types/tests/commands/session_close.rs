@@ -21,6 +21,7 @@
 //! per-test cleanup is required.
 
 use test_with_tracing::test;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::CO_PSK_ID as CO;
@@ -115,7 +116,14 @@ fn session_close_unknown_id() {
     let err = ctx
         .session_close(0xFFFF)
         .expect_err("close of unknown id must fail");
-    ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+    // The socket transport gates a Duo plaintext close on ownership alone,
+    // so it reports even a handle that holds no session as not owning it.
+    let host = if ctx.is_duo() {
+        DdiStatus::FileHandleSessionIdDoesNotMatch
+    } else {
+        DdiStatus::FileHandleNoExistingSession
+    };
+    ctx.assert_unknown_session_rejects(&err, host);
 }
 
 #[test(api_rev_at_least(1, 1))]
@@ -132,7 +140,7 @@ fn session_close_double_close() {
     let err = ctx
         .session_close(session_id)
         .expect_err("second close against the same id must fail");
-    ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleNoExistingSession);
 }
 
 // ---------------------------------------------------------------------------

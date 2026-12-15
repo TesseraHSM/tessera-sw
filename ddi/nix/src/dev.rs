@@ -31,7 +31,6 @@ use tsra_ddi_mbor_types::MborError;
 use tsra_ddi_mbor_types::SessionControlKind;
 use tsra_ddi_tbor_types::TborOpReq;
 use tsra_ddi_tbor_types::TborResp;
-use tsra_ddi_tbor_types::TborStatus;
 
 ///TsraCpGenericIoctlErrorKind
 /// Enumeration values for ioctl error status
@@ -907,37 +906,6 @@ impl DdiNixDev {
         Ok(ioctl_status)
     }
 
-    /// Same as [`Self::map_ioctl_status`] but for callers executing a
-    /// **TBOR** command. Driver-layer session-scoping rejections
-    /// (per-fd `TSRA_MAX_SESSIONS_PER_FD` bookkeeping — id mismatch,
-    /// limit reached) are surfaced as
-    /// `DdiError::TborStatus(TborStatus::FileHandle*)` instead of
-    /// `DdiError::DdiStatus(DdiStatus::FileHandle*)`, so callers see a
-    /// TBOR status for a TBOR command regardless of which layer of
-    /// the stack (driver vs FW) produced the rejection. The
-    /// `FileHandle*` variants exist in both `DdiStatus` and
-    /// `TborStatus` with identical numeric encodings, so this is a
-    /// pure type-level remap.
-    fn map_ioctl_status_tbor(&self, ioctl_status: u32) -> Result<u32, DdiError> {
-        match TsraCpGenericIoctlErrorKind::try_from(ioctl_status) {
-            Ok(TsraCpGenericIoctlErrorKind::SessionLimitReached) => {
-                return Err(DdiError::TborStatus(
-                    TborStatus::FileHandleSessionLimitReached,
-                ));
-            }
-            Ok(TsraCpGenericIoctlErrorKind::NoExistingSession) => {
-                return Err(DdiError::TborStatus(TborStatus::SessionNotFound));
-            }
-            Ok(TsraCpGenericIoctlErrorKind::SessionIdMismatch) => {
-                return Err(DdiError::TborStatus(
-                    TborStatus::FileHandleSessionIdDoesNotMatch,
-                ));
-            }
-            _ => {}
-        }
-        self.map_ioctl_status(ioctl_status)
-    }
-
     fn exec_secure_ioctl(
         &self,
         op: u32,
@@ -1035,7 +1003,7 @@ impl DdiNixDev {
         cmd.transport.tag = seal.tag;
         cmd.transport.iv = seal.iv;
         let result = submit(&mut cmd);
-        self.map_ioctl_status_tbor(cmd.generic.out_data.ioctl_status)?;
+        self.map_ioctl_status(cmd.generic.out_data.ioctl_status)?;
         result.map_err(DdiError::NixError)?;
         if cmd.generic.out_data.status != 0 {
             return Err(DdiError::DdiError(cmd.generic.out_data.status));
@@ -1161,7 +1129,7 @@ impl DdiNixDev {
             // guaranteed open for the duration of the call.
             let res = unsafe { tsra_ctrl_path_data_xfer(self.file.read().as_raw_fd(), &mut cmd) };
             if res.is_err() {
-                self.map_ioctl_status_tbor(cmd.generic_cmd.out_data.ioctl_status)?;
+                self.map_ioctl_status(cmd.generic_cmd.out_data.ioctl_status)?;
                 res.map_err(DdiError::NixError)?;
             }
             (
@@ -1178,7 +1146,7 @@ impl DdiNixDev {
             let res =
                 unsafe { tsra_ctrl_cmd_generic_ioctl(self.file.read().as_raw_fd(), &mut cmd) };
             if res.is_err() {
-                self.map_ioctl_status_tbor(cmd.out_data.ioctl_status)?;
+                self.map_ioctl_status(cmd.out_data.ioctl_status)?;
                 res.map_err(DdiError::NixError)?;
             }
             (

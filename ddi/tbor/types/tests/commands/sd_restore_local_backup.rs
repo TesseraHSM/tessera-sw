@@ -30,6 +30,7 @@
 //! * A tampered `sd_mk_backup` is rejected without publishing SDMK.
 
 use test_with_tracing::test;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_pta_chain;
 use tsra_ddi_tbor_test_harness::x509_fixture::pta_pub_from_csr;
@@ -611,7 +612,7 @@ fn sd_restore_local_backup_rejects_zero_session_id() {
             pok_local_backup: vec![0u8; MASKED_SD_LEN],
             sd_mk_backup: vec![0u8; SD_MK_BACKUP_LEN],
         },
-        TborStatus::SessionNotFound,
+        DdiStatus::FileHandleNoExistingSession,
     );
 }
 
@@ -754,7 +755,7 @@ fn sd_restore_local_backup_rejects_max_session_id() {
             pok_local_backup: vec![0u8; MASKED_SD_LEN],
             sd_mk_backup: vec![0u8; SD_MK_BACKUP_LEN],
         },
-        TborStatus::SessionNotFound,
+        DdiStatus::FileHandleNoExistingSession,
     );
 }
 

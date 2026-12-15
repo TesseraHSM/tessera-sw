@@ -14,6 +14,7 @@ mod common;
 use libfuzzer_sys::arbitrary::*;
 use libfuzzer_sys::*;
 use tsra_crypto::*;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::assertions::*;
 use tsra_ddi_tbor_test_harness::x509_fixture::*;
 use tsra_ddi_tbor_test_harness::*;
@@ -189,7 +190,7 @@ fn prepare_fixture<'ctx>(
 #[derive(Debug)]
 enum Expected {
     Success,
-    Reject(TborStatus),
+    Reject(Rejection),
 }
 
 /// Apply emulator ownership gates before dispatcher and handler gates.
@@ -199,24 +200,24 @@ enum Expected {
 /// must proceed normally. SecurityDomain is supported only after provisioning.
 fn expected_outcome(state: &FixtureState, req: &TborDarcKexKeyGenReq) -> Expected {
     if !state.session_bound {
-        return Expected::Reject(TborStatus::SessionNotFound);
+        return Expected::Reject(DdiStatus::FileHandleNoExistingSession.into());
     }
     if req.session_id != state.session_id {
-        return Expected::Reject(TborStatus::FileHandleSessionIdDoesNotMatch);
+        return Expected::Reject(DdiStatus::FileHandleSessionIdDoesNotMatch.into());
     }
     if state.default_psk {
-        return Expected::Reject(TborStatus::DefaultPskMustRotate);
+        return Expected::Reject(TborStatus::DefaultPskMustRotate.into());
     }
     if !state.crypto_officer {
-        return Expected::Reject(TborStatus::InvalidPermissions);
+        return Expected::Reject(TborStatus::InvalidPermissions.into());
     }
     if !state.partition_initialized {
-        return Expected::Reject(TborStatus::InvalidArg);
+        return Expected::Reject(TborStatus::InvalidArg.into());
     }
     match req.scope {
         common::KEY_SCOPE_EPHEMERAL | common::KEY_SCOPE_LOCAL => Expected::Success,
         common::KEY_SCOPE_SECURITY_DOMAIN if state.security_domain_provisioned => Expected::Success,
-        _ => Expected::Reject(TborStatus::UnsupportedKeyScope),
+        _ => Expected::Reject(TborStatus::UnsupportedKeyScope.into()),
     }
 }
 
@@ -293,7 +294,7 @@ fn run(input: FuzzInput) {
                 panic!("expected DarcKexKeyGen rejection {status:?}; {req:?}; {input:?}");
             }
             (Expected::Reject(status), Err(err)) => {
-                assert_session_rejects(&err, ctx.device_status(&req, status));
+                ctx.assert_rejects(&req, &err, status);
             }
         }
 

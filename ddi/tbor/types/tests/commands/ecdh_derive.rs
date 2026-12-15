@@ -20,6 +20,7 @@ use test_with_tracing::test;
 use tsra_crypto::EccCurve;
 use tsra_crypto::EccPrivateKey;
 use tsra_crypto::ExportableKey;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 use tsra_ddi_tbor_test_harness::SessionSuite;
@@ -411,7 +412,7 @@ fn ecdh_derive_unknown_session_rejected() {
             peer_pub_key: peer_pub,
             key_label: Vec::new(),
         },
-        TborStatus::FileHandleSessionIdDoesNotMatch,
+        DdiStatus::FileHandleSessionIdDoesNotMatch,
     );
 }
 

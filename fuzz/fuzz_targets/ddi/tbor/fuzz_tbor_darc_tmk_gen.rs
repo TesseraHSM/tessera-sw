@@ -19,6 +19,7 @@ mod common;
 use libfuzzer_sys::arbitrary::*;
 use libfuzzer_sys::*;
 use tsra_crypto::aead_envelope;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::assertions::*;
 use tsra_ddi_tbor_test_harness::x509_fixture::*;
 use tsra_ddi_tbor_test_harness::*;
@@ -199,6 +200,8 @@ fn prepare_fixture<'ctx>(
 enum Expected {
     Success,
     Reject(TborStatus),
+    /// The transport rejects the session before firmware sees the request.
+    Host(DdiStatus),
 }
 
 /// Apply emulator ownership, dispatcher PSK, and handler role/lifecycle gates.
@@ -207,10 +210,10 @@ enum Expected {
 /// partition without an SD fails before SDMK resolution, with InvalidArg.
 fn expected_outcome(state: &FixtureState, req: &TborDarcTmkGenReq) -> Expected {
     if !state.session_bound {
-        return Expected::Reject(TborStatus::SessionNotFound);
+        return Expected::Host(DdiStatus::FileHandleNoExistingSession);
     }
     if req.session_id != state.session_id {
-        return Expected::Reject(TborStatus::FileHandleSessionIdDoesNotMatch);
+        return Expected::Host(DdiStatus::FileHandleSessionIdDoesNotMatch);
     }
     if state.default_psk {
         return Expected::Reject(TborStatus::DefaultPskMustRotate);
@@ -312,6 +315,12 @@ fuzz_target!(|input: FuzzInput| {
             (Expected::Reject(status), Err(err)) => {
                 let status = ctx.device_status(&req, status);
                 assert_session_rejects(&err, status);
+            }
+            (Expected::Host(status), Ok(_)) => {
+                panic!("expected rejection {status:?}; {req:?}; {input:?}; {state:?}");
+            }
+            (Expected::Host(status), Err(err)) => {
+                ctx.assert_unknown_session_rejects(&err, status);
             }
         }
 
