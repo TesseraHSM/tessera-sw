@@ -28,6 +28,15 @@ both as host-side errors, for TBOR and MBOR alike:
 `DdiStatus::FileHandleSessionIdDoesNotMatch` and
 `DdiStatus::FileHandleNoExistingSession` respectively.
 
+Two kinds of request always get `TRANSPORT_SESSION_NOT_OWNED` for a session
+the connection does not own, even when it holds no session at all:
+
+- No-session commands that name a session (a session reopen and the
+  plaintext close), since a connection may send them before it holds one.
+- Bulk requests, which are checked separately: a session invalidated by a
+  reset gets `TRANSPORT_SESSION_NEEDS_RENEGOTIATION` instead. The device
+  driver's bulk path reports its own statuses.
+
 When a connection disconnects, only *its own* sessions are cleaned up (each is
 flush-closed), not the whole partition. An in-band `RequestFrame::Reset`
 (sent by `tsra_ddi_sock`'s client before each test, and available to any

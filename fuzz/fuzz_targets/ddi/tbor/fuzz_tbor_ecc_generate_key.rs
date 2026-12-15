@@ -21,7 +21,7 @@ use libfuzzer_sys::arbitrary::Unstructured;
 use libfuzzer_sys::fuzz_target;
 use tsra_crypto::*;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_fw_core_crypto_key_masking::aead;
@@ -231,19 +231,23 @@ fn expected_rejection(
     req: &TborEccGenerateKeyReq,
     session_id: u16,
     lifecycle: Lifecycle,
-) -> Option<Rejection> {
+) -> Option<TborRejection> {
     if lifecycle == Lifecycle::Closed {
-        Some(Rejection::Host(DdiStatus::FileHandleNoExistingSession))
+        Some(TborRejection::Transport(
+            DdiStatus::FileHandleNoExistingSession,
+        ))
     } else if req.session_id != session_id {
-        Some(Rejection::Host(DdiStatus::FileHandleSessionIdDoesNotMatch))
+        Some(TborRejection::Transport(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        ))
     } else if lifecycle == Lifecycle::DefaultPsk {
-        Some(Rejection::Fw(TborStatus::DefaultPskMustRotate))
+        Some(TborRejection::Fw(TborStatus::DefaultPskMustRotate))
     } else if req.key_label.len() > TBOR_KEY_LABEL_MAX_LEN {
-        Some(Rejection::Fw(TborStatus::TborInvalidFixedLength))
+        Some(TborRejection::Fw(TborStatus::TborInvalidFixedLength))
     } else if !matches!(req.curve, ECC_CURVE_P256 | ECC_CURVE_P384 | ECC_CURVE_P521) {
-        Some(Rejection::Fw(TborStatus::InvalidArg))
+        Some(TborRejection::Fw(TborStatus::InvalidArg))
     } else if req.key_usage != KEY_USAGE_SIGN && req.key_usage != KEY_USAGE_DERIVE {
-        Some(Rejection::Fw(TborStatus::InvalidPermissions))
+        Some(TborRejection::Fw(TborStatus::InvalidPermissions))
     } else {
         let available = match req.scope {
             common::KEY_SCOPE_SESSION => true,
@@ -256,7 +260,7 @@ fn expected_rejection(
         if available {
             None
         } else {
-            Some(Rejection::Fw(TborStatus::UnsupportedKeyScope))
+            Some(TborRejection::Fw(TborStatus::UnsupportedKeyScope))
         }
     }
 }

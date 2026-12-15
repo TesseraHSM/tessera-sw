@@ -48,7 +48,7 @@ use crate::api_rev::helper_api_rev_tbor;
 use crate::assertions::assert_fw_rejects;
 use crate::assertions::assert_session_rejects;
 use crate::assertions::assert_tbor_decode_error;
-use crate::assertions::Rejection;
+use crate::assertions::TborRejection;
 use crate::fixture::open_dev;
 use crate::fixture::open_dev_secondary;
 use crate::fixture::open_dev_with_path;
@@ -238,7 +238,7 @@ impl TestCtx {
     ///
     /// A transport that checks session ownership rejects the command before
     /// firmware sees it, with the host-side status `host` (see
-    /// [`Rejection::Host`]). A transport that forwards it lets firmware
+    /// [`TborRejection::Transport`]). A transport that forwards it lets firmware
     /// reject it with [`Self::unknown_session_status`], except that on Duo a
     /// plaintext close reaches the stale-slot policy, which rejects it with
     /// `SessionNotFound`.
@@ -304,9 +304,9 @@ impl TestCtx {
 
     /// Expect a session rejection from firmware or the socket ownership gate.
     ///
-    /// A [`Rejection::Fw`] status is the one firmware would report; the
+    /// A [`TborRejection::Fw`] status is the one firmware would report; the
     /// device reports [`Self::device_status`] for a command it receives
-    /// unsealed. A [`Rejection::Host`] status is the transport's own
+    /// unsealed. A [`TborRejection::Transport`] status is the transport's own
     /// rejection; for a command the device receives unsealed it is checked
     /// with [`Self::assert_unknown_session_rejects`], so a transport that
     /// forwards the command (Duo) lets firmware reject it instead.
@@ -314,7 +314,7 @@ impl TestCtx {
     pub fn expect_session_reject<R: TborOpReq>(
         &self,
         req: &R,
-        expected: impl Into<Rejection>,
+        expected: impl Into<TborRejection>,
     ) -> DdiError
     where
         R::OpResp: core::fmt::Debug,
@@ -333,16 +333,16 @@ impl TestCtx {
         &self,
         req: &R,
         err: &DdiError,
-        expected: impl Into<Rejection>,
+        expected: impl Into<TborRejection>,
     ) {
         match expected.into() {
-            Rejection::Fw(status) => {
+            TborRejection::Fw(status) => {
                 assert_session_rejects(err, self.device_status(req, status));
             }
-            Rejection::Host(status) if self.dev.sends_unsealed_session_cmd(req) => {
+            TborRejection::Transport(status) if self.dev.sends_unsealed_session_cmd(req) => {
                 self.assert_unknown_session_rejects(err, status);
             }
-            Rejection::Host(status) => assert_session_rejects(err, status),
+            TborRejection::Transport(status) => assert_session_rejects(err, status),
         }
     }
 

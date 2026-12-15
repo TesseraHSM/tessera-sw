@@ -23,7 +23,7 @@ use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_fw_core_crypto_key_masking::aead;
@@ -321,9 +321,11 @@ fn expected_outcome(
     session_id: u16,
     partition: Partition,
     secret_error: Option<TborStatus>,
-) -> Result<usize, Rejection> {
+) -> Result<usize, TborRejection> {
     if req.session_id != session_id {
-        return Err(Rejection::Host(DdiStatus::FileHandleSessionIdDoesNotMatch));
+        return Err(TborRejection::Transport(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        ));
     }
     // Host derives do not enforce these bounds; firmware decode_mut does.
     if !(CONCAT_MASKED_SECRET_MIN_LEN..=CONCAT_MASKED_SECRET_MAX_LEN)
@@ -354,14 +356,14 @@ fn assert_rejection(
     ctx: &TestCtx,
     req: &TborConcatKdfDeriveReq,
     err: &DdiError,
-    expected: Rejection,
+    expected: TborRejection,
 ) {
     let expected = match expected {
-        Rejection::Fw(status) => Rejection::Fw(ctx.device_status(req, status)),
+        TborRejection::Fw(status) => TborRejection::Fw(ctx.device_status(req, status)),
         host => host,
     };
     match (err, expected) {
-        (DdiError::DdiError(code), Rejection::Fw(status))
+        (DdiError::DdiError(code), TborRejection::Fw(status))
             if status != TborStatus::SessionTransportError =>
         {
             assert_eq!(*code, status.0, "wrong backend status")
@@ -503,7 +505,7 @@ fn run(input: &FuzzInput<'_>, ctx: &TestCtx) {
     // need authentic IKM. Earlier rejections use the schema-sized placeholder.
     if matches!(
         expected_outcome(&req, session.session_id, partition, secret_error),
-        Ok(_) | Err(Rejection::Fw(TborStatus::UnsupportedKeyScope))
+        Ok(_) | Err(TborRejection::Fw(TborStatus::UnsupportedKeyScope))
     ) {
         let secret_len = req.masked_secret.len();
         req.masked_secret = make_secret(

@@ -20,7 +20,7 @@ use tsra_crypto::*;
 use tsra_ddi_interface::*;
 use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_codec::*;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::pqc::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
@@ -182,7 +182,7 @@ impl<'a> Arbitrary<'a> for FuzzInput {
 #[derive(Debug)]
 enum Expected {
     Success,
-    Reject(Rejection),
+    Reject(TborRejection),
     /// Header, metadata framing, scope, or authentication rejection only.
     BadEnvelope,
 }
@@ -529,8 +529,10 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
         Expected::Reject(rejection) => {
             let err = result.expect_err("invalid ML-DSA sign unexpectedly succeeded");
             match rejection {
-                Rejection::Host(status) => ctx.assert_unknown_session_rejects(&err, status),
-                Rejection::Fw(status) => assertions::assert_fw_rejects(&err, status),
+                TborRejection::Transport(status) => {
+                    ctx.assert_unknown_session_rejects(&err, status)
+                }
+                TborRejection::Fw(status) => assertions::assert_fw_rejects(&err, status),
             }
         }
         Expected::BadEnvelope => {

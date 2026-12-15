@@ -25,7 +25,7 @@ use tsra_ddi_interface::DdiError;
 use tsra_ddi_interface::DdiResult;
 use tsra_ddi_mbor_types::AES_BLOCK_SIZE;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_fw_core_crypto_key_masking::aead::MaskedKeyMetadata;
@@ -627,12 +627,12 @@ fn run_case(ctx: &TestCtx, input: &FuzzInput) {
     } else {
         Some(session)
     };
-    let expected: Option<Rejection> = if closed {
+    let expected: Option<TborRejection> = if closed {
         Some(DdiStatus::FileHandleNoExistingSession.into())
     } else if req.session_id != active {
         Some(DdiStatus::FileHandleSessionIdDoesNotMatch.into())
     } else {
-        expected_blob(&req.masked_key, &original, scope, changed_session_key).map(Rejection::Fw)
+        expected_blob(&req.masked_key, &original, scope, changed_session_key).map(TborRejection::Fw)
     };
     match expected {
         Some(rejection) => {
