@@ -423,7 +423,7 @@ impl AnonMap {
             .ok()?;
         let mut entry = [0u8; 8];
         pagemap.read_exact(&mut entry).ok()?;
-        Some(u64::from_le_bytes(entry))
+        Some(u64::from_ne_bytes(entry))
     }
 }
 
@@ -458,9 +458,23 @@ fn device_written_oob_pages_are_private_before_pinning() {
         eprintln!("skipping: pagemap unreadable or the kernel did not map the zero page");
         return;
     }
-    let oob = oob_for_ioctl(&mut [TborOobItem::Out(map.tail(off))]);
-    assert_eq!((oob.len(), oob[0].len, oob[0].dev_write), (1, len, true));
-    assert_eq!(oob[0].addr as usize, base + off);
+    // Split into IOCTL-sized items so larger host pages stay within limits.
+    let max = TSRA_MAX_DATA_XFER_PER_BUFFER as usize;
+    let mut items: Vec<_> = map
+        .tail(off)
+        .chunks_mut(max)
+        .map(TborOobItem::Out)
+        .collect();
+    let oob = oob_for_ioctl(&mut items);
+    drop(items);
+    assert_eq!(oob.len(), len.div_ceil(max));
+    for (k, item) in oob.iter().enumerate() {
+        assert_eq!(
+            (item.addr as usize, item.len, item.dev_write),
+            (base + off + k * max, max.min(len - k * max), true),
+            "item {k}"
+        );
+    }
     for i in 0..PAGES {
         let f = map.flags(i).expect("pagemap entry");
         assert_eq!(
