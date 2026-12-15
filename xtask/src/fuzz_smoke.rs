@@ -34,6 +34,18 @@ impl Xtask for FuzzSmoke {
         let sh = Shell::new()?;
         let rust_toolchain = sh.var("RUST_TOOLCHAIN").map(|s| format!("+{s}")).ok();
 
+        // Elevate warnings to errors, but do not clobber existing RUSTFLAGS (e.g., custom linker)
+        let existing = sh.var("RUSTFLAGS").unwrap_or_default();
+        let new_rf = if existing.trim().is_empty() {
+            "-D warnings".to_string()
+        } else {
+            format!("{existing} -D warnings")
+        };
+        sh.set_var("RUSTFLAGS", new_rf);
+
+        // Elevate cargo build warnings to errors
+        sh.set_var("CARGO_BUILD_WARNINGS", "deny");
+
         crate::common::prepare_test_env(
             &sh,
             &rust_toolchain,
