@@ -14,6 +14,7 @@
 //! * Role access — Crypto-User sessions can also fetch the key.
 
 use test_with_tracing::test;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::dev_rev;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 use tsra_ddi_tbor_test_harness::SessionSuite;
@@ -143,7 +144,7 @@ fn get_unwrapping_key_closed_session_rejected() {
 
     ctx.expect_session_reject(
         &TborGetUnwrappingKeyReq { session_id },
-        TborStatus::SessionNotFound,
+        DdiStatus::FileHandleNoExistingSession,
     );
 }
 
@@ -259,7 +260,7 @@ fn get_unwrapping_key_unknown_session_rejected() {
         &TborGetUnwrappingKeyReq {
             session_id: u16::MAX,
         },
-        TborStatus::SessionNotFound,
+        DdiStatus::FileHandleNoExistingSession,
     );
 }
 

@@ -28,6 +28,7 @@
 
 use rand::RngExt;
 use test_with_tracing::test;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_types::TborAesEncryptDecryptReq;
 use tsra_ddi_tbor_types::TborAesEncryptDecryptResp;
@@ -884,7 +885,7 @@ fn aes_encrypt_decrypt_rejects_invalid_session() {
         iv: random_iv(),
     };
 
-    ctx.expect_session_reject(&req, TborStatus::FileHandleSessionIdDoesNotMatch);
+    ctx.expect_session_reject(&req, DdiStatus::FileHandleSessionIdDoesNotMatch);
 }
 
 /// Decodes a hex string into bytes.

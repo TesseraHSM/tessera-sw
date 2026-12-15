@@ -249,9 +249,7 @@ fn test_reopen_session_restores_socket_bulk_access() {
             let foreign = ddi.open_dev(path).expect("foreign connection");
             assert!(matches!(
                 foreign.exec_op_mbor(&request, &mut None),
-                Err(DdiError::DdiStatus(
-                    DdiStatus::FileHandleSessionIdDoesNotMatch
-                ))
+                Err(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession))
             ));
             let reopened = dev
                 .exec_op_mbor(&request, &mut None)

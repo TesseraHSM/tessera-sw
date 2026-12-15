@@ -10,7 +10,9 @@ use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
+use tsra_ddi_tbor_test_harness::assertions::assert_session_rejects;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -30,17 +32,16 @@ fn run(ops: Vec<TestAppOps>) {
         for op in ops.iter().take(MAX_OPS) {
             match op {
                 TestAppOps::OpenSession(user_id, pin) => {
-                    // Socket connections allow multiple sessions, so the
-                    // bootstrap's occupied CO slot is the limiting factor.
-                    let expected_status = if tsra_ddi::sock_selected() {
-                        TborStatus::VaultSessionLimitReached
-                    } else {
-                        TborStatus::FileHandleSessionLimitReached
-                    };
                     let error = ctx
                         .session_open_init(CO_PSK_ID, SessionSuite::EcdhP384)
                         .expect_err("a second CO session should hit the session limit");
-                    assert_fw_rejects(&error, expected_status);
+                    // Socket connections allow multiple sessions, so the
+                    // bootstrap's occupied CO slot is the limiting factor.
+                    if tsra_ddi::sock_selected() {
+                        assert_fw_rejects(&error, TborStatus::VaultSessionLimitReached);
+                    } else {
+                        assert_session_rejects(&error, DdiStatus::FileHandleSessionLimitReached);
+                    }
 
                     // The bootstrap occupies the single CO slot. Open the
                     // secondary session as CU so Phase 1 can reach Phase 2.
@@ -87,8 +88,10 @@ fn run(ops: Vec<TestAppOps>) {
                         let error = secondary
                             .session_close(pending_session_id)
                             .expect_err("SessionClose on a failed handshake should fail");
-                        secondary
-                            .assert_unknown_session_rejects(&error, TborStatus::SessionNotFound);
+                        secondary.assert_unknown_session_rejects(
+                            &error,
+                            DdiStatus::FileHandleNoExistingSession,
+                        );
                     }
                 }
                 TestAppOps::CloseSession(session_id) => {
@@ -102,7 +105,7 @@ fn run(ops: Vec<TestAppOps>) {
                             );
                             file_handle.assert_unknown_session_rejects(
                                 &error,
-                                TborStatus::FileHandleSessionIdDoesNotMatch,
+                                DdiStatus::FileHandleSessionIdDoesNotMatch,
                             );
                             file_handle
                                 .session_close(opened_session_id)

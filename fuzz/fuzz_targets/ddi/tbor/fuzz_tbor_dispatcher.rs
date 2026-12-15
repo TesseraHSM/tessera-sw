@@ -126,9 +126,10 @@ fuzz_target!(|input: FuzzInput| {
                 }
                 Err(tsra_ddi_interface::DdiError::TborEncodeError) => {}
                 Err(err) if req.session_id != session.session_id => {
-                    assertions::assert_session_rejects(
+                    ctx.assert_rejects(
+                        &req,
                         &err,
-                        ctx.device_status(&req, TborStatus::FileHandleSessionIdDoesNotMatch),
+                        tsra_ddi_mbor_types::DdiStatus::FileHandleSessionIdDoesNotMatch,
                     );
                 }
                 Err(tsra_ddi_interface::DdiError::TborStatus(_)) => {}

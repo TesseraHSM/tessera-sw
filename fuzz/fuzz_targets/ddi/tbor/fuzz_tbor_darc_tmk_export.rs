@@ -18,6 +18,7 @@ mod common;
 
 use libfuzzer_sys::*;
 use tsra_crypto::*;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::assertions::*;
 use tsra_ddi_tbor_test_harness::x509_fixture::*;
 use tsra_ddi_tbor_test_harness::*;
@@ -143,6 +144,8 @@ enum EnvelopeOutcome {
 enum Expected {
     Success,
     Reject(TborStatus),
+    /// The transport rejects the session before firmware sees the request.
+    Host(DdiStatus),
 }
 
 /// Return certificate-format coordinates for a host-owned P-384 key.
@@ -321,12 +324,16 @@ fn execute<R: TborOpReq<OpResp = TborDarcTmkExportResp>>(
             assert_session_rejects(&err, status);
             None
         }
+        (Expected::Host(status), Err(err)) => {
+            ctx.assert_unknown_session_rejects(&err, status);
+            None
+        }
         (Expected::Success, Err(err)) => panic!(
             "{:?} controls={} offset={} expected success: {err}",
             input.scenario, input.controls, input.offset,
         ),
-        (Expected::Reject(status), Ok(_)) => panic!(
-            "{:?} controls={} offset={} unexpectedly accepted, expected {status:?}",
+        (expected, Ok(_)) => panic!(
+            "{:?} controls={} offset={} unexpectedly accepted, expected {expected:?}",
             input.scenario, input.controls, input.offset,
         ),
     }
@@ -440,10 +447,10 @@ fn early_case(ctx: &TestCtx, input: &FuzzInput<'_>) -> bool {
         }],
     };
     let mut session = Some(session);
-    let status = match input.scenario {
+    let expected = match input.scenario {
         Scenario::MismatchedSession => {
             req.session_id ^= 1;
-            TborStatus::FileHandleSessionIdDoesNotMatch
+            Expected::Host(DdiStatus::FileHandleSessionIdDoesNotMatch)
         }
         Scenario::ClosedSession => {
             session
@@ -451,10 +458,10 @@ fn early_case(ctx: &TestCtx, input: &FuzzInput<'_>) -> bool {
                 .expect("live session")
                 .close()
                 .expect("close session");
-            TborStatus::SessionNotFound
+            Expected::Host(DdiStatus::FileHandleNoExistingSession)
         }
-        Scenario::CryptoUser => TborStatus::InvalidPermissions,
-        Scenario::DefaultPsk => TborStatus::DefaultPskMustRotate,
+        Scenario::CryptoUser => Expected::Reject(TborStatus::InvalidPermissions),
+        Scenario::DefaultPsk => Expected::Reject(TborStatus::DefaultPskMustRotate),
         Scenario::Initializing => {
             let pota = CaKey::generate();
             ctx.part_init(
@@ -463,15 +470,15 @@ fn early_case(ctx: &TestCtx, input: &FuzzInput<'_>) -> bool {
                 &common::known_good_part_policy(pota.spki_thumbprint()),
             )
             .expect("initializing partition");
-            TborStatus::InvalidArg
+            Expected::Reject(TborStatus::InvalidArg)
         }
         Scenario::NoSecurityDomain => {
             common::finalize_partition(ctx, session.as_ref().expect("live session").handshake());
-            TborStatus::InvalidArg
+            Expected::Reject(TborStatus::InvalidArg)
         }
-        _ => TborStatus::InvalidArg,
+        _ => Expected::Reject(TborStatus::InvalidArg),
     };
-    execute(ctx, &req, None, Expected::Reject(status), input);
+    execute(ctx, &req, None, expected, input);
     if let Some(session) = session {
         session.close().expect("close gating session");
     }
@@ -638,7 +645,7 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
             ctx,
             &req,
             None,
-            Expected::Reject(TborStatus::FileHandleSessionIdDoesNotMatch),
+            Expected::Host(DdiStatus::FileHandleSessionIdDoesNotMatch),
             input,
         );
         session.close().expect("close arbitrary-ID session");

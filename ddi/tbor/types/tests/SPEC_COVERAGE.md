@@ -87,8 +87,8 @@ All test names below are relative to the
 | Happy path on Active CU session | ✅ | `session_close::session_close_cu_plaintext_active` |  |
 | Happy path on Active CO session | ✅ | `session_close::session_close_co_authenticated_active` |  |
 | Close a Pending-only slot (between Init and Finish) | ✅ | `session_close::session_close_pending_slot` |  |
-| Unknown `session_id` → rejection | ✅ | `session_close::session_close_unknown_id` | Firmware `SessionNotFound`, or socket ownership rejection before firmware |
-| Double-close of the same id → rejection | ✅ | `session_close::session_close_double_close` | Firmware `SessionNotFound`, or socket ownership rejection before firmware |
+| Unknown `session_id` → rejection | ✅ | `session_close::session_close_unknown_id` | Host `FileHandleNoExistingSession` (`FileHandleSessionIdDoesNotMatch` from the Duo socket close gate), or firmware `SessionNotFound` |
+| Double-close of the same id → rejection | ✅ | `session_close::session_close_double_close` | Firmware `SessionNotFound`, or host `FileHandleNoExistingSession` before firmware |
 | Slot is freed for subsequent open after close | ✅ | `session_close::session_close_then_reopen` |  |
 | Default-PSK gate bypass (E2, both roles) | ✅ | `default_psk_gate::default_psk_gate_session_close_bypass_emu` |  |
 
@@ -215,12 +215,12 @@ The tests run on silicon as well as the emulator.
 |---|---|---|---|
 | SHA-1, SHA-256, SHA-384, and SHA-512 match the host implementation for empty, short, and longer messages | ✅ 🔁 | `hash::hash_matches_host_all_algos` | Loops over all four algorithms via `HASH_ALGOS` and varied message sizes |
 | Unsupported hash algorithm is rejected with `InvalidArg` | ✅ | `hash::hash_unknown_algo_rejected` | Uses unsupported discriminant `255` (`u8::MAX`) |
-| Unknown session id is rejected with `SessionNotFound` | ✅ | `hash::hash_invalid_session_id_rejected` | Rotates the CU PSK and closes the bootstrap session before sending `u16::MAX` with no active session |
+| Unknown session id is rejected with host `FileHandleNoExistingSession` | ✅ | `hash::hash_invalid_session_id_rejected` | Rotates the CU PSK and closes the bootstrap session before sending `u16::MAX` with no active session |
 | Multiple invalid algorithm discriminants are rejected with `InvalidArg` | ✅ 🔁 | `hash::hash_invalid_algos_rejected` | Rejects `4`–`6` (reserved for SHA-3), `9`, `127`, and `255`; `0` is SHA-1 |
 | Arbitrary binary input hashes correctly | ✅ 🔁 | `hash::hash_binary_message_matches_host` | Includes `0x00`, `0x80`, and `0xff` bytes |
 | Different messages produce different digests | ✅ 🔁 | `hash::hash_different_messages_produce_different_digests` | Exercises all four supported algorithms |
 | SHA padding and compression-block boundaries match the host | ✅ 🔁 | `hash::hash_block_boundary_lengths_match_host` | Covers 55/56, 63/64/65, 111/112, and 127/128/129-byte boundaries |
-| Closed session is rejected with `SessionNotFound` | ✅ | `hash::hash_closed_session_rejected` | Hash request is sent after closing the CO session |
+| Closed session is rejected with host `FileHandleNoExistingSession` | ✅ | `hash::hash_closed_session_rejected` | Hash request is sent after closing the CO session |
 | Same message hashes correctly under each supported algorithm | ✅ 🔁 | `hash::hash_same_message_different_algos` | Also verifies 20/32/48/64-byte digest lengths |
 | One-bit input change produces a different digest | ✅ 🔁 | `hash::hash_one_bit_message_change_changes_digest` | Both results are independently checked against the host |
 | Rotated Crypto-User session may execute Hash | ✅ 🔁 | `hash::hash_crypto_user_session_matches_host` | Exercises SHA-1, SHA-256, SHA-384, and SHA-512 |
@@ -321,11 +321,11 @@ and Crypto-User sessions after the applicable PSK has been rotated.
 | Happy path returns a well-formed RSA-2048 unwrapping public key | ✅ | `get_unwrapping_key::get_unwrapping_key_returns_rsa_pub_key` | Verifies 260-byte wire length, 2048-bit odd modulus, and exponent 65537 |
 | Repeated calls in the same CO session return the same partition key | ✅ | `get_unwrapping_key::get_unwrapping_key_is_stable` | Confirms the key is stable rather than regenerated per request |
 | Rotated Crypto-User session may fetch the unwrapping key | ✅ | `get_unwrapping_key::get_unwrapping_key_available_to_cu` | Also validates the returned RSA public-key structure |
-| Closed session is rejected with `SessionNotFound` | ✅ | `get_unwrapping_key::get_unwrapping_key_closed_session_rejected` | Request is issued after closing a valid CO session |
+| Closed session is rejected with host `FileHandleNoExistingSession` | ✅ | `get_unwrapping_key::get_unwrapping_key_closed_session_rejected` | Request is issued after closing a valid CO session |
 | Unwrapping key remains stable across separate CO sessions | ✅ | `get_unwrapping_key::get_unwrapping_key_stable_across_co_sessions` | Closes and reopens CO under the rotated PSK |
 | CO and CU sessions observe the same partition unwrapping key | ✅ | `get_unwrapping_key::get_unwrapping_key_same_for_co_and_cu` | Confirms the key is partition-scoped rather than role-scoped |
 | Crypto-User using the default PSK is rejected with `DefaultPskMustRotate` | ✅ | `get_unwrapping_key::get_unwrapping_key_default_cu_psk_rejected` | Exercises the dispatcher default-PSK gate |
-| Unknown session id is rejected with `SessionNotFound` | ✅ | `get_unwrapping_key::get_unwrapping_key_unknown_session_rejected` | Uses `u16::MAX` |
+| Unknown session id is rejected with host `FileHandleNoExistingSession` | ✅ | `get_unwrapping_key::get_unwrapping_key_unknown_session_rejected` | Uses `u16::MAX` |
 | Unwrapping key remains stable across separate CU sessions | ✅ | `get_unwrapping_key::get_unwrapping_key_stable_across_cu_sessions` | Reopens CU using the rotated CU PSK |
 | CO PSK rotation does not change the partition unwrapping key | ✅ | `get_unwrapping_key::get_unwrapping_key_stable_across_co_psk_rotation` | Reads the key before and after a second CO PSK rotation |
 | CU PSK rotation does not change the partition unwrapping key | ✅ | `get_unwrapping_key::get_unwrapping_key_stable_across_cu_psk_rotation` | Reads the key before and after a second CU PSK rotation |
@@ -355,8 +355,8 @@ masked-key integrity, and unsupported SHA-1 generation.
 | CU can generate and use SHA-256/384/512 HMAC keys | ✅ 🔁 | `hmac_generate_key::hmac_generate_key_crypto_user_session_scope` | Rotated CU session; Session scope |
 | Accept non-empty key label and generate usable key | ✅ | `hmac_generate_key::hmac_generate_key_accepts_non_empty_key_label` | Verifies successful generation and subsequent HMAC usage |
 | Default CO PSK → `DefaultPskMustRotate` | ✅ | `hmac_generate_key::hmac_generate_key_rejects_default_psk` | Verifies dispatcher gate before PSK rotation |
-| Closed CO session → `SessionNotFound` | ✅ | `hmac_generate_key::hmac_generate_key_rejects_closed_session` | Request submitted after session close |
-| Unknown session ID → `SessionNotFound` | ✅ | `hmac_generate_key::hmac_generate_key_rejects_invalid_session_id` | Rotates and closes CO/CU sessions before using `u16::MAX` |
+| Closed CO session → host `FileHandleNoExistingSession` | ✅ | `hmac_generate_key::hmac_generate_key_rejects_closed_session` | Request submitted after session close |
+| Unknown session ID → host `FileHandleNoExistingSession` | ✅ | `hmac_generate_key::hmac_generate_key_rejects_invalid_session_id` | Rotates and closes CO/CU sessions before using `u16::MAX` |
 | Accept exact minimum and maximum key lengths | ✅ 🔁 | `hmac_generate_key::hmac_generate_key_accepts_exact_length_boundaries` | Covers all six SHA-256/384/512 length boundaries |
 | Accept non-digest-sized valid key lengths | ✅ 🔁 | `hmac_generate_key::hmac_generate_key_accepts_non_digest_key_lengths` | Tests lengths immediately inside supported boundaries |
 | Empty key label is accepted | ✅ | `hmac_generate_key::hmac_generate_key_accepts_empty_key_label` | Uses an empty `key_label` buffer |
@@ -369,7 +369,7 @@ masked-key integrity, and unsupported SHA-1 generation.
 | CU rejects invalid key lengths with `InvalidKeyLength` | ✅ 🔁 | `hmac_generate_key::hmac_generate_key_cu_rejects_invalid_lengths` | Tests zero, below-minimum, and above-maximum values |
 | CU rejects unsupported algorithms with `InvalidArg` | ✅ 🔁 | `hmac_generate_key::hmac_generate_key_cu_rejects_unknown_hash` | Covers SHA-1 discriminant `0`, SHAKE `7` and `8`, and unsupported values `4` and `255` |
 | CU accepts binary key labels | ✅ | `hmac_generate_key::hmac_generate_key_cu_accepts_binary_key_label` | Verifies generated key can be used for HMAC |
-| Closed CU session → `SessionNotFound` | ✅ | `hmac_generate_key::hmac_generate_key_cu_rejects_closed_session` | Rotated CU session closed before command |
+| Closed CU session → host `FileHandleNoExistingSession` | ✅ | `hmac_generate_key::hmac_generate_key_cu_rejects_closed_session` | Rotated CU session closed before command |
 | SHA-256 rejects a 20-byte key with `InvalidKeyLength` | ✅ | `hmac_generate_key::hmac_generate_key_sha256_rejects_sha1_sized_key` | Verifies SHA-256 minimum length of 32 bytes |
 | CO rejects SHA-1 HMAC generation with `InvalidArg` | ✅ | `hmac_generate_key::hmac_generate_key_co_sha1_rejected` | Uses `HASH_ALGO_SHA1` with 32-byte key |
 | CU rejects SHA-1 HMAC generation with `InvalidArg` | ✅ | `hmac_generate_key::hmac_generate_key_cu_sha1_rejected` | Uses `HASH_ALGO_SHA1` with 32-byte key under rotated CU session |
@@ -405,7 +405,7 @@ invalid requests, and CU authorization. SHA-1 HMAC is unsupported.
 | Tampered masked-key IV is rejected | ✅ | `hmac::hmac_rejects_tampered_iv` | Expects `AesGcmDecryptTagDoesNotMatch`; original key remains usable |
 | Tampered masked-key ciphertext is rejected | ✅ | `hmac::hmac_rejects_tampered_ciphertext` | Expects `AesGcmDecryptTagDoesNotMatch`; original key remains usable |
 | Rotated CU session supports all hashes and provisioned scopes | ✅ 🔁 | `hmac::hmac_crypto_user_all_hashes_and_scopes` | SHA-256/384/512 across Session, Ephemeral, and Local; distinct keys produce distinct tags |
-| Closed session rejects subsequent HMAC operations | ✅ | `hmac::hmac_rejects_closed_session` | Expects `SessionNotFound` |
+| Closed session rejects subsequent HMAC operations | ✅ | `hmac::hmac_rejects_closed_session` | Expects host `FileHandleNoExistingSession` |
 | Masked HMAC key remains reusable across repeated operations | ✅ 🔁 | `hmac::hmac_masked_key_reusable_after_multiple_calls` | Verifies determinism and unchanged host-side key bytes |
 | Arbitrary binary message matches host HMAC | ✅ | `hmac::hmac_all_byte_values_matches_host` | Tests every byte value from `0x00` through `0xff` |
 | Corrupted masked-key header is rejected | ✅ | `hmac::hmac_rejects_corrupted_masked_key_header` | Corrupts the first header byte and expects `InvalidArg`; original key remains usable |
@@ -467,7 +467,7 @@ the dispatcher and firmware through `TestCtx::tbor` / `expect_fw_reject`.
 | Empty key-usage bitfield is rejected | ✅ | `ecc_generate_key::ecc_generate_key_zero_usage_rejected` | `key_usage = 0` expects `InvalidPermissions`. |
 | Unknown key-usage bits are rejected | ✅ | `ecc_generate_key::ecc_generate_key_unknown_usage_rejected` | Uses an unsupported high usage bit and expects `InvalidPermissions`. |
 | Defined but invalid ECC key usages are rejected | ✅ | `ecc_generate_key::ecc_generate_key_known_invalid_usages_rejected` | Covers ENCRYPT, DECRYPT, VERIFY, WRAP, UNWRAP, and invalid usage combinations. |
-| Closed session is rejected | ✅ | `ecc_generate_key::ecc_generate_key_closed_session_rejected` | Attempts generation after session close on P-256, P-384, and P-521 and expects `SessionNotFound`. |
+| Closed session is rejected | ✅ | `ecc_generate_key::ecc_generate_key_closed_session_rejected` | Attempts generation after session close on P-256, P-384, and P-521 and expects host `FileHandleNoExistingSession`. |
 | Session-scoped generation succeeds after closing and reopening the CO session | ✅ | `ecc_generate_key::ecc_generate_key_session_scope_after_reopen` | Confirms a newly opened authenticated CO session can generate a Session-scoped key. |
 
 

@@ -30,7 +30,6 @@ use tsra_ddi_mbor_types::MborError;
 use tsra_ddi_mbor_types::SessionControlKind;
 use tsra_ddi_tbor_types::TborOpReq;
 use tsra_ddi_tbor_types::TborResp;
-use tsra_ddi_tbor_types::TborStatus;
 use winapi::ctypes::c_void;
 use winapi::shared::minwindef::DWORD;
 use winapi::shared::winerror::ERROR_IO_PENDING;
@@ -821,48 +820,6 @@ impl DdiWinDev {
         Ok(ioctl_status)
     }
 
-    /// Same as [`Self::map_ioctl_status`] but for callers executing a
-    /// **TBOR** command. Driver-layer session-scoping rejections
-    /// (per-fd `TSRA_MAX_SESSIONS_PER_FD` bookkeeping — id mismatch,
-    /// limit reached) are surfaced as
-    /// `DdiError::TborStatus(TborStatus::FileHandle*)` instead of
-    /// `DdiError::DdiStatus(DdiStatus::FileHandle*)`, so callers see a
-    /// TBOR status for a TBOR command regardless of which layer of
-    /// the stack (driver vs FW) produced the rejection. The
-    /// `FileHandle*` variants exist in both `DdiStatus` and
-    /// `TborStatus` with identical numeric encodings, so this is a
-    /// pure type-level remap.
-    fn map_ioctl_status_tbor(&self, ioctl_status: u32) -> Result<u32, DdiError> {
-        match TsraCpGenericIoctlErrorKind::try_from(ioctl_status) {
-            Ok(TsraCpGenericIoctlErrorKind::SessionLimitReached) => {
-                return Err(DdiError::TborStatus(
-                    TborStatus::FileHandleSessionLimitReached,
-                ));
-            }
-            Ok(TsraCpGenericIoctlErrorKind::NoExistingSession) => {
-                return Err(DdiError::TborStatus(TborStatus::SessionNotFound));
-            }
-            Ok(TsraCpGenericIoctlErrorKind::SessionIdDoesNotMatch) => {
-                return Err(DdiError::TborStatus(
-                    TborStatus::FileHandleSessionIdDoesNotMatch,
-                ));
-            }
-            _ => {}
-        }
-        match TsraFpIoctlErrorKind::try_from(ioctl_status) {
-            Ok(TsraFpIoctlErrorKind::InvalidSessionId) => {
-                return Err(DdiError::TborStatus(
-                    TborStatus::FileHandleSessionIdDoesNotMatch,
-                ));
-            }
-            Ok(TsraFpIoctlErrorKind::NoValidSessionId) => {
-                return Err(DdiError::TborStatus(TborStatus::SessionNotFound));
-            }
-            _ => {}
-        }
-        self.map_ioctl_status(ioctl_status)
-    }
-
     fn data_xfer_buffers(oob_items: &mut [TborOobItem<'_>]) -> DdiResult<DataXferBuffers> {
         if oob_items.len() > TSRA_MAX_DATA_XFER_BUFFERS
             || oob_items
@@ -1029,7 +986,7 @@ impl DdiWinDev {
             tracing::warn!(returned, "Invalid secure IOCTL completion size");
             return Err(DdiError::InvalidParameter);
         }
-        self.map_ioctl_status_tbor(output.generic.ioctl_status)?;
+        self.map_ioctl_status(output.generic.ioctl_status)?;
         if output.generic.ioctl_status != 0 {
             return Err(DdiError::WinError(output.generic.ioctl_status));
         }
@@ -1485,7 +1442,7 @@ impl DdiDev for DdiWinDev {
             }
         }
 
-        self.map_ioctl_status_tbor(ioctl_out_buffer.ioctl_status)?;
+        self.map_ioctl_status(ioctl_out_buffer.ioctl_status)?;
 
         if ioctl_out_buffer.ioctl_status != 0 {
             Err(DdiError::WinError(ioctl_out_buffer.ioctl_status))?;

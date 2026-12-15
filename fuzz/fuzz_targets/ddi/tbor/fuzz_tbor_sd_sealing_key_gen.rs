@@ -10,7 +10,8 @@ use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi_interface::DdiError;
-use tsra_ddi_tbor_test_harness::assertions::assert_session_rejects;
+use tsra_ddi_mbor_types::DdiStatus;
+use tsra_ddi_tbor_test_harness::assertions::Rejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -31,7 +32,7 @@ struct FuzzInput {
 #[derive(Clone, Copy)]
 enum Expected {
     Success,
-    Reject(TborStatus),
+    Reject(Rejection),
 }
 
 /// Determine the expected `SdSealingKeyGen` result from the session state,
@@ -46,16 +47,16 @@ fn expected_outcome(
     // handle before firmware dispatch. A mismatched ID on an otherwise
     // active handle has a distinct file-handle status.
     if session_was_closed {
-        return Expected::Reject(TborStatus::SessionNotFound);
+        return Expected::Reject(DdiStatus::FileHandleNoExistingSession.into());
     }
     if request_session_id != active_session_id {
-        return Expected::Reject(TborStatus::FileHandleSessionIdDoesNotMatch);
+        return Expected::Reject(DdiStatus::FileHandleSessionIdDoesNotMatch.into());
     }
     match scope {
         common::KEY_SCOPE_EPHEMERAL
         | common::KEY_SCOPE_LOCAL
         | common::KEY_SCOPE_SECURITY_DOMAIN => Expected::Success,
-        _ => Expected::Reject(TborStatus::UnsupportedKeyScope),
+        _ => Expected::Reject(TborStatus::UnsupportedKeyScope.into()),
     }
 }
 
@@ -125,7 +126,7 @@ fuzz_target!(|input: FuzzInput| {
                     panic!("valid SdSealingKeyGen request failed: {err:?}");
                 }
                 Expected::Reject(expected_status) => {
-                    assert_session_rejects(&err, ctx.device_status(&req, expected_status));
+                    ctx.assert_rejects(&req, &err, expected_status);
                 }
             },
         }

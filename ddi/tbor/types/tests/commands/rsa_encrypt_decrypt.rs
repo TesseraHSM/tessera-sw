@@ -16,6 +16,7 @@ use tsra_crypto::PrivateKey;
 use tsra_crypto::RsaEncryptAlgo;
 use tsra_crypto::RsaPrivateKey;
 use tsra_crypto::RsaPublicKey;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::dev_rev;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
@@ -637,7 +638,7 @@ fn rsa_encrypt_decrypt_closed_session_is_rejected() {
             &[],
             b"message",
         ),
-        TborStatus::SessionNotFound,
+        DdiStatus::FileHandleNoExistingSession,
     );
 }
 

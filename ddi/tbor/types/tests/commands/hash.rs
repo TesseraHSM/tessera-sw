@@ -14,6 +14,7 @@ use std::num::NonZeroUsize;
 use test_with_tracing::test;
 use tsra_crypto::HashAlgo as CryptoHashAlgo;
 use tsra_crypto::Hasher;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
@@ -147,7 +148,7 @@ fn hash_invalid_session_id_rejected() {
             out_len: None,
             msg: b"abc".to_vec(),
         },
-        TborStatus::SessionNotFound,
+        DdiStatus::FileHandleNoExistingSession,
     );
 }
 
@@ -249,7 +250,7 @@ fn hash_closed_session_rejected() {
             out_len: None,
             msg: b"abc".to_vec(),
         },
-        TborStatus::SessionNotFound,
+        DdiStatus::FileHandleNoExistingSession,
     );
 }
 
@@ -604,7 +605,7 @@ fn hash_valid_session_usable_after_invalid_session_request() {
             out_len: None,
             msg: b"request with invalid session".to_vec(),
         },
-        TborStatus::FileHandleSessionIdDoesNotMatch,
+        DdiStatus::FileHandleSessionIdDoesNotMatch,
     );
 
     let msg = b"valid session still works".to_vec();
@@ -648,7 +649,7 @@ fn hash_new_session_works_after_previous_session_closed() {
             out_len: None,
             msg: b"closed session".to_vec(),
         },
-        TborStatus::SessionNotFound,
+        DdiStatus::FileHandleNoExistingSession,
     );
 
     let cu_session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);

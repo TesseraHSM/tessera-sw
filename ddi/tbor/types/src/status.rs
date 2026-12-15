@@ -14,6 +14,10 @@
 //! that defines `HsmError`; the two enums are maintained as
 //! independent 1:1 mirrors and drift is caught by integration tests
 //! that round-trip wire bytes through the emu backend.
+//!
+//! The `FileHandle*` codes are the exception: the host driver, not the
+//! firmware, rejects a command for a session its handle doesn't hold, so
+//! every transport reports those as `DdiStatus`, for TBOR as for MBOR.
 
 use open_enum::open_enum;
 
@@ -66,9 +70,6 @@ pub enum TborStatus {
     RsaEncryptFailed = 0x08700011,
     RsaDecryptFailed = 0x08700012,
     RsaSignFailed = 0x08700013,
-    FileHandleSessionLimitReached = 0x0870001E,
-    FileHandleNoExistingSession = 0x0870001F,
-    FileHandleSessionIdDoesNotMatch = 0x08700020,
     KeyTagAlreadyExists = 0x08700021,
     InvalidPermissions = 0x08700022,
     EccSignFailed = 0x08700023,

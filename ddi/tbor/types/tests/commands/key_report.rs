@@ -37,6 +37,7 @@ use tsra_crypto::KeyGenerationOp;
 use tsra_crypto::RsaKeyOp;
 use tsra_crypto::RsaPrivateKey;
 use tsra_ddi_mbor_test_helpers::KeyAttestationReport;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::coord_sizes;
@@ -643,7 +644,7 @@ fn key_report_rejects_invalid_session() {
             masked_key,
             report_data: sample_report_data(),
         },
-        TborStatus::FileHandleSessionIdDoesNotMatch,
+        DdiStatus::FileHandleSessionIdDoesNotMatch,
     );
 }
 
@@ -1377,7 +1378,7 @@ fn imported_rsa_invalid_session_rejected(class: u8) {
             masked_key: masked_key.clone(),
             report_data,
         },
-        TborStatus::FileHandleSessionIdDoesNotMatch,
+        DdiStatus::FileHandleSessionIdDoesNotMatch,
     );
 
     // An invalid-session request must not affect the valid session.

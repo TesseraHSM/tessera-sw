@@ -21,6 +21,7 @@ use tsra_crypto::aead_envelope::AeadAlg as HostAeadAlg;
 use tsra_crypto::aead_envelope::*;
 use tsra_crypto::*;
 use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_codec::MAX_DATA_SIZE;
 use tsra_ddi_tbor_test_harness::assertions::*;
 use tsra_ddi_tbor_test_harness::x509_fixture::*;
@@ -196,6 +197,8 @@ impl FuzzInput<'_> {
 enum Expected {
     Success,
     Reject(TborStatus),
+    /// The transport rejects the session before firmware sees the request.
+    Host(DdiStatus),
     EncodeError,
     InvalidParameter,
 }
@@ -703,6 +706,10 @@ fn check(
             let status = ctx.device_status(&import.req, status);
             assert_session_rejects(&err, status);
         }
+        Expected::Host(status) => {
+            let err = result.expect_err("invalid import must fail");
+            ctx.assert_unknown_session_rejects(&err, status);
+        }
         Expected::EncodeError => {
             assert!(
                 matches!(result, Err(DdiError::TborEncodeError)),
@@ -737,9 +744,11 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
         items: Vec::new(),
     };
     let early = match input.scenario {
-        Scenario::DefaultCo | Scenario::DefaultCu => Some(TborStatus::DefaultPskMustRotate),
-        Scenario::CryptoUser => Some(TborStatus::InvalidPermissions),
-        Scenario::Uninitialized => Some(TborStatus::InvalidArg),
+        Scenario::DefaultCo | Scenario::DefaultCu => {
+            Some(Expected::Reject(TborStatus::DefaultPskMustRotate))
+        }
+        Scenario::CryptoUser => Some(Expected::Reject(TborStatus::InvalidPermissions)),
+        Scenario::Uninitialized => Some(Expected::Reject(TborStatus::InvalidArg)),
         Scenario::Initializing => {
             let pota = CaKey::generate();
             ctx.part_init(
@@ -748,26 +757,26 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
                 &common::known_good_part_policy(pota.spki_thumbprint()),
             )
             .expect("initialize without finalizing");
-            Some(TborStatus::InvalidArg)
+            Some(Expected::Reject(TborStatus::InvalidArg))
         }
         Scenario::NoSecurityDomain => {
             common::finalize_partition(ctx, session.handshake());
-            Some(TborStatus::InvalidArg)
+            Some(Expected::Reject(TborStatus::InvalidArg))
         }
         Scenario::MismatchedSession => {
             import.req.session_id = id ^ 1;
-            Some(TborStatus::FileHandleSessionIdDoesNotMatch)
+            Some(Expected::Host(DdiStatus::FileHandleSessionIdDoesNotMatch))
         }
         Scenario::ArbitrarySession if input.session_id != id => {
             import.req.session_id = input.session_id;
-            Some(TborStatus::FileHandleSessionIdDoesNotMatch)
+            Some(Expected::Host(DdiStatus::FileHandleSessionIdDoesNotMatch))
         }
         Scenario::ClosedSession => {
             session.close().expect("close before request");
             check(
                 ctx,
                 &import,
-                Expected::Reject(TborStatus::SessionNotFound),
+                Expected::Host(DdiStatus::FileHandleNoExistingSession),
                 input,
                 &tmk,
             );
@@ -784,8 +793,8 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
         }
         _ => None,
     };
-    if let Some(status) = early {
-        check(ctx, &import, Expected::Reject(status), input, &tmk);
+    if let Some(expected) = early {
+        check(ctx, &import, expected, input, &tmk);
         return;
     }
     let fixture = common::create_test_security_domain_with_policy(ctx, session.handshake());

@@ -154,14 +154,9 @@ fn test_close_session_multiple() {
             let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_err(), "resp {:?}", resp);
 
-            let expected = if tsra_ddi::sock_selected() {
-                DdiStatus::FileHandleSessionIdDoesNotMatch
-            } else {
-                DdiStatus::FileHandleNoExistingSession
-            };
             assert!(matches!(
                 resp.unwrap_err(),
-                DdiError::DdiStatus(status) if status == expected
+                DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession)
             ));
         },
     );
