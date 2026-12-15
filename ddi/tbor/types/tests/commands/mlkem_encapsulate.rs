@@ -44,7 +44,7 @@ fn mlkem_encapsulate_request_wire_shape() {
     let req = TborMlKemEncapsulateReq {
         session_id: 0,
         scope: SCOPE_LOCAL,
-        pub_key: vec![0x11; 1184],
+        pub_key: vec![0x11; ML_KEM_768.pub_key_len],
     };
 
     assert_eq!(TborMlKemEncapsulateReq::OPCODE, TBOR_OP_MLKEM_ENCAPSULATE);
@@ -401,20 +401,15 @@ fn mlkem_encapsulate_rejects_oversized_public_key_1024() {
 }
 
 /// Rejects a correctly sized public key containing noncanonical coefficients.
-fn reject_noncanonical_public_key_case(p: &MlKemParams, public_key_len: usize) {
+fn reject_noncanonical_public_key_case(p: &MlKemParams) {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
-    assert_eq!(
-        public_key_len, p.pub_key_len,
-        "{} public key length",
-        p.name
-    );
     ctx.expect_fw_reject(
         &TborMlKemEncapsulateReq {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
-            pub_key: vec![0xFF; public_key_len],
+            pub_key: vec![0xFF; p.pub_key_len],
         },
         TborStatus::InvalidArg,
     );
@@ -423,19 +418,19 @@ fn reject_noncanonical_public_key_case(p: &MlKemParams, public_key_len: usize) {
 /// Rejects an ML-KEM-512 public key with noncanonical coefficients.
 #[test]
 fn mlkem_encapsulate_rejects_noncanonical_public_key_512() {
-    reject_noncanonical_public_key_case(&ML_KEM_512, 800);
+    reject_noncanonical_public_key_case(&ML_KEM_512);
 }
 
 /// Rejects an ML-KEM-768 public key with noncanonical coefficients.
 #[test]
 fn mlkem_encapsulate_rejects_noncanonical_public_key_768() {
-    reject_noncanonical_public_key_case(&ML_KEM_768, 1184);
+    reject_noncanonical_public_key_case(&ML_KEM_768);
 }
 
 /// Rejects an ML-KEM-1024 public key with noncanonical coefficients.
 #[test]
 fn mlkem_encapsulate_rejects_noncanonical_public_key_1024() {
-    reject_noncanonical_public_key_case(&ML_KEM_1024, 1568);
+    reject_noncanonical_public_key_case(&ML_KEM_1024);
 }
 
 /// Rejects encapsulation using an invalid session ID.
@@ -727,7 +722,8 @@ fn mlkem_encapsulate_accepts_public_seed_boundaries_1024() {
 
 /// Adds +/-2 and +/-32 byte cases to the existing +/-1 byte tests.
 /// None of these mutated lengths may match another valid parameter set.
-fn reject_additional_public_key_lengths_case(p: &MlKemParams, expected_len: usize) {
+fn reject_additional_public_key_lengths_case(p: &MlKemParams) {
+    let expected_len = p.pub_key_len;
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
     let req = TborMlKemEncapsulateReq {
@@ -744,7 +740,12 @@ fn reject_additional_public_key_lengths_case(p: &MlKemParams, expected_len: usiz
         expected_len + 2,
         expected_len + 32,
     ] {
-        assert!(![800, 1184, 1568].contains(&len));
+        assert!(![
+            ML_KEM_512.pub_key_len,
+            ML_KEM_768.pub_key_len,
+            ML_KEM_1024.pub_key_len,
+        ]
+        .contains(&len));
         let mut mutated = req.clone();
         mutated.pub_key.resize(len, 0);
         let expected = if len > ML_KEM_1024.pub_key_len {
@@ -760,17 +761,17 @@ fn reject_additional_public_key_lengths_case(p: &MlKemParams, expected_len: usiz
 
 #[test]
 fn mlkem_encapsulate_rejects_additional_public_key_lengths_512() {
-    reject_additional_public_key_lengths_case(&ML_KEM_512, 800);
+    reject_additional_public_key_lengths_case(&ML_KEM_512);
 }
 
 #[test]
 fn mlkem_encapsulate_rejects_additional_public_key_lengths_768() {
-    reject_additional_public_key_lengths_case(&ML_KEM_768, 1184);
+    reject_additional_public_key_lengths_case(&ML_KEM_768);
 }
 
 #[test]
 fn mlkem_encapsulate_rejects_additional_public_key_lengths_1024() {
-    reject_additional_public_key_lengths_case(&ML_KEM_1024, 1568);
+    reject_additional_public_key_lengths_case(&ML_KEM_1024);
 }
 
 /// Extends the existing ML-KEM-512 payload-gap test to larger requests.
@@ -837,7 +838,11 @@ fn mlkem_encapsulate_interleaved_parameter_sets_and_scopes() {
 /// and with a nonzero session ID.
 #[test]
 fn mlkem_encapsulate_request_wire_shape_all_parameter_sets() {
-    for public_key_len in [800, 1184, 1568] {
+    for public_key_len in [
+        ML_KEM_512.pub_key_len,
+        ML_KEM_768.pub_key_len,
+        ML_KEM_1024.pub_key_len,
+    ] {
         let req = TborMlKemEncapsulateReq {
             session_id: 0x1234,
             scope: SCOPE_SESSION,

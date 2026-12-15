@@ -12,6 +12,7 @@
 //! requested scope, and DERIVE-only usage without comparing plaintext secrets.
 
 use test_with_tracing::test;
+use tsra_crypto::aead_envelope;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_codec::RequestView;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
@@ -99,17 +100,18 @@ fn mlkem_decapsulate_request_wire_maximum_lengths() {
 
 /// Builds a valid request using a freshly generated local ML-KEM key.
 fn decapsulate_request(ctx: &TestCtx, session_id: u16, p: &MlKemParams) -> TborMlKemDecapsulateReq {
-    scoped_decapsulate_request(ctx, session_id, p, SCOPE_LOCAL, SCOPE_LOCAL)
+    decapsulate_request_with_scopes(ctx, session_id, p, SCOPE_LOCAL, SCOPE_LOCAL)
 }
 
-/// Vary the private key and decapsulation output scopes independently.
-/// Keep the encapsulation output Local in these finalized sessions.
-fn scoped_decapsulate_request(
+/// Generates a key under `key_scope` and encapsulates under `encap_scope`.
+/// The returned request defaults to `encap_scope` for its output secret;
+/// callers can independently select the decapsulation output scope.
+fn decapsulate_request_with_scopes(
     ctx: &TestCtx,
     session_id: u16,
     p: &MlKemParams,
     key_scope: u8,
-    output_scope: u8,
+    encap_scope: u8,
 ) -> TborMlKemDecapsulateReq {
     let key = ctx
         .tbor(&TborMlKemGenerateKeyReq {
@@ -120,14 +122,15 @@ fn scoped_decapsulate_request(
         .unwrap_or_else(|e| panic!("MlKemGenerateKey({}): {e:?}", p.name));
 
     assert!(
-        key.masked_key.starts_with(b"AEAD"),
+        key.masked_key
+            .starts_with(aead_envelope::FORMAT_TAG.as_ref()),
         "{}: invalid masked key envelope",
         p.name
     );
     let encap = ctx
         .tbor(&TborMlKemEncapsulateReq {
             session_id,
-            scope: SCOPE_LOCAL,
+            scope: encap_scope,
             pub_key: key.pub_key,
         })
         .unwrap_or_else(|e| panic!("MlKemEncapsulate({}): {e:?}", p.name));
@@ -140,7 +143,7 @@ fn scoped_decapsulate_request(
     );
     TborMlKemDecapsulateReq {
         session_id,
-        scope: output_scope,
+        scope: encap_scope,
         masked_key: key.masked_key,
         ciphertext: encap.ciphertext,
     }
@@ -194,11 +197,13 @@ fn assert_invalid_ciphertext_length(ctx: &TestCtx, req: &TborMlKemDecapsulateReq
     }
 }
 
-/// Happy path for each supported parameter set.
+/// Happy path for each supported parameter set and input/output scope pair.
 fn decapsulate_case(p: &MlKemParams, key_scope: u8, scope: u8) {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
-    let req = scoped_decapsulate_request(&ctx, session.session_id, p, key_scope, scope);
+    let mut req =
+        decapsulate_request_with_scopes(&ctx, session.session_id, p, key_scope, SCOPE_LOCAL);
+    req.scope = scope;
     assert_decapsulated(&ctx, &req, p.name);
 }
 
@@ -243,28 +248,8 @@ fn mlkem_decapsulate_unsupported_scopes() {
     for params in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
-        let key = ctx
-            .tbor(&TborMlKemGenerateKeyReq {
-                session_id: session.session_id,
-                scope: SCOPE_LOCAL,
-                key_kind: params.key_kind,
-            })
-            .expect("MlKemGenerateKey");
-        let encap = ctx
-            .tbor(&TborMlKemEncapsulateReq {
-                session_id: session.session_id,
-                scope: SCOPE_LOCAL,
-                pub_key: key.pub_key,
-            })
-            .expect("MlKemEncapsulate");
-        let req = TborMlKemDecapsulateReq {
-            session_id: session.session_id,
-            scope: SCOPE_LOCAL,
-            masked_key: key.masked_key,
-            ciphertext: encap.ciphertext,
-        };
-        let control = ctx.tbor(&req).expect("valid output scope control");
-        assert_derive_only_secret(&control.masked_shared_secret, SCOPE_LOCAL);
+        let req = decapsulate_request(&ctx, session.session_id, params);
+        assert_decapsulated(&ctx, &req, "valid output scope control");
 
         for scope in [0, 5, u8::MAX, SCOPE_SECURITY_DOMAIN] {
             ctx.expect_fw_reject(
@@ -284,28 +269,14 @@ fn mlkem_decapsulate_unprovisioned_scopes() {
     for params in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
         let ctx = TestCtx::new();
         let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
-        let key = ctx
-            .tbor(&TborMlKemGenerateKeyReq {
-                session_id: session.session_id,
-                scope: SCOPE_SESSION,
-                key_kind: params.key_kind,
-            })
-            .expect("MlKemGenerateKey at Session scope");
-        let encap = ctx
-            .tbor(&TborMlKemEncapsulateReq {
-                session_id: session.session_id,
-                scope: SCOPE_SESSION,
-                pub_key: key.pub_key,
-            })
-            .expect("MlKemEncapsulate at Session scope");
-        let req = TborMlKemDecapsulateReq {
-            session_id: session.session_id,
-            scope: SCOPE_SESSION,
-            masked_key: key.masked_key,
-            ciphertext: encap.ciphertext,
-        };
-        let control = ctx.tbor(&req).expect("Session output before finalization");
-        assert_derive_only_secret(&control.masked_shared_secret, SCOPE_SESSION);
+        let req = decapsulate_request_with_scopes(
+            &ctx,
+            session.session_id,
+            params,
+            SCOPE_SESSION,
+            SCOPE_SESSION,
+        );
+        assert_decapsulated(&ctx, &req, "Session output before finalization");
 
         for scope in [SCOPE_EPHEMERAL, SCOPE_LOCAL, SCOPE_SECURITY_DOMAIN] {
             ctx.expect_fw_reject(
@@ -572,7 +543,8 @@ fn fabricated_masked_key_case(p: &MlKemParams) {
     let req = decapsulate_request(&ctx, session.session_id, p);
     let len = req.masked_key.len();
     let mut fake_aead = vec![0xA5; len];
-    fake_aead[..4].copy_from_slice(b"AEAD");
+    fake_aead[..aead_envelope::FORMAT_TAG.len()]
+        .copy_from_slice(aead_envelope::FORMAT_TAG.as_ref());
 
     for masked_key in [vec![0; len], fake_aead] {
         let bad = TborMlKemDecapsulateReq {

@@ -30,6 +30,7 @@
 //! framing error, and a decapsulation path that rejects foreign input.
 
 use test_with_tracing::test;
+use tsra_crypto::aead_envelope;
 use tsra_crypto::EncapsulateOp;
 use tsra_crypto::ImportableKey;
 use tsra_crypto::MlKemAlgo;
@@ -47,15 +48,16 @@ use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::ECC_CURVE_P256;
 use tsra_ddi_tbor_types::KEY_USAGE_SIGN;
 use tsra_ddi_tbor_types::MASKED_MLKEM_KEY_MAX_LEN;
+use tsra_ddi_tbor_types::MASKED_MLKEM_SHARED_SECRET_MAX_LEN;
 use tsra_ddi_tbor_types::MLKEM_CIPHERTEXT_MAX_LEN;
 
+use crate::commands::common::assert_derive_only_secret;
+use crate::commands::common::SCOPE_LOCAL;
+use crate::commands::common::SCOPE_SESSION;
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
 
-/// `KeyScope::Local` discriminant.
-const SCOPE_LOCAL: u8 = 0b011;
-
-/// Masked shared secret: 32-byte secret plus the 232-byte AEAD envelope.
-const MASKED_SHARED_SECRET_LEN: usize = 232 + 32;
+/// Length of the unmasked ML-KEM shared secret for every parameter set.
+const SHARED_SECRET_LEN: usize = 32;
 
 /// Uno PQC driver INVALID_BUFFER_SIZE (PAL facility 0x08F,
 /// PQC component 13, error 5).
@@ -120,7 +122,7 @@ fn kem_host_encaps_device_decaps(p: &MlKemParams, rounds: usize) {
         // masked, so there is deliberately nothing to compare it against.
         let crypto_ek = MlKemPublicKey::from_bytes(&key.pub_key).expect("import device ek");
         let mut ct = vec![0u8; p.ciphertext_len];
-        let mut ss_host = [0u8; 32];
+        let mut ss_host = [0u8; SHARED_SECRET_LEN];
         MlKemAlgo::new()
             .encapsulate(&crypto_ek, Some(&mut ct), Some(&mut ss_host))
             .unwrap_or_else(|e| panic!("encaps against device key ({}): {e:?}", p.name));
@@ -137,7 +139,7 @@ fn kem_host_encaps_device_decaps(p: &MlKemParams, rounds: usize) {
 
         assert_eq!(
             decap.masked_shared_secret.len(),
-            MASKED_SHARED_SECRET_LEN,
+            MASKED_MLKEM_SHARED_SECRET_MAX_LEN,
             "{} round {round}: masked shared-secret length",
             p.name,
         );
@@ -146,6 +148,7 @@ fn kem_host_encaps_device_decaps(p: &MlKemParams, rounds: usize) {
             "{} round {round}: masked shared secret is all zeroes",
             p.name,
         );
+        assert_derive_only_secret(&decap.masked_shared_secret, SCOPE_LOCAL);
 
         // FIPS 203 implicit rejection: a tampered ciphertext must still
         // return a secret rather than an error, so a caller cannot use
@@ -168,10 +171,11 @@ fn kem_host_encaps_device_decaps(p: &MlKemParams, rounds: usize) {
             });
         assert_eq!(
             rejected.masked_shared_secret.len(),
-            MASKED_SHARED_SECRET_LEN,
+            MASKED_MLKEM_SHARED_SECRET_MAX_LEN,
             "{} round {round}: implicit-rejection secret length",
             p.name,
         );
+        assert_derive_only_secret(&rejected.masked_shared_secret, SCOPE_LOCAL);
     }
 }
 
@@ -201,7 +205,6 @@ fn mlkem_host_encaps_device_decaps_1024() {
 /// ECC is asserted alongside so the two cannot drift apart again.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_session_scope_matches_ecc() {
-    const SCOPE_SESSION: u8 = 0b001;
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
@@ -224,9 +227,8 @@ fn mlkem_session_scope_matches_ecc() {
 
     // Both must come back as AEAD envelopes, not raw key material.
     for (what, blob) in [("ML-KEM", &kem.masked_key), ("ECC", &ecc.masked_key)] {
-        assert_eq!(
-            &blob[..4],
-            b"AEAD",
+        assert!(
+            blob.starts_with(aead_envelope::FORMAT_TAG.as_ref()),
             "{what}: masked key is not an AEAD envelope"
         );
     }
@@ -235,21 +237,27 @@ fn mlkem_session_scope_matches_ecc() {
 // Extended ML-KEM device interoperability and negative coverage.
 // -----------------------------------------------------------------------------
 
-/// Validates the structure of a masked shared-secret response without
-/// attempting to recover or compare the underlying shared secret.
-fn assert_kem_masked_secret(blob: &[u8], context: &str) {
+/// Validates the masked response structure, requested output scope and
+/// DERIVE-only permissions without recovering the underlying shared secret.
+fn assert_kem_masked_secret(blob: &[u8], scope: u8, context: &str) {
     assert_eq!(
         blob.len(),
-        MASKED_SHARED_SECRET_LEN,
+        MASKED_MLKEM_SHARED_SECRET_MAX_LEN,
         "{context}: incorrect masked shared-secret length"
     );
 
-    assert_eq!(&blob[..4], b"AEAD", "{context}: missing AEAD envelope");
+    assert!(
+        blob.starts_with(aead_envelope::FORMAT_TAG.as_ref()),
+        "{context}: missing AEAD envelope"
+    );
 
     assert!(
-        blob[4..].iter().any(|&b| b != 0),
+        blob[aead_envelope::FORMAT_TAG.len()..]
+            .iter()
+            .any(|&b| b != 0),
         "{context}: empty AEAD envelope body"
     );
+    assert_derive_only_secret(blob, scope);
 }
 
 /// Encapsulates on the host against a device-generated public key.
@@ -267,7 +275,7 @@ fn kem_interop_host_encaps(p: &MlKemParams, public_key: &[u8]) -> Vec<u8> {
     let ek = MlKemPublicKey::from_bytes(public_key).expect("import device encapsulation key");
 
     let mut ct = vec![0u8; p.ciphertext_len];
-    let mut ss = [0u8; 32];
+    let mut ss = [0u8; SHARED_SECRET_LEN];
 
     MlKemAlgo::new()
         .encapsulate(&ek, Some(&mut ct), Some(&mut ss))
@@ -308,7 +316,7 @@ fn kem_repeated_decaps(p: &MlKemParams) {
             })
             .unwrap_or_else(|e| panic!("{}: repeated decapsulation round {round}: {e:?}", p.name));
 
-        assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+        assert_kem_masked_secret(&rsp.masked_shared_secret, SCOPE_LOCAL, p.name);
     }
 }
 
@@ -365,7 +373,7 @@ fn kem_multiple_encaps_same_key(p: &MlKemParams) {
             })
             .expect("decapsulate independent host ciphertext");
 
-        assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+        assert_kem_masked_secret(&rsp.masked_shared_secret, SCOPE_LOCAL, p.name);
 
         previous_ciphertexts.push(ct);
     }
@@ -436,7 +444,7 @@ fn kem_implicit_rejection_positions(p: &MlKemParams) {
                     )
                 });
 
-            assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+            assert_kem_masked_secret(&rsp.masked_shared_secret, SCOPE_LOCAL, p.name);
         }
     }
 }
@@ -484,7 +492,7 @@ fn kem_implicit_rejection_uniform_ct(p: &MlKemParams) {
             })
             .unwrap_or_else(|e| panic!("{}: uniform ciphertext {pattern:#04x}: {e:?}", p.name,));
 
-        assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+        assert_kem_masked_secret(&rsp.masked_shared_secret, SCOPE_LOCAL, p.name);
     }
 }
 
@@ -554,7 +562,7 @@ fn kem_cross_key_decaps(p: &MlKemParams) {
             })
             .expect("same-parameter ciphertext must return a secret");
 
-        assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+        assert_kem_masked_secret(&rsp.masked_shared_secret, SCOPE_LOCAL, p.name);
     }
 }
 
@@ -630,7 +638,7 @@ fn kem_rejects_invalid_ct_lengths(p: &MlKemParams) {
         })
         .expect("valid decapsulation after invalid lengths");
 
-    assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+    assert_kem_masked_secret(&rsp.masked_shared_secret, SCOPE_LOCAL, p.name);
 }
 
 #[test]
@@ -655,8 +663,6 @@ fn mlkem_rejects_invalid_ct_lengths_1024() {
 /// Extends Session-scope coverage beyond key generation to include
 /// host encapsulation and device decapsulation for every parameter set.
 fn kem_session_scope_interop(p: &MlKemParams) {
-    const SCOPE_SESSION: u8 = 0b001;
-
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
@@ -669,7 +675,8 @@ fn kem_session_scope_interop(p: &MlKemParams) {
         .expect("generate Session-scope ML-KEM key");
 
     assert!(
-        key.masked_key.starts_with(b"AEAD"),
+        key.masked_key
+            .starts_with(aead_envelope::FORMAT_TAG.as_ref()),
         "{}: missing masked-key AEAD envelope",
         p.name,
     );
@@ -689,7 +696,7 @@ fn kem_session_scope_interop(p: &MlKemParams) {
             })
             .expect("Session-scope decapsulation");
 
-        assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+        assert_kem_masked_secret(&rsp.masked_shared_secret, SCOPE_SESSION, p.name);
     }
 }
 
@@ -780,7 +787,7 @@ fn kem_rejects_corrupted_masked_key(p: &MlKemParams) {
         })
         .expect("decapsulate using original masked key");
 
-    assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+    assert_kem_masked_secret(&rsp.masked_shared_secret, SCOPE_LOCAL, p.name);
 }
 
 #[test]
@@ -831,7 +838,8 @@ fn mlkem_generated_keys_are_distinct() {
             );
 
             assert!(
-                key.masked_key.starts_with(b"AEAD"),
+                key.masked_key
+                    .starts_with(aead_envelope::FORMAT_TAG.as_ref()),
                 "{}: missing masked-key AEAD envelope",
                 p.name,
             );
@@ -891,7 +899,7 @@ fn mlkem_decaps_recovers_after_invalid_request() {
                 })
                 .expect("valid request after malformed request");
 
-            assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+            assert_kem_masked_secret(&rsp.masked_shared_secret, SCOPE_LOCAL, p.name);
         }
     }
 }
@@ -956,7 +964,7 @@ fn mlkem_rejects_cross_parameter_ciphertexts() {
             })
             .expect("valid parameter-set decapsulation");
 
-        assert_kem_masked_secret(&rsp.masked_shared_secret, key_params.name);
+        assert_kem_masked_secret(&rsp.masked_shared_secret, SCOPE_LOCAL, key_params.name);
     }
 }
 
@@ -975,8 +983,6 @@ fn kem_session_key_rejects_other_session(p: &MlKemParams) {
     use tsra_ddi_tbor_test_harness::fixture::ROTATED_CO_PSK;
     use tsra_ddi_tbor_test_harness::session::SessionOpenInitOptions;
     use tsra_session_ex_crypto::SessionSuite;
-
-    const SCOPE_SESSION: u8 = 0b001;
 
     let ctx = TestCtx::new();
 
@@ -1004,7 +1010,7 @@ fn kem_session_key_rejects_other_session(p: &MlKemParams) {
         })
         .expect("decapsulate in session A");
 
-    assert_kem_masked_secret(&rsp_a.masked_shared_secret, "session A");
+    assert_kem_masked_secret(&rsp_a.masked_shared_secret, SCOPE_SESSION, "session A");
 
     // Close session A before opening another CO session.
     ctx.session_close(session_a.session_id)
@@ -1044,7 +1050,7 @@ fn kem_session_key_rejects_other_session(p: &MlKemParams) {
         })
         .expect("decapsulate using session B's own key");
 
-    assert_kem_masked_secret(&rsp_b.masked_shared_secret, "session B");
+    assert_kem_masked_secret(&rsp_b.masked_shared_secret, SCOPE_SESSION, "session B");
 
     // Negative test: session A's masked private key must not
     // be usable in session B.
@@ -1069,7 +1075,11 @@ fn kem_session_key_rejects_other_session(p: &MlKemParams) {
         })
         .expect("session B remains usable after rejection");
 
-    assert_kem_masked_secret(&rsp.masked_shared_secret, "session B after rejection");
+    assert_kem_masked_secret(
+        &rsp.masked_shared_secret,
+        SCOPE_SESSION,
+        "session B after rejection",
+    );
 
     ctx.session_close(session_b.session_id)
         .expect("close session B");
@@ -1098,7 +1108,6 @@ fn mlkem_session_key_rejects_other_session_1024() {
 /// The request scope independently determines how the shared secret is masked.
 /// Both Local and Session masking keys are available in a finalized CO session.
 fn kem_cross_scope_interop(p: &MlKemParams) {
-    const SCOPE_SESSION: u8 = 0b001;
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
@@ -1129,7 +1138,7 @@ fn kem_cross_scope_interop(p: &MlKemParams) {
                         p.name,
                     )
                 });
-            assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+            assert_kem_masked_secret(&rsp.masked_shared_secret, output_scope, p.name);
         }
     }
 }
@@ -1157,7 +1166,6 @@ fn mlkem_cross_scope_interop_1024() {
 /// must not be accepted as an ML-KEM decapsulation key, even when
 /// generated in the same session and scope.
 fn kem_rejects_wrong_masked_object(p: &MlKemParams) {
-    const SCOPE_SESSION: u8 = 0b001;
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
@@ -1178,7 +1186,9 @@ fn kem_rejects_wrong_masked_object(p: &MlKemParams) {
                 key_label: Vec::new(),
             })
             .expect("generate ECC key");
-        assert!(ecc.masked_key.starts_with(b"AEAD"));
+        assert!(ecc
+            .masked_key
+            .starts_with(aead_envelope::FORMAT_TAG.as_ref()));
 
         let ct = kem_interop_host_encaps(p, &kem.pub_key);
         let rsp = ctx
@@ -1189,7 +1199,7 @@ fn kem_rejects_wrong_masked_object(p: &MlKemParams) {
                 ciphertext: ct.clone(),
             })
             .expect("valid ML-KEM decapsulation");
-        assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+        assert_kem_masked_secret(&rsp.masked_shared_secret, scope, p.name);
 
         // ECC has the wrong key kind. ML-KEM shared secrets currently
         // carry the producing key's kind but fail the private-key length check.
@@ -1215,7 +1225,7 @@ fn kem_rejects_wrong_masked_object(p: &MlKemParams) {
                     ciphertext: ct.clone(),
                 })
                 .expect("valid ML-KEM key remains usable after rejection");
-            assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+            assert_kem_masked_secret(&rsp.masked_shared_secret, scope, p.name);
         }
     }
 }
@@ -1242,7 +1252,6 @@ fn mlkem_rejects_wrong_masked_object_1024() {
 /// The complete masked-key envelope must be validated. A valid envelope
 /// with trailing bytes must not be accepted as a canonical key blob.
 fn kem_rejects_extended_masked_key(p: &MlKemParams) {
-    const SCOPE_SESSION: u8 = 0b001;
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
@@ -1264,7 +1273,7 @@ fn kem_rejects_extended_masked_key(p: &MlKemParams) {
                 ciphertext: ct.clone(),
             })
             .expect("valid decapsulation before extension tests");
-        assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+        assert_kem_masked_secret(&rsp.masked_shared_secret, scope, p.name);
 
         for (extra, expected) in [
             (1usize, TborStatus::MaskedKeyDecodeFailed),
@@ -1297,7 +1306,7 @@ fn kem_rejects_extended_masked_key(p: &MlKemParams) {
                 ciphertext: ct,
             })
             .expect("original envelope remains usable after rejection");
-        assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+        assert_kem_masked_secret(&rsp.masked_shared_secret, scope, p.name);
     }
 }
 
@@ -1337,7 +1346,9 @@ fn kem_mixed_parameter_interleaving(scope: u8) {
             })
             .expect("generate interleaved ML-KEM key");
         let ct = kem_interop_host_encaps(p, &key.pub_key);
-        assert!(key.masked_key.starts_with(b"AEAD"));
+        assert!(key
+            .masked_key
+            .starts_with(aead_envelope::FORMAT_TAG.as_ref()));
         keys.push((p, key.masked_key, ct));
     }
 
@@ -1374,7 +1385,7 @@ fn kem_mixed_parameter_interleaving(scope: u8) {
                     .unwrap_or_else(|e| {
                         panic!("{}: interleaved decapsulation failed: {e:?}", p.name)
                     });
-                assert_kem_masked_secret(&rsp.masked_shared_secret, p.name);
+                assert_kem_masked_secret(&rsp.masked_shared_secret, scope, p.name);
             }
         }
     }
@@ -1387,5 +1398,5 @@ fn mlkem_mixed_parameter_interleaving_local() {
 
 #[test]
 fn mlkem_mixed_parameter_interleaving_session() {
-    kem_mixed_parameter_interleaving(0b001);
+    kem_mixed_parameter_interleaving(SCOPE_SESSION);
 }

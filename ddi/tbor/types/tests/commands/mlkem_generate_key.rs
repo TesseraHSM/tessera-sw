@@ -24,10 +24,17 @@ use tsra_ddi_tbor_types::TborOpReq;
 use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::TBOR_OP_MLKEM_GENERATE_KEY;
 
+use crate::commands::common::SCOPE_LOCAL;
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
 
-/// `KeyScope::Local` discriminant.
-const SCOPE_LOCAL: u8 = 0b011;
+/// Length of the public matrix seed rho in an ML-KEM encapsulation key.
+const SEED_LEN: usize = 32;
+
+/// FIPS 203 polynomial size in coefficients.
+const POLY_COEFFICIENT_COUNT: usize = 256;
+
+/// Length of a polynomial encoded with 12 bits per coefficient.
+const ENCODED_POLY_LEN: usize = POLY_COEFFICIENT_COUNT * 12 / 8;
 
 /// Host-only: opcode, in-session control and TOC arity.
 #[test]
@@ -490,7 +497,6 @@ fn mlkem_generate_key_recovers_after_invalid_session() {
 #[test]
 fn mlkem_generate_key_public_key_canonical_encoding() {
     const Q: u16 = 3329;
-    const SEED_LEN: usize = 32;
 
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -763,7 +769,6 @@ fn mlkem_generate_key_repeated_same_session_1024() {
 /// Checks that interleaved generation does not reuse the public matrix seed rho.
 #[test]
 fn mlkem_generate_key_interleaved_public_seed_uniqueness() {
-    const SEED_LEN: usize = 32;
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
     let mut seeds = Vec::new();
@@ -917,15 +922,11 @@ fn mlkem_generate_key_recovers_after_mixed_invalid_requests() {
 /// Independently checks the FIPS 203 public key layout: 384*k + 32 bytes.
 #[test]
 fn mlkem_generate_key_public_key_fips203_layout() {
-    const SEED_LEN: usize = 32;
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
 
-    for (p, k, expected_len) in [
-        (&ML_KEM_512, 2usize, 800usize),
-        (&ML_KEM_768, 3, 1184),
-        (&ML_KEM_1024, 4, 1568),
-    ] {
+    for (p, k) in [(&ML_KEM_512, 2usize), (&ML_KEM_768, 3), (&ML_KEM_1024, 4)] {
+        let expected_len = k * ENCODED_POLY_LEN + SEED_LEN;
         let resp = ctx
             .tbor(&TborMlKemGenerateKeyReq {
                 session_id: session.session_id,
@@ -941,8 +942,8 @@ fn mlkem_generate_key_public_key_fips203_layout() {
             "{} FIPS 203 length",
             p.name
         );
-        let (encoded, rho) = resp.pub_key.split_at(k * 384);
-        assert_eq!(encoded.len() * 2 / 3, k * 256);
+        let (encoded, rho) = resp.pub_key.split_at(k * ENCODED_POLY_LEN);
+        assert_eq!(encoded.len() * 2 / 3, k * POLY_COEFFICIENT_COUNT);
         assert_eq!(rho.len(), SEED_LEN);
     }
 }
