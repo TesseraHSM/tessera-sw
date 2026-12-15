@@ -533,6 +533,7 @@ impl StdHsmPal {
 
 impl HsmCertStore for StdHsmPal {
     #[allow(unsafe_code)]
+    #[allow(clippy::unwrap_used)]
     async fn get_cert_chain_info(
         &self,
         io: &StdHsmIo,
@@ -556,9 +557,7 @@ impl HsmCertStore for StdHsmPal {
         self.hash
             .hash(
                 HashAlgo::sha256(),
-                self.cert_store()
-                    .shared_cert(2)
-                    .expect("shared certificate lookup should succeed"),
+                self.cert_store().shared_cert(2).unwrap(),
                 &mut alias_hash,
             )
             .await?;

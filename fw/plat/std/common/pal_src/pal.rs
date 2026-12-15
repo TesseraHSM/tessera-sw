@@ -231,12 +231,13 @@ impl StdHsmPal {
 /// end, so no real IO can flow. This is used for trait-bound satisfaction
 /// and testing scenarios where the full IO pipeline is not needed.
 impl Default for StdHsmPal {
+    #[allow(clippy::unwrap_used)]
     fn default() -> Self {
         let (_tx, rx) = async_channel::bounded(1);
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
-            .expect("builder construction should succeed");
+            .unwrap();
         let handle = rt.handle().clone();
         Self {
             iic: StdIic::new(rx),
