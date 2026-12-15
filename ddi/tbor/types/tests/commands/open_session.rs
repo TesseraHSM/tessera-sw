@@ -11,7 +11,9 @@
 //! `session_open_finish` on `TestCtx` directly.
 
 use test_with_tracing::test;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
+use tsra_ddi_tbor_test_harness::assertions::assert_session_rejects;
 use tsra_ddi_tbor_test_harness::build_mac_fin;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
@@ -39,10 +41,13 @@ fn session_reopen_rejects_another_slots_valid_recovery_material() {
         .session_open_init(CU, SessionSuite::EcdhP384)
         .expect("first init");
     let first = ctx.session_open_finish(first).expect("first finish");
-    let other = ctx
+    // The driver allows one session per handle (`TSRA_MAX_SESSIONS_PER_FD =
+    // 1`), so the other slot's session lives on its own handle.
+    let other_ctx = TestCtx::new_with_path(ctx.path());
+    let other = other_ctx
         .session_open_init(CU, SessionSuite::EcdhP384)
         .expect("other init");
-    let other = ctx.session_open_finish(other).expect("other finish");
+    let other = other_ctx.session_open_finish(other).expect("other finish");
     ctx.erase().expect("migration");
     let opts = || SessionOpenInitOptions::new(CU, first.suite).for_reopen(first.session_id);
     let pending = ctx
@@ -66,10 +71,11 @@ fn session_reopen_rejects_another_slots_valid_recovery_material() {
         .expect("correct lineage succeeds");
     ctx.session_close(first.session_id)
         .expect("close recovered");
-    ctx.tbor(&tsra_ddi_tbor_types::TborSessionClosePlainReq {
-        session_id: other.session_id,
-    })
-    .expect("close stale peer");
+    other_ctx
+        .tbor(&tsra_ddi_tbor_types::TborSessionClosePlainReq {
+            session_id: other.session_id,
+        })
+        .expect("close stale peer");
 }
 
 #[test(api_rev_at_least(1, 1))]
@@ -443,7 +449,7 @@ fn session_open_finish_unknown_session_id() {
     let err = ctx
         .tbor(&req)
         .expect_err("finish against unknown session_id must fail");
-    ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleNoExistingSession);
 }
 
 /// Rejects a second finish request for an already active session.
@@ -535,7 +541,7 @@ fn open_session_second_on_same_fd_rejected() {
     let err = ctx
         .open_session(CU, SessionSuite::EcdhP384)
         .expect_err("second open on the same fd must be rejected");
-    assert_fw_rejects(&err, TborStatus::FileHandleSessionLimitReached);
+    assert_session_rejects(&err, DdiStatus::FileHandleSessionLimitReached);
 }
 
 // FW allocates a single 8-slot session table: slot 0 is reserved for
@@ -1015,7 +1021,7 @@ fn pending_session_blocks_second_open_on_same_fd() {
         .session_open_init(CU, SessionSuite::EcdhP384)
         .expect_err("second Phase-1 on the same fd must be rejected");
 
-    assert_fw_rejects(&err, TborStatus::FileHandleSessionLimitReached);
+    assert_session_rejects(&err, DdiStatus::FileHandleSessionLimitReached);
 
     let handshake = ctx
         .session_open_finish(pending)
@@ -1057,7 +1063,7 @@ fn failed_finish_mac_reclaims_session_state() {
         .tbor(&replay)
         .expect_err("failed authentication must destroy the pending slot");
 
-    ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleNoExistingSession);
 
     // The original fd may remain session-bound after failed Phase-2.
     // Open the full CU capacity on fresh fds. If the failed pending slot
@@ -1140,7 +1146,7 @@ fn unknown_finish_does_not_destroy_pending_session() {
         .tbor(&unknown)
         .expect_err("unknown session id must be rejected");
 
-    ctx.assert_unknown_session_rejects(&err, TborStatus::FileHandleSessionIdDoesNotMatch);
+    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleSessionIdDoesNotMatch);
 
     let handshake = ctx
         .session_open_finish_with_mac(pending, mac_fin)
@@ -1177,7 +1183,7 @@ fn failed_finish_mac_keeps_original_fd_session_bound() {
         .open_session(CU, SessionSuite::EcdhP384)
         .expect_err("original fd must remain session-bound");
 
-    assert_fw_rejects(&err, TborStatus::FileHandleSessionLimitReached);
+    assert_session_rejects(&err, DdiStatus::FileHandleSessionLimitReached);
 }
 
 /// Socket connections support multiple Pending and Active sessions.

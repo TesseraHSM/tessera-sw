@@ -19,6 +19,8 @@ use arbitrary::*;
 use libfuzzer_sys::*;
 use tsra_crypto::*;
 use tsra_ddi_interface::*;
+use tsra_ddi_mbor_types::DdiStatus;
+use tsra_ddi_tbor_test_harness::assertions::Rejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -81,7 +83,7 @@ impl<'a> Arbitrary<'a> for FuzzInput {
 #[derive(Debug)]
 enum Expected {
     Success,
-    Status(TborStatus),
+    Status(Rejection),
     /// Arbitrary envelopes may fail framing, scope selection or authentication,
     /// but must never mask transport, driver or response-decoding failures.
     BadKey,
@@ -268,12 +270,14 @@ fn expected(
     scenario: u8,
     authentic: bool,
 ) -> Expected {
-    let reject = Expected::Status;
+    fn reject(status: impl Into<Rejection>) -> Expected {
+        Expected::Status(status.into())
+    }
     if active_sid.is_none() {
-        return reject(TborStatus::SessionNotFound);
+        return reject(DdiStatus::FileHandleNoExistingSession);
     }
     if active_sid != Some(req.session_id) {
-        return reject(TborStatus::FileHandleSessionIdDoesNotMatch);
+        return reject(DdiStatus::FileHandleSessionIdDoesNotMatch);
     }
     if req.iv.len() != GCM_IV_LEN
         || req.tag.len() != GCM_TAG_LEN
@@ -629,12 +633,7 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
         }
         Expected::Status(status) => {
             let err = result.expect_err("invalid GCM request unexpectedly succeeded");
-            let status = ctx.device_status(&req, status);
-            if active_sid != Some(req.session_id) {
-                assertions::assert_session_rejects(&err, status);
-            } else {
-                assertions::assert_fw_rejects(&err, status);
-            }
+            ctx.assert_rejects(&req, &err, status);
         }
         Expected::BadKey => {
             let err = result.expect_err("arbitrary masked key unexpectedly authenticated");

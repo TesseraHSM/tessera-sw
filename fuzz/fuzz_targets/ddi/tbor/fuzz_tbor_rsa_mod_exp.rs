@@ -214,7 +214,6 @@ fn is_expected_validation_error(error: &DdiError) -> bool {
                     | TborStatus::InvalidKeyType
                     | TborStatus::UnsupportedKeyScope
                     | TborStatus::SessionNotFound
-                    | TborStatus::FileHandleSessionIdDoesNotMatch
                     | TborStatus::InvalidSessionControlOpcode
                     | TborStatus::TborInvalidFixedLength
                     | TborStatus::MaskedKeyDecodeFailed
@@ -223,7 +222,7 @@ fn is_expected_validation_error(error: &DdiError) -> bool {
     ) || matches!(
         error,
         DdiError::DdiStatus(
-            DdiStatus::SessionNotFound | DdiStatus::FileHandleSessionIdDoesNotMatch
+            DdiStatus::FileHandleNoExistingSession | DdiStatus::FileHandleSessionIdDoesNotMatch
         )
     ) || matches!(
         error,
@@ -534,7 +533,7 @@ fuzz_target!(|input: FuzzInput| {
             // Host encoding failures never reach the device's session policy.
             (Err(DdiError::TborEncodeError), false) => {}
             (Err(err), false) if input.invalid_session => {
-                ctx.assert_unknown_session_rejects(err, TborStatus::SessionNotFound);
+                ctx.assert_unknown_session_rejects(err, DdiStatus::FileHandleSessionIdDoesNotMatch);
             }
             (Err(err), false) if is_expected_validation_error(err) => {}
             (Err(err), false) => panic!("unexpected RsaModExp failure: {err:?}"),

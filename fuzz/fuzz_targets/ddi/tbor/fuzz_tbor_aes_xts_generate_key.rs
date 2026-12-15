@@ -9,6 +9,7 @@ mod common;
 use libfuzzer_sys::arbitrary::*;
 use libfuzzer_sys::*;
 use tsra_ddi_interface::*;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::assertions::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
@@ -146,26 +147,26 @@ fn expected_rejection(
     active_session_id: u16,
     closed: bool,
     fixture: FixtureState,
-) -> Option<TborStatus> {
+) -> Option<Rejection> {
     if closed {
-        return Some(TborStatus::SessionNotFound);
+        return Some(Rejection::Host(DdiStatus::FileHandleNoExistingSession));
     }
     if req.session_id != active_session_id {
-        return Some(TborStatus::FileHandleSessionIdDoesNotMatch);
+        return Some(Rejection::Host(DdiStatus::FileHandleSessionIdDoesNotMatch));
     }
     if req.key_label.len() > TBOR_KEY_LABEL_MAX_LEN {
-        return Some(TborStatus::TborInvalidFixedLength);
+        return Some(Rejection::Fw(TborStatus::TborInvalidFixedLength));
     }
     if req.scope != common::KEY_SCOPE_SESSION && fixture == FixtureState::BeforeFinal {
-        return Some(TborStatus::InvalidArg);
+        return Some(Rejection::Fw(TborStatus::InvalidArg));
     }
     if req.key_usage != (KEY_USAGE_ENCRYPT | KEY_USAGE_DECRYPT) {
-        return Some(TborStatus::InvalidPermissions);
+        return Some(Rejection::Fw(TborStatus::InvalidPermissions));
     }
     match req.scope {
         common::KEY_SCOPE_SESSION | common::KEY_SCOPE_EPHEMERAL | common::KEY_SCOPE_LOCAL => None,
         common::KEY_SCOPE_SECURITY_DOMAIN if fixture == FixtureState::SecurityDomain => None,
-        _ => Some(TborStatus::UnsupportedKeyScope),
+        _ => Some(Rejection::Fw(TborStatus::UnsupportedKeyScope)),
     }
 }
 
@@ -275,15 +276,10 @@ fuzz_target!(|input: FuzzInput| {
             }
             Err(err @ DdiError::DriverError(_)) => panic!("Crash Detected: {err:?}"),
             Err(err) => {
-                let status = expected.unwrap_or_else(|| {
+                let rejection = expected.unwrap_or_else(|| {
                     panic!("valid XTS generation request failed: {req:?}: {err:?}")
                 });
-                let status = ctx.device_status(&req, status);
-                if closed || req.session_id != session.session_id {
-                    assert_session_rejects(&err, status);
-                } else {
-                    assert_fw_rejects(&err, status);
-                }
+                ctx.assert_rejects(&req, &err, rejection);
             }
         }
         if !closed {

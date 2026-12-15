@@ -137,7 +137,7 @@ fn secure_ioctl_rejects_malformed_completions_and_preserves_errors() {
         if status == 12 {
             assert!(matches!(
                 result,
-                Err(DdiError::TborStatus(TborStatus::SessionNotFound))
+                Err(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession))
             ));
         } else {
             assert!(matches!(result, Err(DdiError::WinError(0xdead))));
@@ -172,7 +172,7 @@ fn secure_ioctl_preserves_prefix_only_errors_but_requires_a_full_success() {
             match (ioctl_status, device_status) {
                 (12, 0) => assert!(matches!(
                     result,
-                    Err(DdiError::TborStatus(TborStatus::SessionNotFound))
+                    Err(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession))
                 )),
                 (0xdead, 0) => assert!(matches!(result, Err(DdiError::WinError(0xdead)))),
                 (0, 0xcc) => assert!(matches!(result, Err(DdiError::DdiError(0xcc)))),

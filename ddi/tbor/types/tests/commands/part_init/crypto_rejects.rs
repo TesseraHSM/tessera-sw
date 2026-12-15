@@ -26,6 +26,7 @@ const MACH_SEED_ENVELOPE_LEN: usize = ENVELOPE_HEADER_LEN
     + ENVELOPE_TAG_LEN;
 
 use test_with_tracing::test;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::build_part_init_mach_seed_aad;
 use tsra_ddi_tbor_test_harness::encrypt_mach_seed_envelope;
@@ -627,7 +628,7 @@ fn part_init_envelope_rejected_after_session_closed() {
     ctx.session_close(session.session_id)
         .expect("close session before PartInit");
 
-    ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
+    ctx.expect_session_reject(&req, DdiStatus::FileHandleNoExistingSession);
 }
 
 /// Submit the same valid PartInit request twice.

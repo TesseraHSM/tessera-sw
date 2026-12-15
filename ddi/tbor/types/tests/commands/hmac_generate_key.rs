@@ -24,6 +24,7 @@
 //! * `Ephemeral` scope before `PartFinal` → `InvalidArg`.
 
 use test_with_tracing::test;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::SessionSuite;
@@ -375,7 +376,7 @@ fn hmac_generate_key_rejects_closed_session() {
         key_length: default_key_len(HASH_ALGO_SHA256) as u8,
         key_label: Vec::new(),
     };
-    ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
+    ctx.expect_session_reject(&req, DdiStatus::FileHandleNoExistingSession);
 }
 
 /// Rejects a request whose session id does not match the active session.
@@ -414,7 +415,7 @@ fn hmac_generate_key_rejects_invalid_session_id() {
         key_label: Vec::new(),
     };
 
-    ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
+    ctx.expect_session_reject(&req, DdiStatus::FileHandleNoExistingSession);
 }
 
 /// Accepts the exact minimum and maximum key length for every HMAC variant.
@@ -718,7 +719,7 @@ fn hmac_generate_key_cu_rejects_closed_session() {
         key_label: Vec::new(),
     };
 
-    ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
+    ctx.expect_session_reject(&req, DdiStatus::FileHandleNoExistingSession);
 }
 
 /// Rejects a 20-byte SHA-256 HMAC key below the minimum supported length.
@@ -803,7 +804,7 @@ fn hmac_generate_key_active_session_id_mismatch_rejected() {
     };
 
     // Verify that the mismatched session ID reaches session validation.
-    ctx.expect_session_reject(&req, TborStatus::FileHandleSessionIdDoesNotMatch);
+    ctx.expect_session_reject(&req, DdiStatus::FileHandleSessionIdDoesNotMatch);
 
     // Verify that the active CO session remains usable.
     roundtrip(

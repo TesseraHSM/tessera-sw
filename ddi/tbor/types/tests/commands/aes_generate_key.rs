@@ -182,6 +182,7 @@ fn generate_key_req(session_id: u16, scope: u8, key_size: u8) -> TborAesGenerate
 
 mod tests {
     use test_with_tracing::test;
+    use tsra_ddi_mbor_types::DdiStatus;
     use tsra_ddi_tbor_types::TborAesEncryptDecryptReq;
     use tsra_ddi_tbor_types::TborStatus;
     use tsra_ddi_tbor_types::AES_MODE_CBC;
@@ -448,7 +449,7 @@ mod tests {
 
         let req = generate_key_req(mismatched_session_id, SCOPE_SESSION, AES_KEY_SIZE_256);
 
-        ctx.expect_session_reject(&req, TborStatus::FileHandleSessionIdDoesNotMatch);
+        ctx.expect_session_reject(&req, DdiStatus::FileHandleSessionIdDoesNotMatch);
     }
 
     /// Verifies repeated generations do not reuse an earlier masked-key blob.

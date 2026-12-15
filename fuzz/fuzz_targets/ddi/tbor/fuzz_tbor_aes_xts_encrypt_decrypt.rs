@@ -15,6 +15,8 @@ mod common;
 use arbitrary::*;
 use libfuzzer_sys::*;
 use tsra_ddi_interface::*;
+use tsra_ddi_mbor_types::DdiStatus;
+use tsra_ddi_tbor_test_harness::assertions::Rejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -68,7 +70,7 @@ impl<'a, const MAX: usize> Arbitrary<'a> for BoundedBytes<MAX> {
 #[derive(Debug)]
 enum Expected {
     Success,
-    Status(TborStatus),
+    Status(Rejection),
     /// Altered or arbitrary authenticated envelopes have negligible forgery
     /// probability. Only framing, scope, or authentication rejects are allowed.
     BadKey,
@@ -128,9 +130,11 @@ fn expected(
     tag_only: bool,
     buffers: &[Vec<u8>],
 ) -> Expected {
-    let reject = Expected::Status;
+    fn reject(status: impl Into<Rejection>) -> Expected {
+        Expected::Status(status.into())
+    }
     if req.session_id != sid {
-        return reject(TborStatus::FileHandleSessionIdDoesNotMatch);
+        return reject(DdiStatus::FileHandleSessionIdDoesNotMatch);
     }
     if buffers.is_empty() {
         return reject(TborStatus::InvalidArg);
@@ -425,12 +429,7 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
         }
         Expected::Status(status) => {
             let err = result.expect_err("invalid AES-XTS request unexpectedly succeeded");
-            let status = ctx.device_status(&req, status);
-            if req.session_id != sid {
-                assertions::assert_session_rejects(&err, status);
-            } else {
-                assertions::assert_fw_rejects(&err, status);
-            }
+            ctx.assert_rejects(&req, &err, status);
         }
         Expected::BadKey => {
             let err = result.expect_err("altered/arbitrary masked key unexpectedly authenticated");

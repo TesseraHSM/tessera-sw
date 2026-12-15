@@ -74,7 +74,7 @@ pub(super) async fn execute_submission(
         Ok(DuoOp::TborSecure) => {
             let sessions = server.sessions.read().await;
             if !state.owns_session(session_id, &sessions) {
-                return rejected(TRANSPORT_SESSION_NOT_OWNED);
+                return rejected(state.not_owned_status());
             }
             // Keep the allocation pinned until firmware completes.
             let response = execute_frame(Arc::clone(&server), request).await;
@@ -84,7 +84,7 @@ pub(super) async fn execute_submission(
         Ok(DuoOp::FlushSession) => {
             let mut sessions = server.sessions.write().await;
             if !state.owns_session(session_id, &sessions) {
-                return rejected(TRANSPORT_SESSION_NOT_OWNED);
+                return rejected(state.not_owned_status());
             }
             let response = execute_frame(Arc::clone(&server), request).await;
             if let ResponseFrame::Submit(response) = &response
@@ -332,22 +332,27 @@ mod tests {
             let other = Connection::new(duo_hsm());
             let id = open_init(&owner).await;
 
+            // A connection that owns no session gets the driver's
+            // "no existing session" rejection.
             let secure = tbor(DuoOp::TborSecure, id, &TborApiRevReq);
+            assert_eq!(submit(&other, secure).await.status, TRANSPORT_NO_SESSION);
+            assert_eq!(submit(&other, flush(id)).await.status, TRANSPORT_NO_SESSION);
+
+            // One that owns another session gets "not owned".
+            let foreign = id.wrapping_add(1);
+            let secure = tbor(DuoOp::TborSecure, foreign, &TborApiRevReq);
             assert_eq!(
-                submit(&other, secure).await.status,
+                submit(&owner, secure).await.status,
                 TRANSPORT_SESSION_NOT_OWNED
             );
             assert_eq!(
-                submit(&other, flush(id)).await.status,
+                submit(&owner, flush(foreign)).await.status,
                 TRANSPORT_SESSION_NOT_OWNED
             );
 
             assert!(succeeded(&submit(&owner, flush(id)).await));
-            // The flush released the lease.
-            assert_eq!(
-                submit(&owner, flush(id)).await.status,
-                TRANSPORT_SESSION_NOT_OWNED
-            );
+            // The flush released the lease, the owner's only one.
+            assert_eq!(submit(&owner, flush(id)).await.status, TRANSPORT_NO_SESSION);
         });
     }
 
