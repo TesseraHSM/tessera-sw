@@ -377,6 +377,42 @@ struct OobRaw {
     dev_write: bool,
 }
 
+/// Smallest Linux page size. Larger pages (e.g. 16 or 64 KiB on arm64)
+/// are still touched at least once when striding by this.
+const MIN_HOST_PAGE_SIZE: usize = 4096;
+
+/// Converts caller OOB items for the data-transfer IOCTL, first
+/// write-faulting every page of each [`TborOobItem::Out`] buffer.
+///
+/// Pinning an untouched anonymous page read-only yields the kernel's shared
+/// zero page, so if the driver pins an output buffer without write access,
+/// device writes to several such pages land in the same physical page.
+/// Writing each page from the CPU first gives it a private, writable page,
+/// so the device output reaches the caller's buffer intact whichever way
+/// the driver pins it.
+fn oob_for_ioctl(items: &mut [TborOobItem<'_>]) -> Vec<OobRaw> {
+    items
+        .iter_mut()
+        .map(|item| {
+            if let TborOobItem::Out(buf) = item {
+                if let Some(last) = buf.len().checked_sub(1) {
+                    for i in (0..buf.len()).step_by(MIN_HOST_PAGE_SIZE).chain([last]) {
+                        let byte: *mut u8 = &mut buf[i];
+                        // SAFETY: `byte` comes from a live `&mut` element of `buf`;
+                        // volatile keeps the otherwise no-op write.
+                        unsafe { byte.write_volatile(byte.read_volatile()) };
+                    }
+                }
+            }
+            OobRaw {
+                dev_write: item.is_out(),
+                len: item.len(),
+                addr: item.dma_ptr(),
+            }
+        })
+        .collect()
+}
+
 /// Contains the caller-supplied OOB buffers for one data-transfer IOCTL.
 ///
 /// Its layout matches `struct tsra_hsm_dataxfer_buffers`.
@@ -1397,7 +1433,8 @@ impl DdiDev for DdiNixDev {
     /// TBOR exec path with device-writable out-of-band items:
     /// [`TborOobItem::Out`] buffers are flagged
     /// `TSRA_DATA_XFER_BUF_DEV_WRITE` so the driver maps them
-    /// `DMA_FROM_DEVICE`.
+    /// `DMA_FROM_DEVICE`, and are pre-faulted so each page is private
+    /// before it is pinned (see `oob_for_ioctl`).
     fn exec_op_tbor_oob<T: TborOpReq>(
         &self,
         api_rev: (u16, u16),
@@ -1405,14 +1442,7 @@ impl DdiDev for DdiNixDev {
         oob_items: &mut [TborOobItem<'_>],
         _cookie: &mut Option<DdiCookie>,
     ) -> DdiResult<T::OpResp> {
-        let oob: Vec<OobRaw> = oob_items
-            .iter_mut()
-            .map(|item| OobRaw {
-                dev_write: item.is_out(),
-                len: item.len(),
-                addr: item.dma_ptr(),
-            })
-            .collect();
+        let oob = oob_for_ioctl(oob_items);
         self.exec_tbor(api_rev, req, &oob)
     }
 
@@ -1429,14 +1459,7 @@ impl DdiDev for DdiNixDev {
         seal: DdiTransportSeal,
         oob_items: &mut [TborOobItem<'_>],
     ) -> DdiResult<(Vec<u8>, DdiTransportSeal)> {
-        let oob: Vec<OobRaw> = oob_items
-            .iter_mut()
-            .map(|item| OobRaw {
-                dev_write: item.is_out(),
-                len: item.len(),
-                addr: item.dma_ptr(),
-            })
-            .collect();
+        let oob = oob_for_ioctl(oob_items);
         self.exec_secure_ioctl_with(
             TSRA_TBOR_TRANSPORT_OP_SECURE,
             session_id,

@@ -361,3 +361,86 @@ fn secure_ioctl_rejects_oob_or_payload_on_probe_and_flush() {
         ));
     }
 }
+
+#[test]
+fn device_written_oob_pages_are_private_before_pinning() {
+    use std::io::Read;
+    use std::io::Seek;
+    use std::io::SeekFrom;
+    use std::num::NonZeroUsize;
+
+    use nix::sys::mman::mmap_anonymous;
+    use nix::sys::mman::munmap;
+    use nix::sys::mman::MapFlags;
+    use nix::sys::mman::ProtFlags;
+    use nix::unistd::sysconf;
+    use nix::unistd::SysconfVar;
+
+    // `/proc/self/pagemap` entry bits.
+    const PRESENT: u64 = 1 << 63;
+    const FILE_OR_SHARED: u64 = 1 << 61;
+    const EXCLUSIVE: u64 = 1 << 56;
+    const PAGES: usize = 4;
+
+    let page = sysconf(SysconfVar::PAGE_SIZE)
+        .expect("page size")
+        .expect("page size") as usize;
+    let len = PAGES * page;
+    // SAFETY: a fresh private anonymous mapping, unmapped at the end.
+    let map = unsafe {
+        mmap_anonymous(
+            None,
+            NonZeroUsize::new(len).expect("non-zero length"),
+            ProtFlags::PROT_READ | ProtFlags::PROT_WRITE,
+            MapFlags::MAP_PRIVATE,
+        )
+    }
+    .expect("mmap");
+    let base = map.as_ptr() as usize;
+    let flags = |i: usize| -> Option<u64> {
+        let mut pagemap = std::fs::File::open("/proc/self/pagemap").ok()?;
+        pagemap
+            .seek(SeekFrom::Start((base / page + i) as u64 * 8))
+            .ok()?;
+        let mut entry = [0u8; 8];
+        pagemap.read_exact(&mut entry).ok()?;
+        Some(u64::from_le_bytes(entry))
+    };
+
+    // Starts mid-page and ends at the mapping end, as caller buffers do.
+    let off = page / 2 + 3;
+    // SAFETY: `off..len` lies inside the mapping, which outlives `buf`.
+    let buf = unsafe { std::slice::from_raw_parts_mut((base + off) as *mut u8, len - off) };
+    // A read fault maps the shared zero page: what a read-only pin returns.
+    for i in (0..buf.len()).step_by(page / 2) {
+        // SAFETY: `i` is in bounds of `buf`.
+        unsafe { std::ptr::read_volatile(buf.as_ptr().add(i)) };
+    }
+    // The zero page is present but not exclusively mapped.
+    let zero_page_backed =
+        (0..PAGES).all(|i| flags(i).is_some_and(|f| f & (PRESENT | EXCLUSIVE) == PRESENT));
+    if zero_page_backed {
+        let oob = oob_for_ioctl(&mut [TborOobItem::Out(&mut *buf)]);
+        assert_eq!(
+            (oob.len(), oob[0].len, oob[0].dev_write),
+            (1, len - off, true)
+        );
+        assert_eq!(oob[0].addr as usize, base + off);
+        for i in 0..PAGES {
+            let f = flags(i).expect("pagemap entry");
+            assert_eq!(
+                f & (PRESENT | FILE_OR_SHARED | EXCLUSIVE),
+                PRESENT | EXCLUSIVE,
+                "page {i} must be private before the driver pins it"
+            );
+        }
+        assert!(
+            buf.iter().all(|&b| b == 0),
+            "pre-faulting must not change contents"
+        );
+    } else {
+        eprintln!("skipping: pagemap unreadable or the kernel did not map the zero page");
+    }
+    // SAFETY: `map`/`len` describe the mapping created above; `buf` is unused.
+    unsafe { munmap(map, len) }.expect("munmap");
+}
