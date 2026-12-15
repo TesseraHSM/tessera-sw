@@ -455,6 +455,7 @@ impl Xtask for Precheck {
                 FuzzSmoke {
                     transport: Some("sock".to_string()),
                     api_rev: Some(API_REV_1_0.to_string()),
+                    toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
                 }
                 .run(ctx.clone())?;
             }
@@ -463,6 +464,7 @@ impl Xtask for Precheck {
                 FuzzSmoke {
                     transport: Some("sock".to_string()),
                     api_rev: Some(API_REV_2_0.to_string()),
+                    toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
                 }
                 .run(ctx.clone())?;
             }

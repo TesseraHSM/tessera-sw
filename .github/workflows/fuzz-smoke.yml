@@ -34,7 +34,7 @@ jobs:
       id: ubuntu-setup
     - run: rustup toolchain install "$FUZZ_NIGHTLY_TOOLCHAIN"
 
-    - run: cargo xtask fuzz-build --toolchain "$FUZZ_NIGHTLY_TOOLCHAIN"
+    - run: cargo xtask precheck --fuzz-build
     - name: Run Uno fuzz smoke tests (10s each)
       run: cargo xtask precheck --fuzz-smoke-uno
     - name: Run Duo fuzz smoke tests (10s each)

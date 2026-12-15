@@ -9,9 +9,9 @@
 use clap::Parser;
 use xshell::cmd;
 
+use crate::common::resolve_fuzz_toolchain;
 use crate::Xtask;
 use crate::XtaskCtx;
-use crate::NIGHTLY_TOOLCHAIN;
 
 /// Xtask to run fuzz build
 #[derive(Parser)]
@@ -27,7 +27,7 @@ impl Xtask for FuzzBuild {
         log::trace!("running fuzz build");
 
         let sh = xshell::Shell::new()?;
-        let rust_toolchain = resolve_toolchain(self.toolchain, sh.var("RUST_TOOLCHAIN").ok());
+        let rust_toolchain = resolve_fuzz_toolchain(self.toolchain, sh.var("RUST_TOOLCHAIN").ok());
         let rust_toolchain = format!("+{rust_toolchain}");
 
         // Elevate warnings to errors, but do not clobber existing RUSTFLAGS (e.g., custom linker)
@@ -52,10 +52,4 @@ impl Xtask for FuzzBuild {
         log::trace!("done fuzz build");
         Ok(())
     }
-}
-
-fn resolve_toolchain(explicit: Option<String>, environment: Option<String>) -> String {
-    explicit
-        .or(environment)
-        .unwrap_or_else(|| NIGHTLY_TOOLCHAIN.to_string())
 }

@@ -10,6 +10,7 @@ use clap::Parser;
 use xshell::cmd;
 use xshell::Shell;
 
+use crate::common::resolve_fuzz_toolchain;
 use crate::common::API_REV_2_0;
 use crate::Xtask;
 use crate::XtaskCtx;
@@ -25,6 +26,10 @@ pub struct FuzzSmoke {
     /// API revision to test against (set as `api_rev` in `TSRA_TEST_ARGS`)
     #[clap(long, value_parser = crate::common::API_REVS)]
     pub api_rev: Option<String>,
+
+    /// Override toolchain to use for fuzz smoke tests (defaults to RUST_TOOLCHAIN or the pinned nightly)
+    #[clap(long)]
+    pub toolchain: Option<String>,
 }
 
 impl Xtask for FuzzSmoke {
@@ -32,7 +37,8 @@ impl Xtask for FuzzSmoke {
         log::trace!("running fuzz smoke tests");
 
         let sh = Shell::new()?;
-        let rust_toolchain = sh.var("RUST_TOOLCHAIN").map(|s| format!("+{s}")).ok();
+        let rust_toolchain = resolve_fuzz_toolchain(self.toolchain, sh.var("RUST_TOOLCHAIN").ok());
+        let rust_toolchain = format!("+{rust_toolchain}");
 
         // Elevate warnings to errors, but do not clobber existing RUSTFLAGS (e.g., custom linker)
         let existing = sh.var("RUSTFLAGS").unwrap_or_default();
@@ -48,18 +54,14 @@ impl Xtask for FuzzSmoke {
 
         crate::common::prepare_test_env(
             &sh,
-            &rust_toolchain,
+            &Some(rust_toolchain.clone()),
             self.transport.as_deref(),
             self.api_rev.as_deref(),
         )?;
 
-        let fuzz_toolchain = sh
-            .var("FUZZ_NIGHTLY_TOOLCHAIN")
-            .unwrap_or_else(|_| "nightly".to_string());
-        let fuzz_toolchain = format!("+{fuzz_toolchain}");
         let fuzz_time = sh.var("FUZZ_TIME").unwrap_or_else(|_| "10".to_string());
         let _dir = sh.push_dir(ctx.root.join("fuzz"));
-        let targets = cmd!(sh, "cargo {fuzz_toolchain} fuzz list").read()?;
+        let targets = cmd!(sh, "cargo {rust_toolchain} fuzz list").read()?;
 
         println!("Found fuzz targets:\n{targets}\n");
 
@@ -80,7 +82,7 @@ impl Xtask for FuzzSmoke {
             println!("[{seed}] Fuzzing {target} for {fuzz_time} seconds...");
             cmd!(
                 sh,
-                "cargo {fuzz_toolchain} fuzz run {target} --features autostart-isolated --
+                "cargo {rust_toolchain} fuzz run {target} --features autostart-isolated --
                  -max_total_time={fuzz_time} -seed={seed} -print_final_stats=1"
             )
             .run()?;
