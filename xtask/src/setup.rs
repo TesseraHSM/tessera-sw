@@ -54,6 +54,11 @@ impl Xtask for Setup {
         let sh = Shell::new()?;
         let toolchain = format!("+{NIGHTLY_TOOLCHAIN}");
 
+        // Install the pinned nightly toolchain
+        cmd!(sh, "rustup toolchain install {NIGHTLY_TOOLCHAIN}")
+            .quiet()
+            .run()?;
+
         // Add required firmware cross-compilation targets.
         {
             let tgt = "thumbv7em-none-eabi";
