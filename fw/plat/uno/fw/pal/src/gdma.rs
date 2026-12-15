@@ -688,7 +688,7 @@ impl UnoHsmPal {
     pub(crate) async fn check_host_sgl_len(
         &self,
         io: &crate::UnoHsmIo,
-        desc: &[u8; 16],
+        desc: &[u8; SGL_DESC_LEN as usize],
         len: usize,
     ) -> HsmResult<()> {
         let sgl = HostSgl::new(desc, len)?;

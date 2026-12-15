@@ -147,26 +147,30 @@ fn expected_rejection(
     active_session_id: u16,
     closed: bool,
     fixture: FixtureState,
-) -> Option<Rejection> {
+) -> Option<TborRejection> {
     if closed {
-        return Some(Rejection::Host(DdiStatus::FileHandleNoExistingSession));
+        return Some(TborRejection::Transport(
+            DdiStatus::FileHandleNoExistingSession,
+        ));
     }
     if req.session_id != active_session_id {
-        return Some(Rejection::Host(DdiStatus::FileHandleSessionIdDoesNotMatch));
+        return Some(TborRejection::Transport(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        ));
     }
     if req.key_label.len() > TBOR_KEY_LABEL_MAX_LEN {
-        return Some(Rejection::Fw(TborStatus::TborInvalidFixedLength));
+        return Some(TborRejection::Fw(TborStatus::TborInvalidFixedLength));
     }
     if req.scope != common::KEY_SCOPE_SESSION && fixture == FixtureState::BeforeFinal {
-        return Some(Rejection::Fw(TborStatus::InvalidArg));
+        return Some(TborRejection::Fw(TborStatus::InvalidArg));
     }
     if req.key_usage != (KEY_USAGE_ENCRYPT | KEY_USAGE_DECRYPT) {
-        return Some(Rejection::Fw(TborStatus::InvalidPermissions));
+        return Some(TborRejection::Fw(TborStatus::InvalidPermissions));
     }
     match req.scope {
         common::KEY_SCOPE_SESSION | common::KEY_SCOPE_EPHEMERAL | common::KEY_SCOPE_LOCAL => None,
         common::KEY_SCOPE_SECURITY_DOMAIN if fixture == FixtureState::SecurityDomain => None,
-        _ => Some(Rejection::Fw(TborStatus::UnsupportedKeyScope)),
+        _ => Some(TborRejection::Fw(TborStatus::UnsupportedKeyScope)),
     }
 }
 

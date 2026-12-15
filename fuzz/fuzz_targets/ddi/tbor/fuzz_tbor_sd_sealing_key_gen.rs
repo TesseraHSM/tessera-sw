@@ -11,7 +11,7 @@ use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -32,7 +32,7 @@ struct FuzzInput {
 #[derive(Clone, Copy)]
 enum Expected {
     Success,
-    Reject(Rejection),
+    Reject(TborRejection),
 }
 
 /// Determine the expected `SdSealingKeyGen` result from the session state,

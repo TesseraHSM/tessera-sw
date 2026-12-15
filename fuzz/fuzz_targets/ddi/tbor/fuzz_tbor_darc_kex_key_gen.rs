@@ -190,7 +190,7 @@ fn prepare_fixture<'ctx>(
 #[derive(Debug)]
 enum Expected {
     Success,
-    Reject(Rejection),
+    Reject(TborRejection),
 }
 
 /// Apply emulator ownership gates before dispatcher and handler gates.

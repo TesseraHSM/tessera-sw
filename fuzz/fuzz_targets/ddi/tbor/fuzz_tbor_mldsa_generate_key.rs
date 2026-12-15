@@ -20,7 +20,7 @@ use std::sync::Once;
 use libfuzzer_sys::fuzz_target;
 use tsra_crypto::*;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::pqc::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
@@ -273,7 +273,7 @@ fn expected_outcome(
     req: &TborMlDsaGenerateKeyReq,
     active_session_id: u16,
     lifecycle: Lifecycle,
-) -> Result<(), Rejection> {
+) -> Result<(), TborRejection> {
     if lifecycle == Lifecycle::Closed {
         return Err(DdiStatus::FileHandleNoExistingSession.into());
     }

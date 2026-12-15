@@ -19,7 +19,7 @@ use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -66,7 +66,7 @@ impl FuzzInput {
 #[derive(Debug)]
 enum Expected {
     Success,
-    Reject(Rejection),
+    Reject(TborRejection),
 }
 
 /// Predict the result in transport-before-dispatch order from established state.

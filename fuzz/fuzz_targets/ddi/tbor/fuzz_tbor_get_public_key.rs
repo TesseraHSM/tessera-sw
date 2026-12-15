@@ -15,7 +15,7 @@ use libfuzzer_sys::*;
 use tsra_crypto::*;
 use tsra_ddi_interface::*;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_fw_core_crypto_key_masking::aead::MaskedKeyMetadata;
@@ -420,7 +420,7 @@ fn mutate(input: &Input<'_>, original: &[u8]) -> Vec<u8> {
 #[derive(Debug, PartialEq, Eq)]
 enum Expected {
     Success,
-    Reject(Rejection),
+    Reject(TborRejection),
     HostEncode,
 }
 

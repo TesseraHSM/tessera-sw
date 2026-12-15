@@ -16,7 +16,7 @@ use arbitrary::*;
 use libfuzzer_sys::*;
 use tsra_ddi_interface::*;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::Rejection;
+use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -70,7 +70,7 @@ impl<'a, const MAX: usize> Arbitrary<'a> for BoundedBytes<MAX> {
 #[derive(Debug)]
 enum Expected {
     Success,
-    Status(Rejection),
+    Status(TborRejection),
     /// Altered or arbitrary authenticated envelopes have negligible forgery
     /// probability. Only framing, scope, or authentication rejects are allowed.
     BadKey,
@@ -130,7 +130,7 @@ fn expected(
     tag_only: bool,
     buffers: &[Vec<u8>],
 ) -> Expected {
-    fn reject(status: impl Into<Rejection>) -> Expected {
+    fn reject(status: impl Into<TborRejection>) -> Expected {
         Expected::Status(status.into())
     }
     if req.session_id != sid {
