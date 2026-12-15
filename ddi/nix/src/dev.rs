@@ -377,6 +377,13 @@ struct OobRaw {
     dev_write: bool,
 }
 
+/// Whether `count` OOB buffers with lengths `lens` fit the data-transfer
+/// IOCTL limits.
+fn oob_within_limits(count: usize, mut lens: impl Iterator<Item = usize>) -> bool {
+    count <= TSRA_MAX_DATA_XFER_BUFFERS
+        && lens.all(|len| len != 0 && len <= TSRA_MAX_DATA_XFER_PER_BUFFER as usize)
+}
+
 /// Smallest Linux page size. Larger pages (e.g. 16 or 64 KiB on arm64)
 /// are still touched at least once when striding by this.
 const MIN_HOST_PAGE_SIZE: usize = 4096;
@@ -390,10 +397,12 @@ const MIN_HOST_PAGE_SIZE: usize = 4096;
 /// Writing each page from the CPU first gives it a private, writable page,
 /// so the device output reaches the caller's buffer intact whichever way
 /// the driver pins it.
+///
+/// Items outside the IOCTL limits are not touched: the request is rejected
+/// before submission, so committing their pages would only waste memory.
 fn oob_for_ioctl(items: &mut [TborOobItem<'_>]) -> Vec<OobRaw> {
-    items
-        .iter_mut()
-        .map(|item| {
+    if oob_within_limits(items.len(), items.iter().map(TborOobItem::len)) {
+        for item in items.iter_mut() {
             if let TborOobItem::Out(buf) = item {
                 if let Some(last) = buf.len().checked_sub(1) {
                     for i in (0..buf.len()).step_by(MIN_HOST_PAGE_SIZE).chain([last]) {
@@ -404,11 +413,14 @@ fn oob_for_ioctl(items: &mut [TborOobItem<'_>]) -> Vec<OobRaw> {
                     }
                 }
             }
-            OobRaw {
-                dev_write: item.is_out(),
-                len: item.len(),
-                addr: item.dma_ptr(),
-            }
+        }
+    }
+    items
+        .iter_mut()
+        .map(|item| OobRaw {
+            dev_write: item.is_out(),
+            len: item.len(),
+            addr: item.dma_ptr(),
         })
         .collect()
 }
@@ -1009,12 +1021,8 @@ impl DdiNixDev {
                     | TSRA_TBOR_TRANSPORT_OP_FLUSH_SESSION
             )
             || (op != TSRA_TBOR_TRANSPORT_OP_SECURE && (!payload.is_empty() || !oob.is_empty()))
-            || oob.len() > TSRA_MAX_DATA_XFER_BUFFERS
-            || oob.iter().any(|item| {
-                item.addr.is_null()
-                    || item.len == 0
-                    || item.len > TSRA_MAX_DATA_XFER_PER_BUFFER as usize
-            })
+            || !oob_within_limits(oob.len(), oob.iter().map(|item| item.len))
+            || oob.iter().any(|item| item.addr.is_null())
         {
             tracing::warn!(
                 op,
@@ -1106,11 +1114,7 @@ impl DdiNixDev {
         // `sqe.cmd.set == CP_CMD_SET_DATA_XFER (0x1)`. Gen1 uses SGL segment
         // descriptors; Gen2 translates to Duo's indexed Data Block descriptors
         // and DW2-4 OOB fields, without changing this public IOCTL layout.
-        if oob.len() > TSRA_MAX_DATA_XFER_BUFFERS
-            || oob
-                .iter()
-                .any(|item| item.len == 0 || item.len > TSRA_MAX_DATA_XFER_PER_BUFFER as usize)
-        {
+        if !oob_within_limits(oob.len(), oob.iter().map(|item| item.len)) {
             return Err(DdiError::InvalidParameter);
         }
         let use_data_xfer = !oob.is_empty();
