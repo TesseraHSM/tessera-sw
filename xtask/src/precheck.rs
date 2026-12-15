@@ -23,6 +23,7 @@ use crate::copyright::Copyright;
 use crate::coverage::Coverage;
 use crate::coverage_report::CoverageReport;
 use crate::fmt::Fmt;
+#[cfg(not(target_os = "windows"))]
 use crate::fuzz_build::FuzzBuild;
 #[cfg(not(target_os = "windows"))]
 use crate::fuzz_smoke::FuzzSmoke;
@@ -33,6 +34,7 @@ use crate::setup::Setup;
 use crate::validate_members::ValidateMembers;
 use crate::Xtask;
 use crate::XtaskCtx;
+#[cfg(not(target_os = "windows"))]
 use crate::NIGHTLY_TOOLCHAIN;
 
 #[derive(Parser, Debug, Clone, Default)]
@@ -448,7 +450,7 @@ impl Xtask for Precheck {
                 }
                 .run(ctx.clone())?;
             }
-            
+
             if stage.fuzz_smoke_uno {
                 FuzzSmoke {
                     transport: Some("sock".to_string()),
