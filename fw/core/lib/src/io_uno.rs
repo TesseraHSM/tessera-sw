@@ -380,7 +380,7 @@ impl<P: HsmPal> Hsm<P> {
             buf: mut allocation,
             len: src_len,
             resp_capacity: dst_len,
-        } = self.pal().recv_request(io).await?;
+        } = crate::session::recv_request(self.pal(), io).await?;
         let sqe_ctrl = io.sqe().session_ctrl();
         let sqe_session_id = io.sqe().session_id();
 

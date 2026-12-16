@@ -29,6 +29,7 @@
 //! without a copy.
 
 use core::cell::Cell;
+use core::num::NonZeroU64;
 use core::sync::atomic::AtomicPtr;
 use core::sync::atomic::Ordering;
 
@@ -50,7 +51,9 @@ use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmIoKind;
 use tsra_fw_hsm_pal_traits::HsmPal;
 use tsra_fw_hsm_pal_traits::HsmPalFeatures;
+use tsra_fw_hsm_pal_traits::HsmPartState;
 use tsra_fw_hsm_pal_traits::HsmResult;
+use tsra_fw_hsm_pal_traits::PskPolicySnapshot;
 use tsra_fw_hsm_pal_traits::UnoIo;
 use tsra_fw_static_init::static_init;
 use tsra_fw_uno_drivers_aes::AesDriver;
@@ -1527,6 +1530,11 @@ impl HsmCryptoOrder for UnoHsmPal {
 }
 
 impl HsmPal for UnoHsmPal {
+    fn psk_policy_clock(&self) -> HsmResult<(u64, NonZeroU64)> {
+        let frequency = NonZeroU64::new(embassy_time::TICK_HZ).ok_or(HsmError::InternalError)?;
+        Ok((Instant::now().as_ticks(), frequency))
+    }
+
     /// Initialises the Uno platform (phase 1 only).
     ///
     /// Sets up the minimum needed for IPC communication:
@@ -1642,6 +1650,33 @@ impl HsmPal for UnoHsmPal {
                     "init: reset=warm/fwupdate -> keep store, rearm gate1"
                 );
                 tsra_fw_uno_drivers_part_store::PartStore::rearm_unwrapping_key_required();
+                // SysTick restarts on every core boot, unlike the GSRAM store.
+                // Restart retained penalties before publishing boot completion.
+                let clock = self.psk_policy_clock();
+                for idx in 0..NUM_PARTITIONS {
+                    let result = (|| {
+                        let part = tsra_fw_uno_drivers_part_store::PartStore::partition(
+                            HsmPartId::from(idx as u8),
+                        )?;
+                        let snapshot = PskPolicySnapshot::from_bytes(part.psk_policy())?;
+                        let (now, frequency) = clock?;
+                        let recovered = snapshot.restart_delay(now, frequency)?;
+                        part.set_psk_policy(recovered.as_bytes())
+                    })();
+                    if let Err(_error) = result {
+                        error!(
+                            "boot",
+                            "PSK policy recovery failed: part={} error={:?}", idx, _error
+                        );
+                        // Never turn corrupt accounting or an invalid clock into
+                        // an unrestricted policy on recovery.
+                        if let Ok(part) = tsra_fw_uno_drivers_part_store::PartStore::partition(
+                            HsmPartId::from(idx as u8),
+                        ) {
+                            part.set_state(HsmPartState::Faulted);
+                        }
+                    }
+                }
                 // Surviving sessions keep their keys but their DTCM message
                 // counters restarted: move to a fresh sequence-number epoch.
                 tsra_fw_uno_drivers_part_store::PartStore::bump_transport_epochs();
