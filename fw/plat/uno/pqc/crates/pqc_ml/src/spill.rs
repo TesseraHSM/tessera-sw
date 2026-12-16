@@ -59,17 +59,23 @@ static mut KEY_CAP: usize = 0;
 /// # Safety
 /// `base` must be valid for `words` `i32` writes, word aligned, and
 /// reserved for this core alone for the lifetime of the program.
+/// Call once at boot, before any spill slots are accessed.
+#[allow(unsafe_code)]
 pub unsafe fn init(base: *mut i32, words: usize) {
-    if words >= MATRIX_REGION_WORDS {
-        BASE = base;
-        KEY_CAP = ((words - MATRIX_REGION_WORDS) / KEY_WORDS).min(KEY_SLOTS);
-    } else {
-        BASE = core::ptr::null_mut();
-        KEY_CAP = 0;
+    // SAFETY: The caller initializes these core-local statics once before any spill access.
+    unsafe {
+        if words >= MATRIX_REGION_WORDS {
+            BASE = base;
+            KEY_CAP = ((words - MATRIX_REGION_WORDS) / KEY_WORDS).min(KEY_SLOTS);
+        } else {
+            BASE = core::ptr::null_mut();
+            KEY_CAP = 0;
+        }
     }
 }
 
 /// Address of matrix slot `i`, if it exists.
+#[allow(unsafe_code)]
 #[inline(always)]
 pub(crate) fn matrix_slot(i: usize) -> Option<*mut i32> {
     // SAFETY: written once at boot before any signing request is serviced,
@@ -88,6 +94,7 @@ pub(crate) fn matrix_slot(i: usize) -> Option<*mut i32> {
 /// The key region starts above the whole matrix region rather than after
 /// however much this parameter set happened to spill, so its base is the
 /// same for every variant and the caller does not have to track one.
+#[allow(unsafe_code)]
 #[inline(always)]
 pub(crate) fn key_slot(j: usize) -> Option<*mut i32> {
     // SAFETY: as `matrix_slot`.
@@ -103,17 +110,21 @@ pub(crate) fn key_slot(j: usize) -> Option<*mut i32> {
 /// Copy a polynomial out to a spill slot.
 ///
 /// # Safety
-/// `dst` must come from [`slot`].
+/// `dst` must come from [`key_slot`] and not overlap `src`.
+#[allow(unsafe_code)]
 pub(crate) unsafe fn store(dst: *mut i32, src: &[i32; DSA_N]) {
-    burst(dst, src.as_ptr(), DSA_N);
+    // SAFETY: The key slot and source hold DSA_N aligned, non-overlapping words.
+    unsafe { burst(dst, src.as_ptr(), DSA_N) };
 }
 
 /// Read a polynomial back from a spill slot.
 ///
 /// # Safety
-/// `src` must come from [`slot`].
+/// `src` must come from [`key_slot`], be initialized, and not overlap `dst`.
+#[allow(unsafe_code)]
 pub(crate) unsafe fn load(dst: &mut [i32; DSA_N], src: *const i32) {
-    burst(dst.as_mut_ptr(), src, DSA_N);
+    // SAFETY: The initialized key slot and destination hold DSA_N aligned, non-overlapping words.
+    unsafe { burst(dst.as_mut_ptr(), src, DSA_N) };
 }
 
 /// Words a matrix element occupies when packed three bytes to a
@@ -135,8 +146,9 @@ pub(crate) const PACKED_WORDS: usize = DSA_N * 3 / 4;
 /// than a second polynomial. These cores already run at 95% of their stack.
 ///
 /// # Safety
-/// `dst` must come from [`slot`], and every element of `src` must be in
+/// `dst` must come from [`matrix_slot`], and every element of `src` must be in
 /// `[0, 2^24)`.
+#[allow(unsafe_code)]
 pub(crate) unsafe fn store_packed(dst: *mut i32, src: &[i32; DSA_N]) {
     const COEFFS: usize = 32;
     const WORDS: usize = COEFFS * 3 / 4;
@@ -146,7 +158,8 @@ pub(crate) unsafe fn store_packed(dst: *mut i32, src: &[i32; DSA_N]) {
             let i = c * COEFFS + 4 * g;
             chunk[3 * g..3 * g + 3].copy_from_slice(&pack4(&src[i..i + 4]));
         }
-        burst(dst.add(c * WORDS), chunk.as_ptr(), WORDS);
+        // SAFETY: Each aligned 24-word chunk fits within the matrix slot and cannot overlap the stack buffer.
+        unsafe { burst(dst.add(c * WORDS), chunk.as_ptr(), WORDS) };
     }
 }
 
@@ -184,17 +197,20 @@ pub(crate) fn pack(dst: &mut [i32], src: &[i32; DSA_N]) {
 /// [`crate::dsa::ntt::poly_pointwise_acc_montgomery_packed`].
 ///
 /// # Safety
-/// `src` must come from [`slot`] and must have been written by
-/// [`store_packed`]; `dst` must hold at least [`PACKED_WORDS`] words.
+/// `src` must come from [`matrix_slot`] and must have been written by
+/// [`store_packed`]; `dst` must hold at least [`PACKED_WORDS`] words and not overlap `src`.
+#[allow(unsafe_code)]
 pub(crate) unsafe fn load_packed_words(dst: &mut [i32], src: *const i32) {
-    burst(dst[..PACKED_WORDS].as_mut_ptr(), src, PACKED_WORDS);
+    // SAFETY: The initialized matrix slot and destination hold PACKED_WORDS aligned, non-overlapping words.
+    unsafe { burst(dst[..PACKED_WORDS].as_mut_ptr(), src, PACKED_WORDS) };
 }
 
 /// Move `words` words, eight at a time.
 ///
 /// # Safety
-/// Both pointers must be valid for `words` words and word aligned, and
-/// `words` must be a multiple of eight.
+/// Both pointers must be valid for `words` words, word aligned, and non-overlapping;
+/// `src` must be initialized and `words` must be a positive multiple of eight.
+#[allow(unsafe_code)]
 #[inline(always)]
 pub(crate) unsafe fn burst(dst: *mut i32, src: *const i32, words: usize) {
     // Eight words per transaction rather than four. GSRAM costs 121.6
@@ -202,20 +218,26 @@ pub(crate) unsafe fn burst(dst: *mut i32, src: *const i32, words: usize) {
     // burst, so most of it is per-transaction overhead -- which a wider
     // burst amortises further.
     #[cfg(target_arch = "arm")]
-    core::arch::asm!(
-        "2:",
-        "ldmia {s}!, {{r0, r1, r2, r3, r4, r5, r8, r9}}",
-        "stmia {d}!, {{r0, r1, r2, r3, r4, r5, r8, r9}}",
-        "subs  {n}, {n}, #1",
-        "bne   2b",
-        s = inout(reg) src => _,
-        d = inout(reg) dst => _,
-        n = inout(reg) words / 8 => _,
-        out("r0") _, out("r1") _, out("r2") _, out("r3") _,
-        out("r4") _, out("r5") _, out("r8") _, out("r9") _,
-        options(nostack),
-    );
+    // SAFETY: The caller supplies aligned, valid regions and a positive eight-word burst count.
+    unsafe {
+        core::arch::asm!(
+            "2:",
+            "ldmia {s}!, {{r0, r1, r2, r3, r4, r5, r8, r9}}",
+            "stmia {d}!, {{r0, r1, r2, r3, r4, r5, r8, r9}}",
+            "subs  {n}, {n}, #1",
+            "bne   2b",
+            s = inout(reg) src => _,
+            d = inout(reg) dst => _,
+            n = inout(reg) words / 8 => _,
+            out("r0") _, out("r1") _, out("r2") _, out("r3") _,
+            out("r4") _, out("r5") _, out("r8") _, out("r9") _,
+            options(nostack),
+        )
+    };
 
     #[cfg(not(target_arch = "arm"))]
-    core::ptr::copy_nonoverlapping(src, dst, words);
+    // SAFETY: The caller supplies initialized source words and valid, aligned, non-overlapping regions.
+    unsafe {
+        core::ptr::copy_nonoverlapping(src, dst, words)
+    };
 }

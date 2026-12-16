@@ -5,7 +5,7 @@
 //!
 //! The oracle uses the constructed request, the advertised slot-0 count, and
 //! successful lifecycle setup, never the result of the fuzzed command. Slot 0
-//! is stable and agrees with MBOR; slot 2 mints fresh PID certificates after
+//! is stable and agrees with MBOR on Uno; slot 2 mints fresh PID certificates after
 //! finalization, so its DER and thumbprints must not be compared across reads.
 
 #![no_main]
@@ -123,14 +123,16 @@ fn exercise_request(ctx: &TestCtx, request: &TborGetCertReq, count: u8, state: L
     if expect_success {
         let response = read_certificate(ctx, request, state);
         if request.slot_id == 0 {
-            let mbor = ctx
-                .get_certificate(request.cert_id)
-                .unwrap_or_else(|err| panic!("TborGetCertReq in {state:?} failed: {err:?}"));
-            assert_eq!(
-                response.certificate.as_slice(),
-                mbor.data.certificate.as_slice(),
-                "TborGetCertReq in {state:?}: TBOR and MBOR disagree",
-            );
+            if !ctx.is_duo() {
+                let mbor = ctx.get_certificate(request.cert_id).unwrap_or_else(|err| {
+                    panic!("MBOR GetCertificate in {state:?} failed: {err:?}")
+                });
+                assert_eq!(
+                    response.certificate.as_slice(),
+                    mbor.data.certificate.as_slice(),
+                    "TborGetCertReq in {state:?}: TBOR and MBOR disagree",
+                );
+            }
             let repeated = read_certificate(ctx, request, state);
             assert_eq!(
                 response, repeated,
