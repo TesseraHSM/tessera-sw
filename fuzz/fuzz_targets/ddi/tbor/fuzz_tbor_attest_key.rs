@@ -28,6 +28,8 @@ use tsra_ddi_mbor_test_helpers::encode_sig_struct;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
+use tsra_ddi_tbor_test_harness::dev_rev;
+use tsra_ddi_tbor_test_harness::dev_rev_in_place;
 use tsra_ddi_tbor_types::*;
 use x509::X509Certificate;
 use x509::X509CertificateOp;
@@ -111,7 +113,7 @@ const RSA_OAEP_SHA256: u8 = 1;
 
 /// Outcome the firmware must produce for the masked key being attested.
 enum Expected {
-    /// Attestable ECC private key; carries the wire-LE `x ‖ y` public key
+    /// Attestable ECC private key; carries the device-order `x ‖ y` public key
     /// and the curve's raw coordinate length.
     Report { pub_key: Vec<u8>, coord_len: usize },
     /// Attestable RSA private key; carries the host's big-endian public components.
@@ -216,10 +218,10 @@ fn import_rsa_key(ctx: &TestCtx, session_id: u16, scope: u8) -> (Vec<u8>, Expect
         .expect("get built-in unwrapping public key")
         .pub_key;
 
-    // Convert HSM little-endian (n ‖ e) to the crypto crate's big-endian form.
+    // Convert each device-order integer to the crypto crate's big-endian form.
     let mut public_key_be = Vec::with_capacity(unwrapping_key.len());
-    public_key_be.extend(unwrapping_key[..256].iter().rev());
-    public_key_be.extend(unwrapping_key[256..].iter().rev());
+    public_key_be.extend(dev_rev(&unwrapping_key[..256]));
+    public_key_be.extend(dev_rev(&unwrapping_key[256..]));
     let public_key =
         RsaPublicKey::from_hsm_bytes(&public_key_be).expect("parse unwrapping public key");
 
@@ -230,7 +232,7 @@ fn import_rsa_key(ctx: &TestCtx, session_id: u16, scope: u8) -> (Vec<u8>, Expect
         &kek,
     )
     .expect("RSA-OAEP wrap AES key");
-    encrypted_kek.reverse();
+    dev_rev_in_place(&mut encrypted_kek);
 
     let kek = AesKey::from_bytes(&kek).expect("construct AES key-encryption key");
     let encrypted_private_key =
@@ -296,14 +298,8 @@ fn verify_signed_report(
     expected_report_data: &[u8; KEY_REPORT_DATA_LEN],
 ) -> KeyAttestationReport {
     // 1. PID pubkey from the slot-0 chain leaf.
-    let info = ctx.cert_chain_info().expect("GetCertChainInfo");
-    let num_certs = info.data.num_certs;
-    assert!(num_certs >= 1, "cert chain must contain the PID leaf");
-    let leaf = ctx
-        .get_certificate(num_certs - 1)
-        .expect("GetCertificate(PID leaf)");
-    let leaf_bytes = leaf.data.certificate.as_slice();
-    let leaf = X509Certificate::from_der(leaf_bytes).expect("PID leaf parses as X.509");
+    let leaf_der = ctx.leaf_certificate().expect("PID leaf certificate");
+    let leaf = X509Certificate::from_der(&leaf_der).expect("PID leaf parses as X.509");
     let pid_spki = leaf.get_public_key_der().expect("PID leaf SPKI extracts");
     let pid_pub =
         tsra_crypto::EccPublicKey::from_bytes(&pid_spki).expect("PID pubkey loads from leaf SPKI");
@@ -342,17 +338,15 @@ fn verify_key_report(
     ctx: &TestCtx,
     report: &[u8],
     expected_report_data: &[u8; KEY_REPORT_DATA_LEN],
-    pub_key_le: &[u8],
+    pub_key_wire: &[u8],
     coord_len: usize,
 ) {
     let decoded = verify_signed_report(ctx, report, expected_report_data);
     let cose_key = &decoded.public_key[..decoded.public_key_size as usize];
     let (x_be, y_be) = cose_key_xy(cose_key);
 
-    // COSE_Key coordinates are big-endian; the wire public key is LE
-    // `x ‖ y`, with each coordinate zero-padded to the wire width (P-521:
-    // 66 -> 68 bytes). Reverse each COSE_Key coordinate and compare it with
-    // the unpadded prefix of the corresponding wire half.
+    // Convert COSE_Key coordinates to device order before comparing the
+    // unpadded prefix of each wire lane (P-521: 68 or 72 bytes).
     assert_eq!(
         x_be.len(),
         coord_len,
@@ -364,11 +358,11 @@ fn verify_key_report(
         "COSE_Key pk_y matches the curve width"
     );
     assert!(
-        pub_key_le.len().is_multiple_of(2) && pub_key_le.len() / 2 >= coord_len,
+        pub_key_wire.len().is_multiple_of(2) && pub_key_wire.len() / 2 >= coord_len,
         "wire public key length must hold two padded coordinates",
     );
-    let wire_coord_len = pub_key_le.len() / 2;
-    let (wire_x, wire_y) = pub_key_le.split_at(wire_coord_len);
+    let wire_coord_len = pub_key_wire.len() / 2;
+    let (wire_x, wire_y) = pub_key_wire.split_at(wire_coord_len);
     assert!(
         wire_x[coord_len..]
             .iter()
@@ -376,15 +370,15 @@ fn verify_key_report(
             .all(|&b| b == 0),
         "wire public key coordinate padding must be zero",
     );
-    let x_le: Vec<u8> = x_be.iter().rev().copied().collect();
-    let y_le: Vec<u8> = y_be.iter().rev().copied().collect();
+    let x_wire = dev_rev(&x_be);
+    let y_wire = dev_rev(&y_be);
     assert_eq!(
-        x_le.as_slice(),
+        x_wire.as_slice(),
         &wire_x[..coord_len],
         "attested COSE_Key pk_x must re-derive the key's X",
     );
     assert_eq!(
-        y_le.as_slice(),
+        y_wire.as_slice(),
         &wire_y[..coord_len],
         "attested COSE_Key pk_y must re-derive the key's Y",
     );

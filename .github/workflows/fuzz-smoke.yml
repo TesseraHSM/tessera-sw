@@ -24,10 +24,6 @@ jobs:
       # The number of seconds to run the fuzz target.
       FUZZ_TIME: 10
 
-      # Run every fuzz target against the simulated HSM over the sock transport.
-      # Test runners pass connection settings to the ordinary SDK build.
-      TSRA_TEST_ARGS: transport=sock
-
     defaults:
       run:
         working-directory: fuzz
@@ -39,21 +35,10 @@ jobs:
     - run: rustup toolchain install "$FUZZ_NIGHTLY_TOOLCHAIN"
 
     - run: cargo "+$FUZZ_NIGHTLY_TOOLCHAIN" fuzz build --features autostart-isolated
-    - name: Run fuzz smoke tests (10s each)
-      run: |
-        TARGETS=$(cargo "+$FUZZ_NIGHTLY_TOOLCHAIN" fuzz list)
-
-        echo "Found fuzz targets:"
-        echo "$TARGETS"
-        echo ""
-
-        seed=1
-        for target in $TARGETS; do
-          echo "[$seed] Fuzzing $target for ${{ env.FUZZ_TIME }} seconds..."
-          cargo "+$FUZZ_NIGHTLY_TOOLCHAIN" fuzz run "$target" --features autostart-isolated -- -max_total_time=${{ env.FUZZ_TIME }} -seed=$seed -print_final_stats=1
-          seed=$((seed + 1))
-          echo ""
-        done
+    - name: Run Uno fuzz smoke tests (10s each)
+      run: cargo xtask precheck --fuzz-smoke-uno
+    - name: Run Duo fuzz smoke tests (10s each)
+      run: cargo xtask precheck --fuzz-smoke-duo
 
     - name: Upload fuzzing artifacts on failure
       if: failure()

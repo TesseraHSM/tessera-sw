@@ -425,6 +425,7 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
         }
         Expected::Status(status) => {
             let err = result.expect_err("invalid AES-XTS request unexpectedly succeeded");
+            let status = ctx.device_status(&req, status);
             if req.session_id != sid {
                 assertions::assert_session_rejects(&err, status);
             } else {

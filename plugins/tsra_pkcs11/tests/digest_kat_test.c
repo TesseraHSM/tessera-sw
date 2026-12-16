@@ -187,6 +187,21 @@ int main(void)
             }
             snprintf(msg, sizeof(msg), "%s(%s) one-shot + chunked", g_mech_names[m], v->name);
             CHECK(ok, msg);
+            unsigned char got[TSRA_PKCS11_DIGEST_MAX_LEN];
+            unsigned char want[TSRA_PKCS11_DIGEST_MAX_LEN];
+            CK_ULONG len = tsra_pkcs11_digest_mech_len(g_mechs[m]);
+            snprintf(
+                msg,
+                sizeof(msg),
+                "%s(%s) tsra_pkcs11_digest_oneshot",
+                g_mech_names[m],
+                v->name
+            );
+            CHECK(
+                (tsra_pkcs11_digest_oneshot(g_mechs[m], v->msg, v->msg_len, got) == CKR_OK) &&
+                    (hex_to_bytes(v->hex[m], want, len) == 0) && (memcmp(got, want, len) == 0),
+                msg
+            );
         }
     }
 
@@ -210,6 +225,13 @@ int main(void)
         snprintf(msg, sizeof(msg), "%s digest length is %lu", g_mech_names[m], want_len[m]);
         CHECK(ok, msg);
     }
+    unsigned char untouched[TSRA_PKCS11_DIGEST_MAX_LEN] = { 0 };
+    CHECK(
+        (tsra_pkcs11_digest_oneshot(CKM_MD5, (const CK_BYTE *)"abc", 3, untouched) ==
+         CKR_MECHANISM_INVALID) &&
+            (untouched[0] == 0),
+        "tsra_pkcs11_digest_oneshot refuses a non-digest mechanism and writes nothing"
+    );
     CHECK(
         tsra_pkcs11_digest_op_new(CKM_SHA256, NULL) == CKR_ARGUMENTS_BAD,
         "NULL out pointer rejected as CKR_ARGUMENTS_BAD"

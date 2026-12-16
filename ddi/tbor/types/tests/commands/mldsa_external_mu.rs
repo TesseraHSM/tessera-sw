@@ -320,3 +320,217 @@ fn mldsa_rejects_mu_of_the_wrong_length() {
         );
     }
 }
+
+/// Compute `mu` for arbitrary message/context inputs on both implementations.
+/// Keeping the device framing explicit checks the host's ML-DSA hash helper.
+fn matching_mu(ctx: &TestCtx, sid: u16, pub_key: &[u8], msg: &[u8], context: &[u8]) -> Vec<u8> {
+    let pk = MlDsaPublicKey::from_bytes(pub_key).expect("import device pk");
+    let mut algo = HashAlgo::mldsa_mu(&pk, context).expect("host mu algorithm");
+    let host = Hasher::hash_vec(&mut algo, msg).expect("host mu");
+
+    let mut m_prime = device_shake256_64(ctx, sid, pub_key);
+    assert_eq!(m_prime.len(), MLDSA_MU_LEN);
+    m_prime.push(0);
+    m_prime.push(u8::try_from(context.len()).expect("context length"));
+    m_prime.extend_from_slice(context);
+    m_prime.extend_from_slice(msg);
+    let device = device_shake256_64(ctx, sid, &m_prime);
+
+    assert_eq!(host.len(), MLDSA_MU_LEN);
+    assert_eq!(device, host, "host and device mu differ");
+    host
+}
+
+/// Check a pure host verification of a device signature for arbitrary inputs.
+fn assert_external_mu_round_trip(
+    ctx: &TestCtx,
+    sid: u16,
+    p: &MlDsaParams,
+    masked_key: &[u8],
+    pub_key: &[u8],
+    msg: &[u8],
+    context: &[u8],
+) {
+    let mu = matching_mu(ctx, sid, pub_key, msg, context);
+    let sig = device_sign(ctx, sid, masked_key, &mu);
+    assert_eq!(sig.len(), p.sig_len, "{} signature length", p.name);
+    assert!(device_verify(ctx, sid, pub_key, &mu, &sig), "{}", p.name);
+
+    let pk = MlDsaPublicKey::from_bytes(pub_key).expect("import device pk");
+    assert!(
+        MlDsaAlgo::new(context)
+            .expect("mldsa engine")
+            .verify(&pk, msg, &sig)
+            .expect("host verify"),
+        "{}: host rejected the device's external mu signature",
+        p.name
+    );
+}
+
+/// Changing either the message or context changes `mu` and invalidates
+/// the original signature, without changing the verification public key.
+#[test]
+fn mldsa_external_mu_binds_message_and_context() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let sid = session.session_id;
+    let mut other_msg = MSG.to_vec();
+    other_msg[0] ^= 0x01;
+    let mut other_context = CTX.to_vec();
+    other_context[0] ^= 0x01;
+
+    for p in PARAMS {
+        let (masked_key, pub_key) = generate(&ctx, sid, p);
+        let mu = matching_mu(&ctx, sid, &pub_key, MSG, CTX);
+        let sig = device_sign(&ctx, sid, &masked_key, &mu);
+        assert!(host_verify(&pub_key, &sig), "{}", p.name);
+        assert!(device_verify(&ctx, sid, &pub_key, &mu, &sig));
+
+        for (msg, context) in [(other_msg.as_slice(), CTX), (MSG, other_context.as_slice())] {
+            let bad_mu = matching_mu(&ctx, sid, &pub_key, msg, context);
+            assert_ne!(bad_mu, mu, "{}: mu did not bind the input", p.name);
+            ctx.expect_fw_reject(
+                &verify_req(sid, &pub_key, &bad_mu, &sig),
+                TborStatus::MlDsaVerifyFailed,
+            );
+            assert!(device_verify(&ctx, sid, &pub_key, &mu, &sig));
+        }
+    }
+}
+
+/// Empty messages and binary messages (including NUL) work in both paths.
+#[test]
+fn mldsa_external_mu_empty_and_binary_messages() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let sid = session.session_id;
+    let messages: [&[u8]; 3] = [b"", b"\x00", b"\x00\x80\xff\x00\x41"];
+
+    for p in PARAMS {
+        let (masked_key, pub_key) = generate(&ctx, sid, p);
+        for msg in messages {
+            assert_external_mu_round_trip(&ctx, sid, p, &masked_key, &pub_key, msg, CTX);
+        }
+    }
+}
+
+/// Exercise the empty, one-byte and maximum 255-byte context encodings.
+#[test]
+fn mldsa_external_mu_context_length_boundaries() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let sid = session.session_id;
+    let max_context = [0xA5u8; 255];
+    let contexts: [&[u8]; 3] = [b"", b"\x00", &max_context];
+
+    for p in PARAMS {
+        let (masked_key, pub_key) = generate(&ctx, sid, p);
+        for context in contexts {
+            assert_external_mu_round_trip(&ctx, sid, p, &masked_key, &pub_key, MSG, context);
+        }
+    }
+}
+
+/// Equal concatenations of context and message must still produce distinct
+/// representatives because the context length is part of the framing.
+#[test]
+fn mldsa_external_mu_binds_context_length() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let sid = session.session_id;
+
+    for p in PARAMS {
+        let (masked_key, pub_key) = generate(&ctx, sid, p);
+        let mu_a = matching_mu(&ctx, sid, &pub_key, b"bc", b"a");
+        let mu_b = matching_mu(&ctx, sid, &pub_key, b"c", b"ab");
+        assert_ne!(mu_a, mu_b, "{}: context length was not bound", p.name);
+
+        let sig = device_sign(&ctx, sid, &masked_key, &mu_a);
+        assert!(device_verify(&ctx, sid, &pub_key, &mu_a, &sig));
+        ctx.expect_fw_reject(
+            &verify_req(sid, &pub_key, &mu_b, &sig),
+            TborStatus::MlDsaVerifyFailed,
+        );
+    }
+}
+
+/// `tr` binds the public key into `mu`, even for an identical message and
+/// context. Change only `mu` during verification, not the public key.
+#[test]
+fn mldsa_external_mu_binds_public_key() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let sid = session.session_id;
+
+    for p in PARAMS {
+        let (masked_a, pub_a) = generate(&ctx, sid, p);
+        let (masked_b, pub_b) = generate(&ctx, sid, p);
+        assert_ne!(pub_a, pub_b, "{}: duplicate public keys", p.name);
+        let mu_a = matching_mu(&ctx, sid, &pub_a, MSG, CTX);
+        let mu_b = matching_mu(&ctx, sid, &pub_b, MSG, CTX);
+        assert_ne!(mu_a, mu_b, "{}: mu did not bind the public key", p.name);
+
+        let sig_a = device_sign(&ctx, sid, &masked_a, &mu_a);
+        let sig_b = device_sign(&ctx, sid, &masked_b, &mu_b);
+        assert!(device_verify(&ctx, sid, &pub_a, &mu_a, &sig_a));
+        assert!(device_verify(&ctx, sid, &pub_b, &mu_b, &sig_b));
+        ctx.expect_fw_reject(
+            &verify_req(sid, &pub_a, &mu_b, &sig_a),
+            TborStatus::MlDsaVerifyFailed,
+        );
+        ctx.expect_fw_reject(
+            &verify_req(sid, &pub_b, &mu_a, &sig_b),
+            TborStatus::MlDsaVerifyFailed,
+        );
+    }
+}
+
+/// Pin SHAKE256 absorption across its 136-byte rate boundary. With an empty
+/// context, `tr`, the domain byte and the context length occupy 66 bytes.
+#[test]
+fn mldsa_external_mu_shake256_rate_boundary() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let sid = session.session_id;
+    let msg = [0xA5u8; 71];
+
+    for p in PARAMS {
+        let (masked_key, pub_key) = generate(&ctx, sid, p);
+        for len in [69, 70, 71] {
+            assert_external_mu_round_trip(&ctx, sid, p, &masked_key, &pub_key, &msg[..len], b"");
+        }
+    }
+}
+
+/// Extend the original wrong-length test to every parameter set and prove
+/// that both sign and verify still work after the decoder rejects the request.
+#[test]
+fn mldsa_external_mu_wrong_lengths_all_parameter_sets() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let sid = session.session_id;
+
+    for p in PARAMS {
+        let (masked_key, pub_key) = generate(&ctx, sid, p);
+        let mu = host_mu(&pub_key);
+        let sig = device_sign(&ctx, sid, &masked_key, &mu);
+        assert!(device_verify(&ctx, sid, &pub_key, &mu, &sig));
+
+        for len in [0, 1, MLDSA_MU_LEN - 1, MLDSA_MU_LEN + 1] {
+            let bad_mu = vec![0x5A; len];
+            ctx.expect_fw_reject(
+                &sign_req(sid, &masked_key, &bad_mu),
+                TborStatus::TborInvalidFixedLength,
+            );
+            ctx.expect_fw_reject(
+                &verify_req(sid, &pub_key, &bad_mu, &sig),
+                TborStatus::TborInvalidFixedLength,
+            );
+        }
+
+        assert!(device_verify(&ctx, sid, &pub_key, &mu, &sig));
+        let recovered = device_sign(&ctx, sid, &masked_key, &mu);
+        assert!(device_verify(&ctx, sid, &pub_key, &mu, &recovered));
+        assert!(host_verify(&pub_key, &recovered), "{}", p.name);
+    }
+}
