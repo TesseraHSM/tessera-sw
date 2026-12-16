@@ -279,20 +279,6 @@ impl ConnectionState {
             .iter()
             .any(|session| session.id == id && session.is_current(sessions))
     }
-
-    /// Rejection for a session-scoped command naming a session this
-    /// connection does not own. Like the device driver's per-handle session
-    /// bookkeeping, a connection that holds no session at all gets
-    /// `TRANSPORT_NO_SESSION` rather than `TRANSPORT_SESSION_NOT_OWNED`. A
-    /// lease whose slot another connection has since reused still counts, as
-    /// the driver still records that session for the handle.
-    fn not_owned_status(&self) -> u32 {
-        if self.sessions.is_empty() {
-            TRANSPORT_NO_SESSION
-        } else {
-            TRANSPORT_SESSION_NOT_OWNED
-        }
-    }
 }
 
 impl Connection {
@@ -386,9 +372,18 @@ impl Connection {
                     return Ok(execute_frame(server, request).await);
                 }
                 let sessions = server.sessions.read().await;
+                // Like the device driver's per-handle session bookkeeping: a
+                // connection that holds no session is told so, and one that
+                // holds other sessions is told it does not own this one. A
+                // lease whose slot another connection has since reused still
+                // counts as held, as the driver still records it for the
+                // handle.
+                if state.sessions.is_empty() {
+                    return Ok(ResponseFrame::Submit(transport_error(TRANSPORT_NO_SESSION)));
+                }
                 if !state.owns_session(session_id, &sessions) {
                     return Ok(ResponseFrame::Submit(transport_error(
-                        state.not_owned_status(),
+                        TRANSPORT_SESSION_NOT_OWNED,
                     )));
                 }
                 if !(tbor_in_session && is_pending(&sessions, session_id)) {
@@ -403,9 +398,12 @@ impl Connection {
             // Serialize slot mutations through firmware completion and ownership
             // publication; ordinary in-session commands can still run concurrently.
             let mut sessions = server.sessions.write().await;
+            if scoped && state.sessions.is_empty() {
+                return Ok(ResponseFrame::Submit(transport_error(TRANSPORT_NO_SESSION)));
+            }
             if scoped && !state.owns_session(session_id, &sessions) {
                 return Ok(ResponseFrame::Submit(transport_error(
-                    state.not_owned_status(),
+                    TRANSPORT_SESSION_NOT_OWNED,
                 )));
             }
             if ((reopen || plain_close) && !state.owns_session(session_id, &sessions))
