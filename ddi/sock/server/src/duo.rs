@@ -15,6 +15,7 @@ use tsra_ddi_sock_proto::Request;
 use tsra_ddi_sock_proto::RequestFrame;
 use tsra_ddi_sock_proto::Response;
 use tsra_ddi_sock_proto::ResponseFrame;
+use tsra_ddi_sock_proto::TRANSPORT_NO_SESSION;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NOT_OWNED;
 use tsra_ddi_tbor_types::TBOR_OP_SESSION_OPEN_INIT;
 use tsra_ddi_tbor_types::TborResp;
@@ -73,8 +74,11 @@ pub(super) async fn execute_submission(
         // this just fails foreign IDs early, like Uno.
         Ok(DuoOp::TborSecure) => {
             let sessions = server.sessions.read().await;
+            if state.sessions.is_empty() {
+                return rejected(TRANSPORT_NO_SESSION);
+            }
             if !state.owns_session(session_id, &sessions) {
-                return rejected(state.not_owned_status());
+                return rejected(TRANSPORT_SESSION_NOT_OWNED);
             }
             // Keep the allocation pinned until firmware completes.
             let response = execute_frame(Arc::clone(&server), request).await;
@@ -83,8 +87,11 @@ pub(super) async fn execute_submission(
         }
         Ok(DuoOp::FlushSession) => {
             let mut sessions = server.sessions.write().await;
+            if state.sessions.is_empty() {
+                return rejected(TRANSPORT_NO_SESSION);
+            }
             if !state.owns_session(session_id, &sessions) {
-                return rejected(state.not_owned_status());
+                return rejected(TRANSPORT_SESSION_NOT_OWNED);
             }
             let response = execute_frame(Arc::clone(&server), request).await;
             if let ResponseFrame::Submit(response) = &response
