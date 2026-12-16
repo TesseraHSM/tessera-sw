@@ -5,8 +5,10 @@
 //!
 //! For each known opcode that takes request fields (everything except
 //! `ApiRev` and `PartInfo`), a request whose TOC holds only `none`
-//! entries is sent in a live session. Firmware must reject it with a TBOR
-//! error status, and the session must remain usable afterwards.
+//! entries is sent using the opcode's session-control kind. Firmware must
+//! reject it with a TBOR error status, and the established session must
+//! remain usable afterwards. Exercise multiple TOC sizes and repeated
+//! rejections, checking SHA-256 digest correctness after recovery.
 
 use test_with_tracing::test;
 use tsra_ddi_interface::DdiError;
@@ -134,10 +136,26 @@ const OPCODES: &[u8] = &[
     TBOR_OP_VERIFY_KEY,
 ];
 
-/// A request for `opcode` whose TOC is [`MAX_TOC_ENTRIES`] `none` entries.
+const SHA256_ABC: [u8; 32] = [
+    0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+    0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad,
+];
+
+const SHA256_HELLO: [u8; 32] = [
+    0x2c, 0xf2, 0x4d, 0xba, 0x5f, 0xb0, 0xa3, 0x0e, 0x26, 0xe8, 0x3b, 0x2a, 0xc5, 0xb9, 0xe2, 0x9e,
+    0x1b, 0x16, 0x1e, 0x5c, 0x1f, 0xa7, 0x42, 0x5e, 0x73, 0x04, 0x33, 0x62, 0x93, 0x8b, 0x98, 0x24,
+];
+
+const REJECTION_ROUNDS: usize = 3;
+
+const ECC_VERIFY_MASKED_KEY_LEN: usize = 264;
+const ECC_VERIFY_INPUT_LEN: usize = 96;
+
+/// A request for `opcode` with a configurable number of `none` TOC entries.
 struct AllNoneReq {
     opcode: u8,
     session_id: u16,
+    toc_entries: usize,
 }
 
 impl TborOpReq for AllNoneReq {
@@ -169,50 +187,251 @@ impl TborOpReq for AllNoneReq {
         api_rev: (u16, u16),
     ) -> Result<&'b [u8], EncodeError> {
         let mut encoder = RequestEncoder::new(buf, api_rev, self.opcode);
-        for _ in 0..MAX_TOC_ENTRIES {
+        for _ in 0..self.toc_entries {
             encoder = encoder.none()?;
         }
         encoder.finish()
     }
 }
 
-/// Every command rejects an all-`none` request with a TBOR error status,
-/// and the session it was sent in stays usable.
-#[test(api_rev_at_least(1, 1))]
-fn malformed_requests_for_every_command_are_rejected_and_session_survives() {
+/// Require a non-zero TBOR status rather than accepting
+/// arbitrary transport, encoding, or decoding failures.
+fn assert_malformed_request_rejected(
+    ctx: &TestCtx,
+    session_id: u16,
+    opcode: u8,
+    toc_entries: usize,
+) {
+    let result = ctx.tbor(&AllNoneReq {
+        opcode,
+        session_id,
+        toc_entries,
+    });
+
+    match result {
+        Err(DdiError::TborStatus(status)) => {
+            assert_ne!(
+                status.0, 0,
+                "opcode {opcode:#04x}, TOC entries {toc_entries}: \
+                 rejection carries a zero status"
+            );
+        }
+        other => panic!(
+            "opcode {opcode:#04x}, TOC entries {toc_entries}: \
+             expected a FW TBOR status rejection, got {other:?}"
+        ),
+    }
+}
+
+/// Verify that the session remains usable and produces
+/// the correct digest, not merely a correctly sized response.
+fn assert_session_usable(ctx: &TestCtx, session_id: u16, probe_index: usize, context: &str) {
+    // Alternate messages to detect stale or cached responses.
+    let (msg, expected_digest) = if probe_index.is_multiple_of(2) {
+        (b"abc".as_slice(), &SHA256_ABC)
+    } else {
+        (b"hello".as_slice(), &SHA256_HELLO)
+    };
+
+    let digest = ctx
+        .tbor(&TborHashReq {
+            session_id,
+            algo: HASH_ALGO_SHA256,
+            out_len: None,
+            msg: msg.to_vec(),
+        })
+        .unwrap_or_else(|e| panic!("{context}: session unusable: {e:?}"))
+        .digest;
+
+    assert_eq!(
+        &digest[..],
+        &expected_digest[..],
+        "{context}: incorrect SHA-256 digest"
+    );
+}
+
+/// Exercise every request-bearing opcode using the
+/// specified number of none entries.
+fn exercise_all_opcodes(toc_entries: usize) {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
+    let session_id = session.session_id;
 
-    for &opcode in OPCODES {
+    // Establish that the session works before sending
+    // malformed requests.
+    assert_session_usable(&ctx, session_id, 0, "baseline");
+
+    for (index, &opcode) in OPCODES.iter().enumerate() {
+        assert_malformed_request_rejected(&ctx, session_id, opcode, toc_entries);
+
+        assert_session_usable(
+            &ctx,
+            session_id,
+            index + 1,
+            &format!("opcode {opcode:#04x}, TOC entries {toc_entries}"),
+        );
+    }
+}
+
+// -----------------------------------------------------------------------------
+// TOC boundary coverage
+// -----------------------------------------------------------------------------
+
+/// Every command rejects a maximum-sized all-`none` request with a TBOR
+/// error status, and the established session stays usable.
+#[test(api_rev_at_least(1, 1))]
+fn malformed_requests_for_every_command_are_rejected_and_session_survives() {
+    exercise_all_opcodes(MAX_TOC_ENTRIES);
+}
+
+/// Empty TOC requests must be rejected by the request encoder
+/// without affecting the active session.
+#[test(api_rev_at_least(1, 1))]
+fn malformed_requests_empty_toc_are_rejected() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let session_id = session.session_id;
+
+    assert_session_usable(&ctx, session_id, 0, "baseline");
+
+    for (index, &opcode) in OPCODES.iter().enumerate() {
         let result = ctx.tbor(&AllNoneReq {
             opcode,
-            session_id: session.session_id,
+            session_id,
+            toc_entries: 0,
         });
+
         match result {
-            Err(DdiError::TborStatus(status)) => assert_ne!(
-                status.0, 0,
-                "opcode {opcode:#04x}: rejection carries a non-zero status"
-            ),
+            Err(DdiError::TborEncodeError) => {}
             other => panic!(
-                "opcode {opcode:#04x}: expected a FW TBOR status rejection of an \
-                 all-none request, got {other:?}"
+                "opcode {opcode:#04x}: expected TborEncodeError \
+                 for empty TOC, got {other:?}"
             ),
         }
 
-        let digest = ctx
-            .tbor(&TborHashReq {
-                session_id: session.session_id,
-                algo: HASH_ALGO_SHA256,
-                out_len: None,
-                msg: b"abc".to_vec(),
-            })
-            .unwrap_or_else(|e| {
-                panic!("opcode {opcode:#04x}: session unusable after malformed request: {e:?}")
-            })
-            .digest;
-        assert_eq!(digest.len(), 32, "opcode {opcode:#04x}: SHA-256 digest");
+        assert_session_usable(
+            &ctx,
+            session_id,
+            index + 1,
+            &format!("opcode {opcode:#04x}: after empty TOC rejection"),
+        );
     }
 }
+
+/// A single none entry must not satisfy required fields.
+#[test(api_rev_at_least(1, 1))]
+fn malformed_requests_single_none_entry_are_rejected() {
+    exercise_all_opcodes(1);
+}
+
+/// Exercise an intermediate TOC size.
+#[test(api_rev_at_least(1, 1))]
+fn malformed_requests_half_full_toc_are_rejected() {
+    exercise_all_opcodes(MAX_TOC_ENTRIES / 2);
+}
+
+/// Exercise the boundary immediately below the maximum
+/// supported number of TOC entries.
+#[test(api_rev_at_least(1, 1))]
+fn malformed_requests_near_max_toc_are_rejected() {
+    exercise_all_opcodes(MAX_TOC_ENTRIES - 1);
+}
+
+// -----------------------------------------------------------------------------
+// Repeated rejection and session recovery
+// -----------------------------------------------------------------------------
+
+/// Repeated malformed requests must not leave the session
+/// or command-processing state unusable.
+#[test(api_rev_at_least(1, 1))]
+fn malformed_requests_repeated_same_opcode() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let session_id = session.session_id;
+
+    assert_session_usable(&ctx, session_id, 0, "baseline");
+
+    for round in 0..REJECTION_ROUNDS {
+        assert_malformed_request_rejected(&ctx, session_id, TBOR_OP_HASH, MAX_TOC_ENTRIES);
+
+        assert_malformed_request_rejected(&ctx, session_id, TBOR_OP_HASH, 1);
+
+        assert_session_usable(
+            &ctx,
+            session_id,
+            round + 1,
+            &format!("repeated malformed hash round {round}"),
+        );
+    }
+}
+
+/// Different malformed commands sent consecutively must
+/// not corrupt shared request-processing state.
+#[test(api_rev_at_least(1, 1))]
+fn malformed_requests_mixed_opcodes_without_recovery() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let session_id = session.session_id;
+
+    let opcodes = [
+        TBOR_OP_HASH,
+        TBOR_OP_AES_ENCRYPT_DECRYPT,
+        TBOR_OP_AES_GCM_ENCRYPT_DECRYPT,
+        TBOR_OP_ECC_SIGN,
+        TBOR_OP_RSA_SIGN,
+        TBOR_OP_MLDSA_SIGN,
+        TBOR_OP_MLKEM_DECAPSULATE,
+        TBOR_OP_GET_PUBLIC_KEY,
+        TBOR_OP_SESSION_CLOSE,
+    ];
+
+    assert_session_usable(&ctx, session_id, 0, "baseline");
+
+    // Deliberately avoid successful commands between
+    // malformed requests.
+    for _ in 0..REJECTION_ROUNDS {
+        for &opcode in &opcodes {
+            assert_malformed_request_rejected(&ctx, session_id, opcode, MAX_TOC_ENTRIES);
+
+            assert_malformed_request_rejected(&ctx, session_id, opcode, 1);
+        }
+    }
+
+    assert_session_usable(&ctx, session_id, 1, "after consecutive malformed requests");
+
+    assert_session_usable(&ctx, session_id, 2, "second recovery request");
+}
+
+/// A rejected SessionClose request must not close or
+/// invalidate the session.
+#[test(api_rev_at_least(1, 1))]
+fn malformed_requests_session_close_preserves_session() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let session_id = session.session_id;
+
+    assert_session_usable(&ctx, session_id, 0, "baseline");
+
+    for round in 0..REJECTION_ROUNDS {
+        for toc_entries in [1, MAX_TOC_ENTRIES - 1, MAX_TOC_ENTRIES] {
+            assert_malformed_request_rejected(&ctx, session_id, TBOR_OP_SESSION_CLOSE, toc_entries);
+
+            assert_session_usable(
+                &ctx,
+                session_id,
+                round + toc_entries,
+                &format!(
+                    "malformed SessionClose round {round}, \
+                     TOC entries {toc_entries}"
+                ),
+            );
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Default PSK gate coverage
+// -----------------------------------------------------------------------------
 
 #[test(api_rev_at_least(1, 1))]
 fn malformed_ecc_verify_is_rejected_by_default_psk_gate() {
@@ -223,8 +442,8 @@ fn malformed_ecc_verify_is_rejected_by_default_psk_gate() {
     let result = ctx.tbor(&TborEccVerifyReq {
         session_id: session.session_id(),
         hash_algo: HASH_ALGO_SHA256,
-        masked_key: vec![0; 264],
-        input: vec![0; 96],
+        masked_key: vec![0; ECC_VERIFY_MASKED_KEY_LEN],
+        input: vec![0; ECC_VERIFY_INPUT_LEN],
     });
 
     match result {
@@ -232,5 +451,38 @@ fn malformed_ecc_verify_is_rejected_by_default_psk_gate() {
             assert_eq!(status, TborStatus::DefaultPskMustRotate)
         }
         other => panic!("expected default-PSK gate rejection, got {other:?}"),
+    }
+}
+
+/// Repeated requests with different payload contents must
+/// not bypass the default-PSK gate.
+#[test(api_rev_at_least(1, 1))]
+fn malformed_ecc_verify_default_psk_gate_remains_enforced() {
+    let ctx = TestCtx::new();
+    let session = ctx
+        .open_session(crate::commands::common::CO, SessionSuite::EcdhP384)
+        .expect("open default-PSK CO session");
+
+    for fill in [0, 1, u8::MAX] {
+        let result = ctx.tbor(&TborEccVerifyReq {
+            session_id: session.session_id(),
+            hash_algo: HASH_ALGO_SHA256,
+            masked_key: vec![fill; ECC_VERIFY_MASKED_KEY_LEN],
+            input: vec![fill; ECC_VERIFY_INPUT_LEN],
+        });
+
+        match result {
+            Err(DdiError::TborStatus(status)) => {
+                assert_eq!(
+                    status,
+                    TborStatus::DefaultPskMustRotate,
+                    "payload fill {fill:#04x}: incorrect rejection"
+                );
+            }
+            other => panic!(
+                "payload fill {fill:#04x}: expected default-PSK \
+                 gate rejection, got {other:?}"
+            ),
+        }
     }
 }
