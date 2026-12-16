@@ -55,7 +55,7 @@ shared-secret length is `32 + 232 = 264` bytes.
 | Error | Cause |
 |---|---|
 | `SessionNotFound` | `session_id` does not refer to an active session |
-| `InvalidArg` | The public-key length matches no supported parameter set |
+| `InvalidArg` | The public-key length matches no supported parameter set, or a 12-bit coefficient of the key is not below q = 3329 (FIPS 203 §7.2 modulus check; the trailing 32-byte seed is not range-checked) |
 | `UnsupportedKeyScope` | The requested scope has no available masking key |
 | `TborNonCanonicalLayout` | `pub_key` is not the first data field immediately after the request TOC |
 

@@ -34,7 +34,7 @@ impl std::fmt::Debug for Token<'_> {
 }
 
 impl<'s> PartialEq<TokenKind<'s>> for Token<'s> {
-    fn eq(&self, other: &TokenKind) -> bool {
+    fn eq(&self, other: &TokenKind<'_>) -> bool {
         self.kind == *other
     }
 }
