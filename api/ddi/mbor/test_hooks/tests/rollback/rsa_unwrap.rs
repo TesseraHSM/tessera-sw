@@ -17,12 +17,8 @@
 //! 5. Encrypt and decrypt with the retained and recovered AES keys, then delete
 //!    all output keys, also attempting cleanup if an assertion panics.
 
-use std::time::Duration;
-use std::time::Instant;
-
 use test_with_tracing::test;
 use tsra_crypto::*;
-use tsra_ddi::DdiError;
 use tsra_ddi_mbor_codec::MborByteArray;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
@@ -32,31 +28,25 @@ use crate::helper;
 
 #[test]
 fn test_rsa_unwrap_with_rollback_after_exhaust_keys() {
+    if !helper::api_rev_supported() {
+        return;
+    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+            if !helper::api_rev_supported()
+                || !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS)
+            {
                 return;
             }
 
-            let rev = Some(DdiApiRev { major: 1, minor: 0 });
+            let rev = helper::api_rev();
             helper::check_key_rollback(
                 dev,
                 session_id,
                 |dev, _keys| {
-                    let deadline = Instant::now() + Duration::from_secs(120);
-                    let unwrapping = loop {
-                        match helper_get_unwrapping_key(dev, Some(session_id), rev) {
-                            Ok(resp) => break resp.data,
-                            Err(DdiError::DdiStatus(DdiStatus::PendingKeyGeneration))
-                                if Instant::now() < deadline =>
-                            {
-                                std::thread::sleep(Duration::from_millis(100));
-                            }
-                            Err(err) => panic!("Unwrapping key unavailable: {err:?}"),
-                        }
-                    };
+                    let unwrapping = helper::wait_for_unwrapping_key(dev, session_id, rev);
                     let public = RsaPublicKey::from_bytes(unwrapping.pub_key.der.as_slice())
                         .expect("unwrapping public key");
                     let mut wrapper = RsaAesKeyWrap::new(HashAlgo::sha256(), 32);

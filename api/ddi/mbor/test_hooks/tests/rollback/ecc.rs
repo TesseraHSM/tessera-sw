@@ -30,15 +30,20 @@ use crate::helper;
 
 #[test]
 fn test_ecc_generate_with_rollback_after_exhaust_keys() {
+    if !helper::api_rev_supported() {
+        return;
+    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+            if !helper::api_rev_supported()
+                || !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS)
+            {
                 return;
             }
 
-            let rev = Some(DdiApiRev { major: 1, minor: 0 });
+            let rev = helper::api_rev();
             let generate = |dev: &<DdiTest as tsra_ddi::Ddi>::Dev| {
                 helper_ecc_generate_key_pair(
                     dev,

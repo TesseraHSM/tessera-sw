@@ -2,9 +2,11 @@
 // Licensed under the MIT License.
 
 //! Shared capacity checks for the native rollback tests.
-//! Each test first calls [`has_test_capabilities`] on its setup session and
-//! returns when the firmware lacks `tsra_test_hooks`, so these helpers treat
-//! TriggerIoFailure as supported.
+//! Each test returns before setup when [`api_rev_supported`] rejects the
+//! selected API revision, then calls [`has_test_capabilities`] on its setup
+//! session and returns when the firmware lacks `tsra_test_hooks`, so these
+//! helpers treat TriggerIoFailure as supported. Commands use the revision
+//! selected by [`api_rev`].
 //!
 //! Test flow:
 //! 1. Prepare and track command-specific input keys, then create outputs until
@@ -19,6 +21,8 @@
 #![allow(dead_code)]
 
 use std::panic::AssertUnwindSafe;
+use std::time::Duration;
+use std::time::Instant;
 
 use tsra_ddi::Ddi;
 use tsra_ddi::DdiError;
@@ -28,6 +32,37 @@ use tsra_ddi_mbor_test_hooks::TestActionRequest;
 use tsra_ddi_mbor_types::*;
 
 use crate::common::*;
+
+/// Lowest and highest API revisions served by the MBOR interface.
+const MBOR_API_REV_MIN: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
+const MBOR_API_REV_MAX: DdiApiRev = DdiApiRev { major: 1, minor: 1 };
+
+/// API revision selected by `api_rev` in `TSRA_TEST_ARGS`, as for the API
+/// tests. An unset `api_rev` selects revision 1.1.
+///
+/// # Panics
+///
+/// Panics if `TSRA_TEST_ARGS` is invalid.
+pub fn api_rev() -> Option<DdiApiRev> {
+    let (major, minor) = ddi_sock_server::TestArgs::from_env()
+        .api_rev_parts()
+        .unwrap_or((1, 1));
+    Some(DdiApiRev { major, minor })
+}
+
+/// Whether the selected API revision is served over MBOR. Tests skip other
+/// revisions, such as 2.x.
+pub fn api_rev_supported() -> bool {
+    let rev = api_rev().expect("API revision");
+    let supported = (MBOR_API_REV_MIN..=MBOR_API_REV_MAX).contains(&rev);
+    if !supported {
+        println!(
+            "skipping: API revision {}.{} is not served over MBOR",
+            rev.major, rev.minor
+        );
+    }
+    supported
+}
 
 /// The vault cannot fit another key of this size. On a fragmented vault the
 /// firmware reports DefragmentationNeeded instead of NotEnoughSpace.
@@ -65,7 +100,7 @@ pub fn check_key_rollback_with_verify<T, K: Copy + std::fmt::Debug>(
     key_id: impl Fn(K) -> u16,
     verify: impl Fn(&<DdiTest as Ddi>::Dev, &T, K, K),
 ) {
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    let rev = api_rev();
     let mut input_keys = Vec::new();
     let mut keys = Vec::new();
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
@@ -138,7 +173,7 @@ pub fn arm_io_failure(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) {
 }
 
 pub fn kdf_input(dev: &<DdiTest as Ddi>::Dev, session_id: u16, keys: &mut Vec<u16>) -> u16 {
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    let rev = api_rev();
     let properties = helper_key_properties(DdiKeyUsage::Derive, DdiKeyAvailability::App);
     let input =
         helper_ecc_generate_key_pair(dev, Some(session_id), rev, DdiEccCurve::P256, properties)
@@ -162,6 +197,32 @@ pub fn kdf_input(dev: &<DdiTest as Ddi>::Dev, session_id: u16, keys: &mut Vec<u1
     secret.data.key_id
 }
 
+/// How long to wait for the device to generate its unwrapping key.
+const UNWRAPPING_KEY_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Interval between unwrapping-key polls while generation is pending.
+const UNWRAPPING_KEY_POLL: Duration = Duration::from_millis(100);
+
+/// Polls GetUnwrappingKey until the device has generated the key.
+pub fn wait_for_unwrapping_key(
+    dev: &<DdiTest as Ddi>::Dev,
+    session_id: u16,
+    rev: Option<DdiApiRev>,
+) -> DdiGetUnwrappingKeyResp {
+    let deadline = Instant::now() + UNWRAPPING_KEY_TIMEOUT;
+    loop {
+        match helper_get_unwrapping_key(dev, Some(session_id), rev) {
+            Ok(resp) => return resp.data,
+            Err(DdiError::DdiStatus(DdiStatus::PendingKeyGeneration))
+                if Instant::now() < deadline =>
+            {
+                std::thread::sleep(UNWRAPPING_KEY_POLL);
+            }
+            Err(err) => panic!("Unwrapping key unavailable: {err:?}"),
+        }
+    }
+}
+
 /// `N` random bytes for test inputs.
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut buf = [0u8; N];
@@ -170,7 +231,7 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
 }
 
 pub fn assert_aes_key(dev: &<DdiTest as Ddi>::Dev, session_id: u16, key_id: u16) {
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    let rev = api_rev();
     let plaintext: [u8; 16] = random_bytes();
     let iv = MborByteArray::from_slice(&random_bytes::<16>()).expect("AES IV");
     let encrypted = helper_aes_encrypt_decrypt(
@@ -197,7 +258,7 @@ pub fn assert_aes_key(dev: &<DdiTest as Ddi>::Dev, session_id: u16, key_id: u16)
 }
 
 pub fn measure_aes_capacity(dev: &<DdiTest as Ddi>::Dev, session_id: u16) -> usize {
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    let rev = api_rev();
     let mut keys = Vec::new();
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
         for _ in 0..=u16::MAX {

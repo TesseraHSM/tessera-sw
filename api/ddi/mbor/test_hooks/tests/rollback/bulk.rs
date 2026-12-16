@@ -28,8 +28,6 @@
 //!    is also attempted when an assertion panics.
 
 use std::panic::AssertUnwindSafe;
-use std::time::Duration;
-use std::time::Instant;
 
 use test_with_tracing::test;
 use tsra_crypto::*;
@@ -47,6 +45,9 @@ use crate::helper;
 
 #[test]
 fn test_aes_bulk_rollback() {
+    if !helper::api_rev_supported() {
+        return;
+    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -58,6 +59,9 @@ fn test_aes_bulk_rollback() {
 
 #[test]
 fn test_hkdf_bulk_rollback() {
+    if !helper::api_rev_supported() {
+        return;
+    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -69,6 +73,9 @@ fn test_hkdf_bulk_rollback() {
 
 #[test]
 fn test_kbkdf_bulk_rollback() {
+    if !helper::api_rev_supported() {
+        return;
+    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -80,6 +87,9 @@ fn test_kbkdf_bulk_rollback() {
 
 #[test]
 fn test_rsa_unwrap_bulk_rollback() {
+    if !helper::api_rev_supported() {
+        return;
+    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -91,6 +101,9 @@ fn test_rsa_unwrap_bulk_rollback() {
 
 #[test]
 fn test_unmask_bulk_rollback() {
+    if !helper::api_rev_supported() {
+        return;
+    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -107,10 +120,12 @@ fn check_bulk_cases(
     setup_session_id: u16,
     op: DdiOp,
 ) {
-    if !has_test_capabilities(dev, setup_session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+    if !helper::api_rev_supported()
+        || !has_test_capabilities(dev, setup_session_id, TEST_CAP_TSRA_TEST_HOOKS)
+    {
         return;
     }
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    let rev = helper::api_rev();
     let mut bulk_dev = ddi.open_dev(path).expect("open bulk session handle");
     let (credential, public) =
         encrypt_userid_pin_for_open_session(dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
@@ -182,7 +197,7 @@ fn prepare_input(
     size: DdiAesKeySize,
     keys: &mut Vec<u16>,
 ) -> BulkInput {
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    let rev = helper::api_rev();
     let empty = MborByteArray::from_slice(&[]).expect("empty input");
     let mut source_bulk_id = None;
     let (key_id, blob) = match op {
@@ -198,18 +213,7 @@ fn prepare_input(
             (original.data.key_id, original.data.masked_key)
         }
         DdiOp::RsaUnwrap => {
-            let deadline = Instant::now() + Duration::from_secs(120);
-            let unwrapping = loop {
-                match helper_get_unwrapping_key(dev, Some(session_id), rev) {
-                    Ok(resp) => break resp.data,
-                    Err(DdiError::DdiStatus(DdiStatus::PendingKeyGeneration))
-                        if Instant::now() < deadline =>
-                    {
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
-                    Err(err) => panic!("Unwrapping key unavailable: {err:?}"),
-                }
-            };
+            let unwrapping = helper::wait_for_unwrapping_key(dev, session_id, rev);
             let public = RsaPublicKey::from_bytes(unwrapping.pub_key.der.as_slice())
                 .expect("unwrapping public key");
             let mut wrapper = RsaAesKeyWrap::new(HashAlgo::sha256(), 32);
@@ -238,7 +242,7 @@ fn create_bulk_key(
     kind: DdiKeyType,
     input: &BulkInput,
 ) -> Result<(u16, u16), DdiError> {
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    let rev = helper::api_rev();
     let (key_id, bulk_id) = match op {
         DdiOp::AesGenerateKey => {
             let resp = helper_aes_generate(dev, Some(session_id), rev, size, bulk_properties())?;

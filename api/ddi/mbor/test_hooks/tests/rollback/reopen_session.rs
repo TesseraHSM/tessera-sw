@@ -42,7 +42,7 @@ fn establish_with_bmk(
     masked_bk3: MborByteArray<1024>,
     bmk: MborByteArray<1024>,
 ) -> MborByteArray<1024> {
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    let rev = helper::api_rev();
     let key = helper_get_establish_cred_encryption_key(dev, None, rev)
         .expect("get provisioning encryption key");
     let nonce = key.data.nonce;
@@ -76,17 +76,22 @@ fn establish_with_bmk(
 
 #[test]
 fn test_reopen_session_with_rollback_after_migration() {
+    if !helper::api_rev_supported() {
+        return;
+    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, ddi, path, session_id| {
-            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+            if !helper::api_rev_supported()
+                || !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS)
+            {
                 return;
             }
             common_cleanup(dev, ddi, path, Some(session_id));
             let dev2 = ddi.open_dev(path).expect("open second native handle");
             let setup_dev = ddi.open_dev(path).expect("open provisioning handle");
-            let rev = Some(DdiApiRev { major: 1, minor: 0 });
+            let rev = helper::api_rev();
             let mut first_id = None;
             let mut second_id = None;
             let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {

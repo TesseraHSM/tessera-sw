@@ -35,26 +35,25 @@ use crate::helper;
 fn open_fresh(dev: &<DdiTest as Ddi>::Dev) -> Result<DdiOpenSessionCmdResp, DdiError> {
     let (credential, public) =
         encrypt_userid_pin_for_open_session(dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
-    helper_open_session(
-        dev,
-        None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
-        credential,
-        public,
-    )
+    helper_open_session(dev, None, helper::api_rev(), credential, public)
 }
 
 #[test]
 fn test_open_session_with_rollback_after_exhaust_sessions() {
+    if !helper::api_rev_supported() {
+        return;
+    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, ddi, path, session_id| {
-            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
+            if !helper::api_rev_supported()
+                || !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS)
+            {
                 return;
             }
 
-            let rev = Some(DdiApiRev { major: 1, minor: 0 });
+            let rev = helper::api_rev();
             let mut sessions = Vec::new();
             let mut target = None;
             let mut baseline_key = None;
