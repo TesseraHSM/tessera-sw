@@ -10,6 +10,9 @@ pub const GDMA_BASE: u32 = 0xA0000000;
 pub const SQ_CTRL_OFFSET: u32 = 0x20;
 pub const CQ_CTRL_OFFSET: u32 = 0x30;
 pub const IRQ_ENABLE_OFFSET: u32 = 0x484;
+pub const DS_ERR_EN_OFFSET: u32 = 0x490;
+pub const DP_ERR_CTL_OFFSET: u32 = 0x4A4;
+pub const ERR_INJ_OFFSET: u32 = 0x4DC;
 pub const SQ_OFFSET: u32 = 0x40;
 pub const SQ_COUNT: u32 = 4;
 pub const SQ_STRIDE: u32 = 0x20;
@@ -43,6 +46,33 @@ tock_registers::register_bitfields! [u32,
     /// 'Per-channel CQ interrupt enable. Bit N = channel N.'
     pub IRQ_ENABLE [
         IRQ_EN OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'Data-structure error check enable. Read-modify-write: Admin programs the other bits.'
+    pub DS_ERR_EN [
+        RSVD_0 OFFSET(0) NUMBITS(8) [],
+        /// 'Flag an SQ entry whose source and destination lengths differ.'
+        LEN_MISMATCH_EN OFFSET(8) NUMBITS(1) [],
+        RSVD_1 OFFSET(9) NUMBITS(23) [],
+    ],
+    /// 'Data-path error control. Read-modify-write: Admin programs the other bits.'
+    pub DP_ERR_CTL [
+        RSVD_0 OFFSET(0) NUMBITS(2) [],
+        /// 'Delivery Queue read AXI slave error enable.'
+        DQ_AXIS_ERR_R_EN OFFSET(2) NUMBITS(1) [],
+        /// 'Completion Queue write AXI slave error enable.'
+        CQ_AXIS_ERR_W_EN OFFSET(3) NUMBITS(1) [],
+        RSVD_1 OFFSET(4) NUMBITS(28) [],
+    ],
+    /// 'Data-path error injection.'
+    pub ERR_INJ [
+        RSVD_0 OFFSET(0) NUMBITS(11) [],
+        /// 'Force BRESP bit 1 on AXI writes (data-access error).'
+        FRC_DP_AXIS_ERR_W OFFSET(11) NUMBITS(1) [],
+        /// 'Force RRESP bit 1 on AXI reads.'
+        FRC_DP_AXIS_ERR_R OFFSET(12) NUMBITS(1) [],
+        /// 'Poison the parity of data/completion AXI writes.'
+        FRC_DP_PERR_W OFFSET(13) NUMBITS(1) [],
+        RSVD_1 OFFSET(14) NUMBITS(18) [],
     ],
     /// 'SQ Tail — SW advances after enqueuing a descriptor.'
     pub SQ_CHANNEL_TAIL [
@@ -100,7 +130,13 @@ pub mod regs {
             (0x100 => pub cq: [super::CqChannel; 4]),
             (0x180 => _reserved2),
             (0x484 => pub irq_enable: crate::RW<u32, super::IRQ_ENABLE::Register>),
-            (0x488 => @END),
+            (0x488 => _reserved3),
+            (0x490 => pub ds_err_en: crate::RW<u32, super::DS_ERR_EN::Register>),
+            (0x494 => _reserved4),
+            (0x4a4 => pub dp_err_ctl: crate::RW<u32, super::DP_ERR_CTL::Register>),
+            (0x4a8 => _reserved5),
+            (0x4dc => pub err_inj: crate::RW<u32, super::ERR_INJ::Register>),
+            (0x4e0 => @END),
         }
     }
 }
