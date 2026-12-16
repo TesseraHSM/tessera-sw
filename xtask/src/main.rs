@@ -27,6 +27,7 @@ mod copyright;
 mod coverage;
 mod coverage_report;
 mod fmt;
+mod fuzz_build;
 mod fuzz_smoke;
 mod fw_precheck;
 mod host_openssl;
@@ -38,6 +39,9 @@ mod precheck;
 mod rustup_component_add;
 mod setup;
 mod validate_members;
+
+/// Nightly toolchain for fuzz builds; keep in sync with `.github/workflows/fuzz-smoke.yml`.
+const NIGHTLY_TOOLCHAIN: &str = "nightly-2026-11-17";
 
 /// Common context passed into every Xtask
 #[derive(Clone)]
@@ -84,6 +88,7 @@ enum Commands {
     Setup(setup::Setup),
     Install(install::Install),
     RustupComponentAdd(rustup_component_add::RustupComponentAdd),
+    FuzzBuild(fuzz_build::FuzzBuild),
     ValidateMembers(validate_members::ValidateMembers),
 }
 
@@ -129,6 +134,7 @@ fn try_main() -> anyhow::Result<()> {
         Commands::Setup(task) => task.run(ctx),
         Commands::Install(task) => task.run(ctx),
         Commands::RustupComponentAdd(task) => task.run(ctx),
+        Commands::FuzzBuild(task) => task.run(ctx),
         Commands::ValidateMembers(task) => task.run(ctx),
     }
 }

@@ -26,7 +26,7 @@ jobs:
 
     defaults:
       run:
-        working-directory: fuzz
+        working-directory: .
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,7 +34,7 @@ jobs:
       id: ubuntu-setup
     - run: rustup toolchain install "$FUZZ_NIGHTLY_TOOLCHAIN"
 
-    - run: cargo "+$FUZZ_NIGHTLY_TOOLCHAIN" fuzz build --features autostart-isolated
+    - run: cargo xtask precheck --fuzz-build
     - name: Run Uno fuzz smoke tests (10s each)
       run: cargo xtask precheck --fuzz-smoke-uno
     - name: Run Duo fuzz smoke tests (10s each)

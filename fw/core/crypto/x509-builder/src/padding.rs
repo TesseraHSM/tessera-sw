@@ -46,6 +46,8 @@ pub fn pad_sn_to(sn: &str, out: &mut [u8]) -> Option<()> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]
