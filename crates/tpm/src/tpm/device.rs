@@ -176,6 +176,7 @@ mod windows {
     }
 
     impl Tpm {
+        #[allow(unsafe_code)]
         pub fn open() -> io::Result<Self> {
             let params2 = win_ffi::TBS_CONTEXT_PARAMS2 {
                 version: win_ffi::TPM_VERSION_20, // required for PARAMS2  [1](https://learn.microsoft.com/en-us/windows/win32/api/tbs/ns-tbs-tbs_context_params2)
@@ -183,7 +184,7 @@ mod windows {
             };
 
             let mut handle: u32 = 0;
-            // SAFETY: Make an FFI call.
+            // SAFETY: Both pointers reference live, correctly sized values for the call.
             let rc = unsafe {
                 win_ffi::Tbsi_Context_Create(
                     std::ptr::from_ref(&params2),
@@ -208,6 +209,7 @@ mod windows {
             )))
         }
 
+        #[allow(unsafe_code)]
         pub fn transmit(&self, command: &[u8]) -> io::Result<Vec<u8>> {
             if command.len() > u32::MAX as usize {
                 return Err(io::Error::new(
@@ -218,7 +220,8 @@ mod windows {
             let _g = self.lock.lock();
             let mut buf = vec![0u8; 8192];
             let mut out_len: u32 = buf.len() as u32;
-            // SAFETY: Make an FFI call.
+            // SAFETY: The context is live and locked; the buffers remain valid for the call,
+            // and their lengths describe the available input and output storage.
             let rc = unsafe {
                 win_ffi::Tbsip_Submit_Command(
                     self.handle,
@@ -259,8 +262,9 @@ mod windows {
     }
 
     impl Drop for Tpm {
+        #[allow(unsafe_code)]
         fn drop(&mut self) {
-            // SAFETY: Make an FFI call.
+            // SAFETY: This handle was created successfully and is closed once on drop.
             unsafe { win_ffi::Tbsip_Context_Close(self.handle) };
         }
     }

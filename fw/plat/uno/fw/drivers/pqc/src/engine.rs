@@ -133,6 +133,40 @@ pub fn mlkem_ct_len(kind: HsmVaultKeyKind) -> HsmResult<usize> {
     }
 }
 
+/// The ML-KEM modulus `q`.
+const MLKEM_Q: u16 = 3329;
+
+/// Length of the seed `rho` that ends an ML-KEM encapsulation key.
+const MLKEM_RHO_LEN: usize = 32;
+
+/// The FIPS 203 §7.2 modulus check on an encapsulation key already known to
+/// be its parameter set's length.
+///
+/// `ek = ByteEncode12(t_hat) || rho`, and every 12-bit coefficient of
+/// `t_hat` must be below `q`, so that decoding and re-encoding the key
+/// reproduces it; `rho` is a seed and may take any value. The FP core runs
+/// only `ML-KEM.Encaps_internal`, which assumes the check has passed and
+/// would otherwise encapsulate to a key no decapsulation key matches. The
+/// key is public, so returning at the first bad coefficient leaks nothing.
+///
+/// # Errors
+/// * [`HsmError::InvalidArg`] — a coefficient is not below `q`.
+fn mlkem_check_modulus(pk: &[u8]) -> HsmResult<()> {
+    let (t_hat, _rho) = pk
+        .split_last_chunk::<MLKEM_RHO_LEN>()
+        .ok_or(HsmError::InvalidArg)?;
+    // Each three bytes pack two coefficients, least significant bits first.
+    let canonical = t_hat.as_chunks::<3>().0.iter().all(|&[b0, b1, b2]| {
+        let c0 = u16::from(b0) | (u16::from(b1 & 0x0F) << 8);
+        let c1 = u16::from(b1 >> 4) | (u16::from(b2) << 4);
+        c0 < MLKEM_Q && c1 < MLKEM_Q
+    });
+    if !canonical {
+        return Err(HsmError::InvalidArg);
+    }
+    Ok(())
+}
+
 /// Signature length per ML-DSA parameter set (FIPS 204 Table 2).
 pub fn mldsa_sig_len(kind: HsmVaultKeyKind) -> HsmResult<usize> {
     match kind {
@@ -523,6 +557,7 @@ impl PqcEngine<'_> {
         if pk.len() != expected_pub {
             return Err(PqcError::INVALID_BUFFER_SIZE);
         }
+        mlkem_check_modulus(pk)?;
 
         self.settle()?;
         if !mailbox::write_slot(self.id, mailbox::SLOT_PK_OFFSET, pk) {
@@ -950,6 +985,78 @@ mod tests {
             assert_eq!(
                 mldsa_check_msg(msg_type, &[], &[]),
                 Err(HsmError::UnsupportedCmd)
+            );
+        }
+    }
+
+    const MLKEM_KINDS: [HsmVaultKeyKind; 3] = [
+        HsmVaultKeyKind::MlKem512Seed,
+        HsmVaultKeyKind::MlKem768Seed,
+        HsmVaultKeyKind::MlKem1024Seed,
+    ];
+
+    /// ML-KEM-1024's encapsulation key, the largest.
+    const MLKEM_PK_MAX: usize = 1568;
+
+    /// Largest value a 12-bit coefficient encoding can hold.
+    const COEFF_MAX: u16 = 0xFFF;
+
+    /// Number of 12-bit coefficients ahead of `rho`, two per three bytes.
+    fn coefficient_count(pk_len: usize) -> usize {
+        (pk_len - MLKEM_RHO_LEN) / 3 * 2
+    }
+
+    /// Overwrite coefficient `index` of an encoded key, leaving its packed
+    /// neighbour intact.
+    fn set_coefficient(pk: &mut [u8], index: usize, value: u16) {
+        let pair = &mut pk[index / 2 * 3..][..3];
+        if index.is_multiple_of(2) {
+            pair[0] = value as u8;
+            pair[1] = (pair[1] & 0xF0) | (value >> 8) as u8;
+        } else {
+            pair[1] = (pair[1] & 0x0F) | (value << 4) as u8;
+            pair[2] = (value >> 4) as u8;
+        }
+    }
+
+    #[test]
+    fn mlkem_modulus_check_accepts_coefficients_below_q_and_any_rho() {
+        for kind in MLKEM_KINDS {
+            let len = mlkem_pub_key_len(kind).expect("ML-KEM kind");
+            for value in [0, MLKEM_Q - 1] {
+                // `rho` stays all ones: it is a seed, not coefficients.
+                let mut buf = [0xFF; MLKEM_PK_MAX];
+                let pk = &mut buf[..len];
+                for index in 0..coefficient_count(len) {
+                    set_coefficient(pk, index, value);
+                }
+                assert_eq!(mlkem_check_modulus(pk), Ok(()), "{kind:?} {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn mlkem_modulus_check_rejects_any_coefficient_not_below_q() {
+        for kind in MLKEM_KINDS {
+            let len = mlkem_pub_key_len(kind).expect("ML-KEM kind");
+            let count = coefficient_count(len);
+            // Both halves of a packed pair, at either end of `t_hat`.
+            for index in [0, 1, count - 2, count - 1] {
+                for value in [MLKEM_Q, COEFF_MAX] {
+                    let mut buf = [0; MLKEM_PK_MAX];
+                    let pk = &mut buf[..len];
+                    set_coefficient(pk, index, value);
+                    assert_eq!(
+                        mlkem_check_modulus(pk),
+                        Err(HsmError::InvalidArg),
+                        "{kind:?} coefficient {index} = {value}"
+                    );
+                }
+            }
+            assert_eq!(
+                mlkem_check_modulus(&[0xFF; MLKEM_PK_MAX][..len]),
+                Err(HsmError::InvalidArg),
+                "{kind:?} all ones"
             );
         }
     }

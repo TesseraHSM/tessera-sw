@@ -31,6 +31,7 @@
 #include "tsra_pkcs11_derive_params.h"
 #include "tsra_pkcs11_digest.h"
 #include "utils/aes_helpers.hpp"
+#include "utils/derive_helpers.hpp"
 #include "utils/ec_helpers.hpp"
 #include "utils/host_crypto.hpp"
 #include "utils/leak_gate.hpp"
@@ -57,76 +58,13 @@ const host::Bytes kInfo = { 'i', 'n', 'f', 'o' };
 constexpr CK_BYTE kIvByte = 0x3C;
 /// The bytes of the longest salt.
 constexpr CK_BYTE kSaltFill = 0x5A;
+/// The longest salt and info the device's HKDF command takes, stated here and
+/// not taken from the module, so that a module limit that drifts from them
+/// fails a test.
+constexpr size_t kMaxSalt = 256;
+constexpr size_t kMaxInfo = 256;
 /// SEC 1: the first byte of a compressed point, plus the parity of y.
 constexpr CK_BYTE kEcCompressed = 0x02;
-
-/// The word the little-endian device (Uno and its simulator) pads ECC values
-/// to (fw ECC_COORD_PAD of the Uno platforms).
-constexpr size_t kDeviceWord = 4;
-
-/// The HKDF input of an API 1.x device: the ECDH secret in the device's byte
-/// order, least significant byte first and zero-padded to whole words (68
-/// bytes for P-521), where SP 800-56A and RFC 5869 take the big-endian
-/// x-coordinate `z` (a deviation in the README). The tests named
-/// *_in_device_byte_order pin it. A firmware that hands HKDF the standard
-/// secret turns them red; that is the signal to give the oracle `z` itself and
-/// to drop the README deviation.
-host::Bytes device_ikm(const host::Bytes &z)
-{
-    host::Bytes out(z.rbegin(), z.rend());
-    out.resize(((out.size() + kDeviceWord - 1) / kDeviceWord) * kDeviceWord, 0);
-    return out;
-}
-
-/// CK_ECDH1_DERIVE_PARAMS with CKD_NULL around a copy of `point` (raw or DER),
-/// so a temporary argument is safe.
-struct EcdhMechanism
-{
-    explicit EcdhMechanism(host::Bytes point)
-        : point_bytes(std::move(point)), params{ CKD_NULL,
-                                                 0,
-                                                 nullptr,
-                                                 static_cast<CK_ULONG>(point_bytes.size()),
-                                                 point_bytes.data() },
-          mech{ CKM_ECDH1_DERIVE, &params, sizeof(params) }
-    {
-    }
-    EcdhMechanism(const EcdhMechanism &) = delete; /* params and mech point into this object */
-    EcdhMechanism &operator=(const EcdhMechanism &) = delete;
-
-    host::Bytes point_bytes; /* declared before params, which points into it */
-    CK_ECDH1_DERIVE_PARAMS params;
-    CK_MECHANISM mech;
-};
-
-/// CK_HKDF_PARAMS for extract and expand with `prf`, a salt of bytes (none
-/// when `salt_null`) and `info`. It keeps copies of both, so temporary
-/// arguments are safe.
-struct HkdfMechanism
-{
-    HkdfMechanism(CK_MECHANISM_TYPE prf, host::Bytes salt, host::Bytes info, bool salt_null = false)
-        : salt_bytes(std::move(salt)), info_bytes(std::move(info)),
-          params{ CK_TRUE,
-                  CK_TRUE,
-                  prf,
-                  salt_null ? CKF_HKDF_SALT_NULL : CKF_HKDF_SALT_DATA,
-                  salt_null ? nullptr : salt_bytes.data(),
-                  salt_null ? 0 : static_cast<CK_ULONG>(salt_bytes.size()),
-                  CK_INVALID_HANDLE,
-                  info_bytes.data(),
-                  static_cast<CK_ULONG>(info_bytes.size()) },
-          mech{ CKM_HKDF_DERIVE, &params, sizeof(params) }
-    {
-    }
-    HkdfMechanism(const HkdfMechanism &) = delete; /* params and mech point into this object */
-    HkdfMechanism &operator=(const HkdfMechanism &) = delete;
-
-    /* Declared before params, which points into them. */
-    host::Bytes salt_bytes;
-    host::Bytes info_bytes;
-    CK_HKDF_PARAMS params;
-    CK_MECHANISM mech;
-};
 
 /// C_DeriveKey with `tmpl`.
 CK_RV run_derive(
@@ -329,7 +267,7 @@ TEST_F(derive, hkdf_sweep_matches_the_host_in_device_byte_order)
     CK_OBJECT_HANDLE secret = CK_INVALID_HANDLE;
     host::Bytes z;
     ASSERT_NO_FATAL_FAILURE(p256_secret(&secret, &z));
-    const host::Bytes full_salt(HKDF_MAX_SALT_LEN, kSaltFill);
+    const host::Bytes full_salt(kMaxSalt, kSaltFill);
     struct Salt
     {
         const char *what;
@@ -339,9 +277,9 @@ TEST_F(derive, hkdf_sweep_matches_the_host_in_device_byte_order)
         { "CKF_HKDF_SALT_NULL", {}, true },
         { "an empty salt", {}, false },
         { "a one-byte salt", { 0x01 }, false },
-        { "a salt of HKDF_MAX_SALT_LEN bytes", full_salt, false },
+        { "a salt of 256 bytes", full_salt, false },
     };
-    const size_t info_lens[] = { 0, 1, HKDF_MAX_INFO_LEN - 1, HKDF_MAX_INFO_LEN };
+    const size_t info_lens[] = { 0, 1, kMaxInfo - 1, kMaxInfo };
     for (CK_MECHANISM_TYPE prf : { CKM_SHA256, CKM_SHA384, CKM_SHA512 })
     {
         for (const Salt &salt : salts)
@@ -630,17 +568,13 @@ TEST_F(derive, mechanism_and_parameter_rules)
     ) << "only CKD_NULL: the SDK has no KDF here";
 
     CK_ULONG len = AES128_KEY_BYTES;
-    HkdfMechanism ok(
-        CKM_SHA256,
-        host::Bytes(HKDF_MAX_SALT_LEN, 1),
-        host::Bytes(HKDF_MAX_INFO_LEN, 2)
-    );
+    HkdfMechanism ok(CKM_SHA256, host::Bytes(kMaxSalt, 1), host::Bytes(kMaxInfo, 2));
     CK_OBJECT_HANDLE key = CK_INVALID_HANDLE;
     ASSERT_CKR_OK(derive_key(&ok.mech, secret, aes_template(&len, &g_no), &key))
         << "salt and info at their limits";
     ASSERT_CKR_OK(p11()->C_DestroyObject(s_, key));
-    host::Bytes salt_over(HKDF_MAX_SALT_LEN + 1, 1);
-    host::Bytes info_over(HKDF_MAX_INFO_LEN + 1, 2);
+    host::Bytes salt_over(kMaxSalt + 1, 1);
+    host::Bytes info_over(kMaxInfo + 1, 2);
     HkdfMechanism sha1(CKM_SHA_1, kSalt, kInfo);
     HkdfMechanism long_salt(CKM_SHA256, salt_over, kInfo);
     HkdfMechanism long_info(CKM_SHA256, kSalt, info_over);
@@ -655,8 +589,8 @@ TEST_F(derive, mechanism_and_parameter_rules)
         CK_MECHANISM *mech;
     } hkdfs[] = {
         { "a SHA-1 PRF", &sha1.mech },
-        { "a salt over HKDF_MAX_SALT_LEN", &long_salt.mech },
-        { "info over HKDF_MAX_INFO_LEN", &long_info.mech },
+        { "a salt over 256 bytes", &long_salt.mech },
+        { "info over 256 bytes", &long_info.mech },
         { "a salt from a key", &salt_key.mech },
         { "expand without extract", &expand_only.mech },
     };

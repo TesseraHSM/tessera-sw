@@ -6,7 +6,6 @@
 # include-list.txt, and every known crash. The full run fails on a new crash
 # and on a pass that is neither listed nor here. Tags:
 #
-#   rng: tests of the generator that pass only on the patched helper's host bytes
 #   presence-only: claim key persistence but only find the object again, or
 #     only find a mechanism in the list; key survival and the mechanisms are
 #     the GoogleTest suite's job
@@ -20,19 +19,6 @@
 #   posture: record a hardening note and pass on the path this module takes
 #   crash: known crashes (none at present)
 
-rng testcases/test_access_levels.py::TestPublicSessionVisibility::test_public_session_can_generate_random
-rng testcases/test_benchmark.py::test_bench_rng
-rng testcases/test_buffers.py::TestRandomBufferSizes::test_16_bytes
-rng testcases/test_buffers.py::TestRandomBufferSizes::test_1_byte
-rng testcases/test_buffers.py::TestRandomBufferSizes::test_256_bytes
-rng testcases/test_buffers.py::TestRandomBufferSizes::test_4096_bytes
-rng testcases/test_errors.py::TestSessionEdgeCases::test_large_random_generation
-rng testcases/test_errors.py::TestSessionEdgeCases::test_small_random_generation
-rng testcases/test_large_objects.py::TestLargeRandomGeneration::test_generate_100kb_random
-rng testcases/test_large_objects.py::TestLargeRandomGeneration::test_generate_1kb_random_is_unique
-rng testcases/test_session_state_machine.py::TestLoginTypeSpecificity::test_generate_random_without_login
-rng testcases/test_stress.py::TestRapidOperations::test_rapid_random_1000
-rng testcases/test_surface_audit.py::TestFunctionRobustness::test_random_with_zero_bits
 presence-only testcases/test_kdf.py::TestHKDF::test_hkdf_available
 presence-only testcases/test_object_visibility.py::TestTokenObjectPersistence::test_token_object_survives_session_close
 presence-only testcases/test_ro_session.py::TestSessionObjectLifecycle::test_token_object_persists_after_close
@@ -55,8 +41,6 @@ environment testcases/test_interop_openssl.py::TestP11KitProxy::test_load_module
 environment testcases/test_interop_openssl.py::TestP11KitProxy::test_p11kit_list_modules
 environment testcases/test_interop_openssl.py::TestP11KitProxy::test_p11kit_proxy_exists
 timing testcases/security/test_cve_regression.py::TestECDSATimingBasic::test_ecdsa_timing_variance
-timing testcases/security/test_padding_oracle.py::TestTimingBasic::test_aes_cbc_pad_decrypt_timing_sanity
-timing testcases/test_benchmark.py::test_bench_aes256_cbc_encrypt
 timing testcases/test_benchmark.py::test_bench_aes_keygen
 timing testcases/test_benchmark.py::test_bench_ecdsa_p256_sign
 timing testcases/test_benchmark.py::test_bench_sha256_digest

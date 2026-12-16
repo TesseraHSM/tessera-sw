@@ -6,7 +6,7 @@
 # branch, so the schedule starts once the module is on main; until then the
 # workflow runs on manual dispatch. Build output goes to $RUNNER_TEMP. The checks
 # run in one job per Ubuntu release, 24.04 and 26.04, with the same steps on
-# both; only the pkcs11-provider run needs a container of its own.
+# both; only the interop checks need a container of their own.
 name: pkcs11-nightly
 
 on:
@@ -64,16 +64,6 @@ jobs:
           plugins/tsra_pkcs11/tests/pkcs11-check/run.sh --full "$TSRA_PKCS11_MODULE" \
             "$RUNNER_TEMP/pkcs11-check"
 
-      # Every pkcs11test case, unfiltered: offlist.sh fails on an off-list pass,
-      # and a changed offlist.md means a test changed its bucket.
-      - name: pkcs11test, unfiltered run against offlist.md
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          plugins/tsra_pkcs11/tests/pkcs11test/offlist.sh "$TSRA_PKCS11_MODULE" \
-            "$RUNNER_TEMP/pkcs11test"
-          git diff --exit-code -- plugins/tsra_pkcs11/tests/pkcs11test/offlist.md
-
       - name: 'pkcs11-tool: concurrent threads'
         if: ${{ !cancelled() }}
         run: plugins/tsra_pkcs11/tests/nightly/pkcs11_tool.sh threads "$TSRA_PKCS11_MODULE"
@@ -129,11 +119,17 @@ jobs:
           TSRA_PKCS11_PERSIST=1 TSRA_PKCS11_STORE_DIR="$RUNNER_TEMP/pkcs11-store" \
             ctest --test-dir "$RUNNER_TEMP/pkcs11-cpp-tests" --output-on-failure --no-tests=error
 
-  # OpenSSL 3.5 with the distribution's pkcs11-provider in front of the module,
-  # on the Ubuntu 26.04 image of the provider matrix.
-  pkcs11-provider:
+  # The interop checks, in the Ubuntu 26.04 container of the provider matrix:
+  # OpenSSL 3.5 with the distribution's pkcs11-provider, nginx, GnuTLS, NSS
+  # and p11-kit in front of the module, pkcs11-provider's own test suite and
+  # OpenSC's p11test. pkcs11.yml runs the same checks on every pull request;
+  # this run catches what changes outside the module (the SDK, the image's
+  # packages).
+  interop:
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
+    # The checks start servers; one that hangs must not hold the runner.
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -145,7 +141,9 @@ jobs:
           apt-get install -y --no-install-recommends \
             ca-certificates curl git nodejs \
             build-essential cmake pkg-config perl \
-            openssl libssl-dev libbsd-dev pkcs11-provider
+            openssl libssl-dev libbsd-dev pkcs11-provider \
+            nginx gnutls-bin libnss3-tools p11-kit opensc \
+            meson ninja-build libcmocka-dev expect
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -180,4 +178,33 @@ jobs:
         run: plugins/tsra_pkcs11/tests/start_sock_server.sh "$RUNNER_TEMP/target"
 
       - name: Token digests through pkcs11-provider
-        run: plugins/tsra_pkcs11/tests/nightly/pkcs11_provider.sh "$TSRA_PKCS11_MODULE"
+        run: plugins/tsra_pkcs11/tests/interop/pkcs11_provider.sh "$TSRA_PKCS11_MODULE"
+
+      # The suite's release at the package's version, with setup.sh in place of
+      # its own token setup; include-list.txt must pass, offlist.md says why
+      # the rest stays off.
+      - name: pkcs11-provider's own test suite
+        if: ${{ !cancelled() }}
+        run: |
+          plugins/tsra_pkcs11/tests/pkcs11-provider/run.sh "$TSRA_PKCS11_MODULE" \
+            "$RUNNER_TEMP/pkcs11-provider"
+
+      - name: nginx serves TLS 1.3 with token keys through pkcs11-provider
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/interop/nginx.sh "$TSRA_PKCS11_MODULE"
+
+      - name: OpenSC p11test against its golden result
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/p11test/run.sh "$TSRA_PKCS11_MODULE" "$RUNNER_TEMP/p11test"
+
+      - name: 'GnuTLS: p11tool, certtool and a TLS 1.3 handshake'
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/interop/consumers.sh gnutls "$TSRA_PKCS11_MODULE"
+
+      - name: 'NSS: modutil, certutil and pk12util'
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/interop/consumers.sh nss "$TSRA_PKCS11_MODULE"
+
+      - name: 'p11-kit: module registration'
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/interop/consumers.sh p11-kit "$TSRA_PKCS11_MODULE"

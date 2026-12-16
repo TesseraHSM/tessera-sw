@@ -1344,6 +1344,46 @@ static void test_build(void)
     );
 }
 
+/* The HMAC family lookup signing shares with derivation. */
+static void test_hmac_policy(void)
+{
+    static const struct
+    {
+        CK_KEY_TYPE key_type;
+        tsra_pkcs11_key_kind_t kind;
+        CK_MECHANISM_TYPE mech;
+        CK_ULONG len;
+    } rows[] = {
+        { CKK_SHA256_HMAC,
+          TSRA_PKCS11_KIND_HMAC_SHA256,
+          CKM_SHA256_HMAC,
+          TSRA_PKCS11_SHA256_DIGEST_LEN },
+        { CKK_SHA384_HMAC,
+          TSRA_PKCS11_KIND_HMAC_SHA384,
+          CKM_SHA384_HMAC,
+          TSRA_PKCS11_SHA384_DIGEST_LEN },
+        { CKK_SHA512_HMAC,
+          TSRA_PKCS11_KIND_HMAC_SHA512,
+          CKM_SHA512_HMAC,
+          TSRA_PKCS11_SHA512_DIGEST_LEN },
+    };
+    bool all = true;
+    for (size_t i = 0; i < COUNT(rows); i++)
+    {
+        const tsra_pkcs11_keygen_policy *p = tsra_pkcs11_hmac_policy(rows[i].key_type);
+        all = all && (p != NULL) && (p->key_type == rows[i].key_type) &&
+              (p->kind == rows[i].kind) && (p->mech_count == 1) && (p->mechs[0] == rows[i].mech) &&
+              (p->value_lens[0] == rows[i].len);
+    }
+    CHECK(all, "each HMAC key type: its kind, its one mechanism and the hash length");
+    CHECK(
+        (tsra_pkcs11_hmac_policy(CKK_GENERIC_SECRET) == NULL) &&
+            (tsra_pkcs11_hmac_policy(CKK_AES) == NULL) &&
+            (tsra_pkcs11_hmac_policy(CKK_SHA_1_HMAC) == NULL),
+        "a generic secret, AES and SHA-1 HMAC have no HMAC family"
+    );
+}
+
 int main(void)
 {
     test_ecdh_params();
@@ -1352,6 +1392,7 @@ int main(void)
     test_base();
     test_template();
     test_build();
+    test_hmac_policy();
     printf(
         g_fail ? "\nderive_params_test: FAILED (%d checks)\n"
                : "\nderive_params_test: all %d checks passed\n",

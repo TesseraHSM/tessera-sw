@@ -68,6 +68,7 @@ get_filename_component(TSRA_REPO_ROOT "${TSRA_PKCS11_ROOT}/../.." ABSOLUTE)
 set(SOURCE
     main.cpp
     smoke_tests.cpp
+    library_tests.cpp
     config_tests.cpp
     interface_tests.cpp
     host_crypto_tests.cpp
@@ -83,9 +84,11 @@ set(SOURCE
     session/login_tests.cpp
     session/op_lifecycle_tests.cpp
     session/logout_tests.cpp
+    session/session_tests.cpp
     object/attr_tests.cpp
     object/persist_tests.cpp
     object/policy_tests.cpp
+    object/data_object_tests.cpp
     unwrap/pair_tests.cpp
     unwrap/unwrap_tests.cpp
     unwrap/kat_tests.cpp
@@ -93,6 +96,7 @@ set(SOURCE
     unwrap/private_tests.cpp
     rsa/sign_tests.cpp
     rsa/oaep_tests.cpp
+    hmac/hmac_tests.cpp
 )
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)

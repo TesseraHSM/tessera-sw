@@ -1,5 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
+
+#![allow(clippy::unwrap_used)]
 // Valid: fixed-size array and length constraints.
 #![allow(unsafe_code)]
 use tsra_fw_ddi_tbor_api::tbor;

@@ -158,7 +158,7 @@ static const CK_ATTRIBUTE AES_KEY[] = {
     BOOL_ATTR(CKA_NEVER_EXTRACTABLE, g_true),
 };
 
-/* A public data object as pkcs11test's DataObjectTest creates it. */
+/* A public session data object with an application, a value and a label. */
 static const CK_ATTRIBUTE DATA_OBJ[] = {
     ATTR(CKA_CLASS, g_data),         BOOL_ATTR(CKA_TOKEN, g_false),
     BOOL_ATTR(CKA_PRIVATE, g_false), ATTR(CKA_APPLICATION, g_label),
@@ -447,10 +447,7 @@ static void test_other_classes(void)
 {
     printf("== data object ==\n");
     CHECK(on_data((CK_ATTRIBUTE)ATTR(CKA_LABEL, g_label)) == CKR_OK, "CKA_LABEL");
-    CHECK(
-        on_data((CK_ATTRIBUTE)ATTR(CKA_CLASS, g_public)) == CKR_ATTRIBUTE_READ_ONLY,
-        "CKA_CLASS (pkcs11test GetSetAttributeInvalid)"
-    );
+    CHECK(on_data((CK_ATTRIBUTE)ATTR(CKA_CLASS, g_public)) == CKR_ATTRIBUTE_READ_ONLY, "CKA_CLASS");
     CHECK(
         on_data((CK_ATTRIBUTE)ATTR(CKA_VALUE, g_secret_bytes)) == CKR_ATTRIBUTE_READ_ONLY,
         "CKA_VALUE"
