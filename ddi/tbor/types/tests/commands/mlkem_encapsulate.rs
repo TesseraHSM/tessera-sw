@@ -6,10 +6,11 @@
 //! Wire shape, response sizes, output scope and DERIVE-only permissions,
 //! and malformed request-layout rejection across ML-KEM parameter sets.
 //!
-//! The command is in-session. Tests use a rotated CO session and finalize
-//! the partition when they need a provisioned masking key.
+//! The command is in-session: each test brings up a finalized CO
+//! session and binds the request to it, as the ECC/AES tests do.
+//! Session-scope checks are the exception: they do not need partition finalization.
 
-use tsra_crypto::testvectors::mlkem::MLKEM_KEYCHECK_TEST_VECTORS;
+use tsra_crypto::testvectors::mlkem::MLKEM_ENCAP_KEYCHECK_TEST_VECTORS;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_codec::RequestView;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
@@ -130,9 +131,9 @@ fn mlkem_encapsulate_nist_key_checks() {
 
     for (param_set, params) in [(512, &ML_KEM_512), (768, &ML_KEM_768), (1024, &ML_KEM_1024)] {
         let mut counts = [0; 2];
-        for case in MLKEM_KEYCHECK_TEST_VECTORS
+        for case in MLKEM_ENCAP_KEYCHECK_TEST_VECTORS
             .iter()
-            .filter(|v| v.is_encapsulation_key && v.param_set == param_set)
+            .filter(|v| v.param_set == param_set)
         {
             // A wrong-length fixture could pass a rejection test without reaching the modulus check.
             assert_eq!(
