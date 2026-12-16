@@ -17,8 +17,7 @@ on:
     paths:
       - .github/workflows/copilot-setup-steps.yml
 env:
-  #CACHE_KEY_ID: 9709feeb3d4e548df12fa714f6280701bd98c486
-  CACHE_KEY_ID: dummy # force cache miss for testing
+  CACHE_KEY_ID: 9709feeb3d4e548df12fa714f6280701bd98c486
   # Keep in sync with xtask\src\main.rs.
   NIGHTLY_TOOLCHAIN: nightly-2026-11-17
 
