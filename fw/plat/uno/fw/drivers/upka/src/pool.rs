@@ -322,6 +322,10 @@ impl<const DEPTH: usize, const ENGINES: usize> UpkaState<DEPTH, ENGINES> {
     }
 
     /// Bitmask of free engines that may serve an any-engine request.
+    ///
+    /// Compiled into every build. Without `fips_validation_hooks`, or with no
+    /// engine forced, it is `free_mask` itself, so its callers behave exactly
+    /// as before the FIPS-validation pin existed.
     fn eligible_free_mask(&self) -> u16 {
         #[cfg(feature = "fips_validation_hooks")]
         if let Some(id) = self.forced_engine {
@@ -388,7 +392,9 @@ impl<const DEPTH: usize, const ENGINES: usize> UpkaState<DEPTH, ENGINES> {
         self.free_mask |= 1u16 << id;
 
         // An engine outside the FIPS-validation pin stays free and is not
-        // handed to an any-engine waiter.
+        // handed to an any-engine waiter. Always compiled, but a no-op unless
+        // an engine is forced: `id` was just marked free, so without a pin it
+        // is always eligible.
         if self.eligible_free_mask() & (1u16 << id) == 0 {
             return None;
         }

@@ -41,9 +41,6 @@ use tsra_ddi_mbor_types::DdiKeyUsage;
 use tsra_ddi_mbor_types::DdiReqHdr;
 use tsra_ddi_mbor_types::DdiStatus;
 
-/// Number of UPKA engines on the device.
-const PKA_ENGINES: u8 = 16;
-
 /// SHA-256-sized digest to sign, a different byte in every position; the
 /// tests check that signing succeeds, not the digest value.
 const TEST_DIGEST: [u8; 32] = [
@@ -57,6 +54,20 @@ type Dev = <DdiTest as Ddi>::Dev;
 
 fn force_pka_instance(dev: &mut Dev, session_id: u16, engine: Option<u8>) -> Result<(), DdiError> {
     helper_test_action_cmd(dev, session_id, TestActionRequest::ForcePkaInstance(engine)).map(|_| ())
+}
+
+/// Number of UPKA engines, as reported by the firmware in the
+/// `ForcePkaInstance` response. Sends a release, which leaves the device
+/// unpinned.
+fn pka_engine_count(dev: &mut Dev, session_id: u16) -> u8 {
+    let resp = helper_test_action_cmd(dev, session_id, TestActionRequest::ForcePkaInstance(None));
+    assert!(resp.is_ok(), "ForcePkaInstance release failed: {resp:?}");
+    let count = resp.unwrap().data.result;
+    assert!(
+        matches!(count, Some(1..=255)),
+        "ForcePkaInstance must report the UPKA engine count: {count:?}"
+    );
+    count.unwrap() as u8
 }
 
 /// Run `body` with any-engine PKA work forced onto `instance`, then release
@@ -144,7 +155,7 @@ fn test_force_pka_instance_each_engine() {
                 return;
             }
 
-            for engine in 0..PKA_ENGINES {
+            for engine in 0..pka_engine_count(dev, session_id) {
                 with_forced_pka_instance(dev, session_id, engine, |dev| {
                     ecc_keygen_sign(dev, session_id, DdiEccCurve::P256);
                 });
@@ -228,8 +239,9 @@ fn test_force_pka_instance_out_of_range() {
                 return;
             }
 
+            let engines = pka_engine_count(dev, session_id);
             with_forced_pka_instance(dev, session_id, 1, |dev| {
-                for engine in [PKA_ENGINES, u8::MAX] {
+                for engine in [engines, u8::MAX] {
                     let resp = force_pka_instance(dev, session_id, Some(engine));
                     assert!(
                         matches!(resp, Err(DdiError::DdiStatus(DdiStatus::InvalidArg))),

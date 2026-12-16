@@ -299,6 +299,7 @@ fn decode_payload_bytes<'a>(
 }
 
 /// Encode a successful action response with no action-specific result.
+#[cfg(feature = "tsra_test_hooks")]
 pub(super) fn encode_success<'p>(
     pal: &'p UnoHsmPal,
     io: &UnoHsmIo,

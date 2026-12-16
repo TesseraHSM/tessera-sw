@@ -64,6 +64,7 @@
 //! `ForcePkaInstance` uses TestAction value 12, enabled only by
 //! `fips_validation_hooks`. Its payload is `{1: force_pka_instance: u8}` to
 //! pin any-engine PKA work to that UPKA engine, or empty to release the pin.
+//! The response `result` is the number of UPKA engines.
 
 use core::future::Future;
 use core::pin::Pin;

@@ -12,6 +12,9 @@
 //! and partition until changed, and any CP1 reboot clears it. Self tests and
 //! engine wipes that name a specific engine are unaffected. See
 //! `UpkaDriver::force_engine`.
+//!
+//! A successful response carries the number of UPKA engines in `result`, so
+//! the host can tell which engine IDs are valid.
 
 use tsra_fw_ddi_mbor::MborDecode;
 use tsra_fw_ddi_mbor::MborDecoder;
@@ -22,7 +25,7 @@ use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_uno_reg_soc::io_gsram::UPKA_ENGINE_CMD_COUNT;
 
 use super::common::ReqHdr;
-use super::test_action::encode_success;
+use super::test_action::encode_result;
 use crate::UnoHsmIo;
 use crate::pal::UnoHsmPal;
 
@@ -42,7 +45,8 @@ struct DdiTestActionForcePkaInstanceReqInfo {
 ///
 /// # Returns
 ///
-/// - `Ok(&HsmDmaBuf)` — the pin was set or released.
+/// - `Ok(&HsmDmaBuf)` — the pin was set or released; `result` is the number
+///   of UPKA engines.
 /// - `Err(HsmError::SessionExpected)` — the request carries no session.
 /// - `Err(HsmError::DdiDecodeFailed)` — the payload is malformed.
 /// - `Err(HsmError::InvalidArg)` — the engine is out of range; the current
@@ -58,7 +62,7 @@ pub(super) fn dispatch<'p>(
 
     // Prepare the response before changing the pin so an allocation or
     // encoding failure cannot change it and still return an error.
-    let resp = encode_success(pal, io, hdr)?;
+    let resp = encode_result(pal, io, hdr, Some(UPKA_ENGINE_CMD_COUNT))?;
     pal.pka.force_engine(engine)?;
     Ok(resp)
 }
@@ -93,7 +97,11 @@ const fn engine_id(value: u8) -> HsmResult<u8> {
 // Covers both ends of the valid range and the first/last invalid values.
 const _: () = {
     assert!(matches!(engine_id(0), Ok(0)));
-    assert!(matches!(engine_id(15), Ok(15)));
-    assert!(matches!(engine_id(16), Err(HsmError::InvalidArg)));
+    let last = (UPKA_ENGINE_CMD_COUNT - 1) as u8;
+    assert!(matches!(engine_id(last), Ok(id) if id == last));
+    assert!(matches!(
+        engine_id(UPKA_ENGINE_CMD_COUNT as u8),
+        Err(HsmError::InvalidArg)
+    ));
     assert!(matches!(engine_id(u8::MAX), Err(HsmError::InvalidArg)));
 };
