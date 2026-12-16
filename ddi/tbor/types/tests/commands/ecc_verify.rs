@@ -19,7 +19,10 @@ use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::dev_rev;
 use tsra_ddi_tbor_test_harness::device_is_little_endian;
 use tsra_ddi_tbor_test_harness::wire_coord_len;
+use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
+use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::ROTATED_CU_PSK;
 use tsra_ddi_tbor_types::ecc_sign_input;
 use tsra_ddi_tbor_types::TborAesGenerateKeyReq;
@@ -34,6 +37,7 @@ use tsra_ddi_tbor_types::HASH_ALGO_SHA1;
 use tsra_ddi_tbor_types::HASH_ALGO_SHA256;
 use tsra_ddi_tbor_types::HASH_ALGO_SHA384;
 use tsra_ddi_tbor_types::HASH_ALGO_SHA512;
+use tsra_ddi_tbor_types::HASH_ALGO_SHAKE256;
 use tsra_ddi_tbor_types::KEY_CLASS_ECC;
 use tsra_ddi_tbor_types::KEY_USAGE_DECRYPT;
 use tsra_ddi_tbor_types::KEY_USAGE_DERIVE;
@@ -41,6 +45,8 @@ use tsra_ddi_tbor_types::KEY_USAGE_ENCRYPT;
 use tsra_ddi_tbor_types::KEY_USAGE_SIGN;
 
 use crate::commands::common::assert_masked_key_layout_rejected;
+use crate::commands::common::CO;
+use crate::commands::common::SCOPE_LOCAL;
 use crate::commands::common::SCOPE_SESSION;
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
 use crate::commands::unwrap_key::unwrap;
@@ -68,13 +74,17 @@ fn raw_coord_len(curve: u8) -> usize {
     }
 }
 
-fn packed_input(curve: u8, digest: &[u8], signature: &[u8]) -> Vec<u8> {
-    let sign_coord_len = wire_coord_len(raw_coord_len(curve));
-    let verify_coord_len = if curve == ECC_CURVE_P521 && !device_is_little_endian() {
+fn verify_coord_len(curve: u8) -> usize {
+    if curve == ECC_CURVE_P521 && !device_is_little_endian() {
         72
     } else {
-        sign_coord_len
-    };
+        wire_coord_len(raw_coord_len(curve))
+    }
+}
+
+fn packed_input(curve: u8, digest: &[u8], signature: &[u8]) -> Vec<u8> {
+    let sign_coord_len = wire_coord_len(raw_coord_len(curve));
+    let verify_coord_len = verify_coord_len(curve);
     assert_eq!(signature.len(), sign_coord_len * 2);
 
     let mut input = vec![0; verify_coord_len * 2];
@@ -118,6 +128,40 @@ fn sign_digest(
     })
     .expect("EccSign")
     .signature
+}
+
+/// Generate a sign-only key and a valid verification request for a host digest.
+fn generated_verify_req(
+    ctx: &TestCtx,
+    session_id: u16,
+    scope: u8,
+    curve: u8,
+    hash_algo: u8,
+    digest: &[u8],
+) -> TborEccVerifyReq {
+    let generated = ctx
+        .tbor(&TborEccGenerateKeyReq {
+            session_id,
+            scope,
+            curve,
+            key_usage: KEY_USAGE_SIGN,
+            key_label: Vec::new(),
+        })
+        .expect("EccGenerateKey");
+    let digest_wire = dev_rev(digest);
+    let signature = sign_digest(
+        ctx,
+        session_id,
+        generated.masked_key.clone(),
+        &digest_wire,
+        curve,
+    );
+    verify_req(
+        session_id,
+        hash_algo,
+        generated.masked_key,
+        packed_input(curve, &digest_wire, &signature),
+    )
 }
 
 /// Verify fixed NIST signatures, independently of device signing.
@@ -578,4 +622,455 @@ fn ecc_verify_crypto_user_session() {
         packed_input(ECC_CURVE_P256, &cu_digest, &cu_signature),
     ))
     .expect("EccVerify in CU session");
+}
+
+/// Independently sign on the host for every supported curve/hash pair.
+#[test]
+fn ecc_verify_host_signatures_all_curve_hash_pairs() {
+    for (host_curve, curve) in [
+        (EccCurve::P256, ECC_CURVE_P256),
+        (EccCurve::P384, ECC_CURVE_P384),
+        (EccCurve::P521, ECC_CURVE_P521),
+    ] {
+        let ctx = TestCtx::new();
+        let session = finalized_co_session(&ctx);
+        let key = EccPrivateKey::from_curve(host_curve).expect("generate host ECC key");
+        let der = key.to_vec().expect("export private key");
+        let imported = unwrap(&ctx, session.session_id, KEY_CLASS_ECC, &der);
+        let coord_len = raw_coord_len(curve);
+        let sign_coord_len = wire_coord_len(coord_len);
+
+        for (hash_algo, digest_len) in [
+            (HASH_ALGO_SHA256, 32usize),
+            (HASH_ALGO_SHA384, 48),
+            (HASH_ALGO_SHA512, 64),
+        ] {
+            let digest: Vec<u8> = (0..digest_len)
+                .map(|index| (index as u8).wrapping_mul(19).wrapping_add(0x31))
+                .collect();
+            let signature_be = Signer::sign_vec(&mut EccAlgo::default(), &key, &digest)
+                .expect("host ECDSA signature");
+            assert_eq!(signature_be.len(), coord_len * 2);
+            let mut signature_wire = Vec::with_capacity(sign_coord_len * 2);
+            for component in signature_be.chunks_exact(coord_len) {
+                let mut lane = dev_rev(component);
+                lane.resize(sign_coord_len, 0);
+                signature_wire.extend(lane);
+            }
+            let digest_wire = dev_rev(&digest);
+            let req = verify_req(
+                session.session_id,
+                hash_algo,
+                imported.masked_key.clone(),
+                packed_input(curve, &digest_wire, &signature_wire),
+            );
+            ctx.tbor(&req).unwrap_or_else(|error| {
+                panic!("host signature failed for curve {curve}, hash {hash_algo}: {error:?}")
+            });
+        }
+    }
+}
+
+/// A valid signature must not verify with a different key on the same curve.
+#[test]
+fn ecc_verify_rejects_different_key() {
+    for curve in [ECC_CURVE_P256, ECC_CURVE_P384, ECC_CURVE_P521] {
+        let ctx = TestCtx::new();
+        let session = finalized_co_session(&ctx);
+        let digest = [0x39; 32];
+        let req_a = generated_verify_req(
+            &ctx,
+            session.session_id,
+            SCOPE_SESSION,
+            curve,
+            HASH_ALGO_SHA256,
+            &digest,
+        );
+        let req_b = generated_verify_req(
+            &ctx,
+            session.session_id,
+            SCOPE_SESSION,
+            curve,
+            HASH_ALGO_SHA256,
+            &digest,
+        );
+        ctx.tbor(&req_a).expect("verify with key A");
+        ctx.tbor(&req_b).expect("verify with key B");
+
+        let mut wrong_a = req_a.clone();
+        wrong_a.masked_key.clone_from(&req_b.masked_key);
+        ctx.expect_fw_reject(&wrong_a, TborStatus::EccVerifyFailed);
+        let mut wrong_b = req_b.clone();
+        wrong_b.masked_key.clone_from(&req_a.masked_key);
+        ctx.expect_fw_reject(&wrong_b, TborStatus::EccVerifyFailed);
+
+        ctx.tbor(&req_a).expect("key A remains usable");
+        ctx.tbor(&req_b).expect("key B remains usable");
+    }
+}
+
+/// Independently replace r and s with valid components from another signature.
+#[test]
+fn ecc_verify_rejects_modified_signature_components() {
+    for curve in [ECC_CURVE_P256, ECC_CURVE_P384, ECC_CURVE_P521] {
+        let ctx = TestCtx::new();
+        let session = finalized_co_session(&ctx);
+        let req = generated_verify_req(
+            &ctx,
+            session.session_id,
+            SCOPE_SESSION,
+            curve,
+            HASH_ALGO_SHA256,
+            &[0x34; 32],
+        );
+        let other = generated_verify_req(
+            &ctx,
+            session.session_id,
+            SCOPE_SESSION,
+            curve,
+            HASH_ALGO_SHA256,
+            &[0x63; 32],
+        );
+        ctx.tbor(&req).expect("verify original signature");
+        ctx.tbor(&other).expect("verify donor signature");
+        let coord_len = verify_coord_len(curve);
+        for start in [0, coord_len] {
+            let range = start..start + coord_len;
+            assert_ne!(req.input[range.clone()], other.input[range.clone()]);
+            let mut changed = req.clone();
+            changed.input[range.clone()].copy_from_slice(&other.input[range]);
+            ctx.expect_fw_reject(&changed, TborStatus::EccVerifyFailed);
+        }
+        ctx.tbor(&req)
+            .expect("valid signature after component failures");
+    }
+}
+
+/// A single-bit change to a retained digest bit must invalidate the signature.
+#[test]
+fn ecc_verify_rejects_modified_digest_all_curves() {
+    for (curve, hash_algo, digest_len) in [
+        (ECC_CURVE_P256, HASH_ALGO_SHA256, 32usize),
+        (ECC_CURVE_P384, HASH_ALGO_SHA384, 48),
+        (ECC_CURVE_P521, HASH_ALGO_SHA512, 64),
+    ] {
+        let ctx = TestCtx::new();
+        let session = finalized_co_session(&ctx);
+        let digest = vec![0x46; digest_len];
+        let req = generated_verify_req(
+            &ctx,
+            session.session_id,
+            SCOPE_SESSION,
+            curve,
+            hash_algo,
+            &digest,
+        );
+        ctx.tbor(&req).expect("verify original digest");
+        let digest_start = verify_coord_len(curve) * 2;
+        for offset in [digest_start, digest_start + digest_len - 1] {
+            let mut changed = req.clone();
+            changed.input[offset] ^= 1;
+            ctx.expect_fw_reject(&changed, TborStatus::EccVerifyFailed);
+        }
+        ctx.tbor(&req)
+            .expect("valid verification after changed digest");
+    }
+}
+
+/// Boundary digest contents are valid precomputed digests, not empty messages.
+#[test]
+fn ecc_verify_boundary_digests() {
+    for (curve, hash_algo, digest_len) in [
+        (ECC_CURVE_P256, HASH_ALGO_SHA256, 32usize),
+        (ECC_CURVE_P384, HASH_ALGO_SHA384, 48),
+        (ECC_CURVE_P521, HASH_ALGO_SHA512, 64),
+    ] {
+        let ctx = TestCtx::new();
+        let session = finalized_co_session(&ctx);
+        for byte in [0x00, 0xFF] {
+            let digest = vec![byte; digest_len];
+            let req = generated_verify_req(
+                &ctx,
+                session.session_id,
+                SCOPE_SESSION,
+                curve,
+                hash_algo,
+                &digest,
+            );
+            ctx.tbor(&req).expect("verify boundary digest");
+            ctx.tbor(&req)
+                .expect("repeat verification with same masked key");
+        }
+    }
+}
+
+/// ECDSA uses only the most significant curve-width bits of a long digest.
+#[test]
+fn ecc_verify_digest_truncation_boundaries() {
+    for (curve, hash_algo, digest_len) in [
+        (ECC_CURVE_P256, HASH_ALGO_SHA384, 48usize),
+        (ECC_CURVE_P256, HASH_ALGO_SHA512, 64),
+        (ECC_CURVE_P384, HASH_ALGO_SHA512, 64),
+    ] {
+        let ctx = TestCtx::new();
+        let session = finalized_co_session(&ctx);
+        let digest: Vec<u8> = (0..digest_len)
+            .map(|index| (index as u8).wrapping_mul(13).wrapping_add(0x21))
+            .collect();
+        let req = generated_verify_req(
+            &ctx,
+            session.session_id,
+            SCOPE_SESSION,
+            curve,
+            hash_algo,
+            &digest,
+        );
+        ctx.tbor(&req).expect("verify full digest");
+        let retained_len = raw_coord_len(curve);
+        let digest_start = verify_coord_len(curve) * 2;
+        let digest_offset = |index: usize| {
+            digest_start
+                + if device_is_little_endian() {
+                    digest_len - 1 - index
+                } else {
+                    index
+                }
+        };
+
+        let mut discarded = req.clone();
+        discarded.input[digest_offset(retained_len)] ^= 0x80;
+        ctx.tbor(&discarded)
+            .expect("first discarded bit is ignored");
+
+        let mut retained = req.clone();
+        retained.input[digest_offset(retained_len - 1)] ^= 1;
+        ctx.expect_fw_reject(&retained, TborStatus::EccVerifyFailed);
+        ctx.tbor(&req)
+            .expect("verify original digest after rejection");
+    }
+}
+
+/// Reject empty, truncated and oversized packed inputs on supported curves.
+#[test]
+fn ecc_verify_rejects_packed_input_length_boundaries() {
+    for curve in [ECC_CURVE_P256, ECC_CURVE_P384, ECC_CURVE_P521] {
+        let ctx = TestCtx::new();
+        let session = finalized_co_session(&ctx);
+        let req = generated_verify_req(
+            &ctx,
+            session.session_id,
+            SCOPE_SESSION,
+            curve,
+            HASH_ALGO_SHA256,
+            &[0x28; 32],
+        );
+        ctx.tbor(&req).expect("verify correctly sized input");
+        let good_len = req.input.len();
+        // The minimum packed input consists of three P-256 lanes (r, s, digest).
+        let min_input_len = verify_coord_len(ECC_CURVE_P256) * 3;
+        for len in [
+            0,
+            verify_coord_len(curve) * 2,
+            good_len - 1,
+            good_len - wire_coord_len(1),
+        ] {
+            let mut changed = req.clone();
+            changed.input.truncate(len);
+            let expected = if len < min_input_len {
+                TborStatus::TborInvalidFixedLength
+            } else {
+                TborStatus::InvalidArg
+            };
+            ctx.expect_fw_reject(&changed, expected);
+        }
+
+        // P-521 can already occupy the maximum packed input length.
+        if curve != ECC_CURVE_P521 {
+            for extra in [1, wire_coord_len(1)] {
+                let mut changed = req.clone();
+                changed.input.resize(good_len + extra, 0);
+                ctx.expect_fw_reject(&changed, TborStatus::InvalidArg);
+            }
+        }
+        ctx.tbor(&req).expect("valid input after length rejections");
+    }
+}
+
+/// Reject unsupported and inconsistent hash selectors without changing the key.
+#[test]
+fn ecc_verify_rejects_invalid_hash_selectors() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let req = generated_verify_req(
+        &ctx,
+        session.session_id,
+        SCOPE_SESSION,
+        ECC_CURVE_P256,
+        HASH_ALGO_SHA256,
+        &[0x69; 32],
+    );
+    ctx.tbor(&req).expect("verify with SHA-256");
+    // SHA-384/SHA-512 are supported, but require longer packed input on P-256.
+    for hash_algo in [
+        HASH_ALGO_SHA1,
+        HASH_ALGO_SHAKE256,
+        0xFF,
+        HASH_ALGO_SHA384,
+        HASH_ALGO_SHA512,
+    ] {
+        let mut changed = req.clone();
+        changed.hash_algo = hash_algo;
+        ctx.expect_fw_reject(&changed, TborStatus::InvalidArg);
+    }
+    ctx.tbor(&req).expect("verify with restored hash selector");
+}
+
+/// Exercise every P-521 r/s padding byte and both ends of digest padding.
+#[test]
+fn ecc_verify_rejects_nonzero_padding_all_lanes() {
+    for (curve, hash_algo, digest_len) in [
+        (ECC_CURVE_P384, HASH_ALGO_SHA256, 32usize),
+        (ECC_CURVE_P521, HASH_ALGO_SHA256, 32),
+        (ECC_CURVE_P521, HASH_ALGO_SHA384, 48),
+        (ECC_CURVE_P521, HASH_ALGO_SHA512, 64),
+    ] {
+        let ctx = TestCtx::new();
+        let session = finalized_co_session(&ctx);
+        let digest = vec![0xA5; digest_len];
+        let req = generated_verify_req(
+            &ctx,
+            session.session_id,
+            SCOPE_SESSION,
+            curve,
+            hash_algo,
+            &digest,
+        );
+        ctx.tbor(&req).expect("verify with zero padding");
+        let raw_len = raw_coord_len(curve);
+        let coord_len = verify_coord_len(curve);
+        for start in [0, coord_len] {
+            for offset in start + raw_len..start + coord_len {
+                let mut changed = req.clone();
+                changed.input[offset] = 1;
+                ctx.expect_fw_reject(&changed, TborStatus::InvalidArg);
+            }
+        }
+        let digest_padding_start = coord_len * 2 + digest_len;
+        assert!(digest_padding_start < req.input.len());
+        for offset in [digest_padding_start, req.input.len() - 1] {
+            let mut changed = req.clone();
+            changed.input[offset] = 1;
+            ctx.expect_fw_reject(&changed, TborStatus::InvalidArg);
+        }
+        ctx.tbor(&req).expect("verify after padding rejections");
+    }
+}
+
+/// Reject a SHA-512 request relabeled SHA-256 even if the packed length matches.
+#[test]
+fn ecc_verify_rejects_hash_mismatch_with_same_packed_length() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let req = generated_verify_req(
+        &ctx,
+        session.session_id,
+        SCOPE_SESSION,
+        ECC_CURVE_P521,
+        HASH_ALGO_SHA512,
+        &[0x7B; 64],
+    );
+    ctx.tbor(&req).expect("verify with SHA-512");
+    let mut changed = req.clone();
+    changed.hash_algo = HASH_ALGO_SHA256;
+    // Bytes belonging to the SHA-512 digest become nonzero SHA-256 padding.
+    ctx.expect_fw_reject(&changed, TborStatus::InvalidArg);
+    ctx.tbor(&req).expect("verify with original selector");
+}
+
+/// A request cannot claim a session other than its transport-owned session.
+#[test]
+fn ecc_verify_mismatched_session_id_rejected() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let req = generated_verify_req(
+        &ctx,
+        session.session_id,
+        SCOPE_SESSION,
+        ECC_CURVE_P256,
+        HASH_ALGO_SHA256,
+        &[0x8D; 32],
+    );
+    ctx.tbor(&req).expect("verify in originating session");
+    let mut changed = req.clone();
+    changed.session_id = u16::MAX;
+    assert_ne!(changed.session_id, session.session_id);
+    ctx.expect_session_reject(&changed, TborStatus::FileHandleSessionIdDoesNotMatch);
+    ctx.tbor(&req).expect("originating session remains usable");
+}
+
+/// Session-scoped keys cannot survive session replacement, while local keys can.
+#[test]
+fn ecc_verify_scope_isolation_across_sessions() {
+    let ctx = TestCtx::new();
+    // Local-scoped masking keys require a finalized partition.
+    let session_a = finalized_co_session(&ctx);
+    let mut session_req = generated_verify_req(
+        &ctx,
+        session_a.session_id,
+        SCOPE_SESSION,
+        ECC_CURVE_P256,
+        HASH_ALGO_SHA256,
+        &[0x91; 32],
+    );
+    let mut local_req = generated_verify_req(
+        &ctx,
+        session_a.session_id,
+        SCOPE_LOCAL,
+        ECC_CURVE_P256,
+        HASH_ALGO_SHA256,
+        &[0x92; 32],
+    );
+    ctx.tbor(&session_req).expect("verify session-scoped key");
+    ctx.tbor(&local_req).expect("verify local-scoped key");
+    ctx.session_close(session_a.session_id)
+        .expect("close originating CO session");
+    let opts = SessionOpenInitOptions::new(CO, SessionSuite::EcdhP384).with_psk(&ROTATED_CO_PSK);
+    let pending = ctx
+        .session_open_init_with_options(opts)
+        .expect("open replacement CO session");
+    let session_b = ctx
+        .session_open_finish(pending)
+        .expect("finish replacement CO session");
+
+    session_req.session_id = session_b.session_id;
+    local_req.session_id = session_b.session_id;
+    ctx.expect_fw_reject(&session_req, TborStatus::AesGcmDecryptTagDoesNotMatch);
+    ctx.tbor(&local_req)
+        .expect("local-scoped key remains usable in replacement CO session");
+}
+
+/// Crypto-User sessions can verify signatures on the two larger curves as well.
+#[test]
+fn ecc_verify_crypto_user_larger_curves() {
+    let ctx = TestCtx::new();
+    let cu = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
+    for (curve, hash_algo, digest_len) in [
+        (ECC_CURVE_P384, HASH_ALGO_SHA384, 48usize),
+        (ECC_CURVE_P521, HASH_ALGO_SHA512, 64),
+    ] {
+        let digest = vec![0xA7; digest_len];
+        let req = generated_verify_req(
+            &ctx,
+            cu.session_id,
+            SCOPE_SESSION,
+            curve,
+            hash_algo,
+            &digest,
+        );
+        ctx.tbor(&req).expect("EccVerify in CU session");
+        let mut changed = req.clone();
+        changed.input[verify_coord_len(curve) * 2] ^= 1;
+        ctx.expect_fw_reject(&changed, TborStatus::EccVerifyFailed);
+        ctx.tbor(&req).expect("CU session remains usable");
+    }
 }
