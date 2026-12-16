@@ -37,6 +37,7 @@ tsra_ddi_mbor_codec.workspace = true
 tsra_ddi_mbor_test_helpers.workspace = true
 tsra_ddi_nix.workspace = true
 tsra_ddi_win.workspace = true
+tsra_fw_hsm_bulk.workspace = true
 x509.workspace = true
 
 [lib]
