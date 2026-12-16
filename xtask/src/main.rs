@@ -13,6 +13,7 @@
 use std::path::Path;
 use std::path::PathBuf;
 
+use anyhow::Context;
 use clap::Parser;
 use clap::Subcommand;
 
@@ -40,8 +41,24 @@ mod rustup_component_add;
 mod setup;
 mod validate_members;
 
-/// Pinned nightly toolchain; keep in sync with `.github\workflows\rust.yml`.
-const NIGHTLY_TOOLCHAIN: &str = "nightly-2026-11-17";
+fn nightly_toolchain() -> anyhow::Result<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(".github")
+        .join("ci.env");
+    #[expect(
+        deprecated,
+        reason = "Read the pin without mutating the process environment"
+    )]
+    let entries = dotenv::from_path_iter(path).context("open .github/ci.env")?;
+    for entry in entries {
+        let (key, value) = entry.context("parse .github/ci.env")?;
+        if key == "NIGHTLY_TOOLCHAIN" && !value.is_empty() {
+            return Ok(value);
+        }
+    }
+    anyhow::bail!("missing NIGHTLY_TOOLCHAIN in .github/ci.env")
+}
 
 /// Common context passed into every Xtask
 #[derive(Clone)]

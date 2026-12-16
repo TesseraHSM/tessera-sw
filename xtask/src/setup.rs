@@ -11,10 +11,10 @@ use xshell::cmd;
 use xshell::Shell;
 
 use crate::install;
+use crate::nightly_toolchain;
 use crate::rustup_component_add;
 use crate::Xtask;
 use crate::XtaskCtx;
-use crate::NIGHTLY_TOOLCHAIN;
 
 /// Version constants for installed dependencies
 const CARGO_NEXTEST_VERSION: &str = "0.9.152";
@@ -52,10 +52,11 @@ impl Xtask for Setup {
         log::trace!("running setup");
 
         let sh = Shell::new()?;
-        let toolchain = format!("+{NIGHTLY_TOOLCHAIN}");
+        let nightly = nightly_toolchain()?;
+        let toolchain = format!("+{nightly}");
 
         // Install the pinned nightly toolchain
-        cmd!(sh, "rustup toolchain install {NIGHTLY_TOOLCHAIN}")
+        cmd!(sh, "rustup toolchain install {nightly}")
             .quiet()
             .run()?;
 
@@ -170,7 +171,7 @@ impl Xtask for Setup {
         // Add Clippy (pinned nightly)
         let add_clippy = rustup_component_add::RustupComponentAdd {
             component: "clippy".to_string(),
-            toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
+            toolchain: Some(nightly.clone()),
         };
         // ignore failure in adding Clippy (pinned nightly)
         if add_clippy.run(ctx.clone()).is_ok() {
@@ -181,7 +182,7 @@ impl Xtask for Setup {
         // Add Fmt (pinned nightly)
         let add_fmt = rustup_component_add::RustupComponentAdd {
             component: "rustfmt".to_string(),
-            toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
+            toolchain: Some(nightly.clone()),
         };
         // ignore failure in adding Fmt (pinned nightly)
         if add_fmt.run(ctx.clone()).is_ok() {
@@ -192,7 +193,7 @@ impl Xtask for Setup {
         // Add rust-src (pinned nightly)
         let add_rust_src = rustup_component_add::RustupComponentAdd {
             component: "rust-src".to_string(),
-            toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
+            toolchain: Some(nightly),
         };
         // ignore failure in adding rust-src (pinned nightly)
         if add_rust_src.run(ctx.clone()).is_ok() {

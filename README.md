@@ -140,7 +140,8 @@ Before running any commands below, ensure you have finished the initial setup st
 Always run formatting checks before committing:
 
 ```bash
-cargo +nightly-2026-11-17 xtask fmt --fix
+source .github/ci.env
+cargo xtask fmt --fix --toolchain "$NIGHTLY_TOOLCHAIN"
 ```
 
 It auto fixes formatting issues. This ensures all source code follows rustfmt standards.

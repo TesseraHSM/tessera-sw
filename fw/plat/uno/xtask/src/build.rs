@@ -10,8 +10,8 @@ use clap::Parser;
 use xshell::cmd;
 use xshell::Shell;
 
+use crate::fw_util::nightly_toolchain;
 use crate::fw_util::FwPaths;
-use crate::fw_util::NIGHTLY_TOOLCHAIN;
 use crate::Xtask;
 use crate::XtaskCtx;
 
@@ -32,7 +32,7 @@ impl Xtask for Build {
     fn run(self, ctx: XtaskCtx) -> anyhow::Result<()> {
         let sh = Shell::new()?;
         let fw = FwPaths::new(&ctx)?;
-        let toolchain = format!("+{NIGHTLY_TOOLCHAIN}");
+        let toolchain = format!("+{}", nightly_toolchain()?);
 
         // SP firmware workspace, honouring the requested feature selection.
         {

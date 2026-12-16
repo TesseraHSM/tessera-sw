@@ -30,11 +30,11 @@ use crate::fuzz_smoke::FuzzSmoke;
 use crate::fw_precheck::FwPrecheck;
 use crate::nextest::Nextest;
 use crate::nextest_report::NextestReport;
+use crate::nightly_toolchain;
 use crate::setup::Setup;
 use crate::validate_members::ValidateMembers;
 use crate::Xtask;
 use crate::XtaskCtx;
-use crate::NIGHTLY_TOOLCHAIN;
 
 #[derive(Parser, Debug, Clone, Default)]
 struct Stage {
@@ -332,7 +332,7 @@ impl Xtask for Precheck {
                 toolchain: if self.skip_toolchain {
                     None
                 } else {
-                    Some(NIGHTLY_TOOLCHAIN.to_string()) // Use pinned nightly toolchain by default
+                    Some(nightly_toolchain()?)
                 },
             }
             .run(ctx.clone())?;
@@ -445,7 +445,7 @@ impl Xtask for Precheck {
         {
             if stage.fuzz_build {
                 FuzzBuild {
-                    toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
+                    toolchain: Some(nightly_toolchain()?),
                 }
                 .run(ctx.clone())?;
             }
@@ -454,7 +454,7 @@ impl Xtask for Precheck {
                 FuzzSmoke {
                     transport: Some("sock".to_string()),
                     api_rev: Some(API_REV_1_0.to_string()),
-                    toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
+                    toolchain: Some(nightly_toolchain()?),
                 }
                 .run(ctx.clone())?;
             }
@@ -463,7 +463,7 @@ impl Xtask for Precheck {
                 FuzzSmoke {
                     transport: Some("sock".to_string()),
                     api_rev: Some(API_REV_2_0.to_string()),
-                    toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
+                    toolchain: Some(nightly_toolchain()?),
                 }
                 .run(ctx.clone())?;
             }

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use xshell::cmd;
 use xshell::Shell;
 
-use crate::NIGHTLY_TOOLCHAIN;
+use crate::nightly_toolchain;
 
 /// Return files tracked by git (excluding those from .gitignore), including
 /// those which have not yet been staged / committed.
@@ -166,8 +166,12 @@ fn prepare_ddi_sock_server(sh: &Shell, toolchain: &Option<String>) -> anyhow::Re
 }
 
 /// Resolve the fuzz toolchain to use, preferring an explicit value, then the environment, and falling back to the pinned nightly.
-pub fn resolve_fuzz_toolchain(explicit: Option<String>, environment: Option<String>) -> String {
-    explicit
-        .or(environment)
-        .unwrap_or_else(|| NIGHTLY_TOOLCHAIN.to_string())
+pub fn resolve_fuzz_toolchain(
+    explicit: Option<String>,
+    environment: Option<String>,
+) -> anyhow::Result<String> {
+    match explicit.or(environment) {
+        Some(toolchain) => Ok(toolchain),
+        None => nightly_toolchain(),
+    }
 }
