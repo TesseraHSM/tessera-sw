@@ -4,11 +4,11 @@
 //! TBOR `HkdfDerive` command handler.
 //!
 //! Within an open session, derive key material from a caller-held
-//! **masked** ECDH shared secret (from [`EcdhDerive`](super::ecdh_derive))
+//! **masked** ECDH or ML-KEM shared secret
 //! via HKDF (RFC 5869: Extract-then-Expand), and return the derived key as
 //! a **masked** blob under the requested scope's masking key.  The input
 //! secret is unmasked **in place** in the request buffer (no scratch
-//! copy); its kind confirms it is an ECDH shared secret.  This is the TBOR
+//! copy); its kind confirms it is a supported shared secret.  This is the TBOR
 //! analogue of MBOR `HkdfDerive`, re-masking the derived key instead of
 //! vaulting it.
 //!
@@ -86,10 +86,10 @@ fn hkdf_hsm_hash(algo: HashAlgo) -> HsmResult<HsmHashAlgo> {
     }
 }
 
-/// Reject an input secret whose kind is not an ECDH shared secret.
+/// Reject an input secret whose kind is not a supported shared secret.
 ///
-/// HKDF derives from an ECDH shared secret (`Secret256` / `Secret384` /
-/// `Secret521`); any other kind is [`HsmError::InvalidKeyType`] — mirroring
+/// HKDF derives from `Secret256` (ECDH or ML-KEM), `Secret384`, or
+/// `Secret521`; any other kind is [`HsmError::InvalidKeyType`] — mirroring
 /// MBOR's [`validate_input_secret`](crate::ddi::mbor::kdf::validate_input_secret).
 fn validate_input_secret(kind: HsmVaultKeyKind) -> HsmResult<()> {
     match kind {

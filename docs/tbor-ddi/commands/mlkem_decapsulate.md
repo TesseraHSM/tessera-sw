@@ -16,6 +16,10 @@ returns the shared secret as a **masked** blob under the requested scope's
 masking key.  This is the TBOR unmask-on-use analogue of the MBOR
 operation.
 
+The shared secret is 32 bytes for every parameter set. Its authenticated
+kind is `Secret256` and its label is `MlKemSs`; it can be used as input to
+[`HkdfDerive`](./hkdf_derive.md).
+
 There is intentionally no `key_kind` request field. The masked blob is
 self-describing: its authenticated key kind tells firmware which ML-KEM
 parameter set the key belongs to.

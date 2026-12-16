@@ -16,7 +16,8 @@ Encapsulates to a host-supplied ML-KEM public key and returns both the
 ciphertext and the derived shared secret as a **masked** blob under the
 requested scope's masking key.  The shared secret plaintext is 32 bytes
 for all ML-KEM parameter sets; the TBOR response carries only the masked
-envelope.
+envelope. Its authenticated kind is `Secret256` and its label is `MlKemSs`;
+it can be used as input to [`HkdfDerive`](./hkdf_derive.md).
 
 An active session is required. The requested scope determines the masking
 key for the returned shared secret.

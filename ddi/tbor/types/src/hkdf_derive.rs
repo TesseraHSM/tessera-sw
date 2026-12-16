@@ -5,7 +5,7 @@
 //!
 //! `HkdfDerive` is an **in-session** command (Crypto-Officer or
 //! Crypto-User) that derives key material from a caller-held **masked**
-//! ECDH shared secret (from [`EcdhDerive`](crate::TborEcdhDeriveReq)) via
+//! ECDH or ML-KEM shared secret via
 //! HKDF (RFC 5869), and returns the derived key as a **masked** blob under
 //! the requested scope's masking key.
 //!
@@ -71,7 +71,7 @@ pub struct TborHkdfDeriveReq {
     /// means absent (required for `VarHmac*`, ignored otherwise).
     pub key_length: u8,
 
-    /// The masked ECDH shared secret IKM (from `EcdhDerive`).
+    /// The masked ECDH or ML-KEM shared secret IKM.
     #[tbor(align = 4, min_len = 264, max_len = 312)]
     pub masked_secret: Vec<u8>,
 

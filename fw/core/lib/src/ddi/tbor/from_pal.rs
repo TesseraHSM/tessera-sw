@@ -117,13 +117,3 @@ pub(crate) fn mlkem_param_set(kind: HsmVaultKeyKind) -> HsmResult<HsmMlKemParamS
         _ => Err(HsmError::InvalidKeyType),
     }
 }
-
-/// Map an ML-KEM parameter set onto its seed vault key kind (recorded in
-/// masked blob metadata).
-pub(crate) fn mlkem_seed_kind(param_set: HsmMlKemParamSet) -> HsmVaultKeyKind {
-    match param_set {
-        HsmMlKemParamSet::MlKem512 => HsmVaultKeyKind::MlKem512Seed,
-        HsmMlKemParamSet::MlKem768 => HsmVaultKeyKind::MlKem768Seed,
-        HsmMlKemParamSet::MlKem1024 => HsmVaultKeyKind::MlKem1024Seed,
-    }
-}

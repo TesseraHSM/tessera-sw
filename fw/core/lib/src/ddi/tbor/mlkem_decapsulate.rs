@@ -38,6 +38,7 @@ use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_hsm_pal_traits::HsmScopedAlloc;
 use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyAttrs;
+use tsra_fw_hsm_pal_traits::HsmVaultKeyKind;
 use tsra_fw_hsm_pal_traits::MLKEM_SEED_LEN;
 
 use super::from_pal::mlkem_param_set;
@@ -139,16 +140,7 @@ pub(crate) async fn handle<P: HsmPal>(
                     key_label.copy_from_slice(MLKEM_SS_LABEL);
 
                     let params = MaskParams {
-                        // TODO(known-issues 2.2): this is the ML-KEM seed kind
-                        // of the key that produced the secret, not the kind of
-                        // the blob. `EcdhDerive` binds `Secret256/384/521` here
-                        // instead -- derived material, not the producing key --
-                        // and this should follow it with `Secret256` (the ML-KEM
-                        // shared secret is 32 B for every parameter set).
-                        // Deferred deliberately: `key_label` already separates a
-                        // shared secret from a masked seed, and nothing unmasks
-                        // one today.
-                        key_kind: kind,
+                        key_kind: HsmVaultKeyKind::Secret256,
                         key_attrs: attrs,
                         svn,
                         owner_seed_id: owner,

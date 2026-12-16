@@ -15,33 +15,42 @@
 //! ML-DSA verification is *publicly* verifiable, so `mldsa_kat` can
 //! check a device signature end to end against the public key.
 //!
-//! ML-KEM's output is a **secret**, not a publicly verifiable artifact.
-//! The device returns it masked, and there is deliberately no way for
-//! the host to recover it, so a shared-secret equality check is not
-//! available and should not be faked. The old `pqc_kat` tool compared
-//! secrets only because masking was bypassed and it held a hardcoded
-//! key; that comparison stopped being meaningful the moment masking
-//! became real.
-//!
-//! What is left is still worth having: the device must accept a
-//! ciphertext produced by an independent implementation against the
-//! public key it published, and answer with a well-formed secret. That
-//! catches a wrong or mis-encoded encapsulation key, a length or
-//! framing error, and a decapsulation path that rejects foreign input.
+//! The shared secret remains masked, but can be passed to HKDF and the
+//! derived key checked indirectly against host HKDF through an AES operation.
 
+use tsra_crypto::AesEcbAlgo;
+use tsra_crypto::AesKey;
+use tsra_crypto::DecapsulateOp;
+use tsra_crypto::DeriveOp;
 use tsra_crypto::EncapsulateOp;
+use tsra_crypto::Encrypter;
+use tsra_crypto::ExportableKey;
+use tsra_crypto::GenericSecretKey;
+use tsra_crypto::HashAlgo;
+use tsra_crypto::HkdfAlgo;
+use tsra_crypto::HkdfMode;
 use tsra_crypto::ImportableKey;
 use tsra_crypto::MlKemAlgo;
+use tsra_crypto::MlKemPrivateKey;
 use tsra_crypto::MlKemPublicKey;
+use tsra_crypto::MlKemVariant;
+use tsra_crypto::PrivateKey;
 use tsra_ddi_tbor_test_harness::pqc::MlKemParams;
 use tsra_ddi_tbor_test_harness::pqc::ML_KEM_1024;
 use tsra_ddi_tbor_test_harness::pqc::ML_KEM_512;
 use tsra_ddi_tbor_test_harness::pqc::ML_KEM_768;
 use tsra_ddi_tbor_test_harness::TestCtx;
+use tsra_ddi_tbor_types::TborAesEncryptDecryptReq;
 use tsra_ddi_tbor_types::TborEccGenerateKeyReq;
+use tsra_ddi_tbor_types::TborHkdfDeriveReq;
 use tsra_ddi_tbor_types::TborMlKemDecapsulateReq;
+use tsra_ddi_tbor_types::TborMlKemEncapsulateReq;
 use tsra_ddi_tbor_types::TborMlKemGenerateKeyReq;
+use tsra_ddi_tbor_types::AES_MODE_ECB;
+use tsra_ddi_tbor_types::AES_OP_ENCRYPT;
 use tsra_ddi_tbor_types::ECC_CURVE_P256;
+use tsra_ddi_tbor_types::HASH_ALGO_SHA256;
+use tsra_ddi_tbor_types::KDF_KEY_TYPE_AES256;
 use tsra_ddi_tbor_types::KEY_USAGE_SIGN;
 
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
@@ -51,6 +60,123 @@ const SCOPE_LOCAL: u8 = 0b011;
 
 /// Masked shared secret: 32-byte secret plus the 232-byte AEAD envelope.
 const MASKED_SHARED_SECRET_LEN: usize = 232 + 32;
+
+fn assert_hkdf_matches_host(ctx: &TestCtx, session_id: u16, masked_secret: Vec<u8>, secret: &[u8]) {
+    let salt = b"mlkem salt";
+    let info = b"mlkem context";
+    let masked_key = ctx
+        .tbor(&TborHkdfDeriveReq {
+            session_id,
+            scope: SCOPE_LOCAL,
+            hash_algo: HASH_ALGO_SHA256,
+            key_type: KDF_KEY_TYPE_AES256,
+            key_length: 0,
+            masked_secret,
+            salt: salt.to_vec(),
+            info: info.to_vec(),
+            key_label: Vec::new(),
+        })
+        .expect("HkdfDerive")
+        .masked_key;
+
+    let host_secret = GenericSecretKey::from_bytes(secret).expect("import shared secret");
+    let hash = HashAlgo::sha256();
+    let host_key = HkdfAlgo::new(HkdfMode::ExtractAndExpand, &hash, Some(salt), Some(info))
+        .derive(&host_secret, 32)
+        .expect("host HKDF")
+        .to_vec()
+        .expect("export derived key");
+    let plaintext = [0x5a; 16];
+    let expected = Encrypter::encrypt_vec(
+        &mut AesEcbAlgo::default(),
+        &AesKey::from_bytes(&host_key).expect("import AES key"),
+        &plaintext,
+    )
+    .expect("host AES");
+    let actual = ctx
+        .tbor(&TborAesEncryptDecryptReq {
+            session_id,
+            masked_key,
+            op: AES_OP_ENCRYPT,
+            mode: AES_MODE_ECB,
+            iv: Vec::new(),
+            msg: plaintext.to_vec(),
+        })
+        .expect("device AES")
+        .msg;
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn mlkem_encapsulate_secret_reaches_hkdf() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    for variant in [
+        MlKemVariant::MlKem512,
+        MlKemVariant::MlKem768,
+        MlKemVariant::MlKem1024,
+    ] {
+        let host_key = MlKemPrivateKey::from_seed(variant, &[0x42; 64]).expect("host key");
+        let public_key = host_key
+            .public_key()
+            .expect("host public key")
+            .to_vec()
+            .expect("export public key");
+        let encap = ctx
+            .tbor(&TborMlKemEncapsulateReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                pub_key: public_key,
+            })
+            .expect("device encapsulate");
+        let mut secret = [0u8; 32];
+        MlKemAlgo::new()
+            .decapsulate(&host_key, &encap.ciphertext, Some(&mut secret))
+            .expect("host decapsulate");
+        assert_hkdf_matches_host(
+            &ctx,
+            session.session_id,
+            encap.masked_shared_secret,
+            &secret,
+        );
+    }
+}
+
+#[test]
+fn mlkem_decapsulate_secret_reaches_hkdf() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
+        let key = ctx
+            .tbor(&TborMlKemGenerateKeyReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                key_kind: p.key_kind,
+            })
+            .expect("device key");
+        let public_key =
+            MlKemPublicKey::from_bytes(&key.pub_key).expect("import device public key");
+        let mut ciphertext = vec![0; p.ciphertext_len];
+        let mut secret = [0u8; 32];
+        MlKemAlgo::new()
+            .encapsulate(&public_key, Some(&mut ciphertext), Some(&mut secret))
+            .expect("host encapsulate");
+        let decap = ctx
+            .tbor(&TborMlKemDecapsulateReq {
+                session_id: session.session_id,
+                scope: SCOPE_LOCAL,
+                masked_key: key.masked_key,
+                ciphertext,
+            })
+            .expect("device decapsulate");
+        assert_hkdf_matches_host(
+            &ctx,
+            session.session_id,
+            decap.masked_shared_secret,
+            &secret,
+        );
+    }
+}
 
 /// Device generates the key and decapsulates; the host encapsulates
 /// against the published encapsulation key using an independent
