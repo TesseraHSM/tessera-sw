@@ -16,6 +16,7 @@ use tsra_fw_hsm_pal_traits::HsmIo;
 use tsra_fw_hsm_pal_traits::HsmPal;
 use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_hsm_pal_traits::HsmScopedAlloc;
+use tsra_fw_hsm_pal_traits::HsmSessCtrl;
 use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmSessionRole;
 use tsra_fw_hsm_pal_traits::HsmSqe;
@@ -110,7 +111,13 @@ pub(crate) async fn validate_auth_binding<P: HsmPal>(
     Ok(())
 }
 
-/// Apply CU credential policy to the bulk path, which bypasses TBOR dispatch.
+/// Gate a bulk IO on its session, which the bulk path checks itself because
+/// it bypasses command dispatch.
+///
+/// The session must be usable, as for an in-session command: one a reset
+/// left needing renegotiation fails with `SessionNeedsRenegotiation`, so the
+/// host reopens it and resends, and a free or mid-handshake slot fails with
+/// `SessionNotFound`. A CU session must also satisfy the credential policy.
 ///
 /// The binding is copied to the stack rather than the IO's DMA heap: it is
 /// only compared, and a platform may give a bulk IO a small heap (Uno uses
@@ -118,6 +125,7 @@ pub(crate) async fn validate_auth_binding<P: HsmPal>(
 /// and its digest.
 pub(crate) async fn validate_bulk_session<P: HsmPal>(pal: &P, io: &P::Io) -> HsmResult<()> {
     let id = HsmSessId::from(io.sqe().session_id().ok_or(HsmError::SessionNotFound)?);
+    crate::io_uno::classify_session_state(HsmSessCtrl::InSession, pal.session_state(io, id))?;
     if id.role() != HsmSessionRole::CryptoUser {
         return Ok(());
     }

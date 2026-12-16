@@ -12,7 +12,9 @@
 //! as a DDI status (`0x08700200..=0x08700224`, MBOR [`DdiStatus`] or
 //! [`TborStatus`]) or as a completion status with the same offset
 //! (`0x0D0..=0x0F4`), which carries it when the firmware cannot encode a
-//! response, such as for a protected request it cannot decrypt.
+//! response, such as for a protected request it cannot decrypt. A
+//! fast-path (bulk) completion carries the completion status as its error
+//! code (see [`DdiError::from_fp_status`]).
 //!
 //! [`DdiStatus`]: tsra_ddi_mbor_types::DdiStatus
 //! [`TborStatus`]: tsra_ddi_tbor_types::TborStatus

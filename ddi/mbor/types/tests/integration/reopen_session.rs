@@ -170,13 +170,7 @@ fn test_reopen_session() {
 }
 
 #[test]
-fn test_reopen_session_restores_socket_bulk_access() {
-    // Only applicable to the socket transport: `SessionNeedsRenegotiation` on
-    // bulk I/O is a socket transport status; the ioctl path reports bulk
-    // failures as fast-path status codes instead.
-    if !tsra_ddi::sock_selected() {
-        return;
-    }
+fn test_reopen_session_restores_bulk_access() {
     ddi_dev_test(
         |_, _, _| 0,
         common_cleanup,
@@ -247,12 +241,17 @@ fn test_reopen_session_restores_socket_bulk_access() {
                 ext: None,
             };
             let foreign = ddi.open_dev(path).expect("foreign connection");
-            assert!(matches!(
-                foreign.exec_op_mbor(&request, &mut None),
-                Err(DdiError::DdiStatus(
-                    DdiStatus::FileHandleSessionIdDoesNotMatch
-                ))
-            ));
+            // The transport refuses a handle that does not hold the session.
+            let foreign_status = if tsra_ddi::sock_selected() {
+                DdiStatus::FileHandleSessionIdDoesNotMatch
+            } else {
+                DdiStatus::FileHandleNoExistingSession
+            };
+            let refused = foreign.exec_op_mbor(&request, &mut None);
+            assert!(
+                matches!(refused, Err(DdiError::DdiStatus(status)) if status == foreign_status),
+                "foreign reopen: {refused:?}"
+            );
             let reopened = dev
                 .exec_op_mbor(&request, &mut None)
                 .expect("owner reopens retained session");

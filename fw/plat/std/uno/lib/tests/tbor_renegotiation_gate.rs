@@ -33,9 +33,19 @@
 // first and rejects it regardless of opcode. That gap is tracked
 // separately and intentionally left alone here to avoid mixing an
 // unrelated `sealed_open` behavior change into this regression test.
+//
+// The bulk (fast-path) IO path, which bypasses command dispatch, applies
+// the same gate: a bulk IO on a `NeedsRenegotiation` session completes with
+// `SessionNeedsRenegotiation` before the CU credential check, and one on a
+// free or mid-handshake slot with `SessionNotFound`.
 
 use tsra_crypto::*;
 use tsra_fw_ddi_tbor_types as types;
+use tsra_fw_hsm_bulk::BulkCqe;
+use tsra_fw_hsm_bulk::BulkDir;
+use tsra_fw_hsm_bulk::BulkParams;
+use tsra_fw_hsm_bulk::BulkSqe;
+use tsra_fw_hsm_bulk::GcmParams;
 use tsra_fw_hsm_core::Hsm;
 use tsra_fw_hsm_io::sealed::SessionTransportBinding;
 use tsra_fw_hsm_io::CmdDword;
@@ -51,7 +61,9 @@ use tsra_fw_hsm_pal_std_uno::HsmPartId;
 use tsra_fw_hsm_pal_std_uno::StdHsmPal;
 use tsra_fw_hsm_pal_traits::HsmAlloc;
 use tsra_fw_hsm_pal_traits::HsmApiRevision;
+use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmIoController;
+use tsra_fw_hsm_pal_traits::HsmIoKind;
 use tsra_fw_hsm_pal_traits::HsmSessCtrl;
 use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmSessionManager;
@@ -213,6 +225,55 @@ async fn submit(
     cqe.status()
 }
 
+/// Submits a bulk AES-GCM IO on `session` and asserts it completes with
+/// `error`. Its key id names no key, so an IO the session gate admits fails
+/// with `KeyNotFound`.
+async fn assert_bulk_fails(
+    hsm: &Hsm<StdHsmPal>,
+    tx: &async_channel::Sender<HsmIoRequest>,
+    session: HsmSessId,
+    error: HsmError,
+) {
+    let sqe = BulkSqe {
+        dir: BulkDir::Encrypt,
+        cid: 0,
+        session_id: u16::from(session),
+        short_app_id: 0,
+        src_len: 0,
+        src_addr: 0,
+        dst_len: 0,
+        dst_addr: 0,
+        params: BulkParams::Gcm(GcmParams {
+            key_id: u32::MAX,
+            aad_len: 0,
+            aligned_aad_len: 0,
+            tag: [0; 16],
+            iv: [0; 12],
+            tail: None,
+        }),
+    }
+    .encode();
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+    tx.send(HsmIoRequest {
+        pid: HsmPartId::from(0u8),
+        qid: 1,
+        qidx: 0,
+        kind: HsmIoKind::Bulk,
+        sqe,
+        tx: reply_tx,
+    })
+    .await
+    .expect("bulk IO");
+    let io = hsm.pal().poll_io().await.expect("poll bulk IO");
+    hsm.handle_io(io).await;
+    assert_eq!(
+        reply_rx.await.expect("bulk completion"),
+        BulkCqe::error(&sqe, 1, error).encode(),
+        "bulk IO on session {}",
+        u16::from(session)
+    );
+}
+
 /// Builds a minimal (trivially empty) sealed `KeyReport` request for
 /// `session`, suitable for exercising dispatch's pre-handler gating —
 /// the body fields are never reached when the gate rejects the request.
@@ -345,6 +406,9 @@ async fn check_renego_guard_precedence() {
         .await;
         assert_eq!(status, 0, "PSK rotation must succeed before migration");
     }
+    for session in [co_session, cu_session] {
+        assert_bulk_fails(&hsm, &tx, session, HsmError::KeyNotFound).await;
+    }
 
     // A live migration marks every surviving session `NeedsRenegotiation`
     // and resets the partition's PSKs to their defaults — so the CU
@@ -404,6 +468,9 @@ async fn check_renego_guard_precedence() {
         HostStatus::SESSION_NEEDS_RENEGOTIATION,
         "renego guard must take precedence over the CU auth-binding validation"
     );
+    for session in [co_session, cu_session] {
+        assert_bulk_fails(&hsm, &tx, session, HsmError::SessionNeedsRenegotiation).await;
+    }
 
     // `SESSION_CLOSE` on a `NeedsRenegotiation` session: this is where
     // `ddi::tbor::dispatch`'s guard *would* exempt the request, but on
@@ -459,6 +526,21 @@ async fn check_renego_guard_precedence() {
         .session_destroy(&control_io, cu_session)
         .await
         .expect("destroy CU session");
+    assert_bulk_fails(&hsm, &tx, cu_session, HsmError::SessionNotFound).await;
+    let blank = hsm
+        .pal()
+        .dma_alloc(&control_io, 1)
+        .expect("handshake state");
+    let pending = hsm
+        .pal()
+        .session_create_pending(&control_io, HsmSessionRole::CryptoUser, blank)
+        .await
+        .expect("pending session");
+    assert_bulk_fails(&hsm, &tx, pending, HsmError::SessionNotFound).await;
+    hsm.pal()
+        .session_destroy(&control_io, pending)
+        .await
+        .expect("destroy pending session");
     hsm.pal()
         .drop_io(control_io)
         .await

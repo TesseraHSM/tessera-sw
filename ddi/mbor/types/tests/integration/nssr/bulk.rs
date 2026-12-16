@@ -3,10 +3,9 @@
 
 //! NSSR rows for the AES bulk fast path (not `DdiOp`s).
 //!
-//! Firmware does not check session state for partition-scoped bulk keys, so
-//! the socket server itself rejects a reset-invalidated session with
-//! `SessionNeedsRenegotiation`. These rows therefore run on the socket
-//! transport only.
+//! Firmware rejects a bulk IO on a session a reset left needing
+//! renegotiation with `SessionNeedsRenegotiation`, as it does an in-session
+//! command, and one naming a lost key with `KeyNotFound`.
 
 #![cfg(test)]
 
@@ -18,21 +17,8 @@ use super::*;
 /// keep the `OpenSession` response.
 const SHORT_APP_ID: u8 = 0;
 
-/// Checkpoint 2 on the fast path: the sock client surfaces only the CQE
-/// status code (`FpError`), not which field was invalid.
-#[track_caller]
-fn assert_stale_bulk_key<T: Debug>(result: Result<T, DdiError>, sts: u32) {
-    assert!(
-        matches!(result, Err(DdiError::FpError(status)) if status == sts),
-        "checkpoint 2 (stale key): expected FpError({sts}), got {result:?}"
-    );
-}
-
 #[test]
 fn nssr_bulk_aes_gcm() {
-    if !sock_selected() {
-        return;
-    }
     ddi_dev_test(
         |_, _, _| 0,
         common_cleanup,
@@ -73,7 +59,11 @@ fn nssr_bulk_aes_gcm() {
                 &MSG,
             ));
             let app = lm.recover_session(dev).short_app_id;
-            assert_stale_bulk_key(gcm(dev, app, bulk_id, DdiAesOp::Encrypt, None, &MSG), 2);
+            assert_status(
+                gcm(dev, app, bulk_id, DdiAesOp::Encrypt, None, &MSG),
+                DdiStatus::KeyNotFound,
+                "checkpoint 2 (stale key)",
+            );
             let bulk_id = lm
                 .unmask(dev, key.masked_key)
                 .bulk_key_id
@@ -96,9 +86,6 @@ fn nssr_bulk_aes_gcm() {
 
 #[test]
 fn nssr_bulk_aes_xts() {
-    if !sock_selected() {
-        return;
-    }
     ddi_dev_test(
         |_, _, _| 0,
         common_cleanup,
@@ -133,7 +120,11 @@ fn nssr_bulk_aes_xts() {
             nssr(dev);
             assert_stale_session(xts(dev, SHORT_APP_ID, old, DdiAesOp::Encrypt, &MSG));
             let app = lm.recover_session(dev).short_app_id;
-            assert_stale_bulk_key(xts(dev, app, old, DdiAesOp::Encrypt, &MSG), 1);
+            assert_status(
+                xts(dev, app, old, DdiAesOp::Encrypt, &MSG),
+                DdiStatus::KeyNotFound,
+                "checkpoint 2 (stale key)",
+            );
             let new = bulk_ids(keys.map(|key| lm.unmask(dev, key.masked_key).bulk_key_id));
             let plaintext = xts(dev, app, new, DdiAesOp::Decrypt, &ciphertext)
                 .expect("checkpoint 3")

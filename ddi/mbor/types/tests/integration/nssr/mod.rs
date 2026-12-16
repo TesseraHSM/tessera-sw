@@ -47,8 +47,8 @@
 //! | ShaDigest | InSession | `SessionNeedsRenegotiation` | A | Success, same digest | |
 //! | OpenKey | InSession | `SessionNeedsRenegotiation` | A | `UnsupportedCmd` | no firmware handler |
 //! | Invalid | — | — | — | — | excluded: sentinel |
-//! | AES-GCM bulk | fast path | `SessionNeedsRenegotiation` | A, B | Success, same ciphertext | sock transport only; old id → `FpError(2)` |
-//! | AES-XTS bulk | fast path | `SessionNeedsRenegotiation` | A, B | Success, same ciphertext | sock transport only; old id → `FpError(1)` |
+//! | AES-GCM bulk | fast path | `SessionNeedsRenegotiation` | A, B | Success, same ciphertext | old id → `KeyNotFound` |
+//! | AES-XTS bulk | fast path | `SessionNeedsRenegotiation` | A, B | Success, same ciphertext | old id → `KeyNotFound` |
 //!
 //! Mid-sequence rows (`nssr_mid_*`) put the NSSR between two steps of one
 //! flow.

@@ -97,10 +97,6 @@ pub const VERSION: u8 = 1;
 /// Transport rejection when a session allocation is not owned by the connection.
 pub const TRANSPORT_SESSION_NOT_OWNED: u32 = 3;
 
-/// Transport rejection of a bulk request on an owned session that a reset
-/// invalidated and that has not been renegotiated yet.
-pub const TRANSPORT_SESSION_NEEDS_RENEGOTIATION: u32 = 4;
-
 /// Transport rejection of a session open on a connection that already holds
 /// a session, matching the hardware driver's one-session-per-handle limit.
 pub const TRANSPORT_SESSION_LIMIT_REACHED: u32 = 5;

@@ -76,6 +76,25 @@ pub mod xts_err {
     pub const INVALID_KEY1_TYPE: u16 = 0xE;
 }
 
+/// Error codes qualifying either cipher's invalid-field status
+/// ([`sts::INVALID_FIELD_GCM`] or [`sts::INVALID_FIELD_XTS`]) that reuse
+/// the HSM's command completion statuses, so a host reads a recovery
+/// condition the same way on both paths.
+pub mod completion_err {
+    /// A reset left the session needing renegotiation: reopen it, then
+    /// resend.
+    pub const SESSION_NEEDS_RENEGOTIATION: u16 = 0x0CD;
+
+    /// First reserved resiliency code (`0x0D0..=0x0F4`).
+    ///
+    /// A reserved resiliency [`HsmError`](tsra_fw_hsm_pal_traits::HsmError)
+    /// keeps its offset, as it does as a completion status: retry `0x0D0`,
+    /// reopen session `0x0D8`, restore partition `0x0E0`, restore key
+    /// `0x0E8` and aborted `0x0F0`, five each. Firmware returns none of them
+    /// yet; hosts already map them to the category's recovery.
+    pub const RESILIENCY_RETRY: u16 = 0x0D0;
+}
+
 /// Error codes qualifying [`sts::CRYPTO_ENGINE_ERROR`].
 pub mod engine_err {
     /// GCM tag mismatch.
@@ -147,6 +166,10 @@ impl BulkStatus {
             HsmError::KeyStructuralValidationFailed => {
                 field_err(gcm_err::INVALID_KEY, xts_err::SAME_KEYS_PASSED)
             }
+            HsmError::SessionNeedsRenegotiation => Self {
+                sts: field,
+                err: completion_err::SESSION_NEEDS_RENEGOTIATION,
+            },
             HsmError::SessionNotFound
             | HsmError::DefaultPskMustRotate
             | HsmError::DefaultPskChanged
@@ -178,7 +201,11 @@ impl BulkStatus {
             },
             _ => Self {
                 sts: field,
-                err: undefined,
+                // The offset is below 40, so the cast cannot truncate.
+                err: match err.resiliency_reserved_offset() {
+                    Some(offset) => completion_err::RESILIENCY_RETRY + offset as u16,
+                    None => undefined,
+                },
             },
         }
     }

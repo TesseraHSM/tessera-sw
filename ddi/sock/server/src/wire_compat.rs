@@ -235,3 +235,42 @@ fn bulk_cqe_matches_firmware() {
         }
     );
 }
+
+#[test]
+fn bulk_recovery_errors_reach_the_host_as_their_recovery() {
+    use tsra_ddi_interface::DdiError;
+    use tsra_ddi_interface::ResiliencyCategory;
+    use tsra_ddi_mbor_types::DdiStatus;
+
+    for cipher in [fw_bulk::BulkCipher::Gcm, fw_bulk::BulkCipher::Xts] {
+        let host = |status: u32| {
+            let cqe = fw_bulk::BulkStatus::from_error(cipher, status.into());
+            DdiError::from_fp_status(u32::from(cqe.sts), u32::from(cqe.err))
+        };
+        assert!(
+            matches!(
+                host(DdiStatus::SessionNeedsRenegotiation.0),
+                Some(DdiError::DdiStatus(DdiStatus::SessionNeedsRenegotiation))
+            ),
+            "{cipher:?}"
+        );
+        for category in ResiliencyCategory::ALL {
+            for status in category.statuses() {
+                assert_eq!(
+                    host(status).and_then(|err| err.resiliency_category()),
+                    Some(category),
+                    "{cipher:?} {status:#x}"
+                );
+            }
+            // Codes 5 to 7 of each category are unassigned.
+            let last = category.statuses().last().expect("reserved statuses");
+            for status in last + 1..=last + 3 {
+                assert_eq!(
+                    host(status).and_then(|err| err.resiliency_category()),
+                    None,
+                    "{cipher:?} {status:#x}"
+                );
+            }
+        }
+    }
+}

@@ -101,7 +101,6 @@ use tsra_ddi_sock_proto::MAX_DMA_BUFFER;
 use tsra_ddi_sock_proto::MAX_OOB_ITEM;
 use tsra_ddi_sock_proto::MAX_OOB_ITEMS;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_LIMIT_REACHED;
-use tsra_ddi_sock_proto::TRANSPORT_SESSION_NEEDS_RENEGOTIATION;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NOT_OWNED;
 use tsra_ddi_tbor_types::TborOpReq;
 use tsra_ddi_tbor_types::TborResp;
@@ -615,9 +614,6 @@ impl DdiSockDev {
             TRANSPORT_SESSION_NOT_OWNED => Err(DdiError::DdiStatus(
                 DdiStatus::FileHandleSessionIdDoesNotMatch,
             )),
-            TRANSPORT_SESSION_NEEDS_RENEGOTIATION => {
-                Err(DdiError::DdiStatus(DdiStatus::SessionNeedsRenegotiation))
-            }
             TRANSPORT_SESSION_LIMIT_REACHED => Err(DdiError::DdiStatus(
                 DdiStatus::FileHandleSessionLimitReached,
             )),
@@ -958,9 +954,8 @@ impl DdiSockDev {
     /// return the CQE, destination bytes and GCM tail output.
     ///
     /// The SQE's buffer addresses are client-local; the server re-homes
-    /// them. A failed CQE maps like the driver's ioctl output: a non-zero
-    /// status code to [`DdiError::FpError`], otherwise a non-zero error
-    /// code to [`DdiError::FpCmdSpecificError`].
+    /// them. A failed CQE maps through [`DdiError::from_fp_status`], as the
+    /// driver's ioctl output does.
     fn bulk_submit(
         &self,
         sqe: &BulkSqe,
@@ -985,11 +980,8 @@ impl DdiSockDev {
         if !cqe.is_success() {
             tracing::warn!(sts = cqe.sts, err = cqe.err, "DdiSock bulk IO failed");
         }
-        if cqe.sts != 0 {
-            Err(DdiError::FpError(u32::from(cqe.sts)))?;
-        }
-        if cqe.err != 0 {
-            Err(DdiError::FpCmdSpecificError(u32::from(cqe.err)))?;
+        if let Some(err) = DdiError::from_fp_status(u32::from(cqe.sts), u32::from(cqe.err)) {
+            return Err(err);
         }
         if resp.payload.len() != sqe.dst_len as usize {
             return Err(invalid_data("bulk response payload length mismatch"));

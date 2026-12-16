@@ -161,10 +161,11 @@ usage, and troubleshooting) that applies equally to `unix://` endpoints.
   buffers of up to 64 KiB each, reconstructed as server-owned SGL
   descriptors. Fast-path AES-GCM/XTS requests carry a 32-dword bulk SQE with
   up to 16 KiB of data inline; the server copies it into its own buffers.
-  Bulk requests require an owned `Active` session — a pending TBOR handshake
-  cannot submit bulk I/O, and a session marked `NeedsRenegotiation` after a
-  reset blocks bulk I/O (reported as `SessionNeedsRenegotiation`) until it
-  is reopened or authenticated again.
+  Bulk requests require an owned session that has finished its handshake; a
+  pending TBOR handshake cannot submit bulk I/O. Firmware rejects bulk I/O on
+  a session a reset left `NeedsRenegotiation` (reported as
+  `SessionNeedsRenegotiation`, on hardware too) until it is reopened or
+  authenticated again.
 - Client and server must be updated together; the protocol does not provide
   backward compatibility.
 - Calls on a given connection are synchronous: each connection allows one

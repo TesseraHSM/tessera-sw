@@ -140,20 +140,36 @@ impl DdiError {
     /// Maps a fast-path completion's status code (`sts`) and error code
     /// (`err`) to an error, or `None` on success.
     ///
-    /// An invalid-key completion (GCM `INVALID_KEY` / XTS `INVALID_KEY1`)
-    /// maps to `DdiStatus::KeyNotFound` so callers can restore the key
-    /// (e.g. after a reset) and retry. Otherwise a non-zero `sts` maps to
-    /// [`DdiError::FpError`] and a non-zero `err` to
-    /// [`DdiError::FpCmdSpecificError`].
+    /// Under the cipher's invalid-field status (GCM or XTS):
+    /// - `INVALID_KEY` / `INVALID_KEY1` maps to `DdiStatus::KeyNotFound`, so
+    ///   callers can restore the key (e.g. after a reset) and retry.
+    /// - `0x0CD` maps to `DdiStatus::SessionNeedsRenegotiation`, as the
+    ///   same completion status does on the command path, so callers reopen
+    ///   the session and retry.
+    /// - A reserved resiliency completion status (`0x0D0..=0x0F4`, see
+    ///   [`ResiliencyCategory`]) maps to [`DdiError::DdiError`] carrying it,
+    ///   so callers recover as they do for that completion.
+    ///
+    /// Otherwise a non-zero `sts` maps to [`DdiError::FpError`] and a
+    /// non-zero `err` to [`DdiError::FpCmdSpecificError`].
     pub fn from_fp_status(sts: u32, err: u32) -> Option<Self> {
         const STS_INVALID_FIELD_XTS: u32 = 0x1;
         const STS_INVALID_FIELD_GCM: u32 = 0x2;
         const ERR_INVALID_KEY: u32 = 0x1;
+        const ERR_SESSION_NEEDS_RENEGOTIATION: u32 = 0x0CD;
 
         match (sts, err) {
             (0, 0) => None,
             (STS_INVALID_FIELD_XTS | STS_INVALID_FIELD_GCM, ERR_INVALID_KEY) => {
                 Some(Self::DdiStatus(DdiStatus::KeyNotFound))
+            }
+            (STS_INVALID_FIELD_XTS | STS_INVALID_FIELD_GCM, ERR_SESSION_NEEDS_RENEGOTIATION) => {
+                Some(Self::DdiStatus(DdiStatus::SessionNeedsRenegotiation))
+            }
+            (STS_INVALID_FIELD_XTS | STS_INVALID_FIELD_GCM, err)
+                if ResiliencyCategory::from_completion(err).is_some() =>
+            {
+                Some(Self::DdiError(err))
             }
 
             (0, err) => Some(Self::FpCmdSpecificError(err)),

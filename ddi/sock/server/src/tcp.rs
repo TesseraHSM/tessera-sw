@@ -611,8 +611,7 @@ mod tests {
             replacement.finish(&other);
             assert!(matches!(
                 bulk_error(&other, replacement.session_id),
-                DdiError::FpError(status)
-                    if status == u32::from(tsra_fw_hsm_bulk::sts::INVALID_FIELD_GCM)
+                DdiError::DdiStatus(DdiStatus::KeyNotFound)
             ));
         });
     }
@@ -629,8 +628,7 @@ mod tests {
             let lease = generation(&hsm, session.session_id);
             assert!(matches!(
                 bulk_error(&owner, session.session_id),
-                DdiError::FpError(status)
-                    if status == u32::from(tsra_fw_hsm_bulk::sts::INVALID_FIELD_GCM)
+                DdiError::DdiStatus(DdiStatus::KeyNotFound)
             ));
 
             owner.erase().expect("reset");
@@ -648,8 +646,7 @@ mod tests {
             replacement.finish(&owner);
             assert!(matches!(
                 bulk_error(&owner, replacement.session_id),
-                DdiError::FpError(status)
-                    if status == u32::from(tsra_fw_hsm_bulk::sts::INVALID_FIELD_GCM)
+                DdiError::DdiStatus(DdiStatus::KeyNotFound)
             ));
         });
     }

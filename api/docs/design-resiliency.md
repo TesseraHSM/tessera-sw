@@ -383,6 +383,14 @@ completion status at the same offset. `tsra_ddi::ResiliencyCategory`
 classifies both. Codes 5 to 7 of each category are unassigned and are
 not classified.
 
+A bulk (fast-path AES-GCM/XTS) completion has no DDI status, so firmware
+reports a reserved status there as the completion's error code under the
+cipher's invalid-field status, using the completion status value
+(`0x0D0..=0x0F4`). A bulk request on a session that needs renegotiation
+fails the same way with `0x0CD`, the completion status of the command
+path, and maps to `SessionNeedsRenegotiation`.
+`DdiError::from_fp_status` classifies both.
+
 ### "Already Established" Errors
 
 When credentials are already established (another thread/process beat us):

@@ -687,8 +687,8 @@ fn session_ctrl_requires_live_session(session_ctrl: HsmSessCtrl, op: DdiOp) -> b
     }
 }
 
-/// Maps a referenced slot's [`HsmSessionState`] to the protocol status,
-/// mirroring the `validate_req_hdr` gate:
+/// Maps a referenced slot's [`HsmSessionState`] to the protocol status for
+/// an MBOR command or a bulk IO, mirroring the `validate_req_hdr` gate:
 ///
 /// - `Active` → proceed.
 /// - `NeedsRenegotiation` → `CloseSession` may still tear the slot down
@@ -696,7 +696,10 @@ fn session_ctrl_requires_live_session(session_ctrl: HsmSessCtrl, op: DdiOp) -> b
 ///   first ([`HsmError::SessionNeedsRenegotiation`]).
 /// - `Pending` / `Invalid` → [`HsmError::SessionNotFound`] (the slot is
 ///   free, destroyed, forged, or mid-handshake — not a usable session).
-fn classify_session_state(session_ctrl: HsmSessCtrl, state: HsmSessionState) -> HsmResult<()> {
+pub(crate) fn classify_session_state(
+    session_ctrl: HsmSessCtrl,
+    state: HsmSessionState,
+) -> HsmResult<()> {
     match state {
         HsmSessionState::Active => Ok(()),
         HsmSessionState::NeedsRenegotiation if session_ctrl == HsmSessCtrl::Close => Ok(()),
