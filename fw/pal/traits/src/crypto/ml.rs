@@ -797,8 +797,9 @@ pub trait HsmMlKem: HsmIoTypes {
     ///
     /// - `Ok((ct_len, ss_len))` — the sizes to allocate (query mode) or the
     ///   bytes written (use mode).
-    /// - `Err(HsmError::InvalidArg)` — `pk` has the wrong length or an
-    ///   output buffer is too short.
+    /// - `Err(HsmError::InvalidArg)` — `pk` has the wrong length, an encoded
+    ///   `pk` fails the FIPS 203 modulus check (a coefficient is not below
+    ///   `q`), or an output buffer is too short.
     /// - `Err(HsmError::UnsupportedCmd)` — the key form is not supported.
     /// - `Err(HsmError)` — RNG or offload failure.
     async fn mlkem_encaps(
@@ -831,7 +832,8 @@ pub trait HsmMlKem: HsmIoTypes {
     /// # Returns
     ///
     /// - `Ok((ct_len, ss_len))` — bytes written to `pk_ct` and `ss`.
-    /// - `Err(HsmError::InvalidArg)` — a buffer is too short.
+    /// - `Err(HsmError::InvalidArg)` — a buffer is too short, or an encoded
+    ///   key fails the FIPS 203 modulus check.
     /// - `Err(HsmError::UnsupportedCmd)` — the key form is not supported.
     /// - `Err(HsmError)` — RNG or offload failure.
     async fn mlkem_encaps_in_place(
