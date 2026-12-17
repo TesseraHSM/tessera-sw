@@ -32,7 +32,9 @@ both as host-side errors, for TBOR and MBOR alike:
 Two kinds of request always get `TRANSPORT_SESSION_NOT_OWNED` for a session
 the connection does not own, even when it holds no session at all:
 
-- A session reopen, since a connection may send it before it holds one.
+- A TBOR session reopen (a `SessionOpenInit` that names the session it
+  recovers), since a connection may send it before it holds one. An MBOR
+  `ReopenSession` is an in-session command, so it follows the rule above.
 - Bulk requests, which are checked separately: a session invalidated by a
   reset gets `TRANSPORT_SESSION_NEEDS_RENEGOTIATION` instead. The device
   driver's bulk path reports its own statuses.
