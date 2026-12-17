@@ -18,6 +18,7 @@
 use std::sync::Barrier;
 
 use minicbor::data::Type as CborType;
+use test_with_tracing::test;
 use tsra_crypto::DerEccPublicKey;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
@@ -67,7 +68,7 @@ impl<F: FnOnce()> Drop for CleanupGuard<F> {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_smoke_roundtrip() {
     let ctx = TestCtx::new();
 
@@ -158,7 +159,7 @@ fn part_init_smoke_roundtrip() {
 /// Concurrent requests share the same active CO session. Firmware publishes
 /// the PartInit metadata and lifecycle transition atomically, so only one
 /// request can commit and every later contender observes the PTA as set.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_multi_threaded_single_winner() {
     const THREAD_COUNT: usize = 16;
 
@@ -328,7 +329,7 @@ fn policy_with_pota(pota: [u8; POLICY_THUMBPRINT_LEN]) -> Vec<u8> {
 }
 
 /// Changing only `PolicyFlags::INCLUDE_FMC_CDI` must produce a different PTA public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_pta_pub_differs_when_include_fmc_cdi_flag_toggled() {
     let ctx = TestCtx::new();
 
@@ -372,7 +373,7 @@ fn part_init_pta_pub_differs_when_include_fmc_cdi_flag_toggled() {
 /// and the COSE_Sign1 PTAReport signature both contain
 /// non-deterministic ECDSA nonces, but the PTA public key is the
 /// canonical determinism invariant under test.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_determinism() {
     let ctx = TestCtx::new();
 
@@ -397,7 +398,7 @@ fn part_init_determinism() {
 
 /// Input binding: changing only the machine seed must produce a different
 /// PTA public key while the complete PartInit flow still succeeds.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_machine_seed_changes_pta_key() {
     let ctx = TestCtx::new();
     let policy = known_good_part_policy();
@@ -420,7 +421,7 @@ fn part_init_machine_seed_changes_pta_key() {
 
 /// Input binding: changing only the POTA thumbprint must produce a different
 /// PTA public key while the complete PartInit flow still succeeds.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_pota_thumbprint_changes_pta_key() {
     let ctx = TestCtx::new();
     let seed = mach_seed();
@@ -444,7 +445,7 @@ fn part_init_pota_thumbprint_changes_pta_key() {
 /// Determinism is not limited to the canonical fixture values. A modified,
 /// still well-formed seed/thumb pair must derive the same PTA public key on
 /// independent cold starts.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_changed_inputs_are_still_deterministic() {
     let ctx = TestCtx::new();
     let mut seed = mach_seed();
@@ -471,7 +472,7 @@ fn part_init_changed_inputs_are_still_deterministic() {
 /// This verifies that `erase()` clears the one-shot PTA-key state and restores
 /// the partition to a state where the normal bootstrap → PSK rotation →
 /// PartInit flow can complete again.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_succeeds_again_after_erase() {
     let ctx = TestCtx::new();
     let seed = mach_seed();
@@ -497,7 +498,7 @@ fn part_init_succeeds_again_after_erase() {
 /// This exercises changes at the beginning and end of MachineSeed and
 /// POTA-thumbprint buffers, helping detect ignored bytes, partial hashing,
 /// or accidental truncation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_distinct_valid_input_combinations_produce_unique_keys() {
     let ctx = TestCtx::new();
 
@@ -558,7 +559,7 @@ fn part_init_distinct_valid_input_combinations_produce_unique_keys() {
 ///
 /// The existing test changes byte zero. This additionally verifies that the
 /// final byte is not ignored due to an off-by-one or shortened hash input.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_last_machine_seed_byte_changes_pta_key() {
     let ctx = TestCtx::new();
     let policy = known_good_part_policy();
@@ -584,7 +585,7 @@ fn part_init_last_machine_seed_byte_changes_pta_key() {
 ///
 /// The existing test changes the final byte. This additionally verifies that
 /// the first byte is included in the derivation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_first_pota_thumbprint_byte_changes_pta_key() {
     let ctx = TestCtx::new();
     let seed = mach_seed();
@@ -610,7 +611,7 @@ fn part_init_first_pota_thumbprint_byte_changes_pta_key() {
 ///
 /// This verifies the CSR self-signature, the COSE_Sign1 signature, and the
 /// cross-binding between the CSR public key and the PTAReport public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_modified_inputs_return_fully_valid_artifacts() {
     use x509::X509Csr;
 
@@ -702,7 +703,7 @@ fn part_init_modified_inputs_return_fully_valid_artifacts() {
     verify_pta_report(&ctx, &resp.pta_report, &pta_spki);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mach_seed_aad_layout() {
     let aad = build_part_init_mach_seed_aad(0x1234);
     assert_eq!(

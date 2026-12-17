@@ -10,6 +10,7 @@
 //! The command is in-session: each test brings up a finalized CO
 //! session and binds the request to it, as the ECC/AES tests do.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_codec::RequestView;
 use tsra_ddi_tbor_test_harness::pqc::assert_not_truncated_at_page;
 use tsra_ddi_tbor_test_harness::pqc::MlDsaParams;
@@ -33,7 +34,7 @@ use crate::commands::sd_sealing_key_gen::finalized_co_session;
 const SCOPE_LOCAL: u8 = 0b011;
 
 /// Host-only: opcode, in-session control and TOC arity.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_request_wire_shape() {
     let req = TborMlDsaVerifyReq {
         session_id: 0,
@@ -107,17 +108,17 @@ fn verify_case(p: &MlDsaParams) {
     });
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_smoke_44() {
     verify_case(&ML_DSA_44);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_smoke_65() {
     verify_case(&ML_DSA_65);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_smoke_87() {
     verify_case(&ML_DSA_87);
 }
@@ -208,19 +209,19 @@ fn verify_tampered_signature_case(p: &MlDsaParams) {
 }
 
 /// ML-DSA-44 rejects a tampered signature.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_rejects_tampered_signature_44() {
     verify_tampered_signature_case(&ML_DSA_44);
 }
 
 /// ML-DSA-65 rejects a tampered signature.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_rejects_tampered_signature_65() {
     verify_tampered_signature_case(&ML_DSA_65);
 }
 
 /// ML-DSA-87 rejects a tampered signature.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_rejects_tampered_signature_87() {
     verify_tampered_signature_case(&ML_DSA_87);
 }
@@ -256,24 +257,24 @@ fn verify_wrong_public_key_case(p: &MlDsaParams) {
 }
 
 /// ML-DSA-44 rejects verification using another public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_rejects_wrong_public_key_44() {
     verify_wrong_public_key_case(&ML_DSA_44);
 }
 
 /// ML-DSA-65 rejects verification using another public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_rejects_wrong_public_key_65() {
     verify_wrong_public_key_case(&ML_DSA_65);
 }
 
 /// ML-DSA-87 rejects verification using another public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_rejects_wrong_public_key_87() {
     verify_wrong_public_key_case(&ML_DSA_87);
 }
 /// Reject empty, truncated, and oversized message digests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_rejects_invalid_mu_lengths_44() {
     with_valid_signature(&ML_DSA_44, |ctx, session_id, pub_key, mu, signature| {
         for len in [0, 1, MLDSA_MU_LEN - 1, MLDSA_MU_LEN + 1] {
@@ -294,7 +295,7 @@ fn mldsa_verify_rejects_invalid_mu_lengths_44() {
 }
 
 /// Reject empty, truncated, and oversized signatures.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_rejects_invalid_signature_lengths_44() {
     with_valid_signature(&ML_DSA_44, |ctx, session_id, pub_key, mu, signature| {
         for len in [0, 1, signature.len() - 1, signature.len() + 1] {
@@ -315,7 +316,7 @@ fn mldsa_verify_rejects_invalid_signature_lengths_44() {
 }
 
 /// Reject empty, truncated, and oversized public keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_rejects_invalid_public_key_lengths_44() {
     with_valid_signature(&ML_DSA_44, |ctx, session_id, pub_key, mu, signature| {
         for len in [0, 1, pub_key.len() - 1, pub_key.len() + 1] {
@@ -336,7 +337,7 @@ fn mldsa_verify_rejects_invalid_public_key_lengths_44() {
 }
 
 /// Repeated verification of the same valid signature succeeds.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_repeated_valid_signature_44() {
     with_valid_signature(&ML_DSA_44, |ctx, session_id, pub_key, mu, signature| {
         for _ in 0..5 {
@@ -346,7 +347,7 @@ fn mldsa_verify_repeated_valid_signature_44() {
 }
 
 /// Failed verification does not invalidate a working session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_recovers_after_failed_verification_44() {
     with_valid_signature(&ML_DSA_44, |ctx, session_id, pub_key, mu, signature| {
         let mut bad_signature = signature.clone();
@@ -368,7 +369,7 @@ fn mldsa_verify_recovers_after_failed_verification_44() {
     });
 }
 /// Reject a correctly sized signature containing only zeros.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_rejects_zeroed_signature_44() {
     with_valid_signature(&ML_DSA_44, |ctx, session_id, pub_key, mu, signature| {
         let zeroed_signature = vec![0u8; signature.len()];

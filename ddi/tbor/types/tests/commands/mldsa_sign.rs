@@ -11,6 +11,7 @@
 //! The command is in-session: each test brings up a finalized CO
 //! session and binds the request to it, as the ECC/AES tests do.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_codec::RequestView;
 use tsra_ddi_tbor_test_harness::pqc::assert_not_truncated_at_page;
 use tsra_ddi_tbor_test_harness::pqc::MlDsaParams;
@@ -46,7 +47,7 @@ const BAD_MU_LENS: [usize; 4] = [0, 1, MLDSA_MU_LEN - 1, MLDSA_MU_LEN + 1];
 const OVERSIZED_KEY_SUFFIX: [u8; 16] = [0xAA; 16];
 
 /// Host-only: opcode, in-session control and TOC arity.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_request_wire_shape() {
     let req = TborMlDsaSignReq {
         session_id: 0,
@@ -110,17 +111,17 @@ fn sign_case(p: &MlDsaParams) {
     assert_not_truncated_at_page(&resp.signature, p.name);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_smoke_44() {
     sign_case(&ML_DSA_44);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_smoke_65() {
     sign_case(&ML_DSA_65);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_smoke_87() {
     sign_case(&ML_DSA_87);
 }
@@ -171,17 +172,17 @@ fn masking_case(p: &MlDsaParams) {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_rejects_a_tampered_masked_key_44() {
     masking_case(&ML_DSA_44);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_rejects_a_tampered_masked_key_65() {
     masking_case(&ML_DSA_65);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_rejects_a_tampered_masked_key_87() {
     masking_case(&ML_DSA_87);
 }
@@ -191,7 +192,7 @@ fn mldsa_sign_rejects_a_tampered_masked_key_87() {
 /// The key is an ML-KEM key, which may not sign either, so this also checks
 /// that the key type is checked before the key's permissions, as `EccSign`
 /// does.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_wrong_key_class_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -216,7 +217,7 @@ fn mldsa_sign_wrong_key_class_rejected() {
 
 /// Rejects an otherwise valid request whose payload data starts after a
 /// non-canonical 4-byte gap.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_rejects_payload_gap() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -238,7 +239,7 @@ fn mldsa_sign_rejects_payload_gap() {
 }
 
 /// Rejects a misaligned masked key and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -261,7 +262,7 @@ fn mldsa_sign_rejects_bad_masked_key_layout() {
 }
 
 /// Rejects empty, truncated, and oversized mu inputs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_rejects_invalid_mu_lengths() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -302,7 +303,7 @@ fn mldsa_sign_rejects_invalid_mu_lengths() {
 }
 
 /// Rejects empty and truncated masked-key envelopes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_rejects_truncated_masked_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -334,7 +335,7 @@ fn mldsa_sign_rejects_truncated_masked_keys() {
 }
 
 /// Rejects corrupted AEAD envelope headers.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_rejects_corrupted_masked_key_header() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -368,7 +369,7 @@ fn mldsa_sign_rejects_corrupted_masked_key_header() {
 }
 
 /// Rejects a masked key whose authenticated payload is corrupted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_rejects_corrupted_masked_key_payload() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -446,25 +447,25 @@ fn repeated_sign_case(p: &MlDsaParams) {
 }
 
 /// Reuses an ML-DSA-44 key for multiple signing requests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_repeated_signing_44() {
     repeated_sign_case(&ML_DSA_44);
 }
 
 /// Reuses an ML-DSA-65 key for multiple signing requests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_repeated_signing_65() {
     repeated_sign_case(&ML_DSA_65);
 }
 
 /// Reuses an ML-DSA-87 key for multiple signing requests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_repeated_signing_87() {
     repeated_sign_case(&ML_DSA_87);
 }
 
 /// A rejected masked key does not invalidate the CO session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_recovers_after_invalid_masked_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -508,7 +509,7 @@ fn mldsa_sign_recovers_after_invalid_masked_key() {
 }
 
 /// Rejects an all-zero masked key with the correct envelope length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_rejects_zeroed_masked_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -531,7 +532,7 @@ fn mldsa_sign_rejects_zeroed_masked_key() {
     assert!(result.is_err(), "MlDsaSign accepted an all-zero masked key");
 }
 /// Rejects a masked-key envelope with trailing bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_rejects_oversized_masked_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

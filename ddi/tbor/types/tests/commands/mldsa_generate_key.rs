@@ -11,6 +11,7 @@
 //! The command is in-session: each test brings up a finalized CO
 //! session and binds the request to it, as the ECC/AES tests do.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_codec::RequestView;
 use tsra_ddi_tbor_test_harness::pqc::assert_not_truncated_at_page;
 use tsra_ddi_tbor_test_harness::pqc::MlDsaParams;
@@ -38,7 +39,7 @@ const GENERATE_KEY_TOC_COUNT: usize = 3;
 const REQUEST_BUFFER_LEN: usize = 256;
 
 /// Host-only: opcode, in-session control and TOC arity.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_request_wire_shape() {
     let req = TborMlDsaGenerateKeyReq {
         session_id: 0,
@@ -101,23 +102,23 @@ fn generate_key_case(p: &MlDsaParams) {
     assert_not_truncated_at_page(&resp.masked_key, p.name);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_smoke_44() {
     generate_key_case(&ML_DSA_44);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_smoke_65() {
     generate_key_case(&ML_DSA_65);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_smoke_87() {
     generate_key_case(&ML_DSA_87);
 }
 
 /// Verify that repeated key generation produces unique public keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_repeated_generations_are_unique() {
     for p in PARAMS {
         let ctx = TestCtx::new();
@@ -160,7 +161,7 @@ fn mldsa_generate_key_repeated_generations_are_unique() {
 }
 
 /// Verify that key generation works across independent CO sessions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_across_fresh_sessions() {
     for p in PARAMS {
         let mut previous_pub_key: Option<Vec<u8>> = None;
@@ -203,7 +204,7 @@ fn mldsa_generate_key_across_fresh_sessions() {
 }
 
 /// Verify that alternating ML-DSA parameter sets preserves output sizes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_interleaved_parameter_sets() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -246,7 +247,7 @@ fn mldsa_generate_key_interleaved_parameter_sets() {
 }
 
 /// Verify all supported parameter sets work in one finalized CO session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_all_parameter_sets_in_one_session() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -272,7 +273,7 @@ fn mldsa_generate_key_all_parameter_sets_in_one_session() {
 }
 
 /// Verify request opcode, session control, and TOC for all parameter sets.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_request_wire_shape_all_params() {
     for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
@@ -298,7 +299,7 @@ fn mldsa_generate_key_request_wire_shape_all_params() {
 }
 
 /// Verify identical requests produce identical encoded wire bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_request_encoding_is_deterministic() {
     for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
@@ -327,7 +328,7 @@ fn mldsa_generate_key_request_encoding_is_deterministic() {
 }
 
 /// Verify request encoding rejects an insufficient output buffer.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_request_rejects_small_buffer() {
     for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
@@ -353,7 +354,7 @@ fn mldsa_generate_key_request_rejects_small_buffer() {
 }
 
 /// Verify an encoding failure does not prevent a later valid encoding.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_request_encoding_recovers_after_small_buffer() {
     for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
@@ -378,7 +379,7 @@ fn mldsa_generate_key_request_encoding_recovers_after_small_buffer() {
 }
 
 /// Verify that multiple generations do not reuse public key material.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_all_generated_keys_unique() {
     for p in PARAMS {
         let ctx = TestCtx::new();
@@ -413,7 +414,7 @@ fn mldsa_generate_key_all_generated_keys_unique() {
 }
 
 /// Verify public keys generated with different parameter sets differ.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_public_key_differs_across_parameter_sets() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -445,7 +446,7 @@ fn mldsa_generate_key_public_key_differs_across_parameter_sets() {
 }
 
 /// Verify encoding succeeds at the exact buffer-size boundary.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_generate_key_exact_request_buffer_boundary() {
     for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
