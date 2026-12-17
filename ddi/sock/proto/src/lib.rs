@@ -149,6 +149,7 @@ enum Kind {
     DiscoverRequest = 5,
     DiscoverResponse = 6,
     FactoryResetRequest = 7,
+    CtrlResetRequest = 8,
 }
 
 impl Kind {
@@ -161,6 +162,7 @@ impl Kind {
             5 => Ok(Self::DiscoverRequest),
             6 => Ok(Self::DiscoverResponse),
             7 => Ok(Self::FactoryResetRequest),
+            8 => Ok(Self::CtrlResetRequest),
             other => Err(ProtoError::BadKind(other)),
         }
     }
@@ -290,6 +292,9 @@ pub enum RequestFrame {
     Reset,
     /// Free and recreate the emulator partition, discarding persistent state.
     FactoryReset,
+    /// Disable and re-enable the partition, as a controller reset or driver
+    /// reload does; unlike [`Reset`](Self::Reset), not a migration.
+    CtrlReset,
     /// Report the hosted device (see [`ResponseFrame::Discover`]).
     Discover,
 }
@@ -500,6 +505,7 @@ impl RequestFrame {
             Self::Submit(request) => request.encode(),
             Self::Reset => encode_frame(Kind::ResetRequest, 0, &[]),
             Self::FactoryReset => encode_frame(Kind::FactoryResetRequest, 0, &[]),
+            Self::CtrlReset => encode_frame(Kind::CtrlResetRequest, 0, &[]),
             Self::Discover => encode_frame(Kind::DiscoverRequest, 0, &[]),
         }
     }
@@ -508,15 +514,15 @@ impl RequestFrame {
     pub fn decode(body: &[u8]) -> Result<Self, ProtoError> {
         match frame_kind(body)? {
             Kind::Request => Request::decode(body).map(Self::Submit),
-            kind @ (Kind::ResetRequest | Kind::FactoryResetRequest) => {
+            kind @ (Kind::ResetRequest | Kind::FactoryResetRequest | Kind::CtrlResetRequest) => {
                 let frame = Frame::parse(body, kind)?;
                 if !frame.toc.is_empty() || !frame.data.is_empty() {
                     return Err(ProtoError::Malformed("reset request has fields or data"));
                 }
-                Ok(if kind == Kind::FactoryResetRequest {
-                    Self::FactoryReset
-                } else {
-                    Self::Reset
+                Ok(match kind {
+                    Kind::FactoryResetRequest => Self::FactoryReset,
+                    Kind::CtrlResetRequest => Self::CtrlReset,
+                    _ => Self::Reset,
                 })
             }
             Kind::DiscoverRequest => {
@@ -1310,6 +1316,14 @@ mod tests {
         ));
         let body = encode_frame(Kind::FactoryResetRequest, 0, &[(FieldId::Payload, &[1])])
             .expect("encode invalid factory reset");
+        assert!(RequestFrame::decode(&body).is_err());
+        let bytes = RequestFrame::CtrlReset.encode().expect("encode ctrl reset");
+        assert!(matches!(
+            RequestFrame::decode(&bytes).expect("decode ctrl reset"),
+            RequestFrame::CtrlReset
+        ));
+        let body = encode_frame(Kind::CtrlResetRequest, 0, &[(FieldId::Payload, &[1])])
+            .expect("encode invalid ctrl reset");
         assert!(RequestFrame::decode(&body).is_err());
         for status in [0, 2] {
             let mut bytes = Vec::new();

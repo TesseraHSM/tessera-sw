@@ -734,6 +734,104 @@ impl DdiWinDev {
             .map(|_| ())
     }
 
+    /// Disable and re-enable the device controller.
+    ///
+    /// Issues an application-initiated level-two abort that disables the
+    /// controller and brings it back up, which the firmware observes as a
+    /// partition Disable followed by an Enable, as on a driver reload.
+    /// Unlike [`erase`](DdiDev::erase) (NSSR, a live migration), this is not
+    /// a migration.
+    ///
+    /// # Returns
+    /// * `Ok(())` - The controller was disabled and re-enabled
+    /// * `Err(DdiError)` - Error occurred while executing the command
+    pub fn ctrl_reset(&self) -> DdiResult<()> {
+        self.reset_device(AbortType::AppLevelTwoCtrlReset)
+    }
+
+    fn reset_device(&self, abort_type: AbortType) -> DdiResult<()> {
+        let ioctl_in_buffer = ResetDeviceInData {
+            ioctl_hdr: TsraIoctlHeader {
+                ioctl_data_size: mem::size_of::<ResetDeviceInData>() as u32,
+                app_cmd_id: APP_CMD_ID_FAST_PATH,
+                timeout: 100, // in ms
+                flags: 0,
+            },
+            abort_type: abort_type as u32,
+            ..Default::default()
+        };
+
+        let ioctl_out_buffer = ResetDeviceOutData::default();
+
+        // SAFETY: WINAPI call requires unsafe call.
+        let mut overlapped: OVERLAPPED = unsafe { mem::zeroed() };
+        let mut bytes_returned: DWORD = 0;
+        let in_ptr = ptr::addr_of!(ioctl_in_buffer);
+        let out_ptr = ptr::addr_of!(ioctl_out_buffer);
+        let overlapped_ptr: *mut OVERLAPPED = &mut overlapped;
+
+        let event = IoEvent::new()?;
+        overlapped.hEvent = event.handle();
+
+        let ioctl_code = CTL_CODE(
+            FILE_DEVICE_CRYPT_PROVIDER,
+            TSRA_IOCTL_RESET_DEVICE,
+            METHOD_BUFFERED,
+            FILE_READ_ACCESS | FILE_WRITE_ACCESS,
+        );
+
+        // SAFETY: WINAPI call requires unsafe call.
+        let _ioctl_ret = unsafe {
+            DeviceIoControl(
+                self.file.read().as_raw_handle() as HANDLE,
+                ioctl_code,
+                in_ptr as *mut c_void,
+                mem::size_of::<ResetDeviceInData>() as DWORD,
+                out_ptr as *mut c_void,
+                mem::size_of::<ResetDeviceOutData>() as DWORD,
+                ptr::null_mut(),
+                overlapped_ptr,
+            )
+        };
+
+        let last_error = std::io::Error::last_os_error();
+        if last_error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+            tracing::warn!(?last_error, "DeviceIoControl returned error after reset");
+            Err(DdiError::IoError(last_error))?;
+        }
+
+        // SAFETY: WINAPI call requires unsafe call.
+        let result = unsafe {
+            GetOverlappedResult(
+                self.file.read().as_raw_handle() as HANDLE,
+                overlapped_ptr,
+                &mut bytes_returned,
+                1,
+            )
+        };
+
+        /* There are 2 ways to deal with this ioctl
+         *  If the ioctl has failed, return the Winerror
+         *  If the ioctl has succeeded, the extended ioctl status
+         *  will further indicate success or failure
+         */
+
+        if result == 0 {
+            let last_error = std::io::Error::last_os_error();
+            tracing::warn!(
+                ?last_error,
+                "GetOverlappedResult returned error after reset"
+            );
+            Err(DdiError::IoError(last_error))?;
+        }
+
+        if ioctl_out_buffer.abort_status != 0 {
+            Err(DdiError::ResetDeviceError(ioctl_out_buffer.abort_status))?
+        }
+
+        Ok(())
+    }
+
     /// Wrap an existing device handle opened with `FILE_FLAG_OVERLAPPED`.
     ///
     /// Retains the driver's handle ownership and per-file session state.
@@ -2067,85 +2165,6 @@ impl DdiDev for DdiWinDev {
     /// * `Ok(())` - Successfully erased the device
     /// * `Err(DdiError)` - Error occurred while executing the command
     fn erase(&self) -> Result<(), DdiError> {
-        let ioctl_in_buffer = ResetDeviceInData {
-            ioctl_hdr: TsraIoctlHeader {
-                ioctl_data_size: mem::size_of::<ResetDeviceInData>() as u32,
-                app_cmd_id: APP_CMD_ID_FAST_PATH,
-                timeout: 100, // in ms
-                flags: 0,
-            },
-            abort_type: AbortType::AppLevelTwoNssr as u32,
-            ..Default::default()
-        };
-
-        let ioctl_out_buffer = ResetDeviceOutData::default();
-
-        // SAFETY: WINAPI call requires unsafe call.
-        let mut overlapped: OVERLAPPED = unsafe { mem::zeroed() };
-        let mut bytes_returned: DWORD = 0;
-        let in_ptr = ptr::addr_of!(ioctl_in_buffer);
-        let out_ptr = ptr::addr_of!(ioctl_out_buffer);
-        let overlapped_ptr: *mut OVERLAPPED = &mut overlapped;
-
-        let event = IoEvent::new()?;
-        overlapped.hEvent = event.handle();
-
-        let ioctl_code = CTL_CODE(
-            FILE_DEVICE_CRYPT_PROVIDER,
-            TSRA_IOCTL_RESET_DEVICE,
-            METHOD_BUFFERED,
-            FILE_READ_ACCESS | FILE_WRITE_ACCESS,
-        );
-
-        // SAFETY: WINAPI call requires unsafe call.
-        let _ioctl_ret = unsafe {
-            DeviceIoControl(
-                self.file.read().as_raw_handle() as HANDLE,
-                ioctl_code,
-                in_ptr as *mut c_void,
-                mem::size_of::<ResetDeviceInData>() as DWORD,
-                out_ptr as *mut c_void,
-                mem::size_of::<ResetDeviceOutData>() as DWORD,
-                ptr::null_mut(),
-                overlapped_ptr,
-            )
-        };
-
-        let last_error = std::io::Error::last_os_error();
-        if last_error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
-            tracing::warn!(?last_error, "DeviceIoControl returned error after erase");
-            Err(DdiError::IoError(last_error))?;
-        }
-
-        // SAFETY: WINAPI call requires unsafe call.
-        let result = unsafe {
-            GetOverlappedResult(
-                self.file.read().as_raw_handle() as HANDLE,
-                overlapped_ptr,
-                &mut bytes_returned,
-                1,
-            )
-        };
-
-        /* There are 2 ways to deal with this ioctl
-         *  If the ioctl has failed, return the Winerror
-         *  If the ioctl has succeeded, the extended ioctl status
-         *  will further indicate success or failure
-         */
-
-        if result == 0 {
-            let last_error = std::io::Error::last_os_error();
-            tracing::warn!(
-                ?last_error,
-                "GetOverlappedResult returned error after erase"
-            );
-            Err(DdiError::IoError(last_error))?;
-        }
-
-        if ioctl_out_buffer.abort_status != 0 {
-            Err(DdiError::ResetDeviceError(ioctl_out_buffer.abort_status))?
-        }
-
-        Ok(())
+        self.reset_device(AbortType::AppLevelTwoNssr)
     }
 }

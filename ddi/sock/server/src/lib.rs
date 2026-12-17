@@ -802,8 +802,10 @@ async fn execute_normal(server: &SocketHsm, request: Request) -> Response {
 }
 
 async fn execute_frame(server: Arc<SocketHsm>, request: RequestFrame) -> ResponseFrame {
-    let reset = matches!(&request, RequestFrame::Reset | RequestFrame::FactoryReset);
-    let factory_reset = matches!(&request, RequestFrame::FactoryReset);
+    let reset = matches!(
+        &request,
+        RequestFrame::Reset | RequestFrame::FactoryReset | RequestFrame::CtrlReset
+    );
     // Own every DMA buffer and the execution gate until firmware completes,
     // even if the connection task is cancelled while awaiting this task.
     match tokio::spawn(async move {
@@ -811,20 +813,31 @@ async fn execute_frame(server: Arc<SocketHsm>, request: RequestFrame) -> Respons
             RequestFrame::Submit(request) => {
                 ResponseFrame::Submit(execute_request(&server, request).await)
             }
-            RequestFrame::Reset | RequestFrame::FactoryReset => {
+            request @ (RequestFrame::Reset
+            | RequestFrame::FactoryReset
+            | RequestFrame::CtrlReset) => {
                 let mut sessions = server.sessions.write().await;
                 let _execution = server.execution.write().await;
                 let result = async {
-                    if factory_reset {
-                        server.hsm.part_free(HSM_PARTITION_ID).await?;
-                        sessions.clear();
-                        return init_partition(&server).await;
+                    match request {
+                        RequestFrame::FactoryReset => {
+                            server.hsm.part_free(HSM_PARTITION_ID).await?;
+                            sessions.clear();
+                            return init_partition(&server).await;
+                        }
+                        // A controller reset disables and re-enables the
+                        // partition, as a driver reload does.
+                        RequestFrame::CtrlReset => {
+                            server.hsm.part_disable(HSM_PARTITION_ID).await?;
+                            server.hsm.part_enable(HSM_PARTITION_ID).await?;
+                        }
+                        // NSSR migrates the partition in place, as a live
+                        // migration does across devices.
+                        _ => server.hsm.part_migrate(HSM_PARTITION_ID).await?,
                     }
-                    // NSSR migrates the partition in place, as a live
-                    // migration does across devices. It discards Pending
-                    // slots but preserves Active slots for renegotiation,
-                    // including their connection ownership.
-                    server.hsm.part_migrate(HSM_PARTITION_ID).await?;
+                    // Both discard Pending slots but preserve Active slots
+                    // for renegotiation, including their connection
+                    // ownership.
                     sessions.retain(|_, owner| owner.state != SessionState::Pending);
                     for owner in sessions.values_mut() {
                         owner.state = SessionState::NeedsRenegotiation;
