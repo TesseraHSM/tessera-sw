@@ -23,6 +23,7 @@
 //! * Missing, forbidden, mixed, and unknown usage bits → `InvalidPermissions`.
 
 use tsra_crypto::aead_envelope;
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
@@ -449,7 +450,10 @@ mod tests {
 
         let req = generate_key_req(mismatched_session_id, SCOPE_SESSION, AES_KEY_SIZE_256);
 
-        ctx.expect_session_reject(&req, DdiStatus::FileHandleSessionIdDoesNotMatch);
+        ctx.expect_session_reject(
+            &req,
+            &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
+        );
     }
 
     /// Verifies repeated generations do not reuse an earlier masked-key blob.

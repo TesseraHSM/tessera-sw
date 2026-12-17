@@ -345,8 +345,11 @@ impl Connection {
                 && session_flags.id_valid()
                 && tsra_ddi_tbor_types::codec::RequestView::parse(&submission.payload)
                     .is_ok_and(|view| view.opcode() == 0x05);
+            // A plaintext close travels as a no-session command but tears
+            // down the session it names, so it is gated like any other close.
             let scoped = session_ctrl == u8::from(SessionControlKind::InSession)
-                || session_ctrl == u8::from(SessionControlKind::Close);
+                || session_ctrl == u8::from(SessionControlKind::Close)
+                || plain_close;
             if scoped && !session_flags.id_valid() {
                 return Ok(ResponseFrame::Submit(transport_error(
                     TRANSPORT_INVALID_REQUEST,
@@ -406,7 +409,7 @@ impl Connection {
                     TRANSPORT_SESSION_NOT_OWNED,
                 )));
             }
-            if ((reopen || plain_close) && !state.owns_session(session_id, &sessions))
+            if (reopen && !state.owns_session(session_id, &sessions))
                 || tbor_reopen.is_some_and(|id| !state.owns_session(id, &sessions))
             {
                 return Ok(ResponseFrame::Submit(transport_error(

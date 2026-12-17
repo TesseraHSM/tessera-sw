@@ -24,7 +24,6 @@ use libfuzzer_sys::*;
 use tsra_crypto::aead_envelope;
 use tsra_ddi_interface::*;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::pqc::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
@@ -235,7 +234,7 @@ impl<'a, const MAX: usize> Arbitrary<'a> for BoundedBytes<MAX> {
 #[derive(Debug)]
 enum Expected {
     Success,
-    Status(TborRejection),
+    Status(DdiError),
     /// Arbitrary or altered envelopes may fail framing, scope resolution,
     /// or authentication; an authenticated forgery has negligible probability.
     BadKey,
@@ -299,30 +298,34 @@ fn expected(
     lifecycle: Lifecycle,
 ) -> Expected {
     if closed {
-        return Expected::Status(DdiStatus::FileHandleNoExistingSession.into());
+        return Expected::Status(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession));
     }
     if req.session_id != sid {
-        return Expected::Status(DdiStatus::FileHandleSessionIdDoesNotMatch.into());
+        return Expected::Status(DdiError::DdiStatus(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        ));
     }
     // Host max_len annotations are not enforced by the encoder. Both
     // buffers fit the transport; firmware rejects oversized fields at decode.
     if req.masked_key.len() > MASKED_MLKEM_KEY_MAX_LEN
         || req.ciphertext.len() > MLKEM_CIPHERTEXT_MAX_LEN
     {
-        return Expected::Status(TborStatus::TborInvalidFixedLength.into());
+        return Expected::Status(DdiError::TborStatus(TborStatus::TborInvalidFixedLength));
     }
     if !unchanged_key(&req.masked_key, pristine) {
         return if scenario == Scenario::CorruptTag {
-            Expected::Status(TborStatus::AesGcmDecryptTagDoesNotMatch.into())
+            Expected::Status(DdiError::TborStatus(
+                TborStatus::AesGcmDecryptTagDoesNotMatch,
+            ))
         } else {
             Expected::BadKey
         };
     }
     if scenario == Scenario::WrongKeyType {
-        return Expected::Status(TborStatus::InvalidKeyType.into());
+        return Expected::Status(DdiError::TborStatus(TborStatus::InvalidKeyType));
     }
     if req.ciphertext.len() != params.ciphertext_len {
-        return Expected::Status(TborStatus::InvalidArg.into());
+        return Expected::Status(DdiError::TborStatus(TborStatus::InvalidArg));
     }
     let scope_available = match req.scope {
         common::KEY_SCOPE_SESSION => true,
@@ -333,7 +336,7 @@ fn expected(
         _ => false,
     };
     if !scope_available {
-        return Expected::Status(TborStatus::UnsupportedKeyScope.into());
+        return Expected::Status(DdiError::TborStatus(TborStatus::UnsupportedKeyScope));
     }
     Expected::Success
 }
@@ -605,10 +608,9 @@ fn check_result(
         Expected::Status(rejection) => {
             let err = result.expect_err("invalid decapsulation unexpectedly succeeded");
             match rejection {
-                TborRejection::Transport(status) => {
-                    ctx.assert_unknown_session_rejects(&err, status)
-                }
-                TborRejection::Fw(status) => assertions::assert_fw_rejects(&err, status),
+                DdiError::DdiStatus(status) => ctx.assert_unknown_session_rejects(&err, status),
+                DdiError::TborStatus(status) => assertions::assert_fw_rejects(&err, status),
+                other => unreachable!("predicted {other:?}"),
             }
         }
         Expected::BadKey => {

@@ -20,6 +20,7 @@
 //! known-answer tests, which share the same primitive.
 
 use test_with_tracing::test;
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_types::TborConcatKdfDeriveReq;
@@ -795,7 +796,7 @@ fn concat_kdf_session_id_mismatch_rejected() {
             masked_secret: ikm,
             info: Vec::new(),
         },
-        DdiStatus::FileHandleSessionIdDoesNotMatch,
+        &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
     );
 }
 

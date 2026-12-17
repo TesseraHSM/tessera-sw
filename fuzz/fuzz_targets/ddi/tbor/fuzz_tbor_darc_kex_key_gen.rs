@@ -14,8 +14,8 @@ mod common;
 use libfuzzer_sys::arbitrary::*;
 use libfuzzer_sys::*;
 use tsra_crypto::*;
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::*;
 use tsra_ddi_tbor_test_harness::x509_fixture::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
@@ -190,7 +190,7 @@ fn prepare_fixture<'ctx>(
 #[derive(Debug)]
 enum Expected {
     Success,
-    Reject(TborRejection),
+    Reject(DdiError),
 }
 
 /// Apply emulator ownership gates before dispatcher and handler gates.
@@ -200,24 +200,26 @@ enum Expected {
 /// must proceed normally. SecurityDomain is supported only after provisioning.
 fn expected_outcome(state: &FixtureState, req: &TborDarcKexKeyGenReq) -> Expected {
     if !state.session_bound {
-        return Expected::Reject(DdiStatus::FileHandleNoExistingSession.into());
+        return Expected::Reject(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession));
     }
     if req.session_id != state.session_id {
-        return Expected::Reject(DdiStatus::FileHandleSessionIdDoesNotMatch.into());
+        return Expected::Reject(DdiError::DdiStatus(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        ));
     }
     if state.default_psk {
-        return Expected::Reject(TborStatus::DefaultPskMustRotate.into());
+        return Expected::Reject(DdiError::TborStatus(TborStatus::DefaultPskMustRotate));
     }
     if !state.crypto_officer {
-        return Expected::Reject(TborStatus::InvalidPermissions.into());
+        return Expected::Reject(DdiError::TborStatus(TborStatus::InvalidPermissions));
     }
     if !state.partition_initialized {
-        return Expected::Reject(TborStatus::InvalidArg.into());
+        return Expected::Reject(DdiError::TborStatus(TborStatus::InvalidArg));
     }
     match req.scope {
         common::KEY_SCOPE_EPHEMERAL | common::KEY_SCOPE_LOCAL => Expected::Success,
         common::KEY_SCOPE_SECURITY_DOMAIN if state.security_domain_provisioned => Expected::Success,
-        _ => Expected::Reject(TborStatus::UnsupportedKeyScope.into()),
+        _ => Expected::Reject(DdiError::TborStatus(TborStatus::UnsupportedKeyScope)),
     }
 }
 
@@ -294,7 +296,7 @@ fn run(input: FuzzInput) {
                 panic!("expected DarcKexKeyGen rejection {status:?}; {req:?}; {input:?}");
             }
             (Expected::Reject(status), Err(err)) => {
-                ctx.assert_rejects(&req, &err, status);
+                ctx.assert_rejects(&req, &err, &status);
             }
         }
 

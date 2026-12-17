@@ -22,8 +22,9 @@ submit TBOR/bulk operations against sessions it itself opened, so other
 clients' concurrent sessions are unaffected. An operation against a session
 owned by a different connection fails with `TRANSPORT_SESSION_NOT_OWNED`
 rather than succeeding or corrupting that session. Like the device driver's
-per-handle bookkeeping, an in-session or close command from a connection that
-holds no session fails with `TRANSPORT_NO_SESSION` instead. The client reports
+per-handle bookkeeping, an in-session or close command (on Uno, including the
+plaintext close) from a connection that holds no session fails with
+`TRANSPORT_NO_SESSION` instead. The client reports
 both as host-side errors, for TBOR and MBOR alike:
 `DdiStatus::FileHandleSessionIdDoesNotMatch` and
 `DdiStatus::FileHandleNoExistingSession` respectively.
@@ -31,8 +32,7 @@ both as host-side errors, for TBOR and MBOR alike:
 Two kinds of request always get `TRANSPORT_SESSION_NOT_OWNED` for a session
 the connection does not own, even when it holds no session at all:
 
-- No-session commands that name a session (a session reopen and the
-  plaintext close), since a connection may send them before it holds one.
+- A session reopen, since a connection may send it before it holds one.
 - Bulk requests, which are checked separately: a session invalidated by a
   reset gets `TRANSPORT_SESSION_NEEDS_RENEGOTIATION` instead. The device
   driver's bulk path reports its own statuses.
@@ -123,7 +123,10 @@ Revision 1.x selects Uno (64-byte command SQEs plus the 128-byte bulk queue);
 the connection whose `SessionOpenInit` created them; `TborSecure` and
 `FlushSession` submissions from other connections fail with
 `TRANSPORT_SESSION_NOT_OWNED` (or `TRANSPORT_NO_SESSION` when the connection
-holds no session). An unsupported revision fails startup.
+holds no session). On Duo an unsealed `SessionClose` looks the same as a
+plaintext close, so the server rejects either only when another connection
+holds the session; any other close reaches firmware, which rejects unknown,
+vacant and stale session ids itself. An unsupported revision fails startup.
 
 Clients identify the hosted device with an in-band `RequestFrame::Discover`,
 answered with its model and supported API revision range. `DdiSockDev` sends

@@ -258,6 +258,10 @@ mod tests {
     use super::*;
     use crate::test_duo_hsm as duo_hsm;
 
+    /// PSK ids of the Crypto Officer and Crypto User default credentials.
+    const CO_PSK_ID: u8 = 0;
+    const CU_PSK_ID: u8 = 1;
+
     fn run(test: impl std::future::Future<Output = ()>) {
         // Partition setup blocks on its own runtime, so it must run first.
         duo_hsm();
@@ -310,9 +314,9 @@ mod tests {
         }
     }
 
-    async fn open_init(connection: &Connection) -> u16 {
+    async fn open_init(connection: &Connection, psk_id: u8) -> u16 {
         let request = TborSessionOpenInitReq {
-            psk_id: 0,
+            psk_id,
             pk_init: SessionInitiator::generate(SessionSuite::EcdhP384, (2, 0))
                 .expect("ephemeral")
                 .pk_init()
@@ -343,7 +347,7 @@ mod tests {
         run(async {
             let owner = Connection::new(duo_hsm());
             let other = Connection::new(duo_hsm());
-            let id = open_init(&owner).await;
+            let id = open_init(&owner, CO_PSK_ID).await;
 
             // A connection that owns no session gets the driver's
             // "no existing session" rejection.
@@ -352,17 +356,22 @@ mod tests {
             assert_eq!(submit(&other, flush(id)).await.status, TRANSPORT_NO_SESSION);
 
             // One that owns another session gets "not owned".
-            let foreign = id.wrapping_add(1);
-            let secure = tbor(DuoOp::TborSecure, foreign, &TborApiRevReq);
+            let other_id = open_init(&other, CU_PSK_ID).await;
+            let secure = tbor(DuoOp::TborSecure, other_id, &TborApiRevReq);
             assert_eq!(
                 submit(&owner, secure).await.status,
                 TRANSPORT_SESSION_NOT_OWNED
             );
             assert_eq!(
-                submit(&owner, flush(foreign)).await.status,
+                submit(&owner, flush(other_id)).await.status,
+                TRANSPORT_SESSION_NOT_OWNED
+            );
+            assert_eq!(
+                submit(&other, flush(id)).await.status,
                 TRANSPORT_SESSION_NOT_OWNED
             );
 
+            assert!(succeeded(&submit(&other, flush(other_id)).await));
             assert!(succeeded(&submit(&owner, flush(id)).await));
             // The flush released the lease, the owner's only one.
             assert_eq!(submit(&owner, flush(id)).await.status, TRANSPORT_NO_SESSION);
@@ -374,7 +383,7 @@ mod tests {
         run(async {
             let owner = Connection::new(duo_hsm());
             let other = Connection::new(duo_hsm());
-            let id = open_init(&owner).await;
+            let id = open_init(&owner, CO_PSK_ID).await;
             let close = || {
                 tbor(
                     DuoOp::Tbor,
