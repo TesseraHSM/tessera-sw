@@ -2424,8 +2424,37 @@ pub fn simulator_factory_reset(dev: &<DdiTest as Ddi>::Dev) -> DdiResult<()> {
     }
 }
 
+/// Returns `true` when the `TSRA_USE_TPM` environment variable is set,
+/// indicating we are running against real hardware with TPM-sourced keys.
+#[allow(dead_code)]
+pub fn use_tpm() -> bool {
+    std::env::var("TSRA_USE_TPM").is_ok()
+}
+
+/// Returns `true`, after printing a `skipping:` line, when a controller
+/// reset must not run because [`use_tpm`] is `true` (see
+/// [`controller_reset`]). Call it before any setup, so a skipped test does
+/// nothing to the device.
+#[allow(dead_code)]
+pub fn skip_controller_reset_with_tpm() -> bool {
+    let skip = use_tpm();
+    if skip {
+        println!(
+            "skipping: TSRA_USE_TPM is set, and a controller reset would delete the \
+             TPM-provisioned sealed BK3"
+        );
+    }
+    skip
+}
+
 /// Disable and re-enable the partition, as a controller reset or driver
 /// reload does. Unlike [`DdiDev::erase`] (NSSR), this is not a migration.
+///
+/// The Disable also deletes the partition's sealed BK3. With `TSRA_USE_TPM`
+/// that blob is provisioned once, outside the tests, and only fetched and
+/// unsealed by [`helper_get_or_init_bk3`], so a reset would break the test
+/// and every later one. Callers skip first with
+/// [`skip_controller_reset_with_tpm`].
 #[allow(dead_code)]
 pub fn controller_reset(dev: &<DdiTest as Ddi>::Dev) -> DdiResult<()> {
     match dev {

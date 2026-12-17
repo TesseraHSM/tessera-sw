@@ -1888,8 +1888,13 @@ fn test_reopen_session_multi_threaded_single_winner() {
 ///    `ReopenSession` with the session BMK succeeds under the same session ID.
 /// 3. The reopened session is usable: a Session-scoped P-256 key can be
 ///    created and signs.
+///
+/// Skipped when `TSRA_USE_TPM` is set (see [`controller_reset`]).
 #[test]
 fn test_reopen_session_after_ctrl_reset() {
+    if skip_controller_reset_with_tpm() {
+        return;
+    }
     ddi_dev_test(
         |_, _, _| 0,
         common_cleanup,
@@ -1955,12 +1960,14 @@ fn test_reopen_session_after_ctrl_reset() {
                 "creating a key in the reopened session failed: {resp:?}"
             );
             let key_id = resp.unwrap().data.private_key_id;
+            // SHA-256-sized digest with a different byte in every position.
+            let digest: [u8; 32] = core::array::from_fn(|i| i as u8 + 1);
             let resp = helper_ecc_sign(
                 dev,
                 Some(setup.session_id),
                 rev,
                 key_id,
-                MborByteArray::from_slice(&[0x5a; 32]).unwrap(),
+                MborByteArray::from_slice(&digest).unwrap(),
                 DdiHashAlgorithm::Sha256,
             );
             assert!(

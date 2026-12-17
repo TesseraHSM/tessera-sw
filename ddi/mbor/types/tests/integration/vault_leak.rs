@@ -46,7 +46,10 @@
 //! The controller reset is the driver's level-two abort with a controller
 //! Disable/Enable (`DdiNixDev::ctrl_reset` / `DdiWinDev::ctrl_reset`) on
 //! hardware, and the socket `CtrlReset` frame on the simulator. Every test
-//! runs on either transport, with either fast-path firmware.
+//! runs on either transport, with either fast-path firmware. The
+//! controller-reset tests are skipped when `TSRA_USE_TPM` is set, because
+//! the reset also deletes the TPM-provisioned sealed BK3 (see
+//! [`controller_reset`]); the NSSR test still runs.
 
 use test_with_tracing::test;
 use tsra_ddi::*;
@@ -58,7 +61,10 @@ use super::common::*;
 const API_REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
 
 /// SHA-256-sized digest signed by the tests.
-const DIGEST: [u8; 32] = [0x5a; 32];
+const DIGEST: [u8; 32] = [
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
+    0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20,
+];
 
 /// Kind of App-scoped key a scenario fills the vault with.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -187,9 +193,9 @@ fn reestablish_and_reopen(dev: &mut <DdiTest as Ddi>::Dev, setup: &LMSetupResult
 /// 1. Applies `reset` while the vault is full.
 /// 2. Asserts the session survived reserved for renegotiation, then closes
 ///    it, establishes the credential and opens a new session.
-/// 3. For P-256 keys, asserts that no earlier key still signs, and that the
-///    last one is `KeyNotFound`. Bulk keys have no non-destructive probe,
-///    so for them the refill count alone detects the leak.
+/// 3. For P-256 keys, asserts that signing with every earlier key fails
+///    with `KeyNotFound`. Bulk keys have no non-destructive probe, so for
+///    them the refill count alone detects the leak.
 /// 4. Refills the vault and asserts it took exactly as many keys as the
 ///    first fill. A shortfall is the number of key slots leaked.
 ///
@@ -240,25 +246,19 @@ fn assert_reset_releases_app_keys(
         );
         session_id = open_session_after_reset(dev, ddi, path);
 
-        // An earlier key ID may now name a regenerated internal key, so every
-        // one must merely fail to sign; the last, allocated after all of
-        // them, must be gone. Checked before the refill, whose allocations a
-        // leak would make fail first.
+        // The internal keys recreated after the reset take the same low slots
+        // as before, so every earlier App key ID must now be free. Checked
+        // before the refill, whose allocations a leak would make fail first.
         if kind == AppKeys::EccP256 {
             for &key_id in &keys {
+                let resp = sign(dev, session_id, key_id);
                 assert!(
-                    sign(dev, session_id, key_id).is_err(),
-                    "App key {key_id:#x} still signs after {reset_name} {cycle}/{cycles}"
+                    matches!(&resp, Err(DdiError::DdiStatus(DdiStatus::KeyNotFound))),
+                    "App key {key_id:#x} must be KeyNotFound after {reset_name} \
+                     {cycle}/{cycles}, got {:?}",
+                    resp.as_ref().map(|_| ())
                 );
             }
-            let last_key = *keys.last().unwrap();
-            let resp = sign(dev, session_id, last_key);
-            assert!(
-                matches!(&resp, Err(DdiError::DdiStatus(DdiStatus::KeyNotFound))),
-                "App key {last_key:#x} must be KeyNotFound after {reset_name} \
-                 {cycle}/{cycles}, got {:?}",
-                resp.as_ref().map(|_| ())
-            );
         }
 
         // A leak that filled the vault leaves no room to re-import the
@@ -296,8 +296,13 @@ fn assert_reset_releases_app_keys(
 /// whole vault, not only the keys bound to sessions; a firmware that deletes
 /// only session-bound keys fails here with "App key ... still signs after
 /// controller reset 1/1".
+///
+/// Skipped when `TSRA_USE_TPM` is set (see [`controller_reset`]).
 #[test]
 fn test_ctrl_reset_releases_app_keys() {
+    if skip_controller_reset_with_tpm() {
+        return;
+    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -354,8 +359,13 @@ fn test_nssr_releases_app_keys() {
 /// at whichever limit is reached and the refill must match it. Only bulk key
 /// creation is used, never bulk encryption, which the non-`bulk_crypto`
 /// firmware does not support.
+///
+/// Skipped when `TSRA_USE_TPM` is set (see [`controller_reset`]).
 #[test]
 fn test_ctrl_reset_releases_bulk_keys() {
+    if skip_controller_reset_with_tpm() {
+        return;
+    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -382,8 +392,13 @@ fn test_ctrl_reset_releases_bulk_keys() {
 /// credential and session adds a masking and session key. If any of them
 /// survived its Disable, each cycle would fit fewer App keys than the last.
 /// Three cycles with a full vault make such a slow leak visible.
+///
+/// Skipped when `TSRA_USE_TPM` is set (see [`controller_reset`]).
 #[test]
 fn test_repeated_ctrl_resets_release_app_keys() {
+    if skip_controller_reset_with_tpm() {
+        return;
+    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -411,8 +426,13 @@ fn test_repeated_ctrl_resets_release_app_keys() {
 /// re-establishes the credential with the partition BMK, reopens the session
 /// and unmasks the blob. The restored key must report the original public
 /// key and produce signatures that verify under it.
+///
+/// Skipped when `TSRA_USE_TPM` is set (see [`controller_reset`]).
 #[test]
 fn test_ctrl_reset_restores_app_key_from_masked_key() {
+    if skip_controller_reset_with_tpm() {
+        return;
+    }
     ddi_dev_test(
         |_, _, _| 0,
         common_cleanup,
@@ -433,12 +453,13 @@ fn test_ctrl_reset_restores_app_key_from_masked_key() {
             assert!(resp.is_ok(), "controller reset failed: {resp:?}");
             reestablish_and_reopen(dev, &setup);
 
-            // The vault was wiped, so the old ID must not sign. It may now
-            // name a regenerated internal key, so only failure is required.
+            // The vault was wiped, so the old ID must no longer name a key.
+            let resp = sign(dev, setup.session_id, generated.private_key_id);
             assert!(
-                sign(dev, setup.session_id, generated.private_key_id).is_err(),
-                "App key {:#x} still signs after the controller reset",
-                generated.private_key_id
+                matches!(&resp, Err(DdiError::DdiStatus(DdiStatus::KeyNotFound))),
+                "App key {:#x} must be KeyNotFound after the controller reset, got {:?}",
+                generated.private_key_id,
+                resp.as_ref().map(|_| ())
             );
 
             let resp = helper_unmask_key(
