@@ -32,7 +32,7 @@ fn helper_init_bk3_and_establish_credential(
     encrypted_credential: DdiEncryptedEstablishCredential,
     pub_key: DdiDerPublicKey,
 ) -> Result<DdiEstablishCredentialCmdResp, DdiError> {
-    let masked_bk3 = helper_get_or_init_bk3(dev);
+    let masked_bk3 = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
 
     let (signature, pota_pub_key) = helper_get_pota_endorsement(dev);
 
@@ -68,7 +68,7 @@ fn test_establish_credential_success_prov_failure_bad_masked_bk3() {
             let (encrypted_credential, pub_key) =
                 encrypt_userid_pin_for_establish_cred(dev, TEST_CRED_ID, TEST_CRED_PIN);
 
-            let masked_bk3 = helper_get_or_init_bk3(dev);
+            let masked_bk3 = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
 
             // tamper the masked bk3 to cause provisioning failure
             let mut tampered_masked_bk3 = masked_bk3;
@@ -564,7 +564,7 @@ fn test_establish_credential_tamper_signed_pid() {
             let (encrypted_credential, pub_key) =
                 encrypt_userid_pin_for_establish_cred(dev, TEST_CRED_ID, TEST_CRED_PIN);
 
-            let masked_bk3 = helper_get_or_init_bk3(dev);
+            let masked_bk3 = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
 
             let (signature, pota_pub_key) = helper_get_pota_endorsement(dev);
 
@@ -609,7 +609,7 @@ fn test_establish_credential_tamper_pota_pub_key() {
             let (encrypted_credential, pub_key) =
                 encrypt_userid_pin_for_establish_cred(dev, TEST_CRED_ID, TEST_CRED_PIN);
 
-            let masked_bk3 = helper_get_or_init_bk3(dev);
+            let masked_bk3 = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
 
             let (signature, pota_pub_key) = helper_get_pota_endorsement(dev);
 
@@ -649,7 +649,7 @@ fn test_establish_credential_tamper_pota_pub_key_type() {
             let (encrypted_credential, pub_key) =
                 encrypt_userid_pin_for_establish_cred(dev, TEST_CRED_ID, TEST_CRED_PIN);
 
-            let masked_bk3 = helper_get_or_init_bk3(dev);
+            let masked_bk3 = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
 
             let (signature, pota_pub_key) = helper_get_pota_endorsement(dev);
 
@@ -768,7 +768,7 @@ fn test_establish_credential_multi_threaded_single_winner() {
 
             let mut bk3 = vec![0u8; 48];
             Rng::rand_bytes(&mut bk3).unwrap();
-            let masked_bk3_result = helper_get_or_init_bk3(dev);
+            let masked_bk3_result = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
 
             let (encrypted_credential, pub_key) =
                 encrypt_userid_pin_for_establish_cred(dev, TEST_CRED_ID, TEST_CRED_PIN);

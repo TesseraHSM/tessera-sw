@@ -89,7 +89,7 @@ fn test_lm_context_save_and_restore() {
             assert_eq!(resp.hdr.status, DdiStatus::Success);
             assert!(!resp.data.bmk_session.is_empty());
 
-            let resp = helper_get_sealed_bk3(dev);
+            let resp = helper_get_sealed_bk3(dev, Some(selected_api_rev()));
             assert!(resp.is_ok(), "Get sealed bk3: {:?}", resp.err());
 
             let resp = resp.unwrap();

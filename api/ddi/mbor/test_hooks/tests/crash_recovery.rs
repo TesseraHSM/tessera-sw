@@ -375,6 +375,7 @@ fn trigger_crash(
     let resp = helper_test_action_cmd(
         &dev,
         session_id,
+        Some(selected_api_rev()),
         TestActionRequest::TriggerCrash(DdiTestActionCrashReqInfo { crash_type, cpu_id }),
     );
 

@@ -90,7 +90,7 @@ fn test_secure_init_bk3_requires_pin() {
         let payload = build_secure_init_bk3_payload(dev, TEST_CRED_ID, TEST_CRED_PIN, &bk3);
         assert!(payload.is_ok(), "payload {payload:?}");
         let (eb, pk) = payload.unwrap();
-        let result = helper_secure_init_bk3(dev, eb, pk);
+        let result = helper_secure_init_bk3(dev, Some(selected_api_rev()), eb, pk);
         assert!(
             matches!(result, Err(DdiError::DdiStatus(DdiStatus::Bk3PinNotSet))),
             "secure_init before set_pin: {result:?}"
@@ -126,7 +126,7 @@ fn test_secure_init_bk3_transport_tag_mismatch() {
         let (mut eb, pk) = build_secure_init_bk3_payload(dev, TEST_CRED_ID, TEST_CRED_PIN, &bk3)
             .expect("build payload");
         eb.tag_transport[0] ^= 1;
-        let result = helper_secure_init_bk3(dev, eb, pk);
+        let result = helper_secure_init_bk3(dev, Some(selected_api_rev()), eb, pk);
         assert!(
             matches!(
                 result,
@@ -162,7 +162,7 @@ fn test_secure_init_bk3_pin_tag_mismatch() {
         let (mut eb, pk) = build_secure_init_bk3_payload(dev, TEST_CRED_ID, TEST_CRED_PIN, &bk3)
             .expect("build payload");
         eb.tag_pin[0] ^= 1;
-        let result = helper_secure_init_bk3(dev, eb, pk);
+        let result = helper_secure_init_bk3(dev, Some(selected_api_rev()), eb, pk);
         assert!(
             matches!(
                 result,

@@ -75,7 +75,12 @@ fn test_aes_bulk_get_and_validate_key() {
             );
             let resp = resp.unwrap();
 
-            let get_resp = helper_get_priv_key(dev, Some(session_id), resp.data.key_id);
+            let get_resp = helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                resp.data.key_id,
+            );
             assert!(matches!(
                 get_resp,
                 Err(DdiError::DdiStatus(DdiStatus::InvalidKeyType))
@@ -139,9 +144,10 @@ fn test_ecc_get_privkey_key_not_found() {
             }
 
             let probe_key = generate_ecc_key(dev, session_id).0;
-            helper_get_priv_key(dev, Some(session_id), probe_key).unwrap();
+            helper_get_priv_key(dev, Some(session_id), Some(selected_api_rev()), probe_key)
+                .unwrap();
 
-            let resp = helper_get_priv_key(dev, Some(session_id), 9999);
+            let resp = helper_get_priv_key(dev, Some(session_id), Some(selected_api_rev()), 9999);
             assert!(matches!(
                 resp,
                 Err(DdiError::DdiStatus(DdiStatus::KeyNotFound))
@@ -161,7 +167,13 @@ fn test_ecc_get_privkey_deleted_key() {
             }
 
             let private_key_id = generate_ecc_key(dev, session_id).0;
-            helper_get_priv_key(dev, Some(session_id), private_key_id).unwrap();
+            helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                private_key_id,
+            )
+            .unwrap();
 
             helper_delete_key(
                 dev,
@@ -170,7 +182,12 @@ fn test_ecc_get_privkey_deleted_key() {
                 private_key_id,
             )
             .unwrap();
-            let resp = helper_get_priv_key(dev, Some(session_id), private_key_id);
+            let resp = helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                private_key_id,
+            );
             assert!(matches!(
                 resp,
                 Err(DdiError::DdiStatus(DdiStatus::KeyNotFound))
@@ -190,9 +207,15 @@ fn test_ecc_get_privkey_no_session() {
             }
 
             let private_key_id = generate_ecc_key(dev, session_id).0;
-            helper_get_priv_key(dev, Some(session_id), private_key_id).unwrap();
+            helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                private_key_id,
+            )
+            .unwrap();
 
-            let resp = helper_get_priv_key(dev, None, private_key_id);
+            let resp = helper_get_priv_key(dev, None, Some(selected_api_rev()), private_key_id);
 
             assert!(resp.is_err(), "resp {:?}", resp);
             assert!(
@@ -218,9 +241,15 @@ fn test_ecc_get_privkey_incorrect_session() {
             }
 
             let private_key_id = generate_ecc_key(dev, session_id).0;
-            helper_get_priv_key(dev, Some(session_id), private_key_id).unwrap();
+            helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                private_key_id,
+            )
+            .unwrap();
 
-            let resp = helper_get_priv_key(dev, Some(20), private_key_id);
+            let resp = helper_get_priv_key(dev, Some(20), Some(selected_api_rev()), private_key_id);
             assert!(matches!(
                 resp,
                 Err(DdiError::DdiStatus(

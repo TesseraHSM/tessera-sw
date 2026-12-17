@@ -257,6 +257,7 @@ fn crash_and_recover_body(ctx: &TestCtx, stage: Stage, crashed_cu: &Cell<Option<
     let resp = helper_test_action_cmd(
         ctx.dev(),
         cu.session_id,
+        ctx.dev().mbor_api_rev(),
         TestActionRequest::TriggerCrash(DdiTestActionCrashReqInfo {
             crash_type: DdiTestActionCrashType::HardFault,
             cpu_id: DdiTestActionSocCpuId::Admin,

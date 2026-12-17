@@ -36,7 +36,7 @@ fn helper_get_certificate_chain(dev: &mut <DdiTest as Ddi>::Dev) -> (u8, [u8; 32
 
     // Every advertised certificate must be fetchable and non-empty.
     for cert_id in 0..num_certs {
-        let result = helper_get_certificate(dev, cert_id);
+        let result = helper_get_certificate(dev, Some(selected_api_rev()), cert_id);
         assert!(result.is_ok(), "result {:?}", result);
 
         let resp = result.unwrap();
@@ -90,7 +90,7 @@ fn test_get_cert_chain_length_multiple_times() {
             let mut previous_thumbprint = [0u8; 32];
 
             for i in 0..loop_count {
-                let result = helper_get_cert_chain_info(dev);
+                let result = helper_get_cert_chain_info(dev, Some(selected_api_rev()));
                 assert!(result.is_ok(), "result {:?}", result);
                 let resp = result.unwrap();
                 let num_certs = resp.data.num_certs;
@@ -191,7 +191,7 @@ fn test_get_cert_chain_info_multithread() {
                     let ddi = DdiTest::default();
                     let dev = ddi.open_dev(device_path.as_str()).unwrap();
 
-                    let result = helper_get_cert_chain_info(&dev);
+                    let result = helper_get_cert_chain_info(&dev, Some(selected_api_rev()));
                     assert!(result.is_ok(), "result {:?}", result);
                     let resp = result.unwrap();
                     let num_certs = resp.data.num_certs;

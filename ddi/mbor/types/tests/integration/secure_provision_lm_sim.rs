@@ -106,7 +106,7 @@ fn test_secure_provision_lm_midflow_restart() {
         let payload = build_secure_init_bk3_payload(dev, TEST_CRED_ID, TEST_CRED_PIN, &bk3);
         assert!(payload.is_ok(), "payload {payload:?}");
         let (eb, pk) = payload.unwrap();
-        let result = helper_secure_init_bk3(dev, eb, pk);
+        let result = helper_secure_init_bk3(dev, Some(selected_api_rev()), eb, pk);
         assert!(
             matches!(result, Err(DdiError::DdiStatus(DdiStatus::Bk3PinNotSet))),
             "mint-then-migrate: {result:?}"
@@ -121,7 +121,7 @@ fn test_secure_provision_lm_midflow_restart() {
         let payload = build_secure_init_bk3_payload(dev, TEST_CRED_ID, TEST_CRED_PIN, &bk3);
         assert!(payload.is_ok(), "payload {payload:?}");
         let (eb, pk) = payload.unwrap();
-        let result = helper_secure_init_bk3(dev, eb, pk);
+        let result = helper_secure_init_bk3(dev, Some(selected_api_rev()), eb, pk);
         assert!(result.is_err(), "setpin-then-migrate: {result:?}");
         assert_pin_not_set(&result.unwrap_err(), "setpin-then-migrate");
 
@@ -137,7 +137,7 @@ fn test_secure_provision_lm_midflow_restart() {
         assert!(payload.is_ok(), "payload {payload:?}");
         let (eb, pk) = payload.unwrap();
         migrate_sim(dev);
-        let result = helper_secure_init_bk3(dev, eb, pk);
+        let result = helper_secure_init_bk3(dev, Some(selected_api_rev()), eb, pk);
         assert!(
             matches!(result, Err(DdiError::DdiStatus(DdiStatus::NonceMismatch))),
             "prebuild-then-migrate: expected NonceMismatch for stale payload, got {result:?}"
@@ -146,7 +146,7 @@ fn test_secure_provision_lm_midflow_restart() {
         // no-partial-state: no partial persistent state landed on the target.
         assert!(
             matches!(
-                helper_get_sealed_bk3(dev),
+                helper_get_sealed_bk3(dev, Some(selected_api_rev())),
                 Err(DdiError::DdiStatus(DdiStatus::Bk3NotSecurelyProvisioned))
             ),
             "get_sealed_bk3 must stay gated while un-provisioned"
@@ -166,7 +166,7 @@ fn test_secure_provision_lm_midflow_restart() {
 
         // persist-identical: the completed provisioning migrates intact.
         migrate_sim(dev);
-        let sealed_after = helper_get_sealed_bk3(dev);
+        let sealed_after = helper_get_sealed_bk3(dev, Some(selected_api_rev()));
         assert!(sealed_after.is_ok(), "sealed_after {sealed_after:?}");
         let sealed_after = sealed_after.unwrap().data.sealed_bk3.as_slice().to_vec();
         assert_eq!(
@@ -184,7 +184,7 @@ fn test_secure_provision_lm_midflow_restart() {
         );
 
         // One-shot: re-sealing the migrated partition is rejected.
-        let reseal = helper_set_sealed_bk3(dev, sealed_after.clone());
+        let reseal = helper_set_sealed_bk3(dev, Some(selected_api_rev()), sealed_after.clone());
         assert!(
             matches!(
                 reseal,
@@ -216,7 +216,7 @@ fn test_secure_provision_lm_completed_survives() {
         // test does not depend on prior firmware/test state. An unexpected
         // GetSealedBk3 status fails loudly in bk3_state.
         let sealed_before = match bk3_state(dev) {
-            Bk3State::Sealed => helper_get_sealed_bk3(dev)
+            Bk3State::Sealed => helper_get_sealed_bk3(dev, Some(selected_api_rev()))
                 .expect("sealed BK3 present")
                 .data
                 .sealed_bk3
@@ -242,7 +242,7 @@ fn test_secure_provision_lm_completed_survives() {
         migrate_sim(dev);
 
         // persist-identical: the persistent store survives the migration byte-identical.
-        let sealed_after = helper_get_sealed_bk3(dev);
+        let sealed_after = helper_get_sealed_bk3(dev, Some(selected_api_rev()));
         assert!(sealed_after.is_ok(), "sealed_after {sealed_after:?}");
         let sealed_after = sealed_after.unwrap().data.sealed_bk3.as_slice().to_vec();
         assert_eq!(
@@ -256,7 +256,7 @@ fn test_secure_provision_lm_completed_survives() {
         );
 
         // One-shot: re-sealing the migrated partition is rejected.
-        let reseal = helper_set_sealed_bk3(dev, sealed_after.clone());
+        let reseal = helper_set_sealed_bk3(dev, Some(selected_api_rev()), sealed_after.clone());
         assert!(
             matches!(
                 reseal,

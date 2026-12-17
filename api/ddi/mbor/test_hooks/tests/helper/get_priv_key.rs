@@ -90,7 +90,8 @@ pub(super) fn retrieve_private_key(
     session_id: u16,
     key_id: u16,
 ) -> (DdiKeyType, Vec<u8>) {
-    let resp = helper_get_priv_key(dev, Some(session_id), key_id).unwrap();
+    let resp =
+        helper_get_priv_key(dev, Some(session_id), Some(selected_api_rev()), key_id).unwrap();
     (
         resp.data.key_kind,
         resp.data.key_data.data()[..resp.data.key_data.len()].to_vec(),

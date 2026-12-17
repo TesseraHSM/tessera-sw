@@ -130,7 +130,7 @@ impl Drop for HardwareTestLock {
 /// When it returns `true`, the test can treat its test-hook commands as
 /// supported.
 pub fn has_test_capabilities(dev: &<DdiTest as Ddi>::Dev, session_id: u16, required: u32) -> bool {
-    let caps = helper_test_capabilities(dev, session_id);
+    let caps = helper_test_capabilities(dev, session_id, Some(selected_api_rev()));
     if matches!(caps, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))) {
         println!("Skipped: firmware has no test hooks (TestCapabilities answered UnsupportedCmd).");
         return false;
@@ -232,8 +232,13 @@ pub fn common_cleanup(
 /// Sign the device's attestation public key with the test POTA key to
 /// produce the POTA endorsement `(signature, pota_pub_key)` pair.
 pub fn helper_get_pota_endorsement(dev: &<DdiTest as Ddi>::Dev) -> (Vec<u8>, Vec<u8>) {
-    let get_cert_chain_info = helper_get_cert_chain_info(dev).unwrap();
-    let cert_resp = helper_get_certificate(dev, get_cert_chain_info.data.num_certs - 1).unwrap();
+    let get_cert_chain_info = helper_get_cert_chain_info(dev, Some(selected_api_rev())).unwrap();
+    let cert_resp = helper_get_certificate(
+        dev,
+        Some(selected_api_rev()),
+        get_cert_chain_info.data.num_certs - 1,
+    )
+    .unwrap();
     let cert = cert_resp.data.certificate.as_slice();
     let cert = X509Certificate::from_der(cert).unwrap();
     let cert_pub_key_der = cert.get_public_key_der().unwrap();
@@ -275,7 +280,7 @@ pub fn helper_common_establish_credential_no_unwrap(
         .encrypt_establish_credential(id, pin, nonce)
         .unwrap();
 
-    let masked_bk3 = helper_get_or_init_bk3(dev);
+    let masked_bk3 = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
     let (signature, pota_pub_key) = helper_get_pota_endorsement(dev);
 
     let _ = helper_establish_credential(

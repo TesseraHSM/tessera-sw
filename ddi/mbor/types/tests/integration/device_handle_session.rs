@@ -74,8 +74,7 @@ fn test_device_handle_session_open_session_twice() {
             assert!(resp.hdr.sess_id.is_some());
             assert_eq!(resp.hdr.op, DdiOp::OpenSession);
             assert_eq!(resp.hdr.status, DdiStatus::Success);
-            assert_eq!(resp.hdr.rev.unwrap().major, 1);
-            assert_eq!(resp.hdr.rev.unwrap().minor, 0);
+            assert_eq!(resp.hdr.rev, Some(selected_api_rev()));
 
             // now try to open another session on the same device handle
             let (encrypted_credential, pub_key) = encrypt_userid_pin_for_open_session(

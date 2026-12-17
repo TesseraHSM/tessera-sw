@@ -186,14 +186,14 @@ pub fn helper_verify_cert_chain(collaterals: &[Vec<u8>]) -> Result<bool, X509Cer
 
 #[allow(dead_code)]
 pub fn helper_get_partition_id_pub_key(dev: &mut <DdiTest as Ddi>::Dev) -> Vec<u8> {
-    let result = helper_get_cert_chain_info(dev);
+    let result = helper_get_cert_chain_info(dev, Some(selected_api_rev()));
     assert!(result.is_ok(), "result {:?}", result);
     let resp = result.unwrap();
 
     let num_certs = resp.data.num_certs;
 
     // The leaf certificate is the partition ID cert
-    let result = helper_get_certificate(dev, num_certs - 1);
+    let result = helper_get_certificate(dev, Some(selected_api_rev()), num_certs - 1);
     assert!(result.is_ok(), "result {:?}", result);
     let resp = result.unwrap();
 
@@ -258,7 +258,7 @@ pub fn helper_key_signature_verification(
 
 #[allow(dead_code)]
 pub fn helper_get_cert_chain_info_data(dev: &mut <DdiTest as Ddi>::Dev) -> (u8, [u8; 32]) {
-    let result = helper_get_cert_chain_info(dev);
+    let result = helper_get_cert_chain_info(dev, Some(selected_api_rev()));
     assert!(result.is_ok(), "result {:?}", result);
     let resp = result.unwrap();
     let num_certs = resp.data.num_certs;
@@ -279,7 +279,7 @@ pub fn helper_verify_leaf_cert(
     //    cert id is 0 to num_certs - 1.
     // 3. Gets the partition id cert using DDI command GetCertificate which is the last cert in the chain
 
-    let result = helper_get_cert_chain_info(dev);
+    let result = helper_get_cert_chain_info(dev, Some(selected_api_rev()));
     assert!(result.is_ok(), "result {:?}", result);
 
     let resp = result.unwrap();
@@ -287,7 +287,7 @@ pub fn helper_verify_leaf_cert(
 
     let mut cert_chain: Vec<Vec<u8>> = Vec::with_capacity(num_certs as usize);
     for i in 0..num_certs - 1 {
-        let result = helper_get_certificate(dev, i);
+        let result = helper_get_certificate(dev, Some(selected_api_rev()), i);
         assert!(result.is_ok(), "result {:?}", result);
 
         let resp = result.unwrap();
@@ -305,9 +305,14 @@ pub fn helper_verify_leaf_cert(
 }
 
 pub fn helper_get_pota_endorsement(dev: &<DdiTest as Ddi>::Dev) -> (Vec<u8>, Vec<u8>) {
-    let get_cert_chain_info = helper_get_cert_chain_info(dev).unwrap();
+    let get_cert_chain_info = helper_get_cert_chain_info(dev, Some(selected_api_rev())).unwrap();
     // Get last cert
-    let cert_resp = helper_get_certificate(dev, get_cert_chain_info.data.num_certs - 1).unwrap();
+    let cert_resp = helper_get_certificate(
+        dev,
+        Some(selected_api_rev()),
+        get_cert_chain_info.data.num_certs - 1,
+    )
+    .unwrap();
     let cert = cert_resp.data.certificate.as_slice();
     let cert = X509Certificate::from_der(cert).unwrap();
     let cert_pub_key_der = cert.get_public_key_der().unwrap();
@@ -352,7 +357,7 @@ pub fn helper_common_establish_credential_no_unwrap(
 
     let mut bk3 = vec![0u8; 48];
     Rng::rand_bytes(&mut bk3).unwrap();
-    let masked_bk3 = helper_get_or_init_bk3(dev);
+    let masked_bk3 = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
 
     let (signature, pota_pub_key) = helper_get_pota_endorsement(dev);
 
@@ -487,7 +492,7 @@ pub fn common_setup_for_lm(
 
     // Set Device Kind
 
-    let masked_bk3 = helper_get_or_init_bk3(&setup_dev);
+    let masked_bk3 = helper_get_or_init_bk3(&setup_dev, Some(selected_api_rev()));
 
     let mut random_seed = vec![0u8; 48];
     Rng::rand_bytes(&mut random_seed).unwrap();
@@ -553,7 +558,7 @@ pub fn helper_common_establish_credential(
         .encrypt_establish_credential(id, pin, nonce)
         .unwrap();
 
-    let masked_bk3 = helper_get_or_init_bk3(dev);
+    let masked_bk3 = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
 
     let (signature, pota_pub_key) = helper_get_pota_endorsement(dev);
 
@@ -1439,7 +1444,7 @@ pub fn is_unsupported_cmd(err: &DdiError) -> bool {
 /// otherwise it errors (`Bk3NotSecurelyProvisioned` / `SealedBk3NotPresent`).
 #[allow(dead_code)]
 pub fn is_bk3_sealed(dev: &<DdiTest as Ddi>::Dev) -> bool {
-    helper_get_sealed_bk3(dev).is_ok()
+    helper_get_sealed_bk3(dev, Some(selected_api_rev())).is_ok()
 }
 
 /// The partition's BK3 provisioning state, derived from the single
@@ -1470,7 +1475,7 @@ pub enum Bk3State {
 /// being silently treated as fresh or not-sealed.
 #[allow(dead_code)]
 pub fn bk3_state(dev: &<DdiTest as Ddi>::Dev) -> Bk3State {
-    match helper_get_sealed_bk3(dev) {
+    match helper_get_sealed_bk3(dev, Some(selected_api_rev())) {
         Ok(_) => Bk3State::Sealed,
         Err(DdiError::DdiStatus(DdiStatus::Bk3NotSecurelyProvisioned)) => Bk3State::Fresh,
         Err(DdiError::DdiStatus(DdiStatus::SealedBk3NotPresent)) => Bk3State::Unsealed,
@@ -1507,7 +1512,7 @@ pub fn set_init_bk3_pin(
         ecred.is_ok(),
         "encrypt_establish_credential failed: {ecred:?}"
     );
-    helper_set_init_bk3_pin(dev, ecred.unwrap(), pub_key)?;
+    helper_set_init_bk3_pin(dev, Some(selected_api_rev()), ecred.unwrap(), pub_key)?;
     Ok(())
 }
 
@@ -1552,7 +1557,7 @@ pub fn secure_provision_bk3(
 ) -> Result<DdiSecureInitBk3CmdResp, DdiError> {
     set_init_bk3_pin(dev, id, pin)?;
     let (encrypted_bk3, pub_key) = build_secure_init_bk3_payload(dev, id, pin, bk3)?;
-    helper_secure_init_bk3(dev, encrypted_bk3, pub_key)
+    helper_secure_init_bk3(dev, Some(selected_api_rev()), encrypted_bk3, pub_key)
 }
 
 /// Securely provision a fresh partition (`set_init_bk3_pin` + `secure_init_bk3`)
@@ -1579,8 +1584,8 @@ pub fn secure_bk3_provision_and_seal(
         "masked_bk3 length {} is outside the expected range",
         masked_bk3.len()
     );
-    helper_set_sealed_bk3(dev, masked_bk3.clone())?;
-    let sealed = helper_get_sealed_bk3(dev)?
+    helper_set_sealed_bk3(dev, Some(selected_api_rev()), masked_bk3.clone())?;
+    let sealed = helper_get_sealed_bk3(dev, Some(selected_api_rev()))?
         .data
         .sealed_bk3
         .as_slice()

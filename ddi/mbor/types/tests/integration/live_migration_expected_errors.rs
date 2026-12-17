@@ -54,7 +54,7 @@ fn test_establish_credential_after_lm() {
             result
         );
 
-        let masked_bk3 = helper_get_or_init_bk3(dev);
+        let masked_bk3 = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
 
         // Confirm fails with NonceMismatch
         let resp = helper_establish_credential(
@@ -221,7 +221,7 @@ fn test_get_cert_info_after_lm() {
             result
         );
 
-        let resp = helper_get_cert_chain_info(dev);
+        let resp = helper_get_cert_chain_info(dev, Some(selected_api_rev()));
 
         assert!(resp.is_ok(), "resp {:?}", resp);
     });
@@ -230,7 +230,7 @@ fn test_get_cert_info_after_lm() {
 #[test(api_rev_at_most(1, 1))]
 fn test_get_cert_after_lm() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _session_id| {
-        let cert_info = helper_get_cert_chain_info(dev).unwrap();
+        let cert_info = helper_get_cert_chain_info(dev, Some(selected_api_rev())).unwrap();
 
         // Execute NSSR to simulate live migration
         let result = dev.erase();
@@ -240,7 +240,8 @@ fn test_get_cert_after_lm() {
             result
         );
 
-        let resp = helper_get_certificate(dev, cert_info.data.num_certs - 1);
+        let resp =
+            helper_get_certificate(dev, Some(selected_api_rev()), cert_info.data.num_certs - 1);
 
         assert!(resp.is_ok(), "resp {:?}", resp);
     });

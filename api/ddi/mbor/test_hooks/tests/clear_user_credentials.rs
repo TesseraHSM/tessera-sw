@@ -54,8 +54,12 @@ fn test_part_prov_only_once() {
             );
             assert!(resp.is_ok(), "resp {:?}", resp);
 
-            let resp =
-                helper_test_action_cmd(dev, session_id, TestActionRequest::ClearUserCredentials);
+            let resp = helper_test_action_cmd(
+                dev,
+                session_id,
+                Some(selected_api_rev()),
+                TestActionRequest::ClearUserCredentials,
+            );
 
             let resp = resp.unwrap();
             assert_eq!(resp.hdr.sess_id, Some(session_id));

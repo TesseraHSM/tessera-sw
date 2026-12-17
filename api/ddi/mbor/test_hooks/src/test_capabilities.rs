@@ -8,6 +8,7 @@
 //! with a `TEST_CAP_*` bitmap in the response `result`. A production image
 //! has no `TestAction` and answers `UnsupportedCmd`.
 
+use tsra_ddi_mbor_types::DdiApiRev;
 use tsra_ddi_mbor_types::MborError;
 
 use crate::helper_test_action_cmd;
@@ -29,8 +30,9 @@ pub const TEST_CAP_FIPS_VALIDATION_HOOKS: u32 = 1 << 1;
 pub fn helper_test_capabilities(
     dev: &<tsra_ddi::TsraDdi as tsra_ddi::Ddi>::Dev,
     session_id: u16,
+    rev: Option<DdiApiRev>,
 ) -> tsra_ddi::DdiResult<u32> {
-    let resp = helper_test_action_cmd(dev, session_id, TestActionRequest::TestCapabilities)?;
+    let resp = helper_test_action_cmd(dev, session_id, rev, TestActionRequest::TestCapabilities)?;
     resp.data
         .result
         .ok_or(tsra_ddi::DdiError::MborError(MborError::DecodeError))

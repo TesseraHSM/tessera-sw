@@ -38,7 +38,14 @@ fn test_raw_key_import_invalid_session() {
 
             let key = [0x5au8; 32];
             let properties = helper_key_properties(DdiKeyUsage::Derive, DdiKeyAvailability::App);
-            let resp = helper_raw_key_import(dev, Some(5), &key, DdiKeyType::Secret256, properties);
+            let resp = helper_raw_key_import(
+                dev,
+                Some(5),
+                Some(selected_api_rev()),
+                &key,
+                DdiKeyType::Secret256,
+                properties,
+            );
 
             assert!(matches!(
                 resp,
@@ -344,6 +351,7 @@ fn test_raw_key_import_unwrapping_key() {
             let resp = helper_raw_key_import(
                 dev,
                 Some(session_id),
+                Some(selected_api_rev()),
                 &key,
                 DdiKeyType::Rsa2kPrivate,
                 properties,
@@ -486,7 +494,14 @@ fn test_raw_key_import_no_session() {
 
             let key = [0x5au8; 32];
             let properties = helper_key_properties(DdiKeyUsage::Derive, DdiKeyAvailability::App);
-            let resp = helper_raw_key_import(dev, None, &key, DdiKeyType::Secret256, properties);
+            let resp = helper_raw_key_import(
+                dev,
+                None,
+                Some(selected_api_rev()),
+                &key,
+                DdiKeyType::Secret256,
+                properties,
+            );
 
             assert!(
                 matches!(
@@ -560,6 +575,7 @@ fn test_raw_key_import_fixed_hmac_masked_key_round_trip_normalizes_type() {
             let imported = helper_raw_key_import(
                 dev,
                 Some(session_id),
+                Some(selected_api_rev()),
                 &key,
                 DdiKeyType::HmacSha256,
                 properties,
@@ -579,10 +595,14 @@ fn test_raw_key_import_fixed_hmac_masked_key_round_trip_normalizes_type() {
             assert!(bulk_key_id.is_none());
             assert!(public_key.is_none());
 
-            let stored =
-                tsra_ddi_mbor_test_hooks::helper_get_priv_key(dev, Some(session_id), key_id)
-                    .unwrap()
-                    .data;
+            let stored = tsra_ddi_mbor_test_hooks::helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                key_id,
+            )
+            .unwrap()
+            .data;
             assert_eq!(stored.key_kind, DdiKeyType::VarHmac256);
             assert_eq!(stored.key_data.as_slice(), key);
         },
@@ -610,7 +630,14 @@ fn test_raw_key_import_fixed_hmac_rejects_noncanonical_lengths() {
                 (DdiKeyType::HmacSha512, 65),
             ] {
                 let key = vec![0x5au8; invalid_len];
-                let resp = helper_raw_key_import(dev, Some(session_id), &key, key_type, properties);
+                let resp = helper_raw_key_import(
+                    dev,
+                    Some(session_id),
+                    Some(selected_api_rev()),
+                    &key,
+                    key_type,
+                    properties,
+                );
                 assert!(
                     matches!(resp, Err(DdiError::DdiStatus(DdiStatus::InvalidArg))),
                     "{key_type:?} must reject {invalid_len}-byte input: {resp:?}",
@@ -657,6 +684,7 @@ fn test_raw_key_import_rsa2k_rejects_replacement() {
             helper_raw_key_import(
                 dev,
                 Some(session_id),
+                Some(selected_api_rev()),
                 &key,
                 DdiKeyType::Rsa2kPrivate,
                 properties,
@@ -667,6 +695,7 @@ fn test_raw_key_import_rsa2k_rejects_replacement() {
             let resp = helper_raw_key_import(
                 dev,
                 Some(session_id),
+                Some(selected_api_rev()),
                 &key,
                 DdiKeyType::Rsa2kPrivate,
                 properties,

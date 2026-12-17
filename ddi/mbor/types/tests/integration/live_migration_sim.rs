@@ -292,8 +292,8 @@ fn test_live_migration_sealed_bk3() {
             // sealed BK3 if it has already been provisioned. With TPM-sourced
             // keys the helper returns the unsealed BK3, so read the sealed
             // blob back.
-            helper_get_or_init_bk3(dev);
-            let sealed_bk3 = helper_get_sealed_bk3(dev)
+            helper_get_or_init_bk3(dev, Some(selected_api_rev()));
+            let sealed_bk3 = helper_get_sealed_bk3(dev, Some(selected_api_rev()))
                 .expect("sealed BK3 before migration")
                 .data
                 .sealed_bk3;
@@ -309,7 +309,11 @@ fn test_live_migration_sealed_bk3() {
 
             // The sealed BK3 is part of the migrated state: the partition
             // still holds it, so it cannot be set again.
-            let set_result = helper_set_sealed_bk3(dev, sealed_bk3.as_slice().to_vec());
+            let set_result = helper_set_sealed_bk3(
+                dev,
+                Some(selected_api_rev()),
+                sealed_bk3.as_slice().to_vec(),
+            );
             assert!(
                 matches!(
                     set_result,
@@ -319,7 +323,7 @@ fn test_live_migration_sealed_bk3() {
                 set_result
             );
 
-            let sealed_bk3_after = helper_get_sealed_bk3(dev);
+            let sealed_bk3_after = helper_get_sealed_bk3(dev, Some(selected_api_rev()));
             assert!(
                 sealed_bk3_after.is_ok(),
                 "Failed to get sealed BK3 after migration: {:?}",

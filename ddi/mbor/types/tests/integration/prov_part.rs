@@ -37,7 +37,7 @@ fn test_part_prov_test_provisioning() {
 
         let mut bk3 = vec![0u8; 48];
         Rng::rand_bytes(&mut bk3).unwrap();
-        let masked_bk3 = helper_get_or_init_bk3(&dev);
+        let masked_bk3 = helper_get_or_init_bk3(&dev, Some(selected_api_rev()));
 
         assert!(verify_iv_not_default_from_masked_key(masked_bk3.as_slice()).unwrap_or(false));
 

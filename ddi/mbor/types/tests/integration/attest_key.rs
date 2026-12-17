@@ -840,7 +840,7 @@ pub(crate) fn helper_get_cert_chain(dev: &mut <DdiTest as Ddi>::Dev) -> Vec<Vec<
     //    cert id is 0 to num_certs - 1.
     // 3. Gets the partition id cert using DDI command GetCertificate which is the last cert in the chain
 
-    let result = helper_get_cert_chain_info(dev);
+    let result = helper_get_cert_chain_info(dev, Some(selected_api_rev()));
     assert!(result.is_ok(), "result {:?}", result);
 
     let resp = result.unwrap();
@@ -848,7 +848,7 @@ pub(crate) fn helper_get_cert_chain(dev: &mut <DdiTest as Ddi>::Dev) -> Vec<Vec<
 
     let mut cert_chain: Vec<Vec<u8>> = Vec::with_capacity(num_certs as usize);
     for i in 0..num_certs {
-        let result = helper_get_certificate(dev, i);
+        let result = helper_get_certificate(dev, Some(selected_api_rev()), i);
         assert!(result.is_ok(), "result {:?}", result);
 
         let resp = result.unwrap();

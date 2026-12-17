@@ -109,6 +109,7 @@ fn send_negative_self_test(device_path: String, test_id: u32) {
     let resp = helper_test_action_cmd(
         &dev,
         session_id,
+        Some(selected_api_rev()),
         TestActionRequest::ExecuteNegativeSelfTest(test_id),
     );
     assert!(resp.is_ok(), "resp {:?}", resp);

@@ -84,11 +84,15 @@ pub fn fuzz_ddi_establish_credential(input: FuzzInput) {
     }
 
     if input.use_valid_pota_sig {
-        let get_cert_chain_info =
-            tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(&dev).unwrap();
+        let get_cert_chain_info = tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(
+            &dev,
+            Some(DdiApiRev { major: 1, minor: 0 }),
+        )
+        .unwrap();
         // Get last cert
         let cert_resp = tsra_ddi_mbor_test_helpers::helper_get_certificate(
             &dev,
+            Some(DdiApiRev { major: 1, minor: 0 }),
             get_cert_chain_info.data.num_certs - 1,
         )
         .unwrap();

@@ -8,6 +8,7 @@
 
 use tsra_ddi_mbor_codec::MborEncode;
 use tsra_ddi_mbor_codec::MborEncodeError;
+use tsra_ddi_mbor_types::DdiApiRev;
 
 use crate::common::*;
 
@@ -168,6 +169,7 @@ impl TryFrom<TestActionRequest> for DdiTestActionReq {
 pub fn helper_test_action_cmd(
     dev: &<tsra_ddi::TsraDdi as tsra_ddi::Ddi>::Dev,
     session_id: u16,
+    rev: Option<DdiApiRev>,
     request: TestActionRequest,
 ) -> tsra_ddi::DdiResult<DdiTestActionCmdResp> {
     use tsra_ddi::DdiDev;
@@ -175,7 +177,7 @@ pub fn helper_test_action_cmd(
 
     let data = DdiTestActionReq::try_from(request).map_err(|_| DdiError::InvalidParameter)?;
     let req = DdiTestActionCmdReq {
-        hdr: test_action_header(Some(session_id)),
+        hdr: test_action_header(Some(session_id), rev),
         data,
         ext: None,
     };

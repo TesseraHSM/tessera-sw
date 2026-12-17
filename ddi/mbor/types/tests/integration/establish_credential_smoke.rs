@@ -39,7 +39,7 @@ fn helper_smoke_establish_credential(
     encrypted_credential: DdiEncryptedEstablishCredential,
     pub_key: DdiDerPublicKey,
 ) -> Result<DdiEstablishCredentialCmdResp, DdiError> {
-    let masked_bk3 = helper_get_or_init_bk3(dev);
+    let masked_bk3 = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
     let (signature, pota_pub_key) = helper_get_pota_endorsement(dev);
 
     helper_establish_credential(

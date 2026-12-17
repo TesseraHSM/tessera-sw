@@ -1182,10 +1182,14 @@ pub fn helper_common_establish_credential_no_unwrap(
 
     let masked_bk3 = helper_get_or_init_bk3(dev);
 
-    let get_cert_chain_info = tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(dev)?;
+    let get_cert_chain_info = tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(
+        dev,
+        Some(DdiApiRev { major: 1, minor: 0 }),
+    )?;
     // Get last cert
     let cert_resp = tsra_ddi_mbor_test_helpers::helper_get_certificate(
         dev,
+        Some(DdiApiRev { major: 1, minor: 0 }),
         get_cert_chain_info.data.num_certs - 1,
     )
     .unwrap();
@@ -1257,10 +1261,15 @@ pub fn helper_common_establish_credential(
     tsra_crypto::Rng::rand_bytes(&mut bk3).unwrap();
     let masked_bk3 = helper_get_or_init_bk3(dev);
 
-    let get_cert_chain_info = tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(dev).unwrap();
+    let get_cert_chain_info = tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(
+        dev,
+        Some(DdiApiRev { major: 1, minor: 0 }),
+    )
+    .unwrap();
     // Get last cert
     let cert_resp = tsra_ddi_mbor_test_helpers::helper_get_certificate(
         dev,
+        Some(DdiApiRev { major: 1, minor: 0 }),
         get_cert_chain_info.data.num_certs - 1,
     )
     .unwrap();
