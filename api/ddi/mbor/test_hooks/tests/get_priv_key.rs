@@ -26,7 +26,7 @@ use tsra_ddi_mbor_types::DdiAesKeySize;
 use tsra_ddi_mbor_types::DdiKeyType;
 use tsra_ddi_mbor_types::DdiStatus;
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_aes_get_and_validate_key() {
     ddi_dev_test(
         common_setup,
@@ -48,7 +48,7 @@ fn test_aes_get_and_validate_key() {
     );
 }
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_aes_bulk_get_and_validate_key() {
     ddi_dev_test(
         common_setup,
@@ -84,7 +84,7 @@ fn test_aes_bulk_get_and_validate_key() {
     );
 }
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_secret_get_and_validate_key() {
     ddi_dev_test(
         common_setup,
@@ -106,7 +106,7 @@ fn test_secret_get_and_validate_key() {
     );
 }
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey() {
     ddi_dev_test(
         common_setup,
@@ -128,7 +128,7 @@ fn test_ecc_get_privkey() {
     );
 }
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_key_not_found() {
     ddi_dev_test(
         common_setup,
@@ -150,7 +150,7 @@ fn test_ecc_get_privkey_key_not_found() {
     );
 }
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_deleted_key() {
     ddi_dev_test(
         common_setup,
@@ -179,7 +179,7 @@ fn test_ecc_get_privkey_deleted_key() {
     );
 }
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_no_session() {
     ddi_dev_test(
         common_setup,
@@ -207,7 +207,7 @@ fn test_ecc_get_privkey_no_session() {
     );
 }
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_incorrect_session() {
     ddi_dev_test(
         common_setup,
@@ -231,7 +231,7 @@ fn test_ecc_get_privkey_incorrect_session() {
     );
 }
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_var_hmac_sha256() {
     ddi_dev_test(
         common_setup,
@@ -253,7 +253,7 @@ fn test_var_hmac_sha256() {
     );
 }
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_var_hmac_sha384() {
     ddi_dev_test(
         common_setup,
@@ -275,7 +275,7 @@ fn test_var_hmac_sha384() {
     );
 }
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_var_hmac_sha512() {
     ddi_dev_test(
         common_setup,

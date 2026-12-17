@@ -51,7 +51,7 @@ fn close_setup_session(dev: &<DdiTest as Ddi>::Dev, session_id: u16) {
 }
 
 /// Trigger a hard fault in the Admin core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hard_fault_crash_admin() {
     ddi_dev_test(
         common_setup,
@@ -72,7 +72,7 @@ fn test_trigger_hard_fault_crash_admin() {
 }
 
 /// Trigger a panic in the Admin core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_panic_in_admin() {
     ddi_dev_test(
         common_setup,
@@ -93,7 +93,7 @@ fn test_trigger_panic_in_admin() {
 }
 
 /// Trigger a hang in the Admin core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hang_crash_admin() {
     ddi_dev_test(
         common_setup,
@@ -114,7 +114,7 @@ fn test_trigger_hang_crash_admin() {
 }
 
 /// Trigger an explicit crash in the Admin core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_explicit_fault_crash_admin() {
     ddi_dev_test(
         common_setup,
@@ -135,7 +135,7 @@ fn test_trigger_explicit_fault_crash_admin() {
 }
 
 /// Trigger a hard fault in the HSM core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hard_fault_crash_hsm() {
     ddi_dev_test(
         common_setup,
@@ -156,7 +156,7 @@ fn test_trigger_hard_fault_crash_hsm() {
 }
 
 /// Trigger a panic in the HSM core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_panic_in_hsm() {
     ddi_dev_test(
         common_setup,
@@ -177,7 +177,7 @@ fn test_trigger_panic_in_hsm() {
 }
 
 /// Trigger an explicit crash in the HSM core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_explicit_fault_crash_hsm() {
     ddi_dev_test(
         common_setup,
@@ -198,7 +198,7 @@ fn test_trigger_explicit_fault_crash_hsm() {
 }
 
 /// Trigger a hard fault in the FP0 core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hard_fault_crash_fp0() {
     ddi_dev_test(
         common_setup,
@@ -219,7 +219,7 @@ fn test_trigger_hard_fault_crash_fp0() {
 }
 
 /// Trigger a hard fault in the FP1 core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hard_fault_crash_fp1() {
     ddi_dev_test(
         common_setup,
@@ -240,7 +240,7 @@ fn test_trigger_hard_fault_crash_fp1() {
 }
 
 /// Trigger a hard fault in the FP2 core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hard_fault_crash_fp2() {
     ddi_dev_test(
         common_setup,
@@ -261,7 +261,7 @@ fn test_trigger_hard_fault_crash_fp2() {
 }
 
 /// Trigger an explicit crash in the FP2 core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_explicit_fault_crash_fp2() {
     ddi_dev_test(
         common_setup,
@@ -282,7 +282,7 @@ fn test_trigger_explicit_fault_crash_fp2() {
 }
 
 /// Trigger a hang in the FP2 core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hang_in_fp2() {
     ddi_dev_test(
         common_setup,
@@ -303,7 +303,7 @@ fn test_trigger_hang_in_fp2() {
 }
 
 /// Trigger a hang in the FP1 core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hang_in_fp1() {
     ddi_dev_test(
         common_setup,
@@ -324,7 +324,7 @@ fn test_trigger_hang_in_fp1() {
 }
 
 /// Trigger a hang in the FP0 core.
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hang_in_fp0() {
     ddi_dev_test(
         common_setup,

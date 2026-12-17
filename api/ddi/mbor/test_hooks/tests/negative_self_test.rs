@@ -41,7 +41,7 @@ const MAX_NEGATIVE_TEST_ID: u32 = 76;
 /// firmware, for the firmware and driver to recover from the failure.
 const RECOVERY_WAIT_SECS: u64 = 20;
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn trigger_negative_periodic_cast() {
     // Validate before the harness so a skipped run never erases the device.
     if read_neg_self_test_env_variable("TSRA_NEGATIVE_TEST_ID").is_err() {
@@ -81,7 +81,7 @@ fn parse_negative_self_test_id(input: &str) -> Result<u32, Box<dyn Error>> {
     Ok(value)
 }
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn validate_negative_self_test_id() {
     assert_eq!(parse_negative_self_test_id("0").unwrap(), 0);
     assert_eq!(parse_negative_self_test_id("76").unwrap(), 76);

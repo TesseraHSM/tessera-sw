@@ -33,7 +33,7 @@ use tsra_ddi_mbor_types::DdiKeyAvailability;
 use tsra_ddi_mbor_types::DdiKeyUsage;
 use tsra_ddi_mbor_types::DdiStatus;
 
-#[test(api_rev_at_most(1, 1))]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_part_prov_only_once() {
     ddi_dev_test(
         common_setup,

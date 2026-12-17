@@ -135,7 +135,8 @@ and is skipped (reported as passed):
 ```
 
 A skipped `#[should_panic]` test panics instead, so it still passes; it can't
-give `expected`. CI runs the MBOR tests unpinned (1.1) and pinned to 1.0:
+give `expected`. The MBOR test hooks tests need exactly 1.1. CI runs the
+MBOR tests unpinned (1.1), and the MBOR types tests also pinned to 1.0:
 
 ```bash
 cargo xtask nextest --transport sock --api-rev 1_0 --package tsra_ddi_mbor_types

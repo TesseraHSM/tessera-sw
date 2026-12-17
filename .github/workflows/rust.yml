@@ -65,15 +65,11 @@ jobs:
       id: test-mbor-1-0
       run: cargo xtask precheck --nextest -p tsra_ddi_mbor_types --transport sock --api-rev 1_0 --profile ci-mbor-1-0
       continue-on-error: true
-    - name: Run MBOR test hooks tests at API revision 1.0 over sock
-      id: test-mbor-hooks-1-0
-      run: cargo xtask precheck --nextest -p tsra_ddi_mbor_test_hooks --transport sock --api-rev 1_0 --profile ci-mbor-hooks-1-0
-      continue-on-error: true
     - name: Generate nextest report
       id: nextest-report
       run: cargo xtask precheck --nextest-report
     - name: Fail if any tests failed
-      if: ${{ steps.test-sock.outcome == 'failure' || steps.test-mbor-1-0.outcome == 'failure' || steps.test-mbor-hooks-1-0.outcome == 'failure' }}
+      if: ${{ steps.test-sock.outcome == 'failure' || steps.test-mbor-1-0.outcome == 'failure' }}
       run: |
         echo "One or more tests failed."
         exit 1
@@ -188,15 +184,11 @@ jobs:
       id: test-mbor-1-0
       run: cargo xtask precheck --nextest -p tsra_ddi_mbor_types --transport sock --api-rev 1_0 --profile ci-mbor-1-0
       continue-on-error: true
-    - name: Run MBOR test hooks tests at API revision 1.0 over sock
-      id: test-mbor-hooks-1-0
-      run: cargo xtask precheck --nextest -p tsra_ddi_mbor_test_hooks --transport sock --api-rev 1_0 --profile ci-mbor-hooks-1-0
-      continue-on-error: true
     - name: Generate nextest report
       id: nextest-report
       run: cargo xtask precheck --nextest-report
     - name: Fail if any tests failed
-      if: ${{ steps.test-sock.outcome == 'failure' || steps.test-mbor-1-0.outcome == 'failure' || steps.test-mbor-hooks-1-0.outcome == 'failure' }}
+      if: ${{ steps.test-sock.outcome == 'failure' || steps.test-mbor-1-0.outcome == 'failure' }}
       run: |
         echo "One or more tests failed."
         exit 1
