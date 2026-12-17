@@ -2424,6 +2424,95 @@ pub fn simulator_factory_reset(dev: &<DdiTest as Ddi>::Dev) -> DdiResult<()> {
     }
 }
 
+/// Disable and re-enable the partition, as a controller reset or driver
+/// reload does. Unlike [`DdiDev::erase`] (NSSR), this is not a migration.
+#[allow(dead_code)]
+pub fn controller_reset(dev: &<DdiTest as Ddi>::Dev) -> DdiResult<()> {
+    match dev {
+        TsraDdiDev::Sock(dev) => dev.ctrl_reset(),
+        TsraDdiDev::Ioctl(dev) => dev.ctrl_reset(),
+    }
+}
+
+/// Upper bound on vault entries per table across backends (the Uno
+/// firmware has 128, the std simulator up to 256); only stops a runaway
+/// [`fill_vault_with`], since the fill itself ends at `NotEnoughSpace`.
+const MAX_VAULT_ENTRIES_PER_TABLE: usize = 256;
+
+/// Creates keys with `generate` until the device reports `NotEnoughSpace`,
+/// returning the IDs of the keys created.
+///
+/// `generate` creates one key and returns its vault key ID. The number of
+/// keys measures the free space for that kind of key, so comparing two fills
+/// detects a leak of whichever resource runs out first (vault space, or
+/// fast-path engine key slots for bulk keys). `what` names the key in panic
+/// messages. Panics on any other error, or if the vault never fills.
+#[allow(dead_code)]
+pub fn fill_vault_with(
+    dev: &<DdiTest as Ddi>::Dev,
+    what: &str,
+    mut generate: impl FnMut() -> DdiResult<u16>,
+) -> Vec<u16> {
+    let resp = helper_get_device_info(dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+    assert!(resp.is_ok(), "GetDeviceInfo failed: {resp:?}");
+    let max_keys = usize::from(resp.unwrap().data.tables) * MAX_VAULT_ENTRIES_PER_TABLE;
+
+    let mut keys = Vec::new();
+    loop {
+        match generate() {
+            Ok(key_id) => keys.push(key_id),
+            Err(DdiError::DdiStatus(DdiStatus::NotEnoughSpace)) => return keys,
+            Err(err) => panic!("{what} {} failed: {err:?}", keys.len() + 1),
+        }
+        assert!(
+            keys.len() <= max_keys,
+            "vault accepted {} {what}s without NotEnoughSpace",
+            keys.len()
+        );
+    }
+}
+
+/// Fills the vault with App-scoped P-256 signing keys; see
+/// [`fill_vault_with`].
+#[allow(dead_code)]
+pub fn fill_vault_with_app_keys(dev: &<DdiTest as Ddi>::Dev, session_id: u16) -> Vec<u16> {
+    fill_vault_with(dev, "App P-256 key", || {
+        helper_ecc_generate_key_pair(
+            dev,
+            Some(session_id),
+            Some(DdiApiRev { major: 1, minor: 0 }),
+            DdiEccCurve::P256,
+            helper_key_properties(DdiKeyUsage::SignVerify, DdiKeyAvailability::App),
+        )
+        .map(|resp| resp.data.private_key_id)
+    })
+}
+
+/// Fills the vault with App-scoped AES-256 GCM bulk keys; see
+/// [`fill_vault_with`].
+///
+/// With the `bulk_crypto` firmware each bulk key also holds a fast-path
+/// engine key slot, of which there are only a few per table, so the slots run
+/// out first; otherwise bulk keys are stored only in the vault. The caller
+/// need not know which: either limit ends the fill with `NotEnoughSpace`.
+#[allow(dead_code)]
+pub fn fill_vault_with_bulk_keys(dev: &<DdiTest as Ddi>::Dev, session_id: u16) -> Vec<u16> {
+    fill_vault_with(dev, "App AES-256 GCM bulk key", || {
+        generate_aes_bulk_256_key(dev, &session_id, DdiAesKeySize::AesGcmBulk256)
+            .map(|resp| resp.data.key_id)
+    })
+}
+
+/// Deletes every key in `keys`, panicking on failure.
+#[allow(dead_code)]
+pub fn delete_keys(dev: &<DdiTest as Ddi>::Dev, session_id: u16, keys: &[u16]) {
+    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    for &key_id in keys {
+        let resp = helper_delete_key(dev, Some(session_id), rev, key_id);
+        assert!(resp.is_ok(), "deleting key {key_id:#x} failed: {resp:?}");
+    }
+}
+
 #[cfg(test)]
 #[allow(dead_code)]
 pub fn ddi_dev_test(
