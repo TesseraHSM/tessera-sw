@@ -45,7 +45,8 @@
 //! 1. Signature verification through the PAL (ECDSA, RSA or ML-DSA)
 //! 2. Issuer↔subject name chaining (byte-exact DER comparison)
 //! 3. AKID↔SKID matching (when both present)
-//! 4. BasicConstraints cA=true for intermediate certificates
+//! 4. BasicConstraints cA=true for intermediate certificates, and no CA
+//!    leaf in an end-entity chain
 //! 5. Algorithm-specific KeyUsage restrictions and keyCertSign for CA certificates
 //! 6. Rejection of unrecognized critical extensions
 

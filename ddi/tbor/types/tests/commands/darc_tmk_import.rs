@@ -23,6 +23,9 @@
 //! * Default-PSK gate → `DefaultPskMustRotate` (dispatcher, pre-handler).
 //! * Wrong masked-key kind (an `SdSealing` key) → `UnsupportedKeyType`.
 //! * Tampered envelope/report or substituted recipient -> `InvalidArg`.
+//! * Re-signed HPKE encapsulation, ciphertext, or tag tampering → the
+//!   point-prefix `InvalidArg`, `EccPointValidationFailed`, or
+//!   `AesGcmDecryptTagDoesNotMatch`.
 //! * A generic public-key report cannot replace an operation report.
 //! * `policy` hash mismatch → `InvalidArg`.
 //! * Sender chain not anchored to the policy POTA → `InvalidArg`.
@@ -64,6 +67,7 @@ use tsra_ddi_tbor_types::SEALED_TMK_LEN;
 use tsra_ddi_tbor_types::TMK_LEN;
 
 use crate::commands::common::assert_masked_key_layout_rejected;
+use crate::commands::common::transfer_payload_range;
 use crate::commands::part_init::mach_seed;
 use crate::commands::part_init::perturb_policy_info;
 use crate::commands::sd_create_remote_backup::backing_part_policy;
@@ -77,6 +81,23 @@ const SCOPE_LOCAL: u8 = 0b011;
 
 /// P-384 coordinate length.
 const COORD_LEN: usize = 48;
+
+/// DARC transfer header built by [`seal_tmk`]: 17 bytes of magic, version,
+/// and kind fields, then the SHA-384 source and recipient key IDs.
+const TRANSFER_HEADER_LEN: usize = 17 + 2 * 48;
+
+/// Offset of the HPKE encapsulated key (`0x04 ‖ X ‖ Y`) in the transfer
+/// payload.
+const ENC_OFFSET: usize = TRANSFER_HEADER_LEN;
+
+/// Offset of the HPKE ciphertext in the transfer payload.
+const CIPHERTEXT_OFFSET: usize = ENC_OFFSET + 1 + 2 * COORD_LEN;
+
+/// Offset of the AES-256-GCM tag in the transfer payload.
+const TAG_OFFSET: usize = CIPHERTEXT_OFFSET + TMK_LEN;
+
+/// AES-256-GCM tag length.
+const TAG_LEN: usize = 16;
 
 /// A partition whose security domain has been initialized, plus the exact
 /// policy image the handler will re-verify.
@@ -174,6 +195,7 @@ fn seal_tmk(pk_r: &EccPublicKey, sk_s: &EccPrivateKey, tmk: &[u8]) -> [u8; SEALE
         .expect("signed TMK length")
 }
 
+/// A valid authenticated TMK import succeeds and produces fresh masked envelopes.
 #[test]
 fn darc_tmk_import_roundtrip() {
     let ready = sd_initialized_session();
@@ -215,6 +237,17 @@ pub(crate) fn build_valid_import(
     anchor_ca: &CaKey,
     tmk: &[u8; TMK_LEN],
 ) -> (TborDarcTmkImportReq, GeneratedChain) {
+    let (req, chain, _) = build_valid_import_with_signer(ready, anchor_ca, tmk);
+    (req, chain)
+}
+
+/// [`build_valid_import`], also returning the synthetic PID key that signed
+/// `sealed_tmk` so a test can re-sign a modified envelope.
+fn build_valid_import_with_signer(
+    ready: &SdReady,
+    anchor_ca: &CaKey,
+    tmk: &[u8; TMK_LEN],
+) -> (TborDarcTmkImportReq, GeneratedChain, EccPrivateKey) {
     let ctx = &ready.ctx;
 
     // Receiver: mint a DARC key-exchange key; keep its masked blob (the
@@ -263,7 +296,26 @@ pub(crate) fn build_valid_import(
         sealed_tmk,
         remote_cert_chain,
     };
-    (req, chain)
+    (req, chain, sk_s)
+}
+
+/// Re-sign `sealed` after `mutate` edits its transfer payload, so the
+/// change passes the outer signature and reaches HPKE validation.
+fn resign_sealed_tmk(
+    sealed: &[u8; SEALED_TMK_LEN],
+    signer: &EccPrivateKey,
+    mutate: impl FnOnce(&mut [u8]),
+) -> [u8; SEALED_TMK_LEN] {
+    let mut payload = sealed[transfer_payload_range(sealed)].to_vec();
+    assert_eq!(
+        payload.len(),
+        TAG_OFFSET + TAG_LEN,
+        "DARC transfer payload layout"
+    );
+    mutate(&mut payload);
+    crate::commands::common::sign_transfer_envelope(&payload, signer)
+        .try_into()
+        .expect("signed TMK length")
 }
 
 /// A masked key of the wrong kind is rejected with `UnsupportedKeyType`.
@@ -300,8 +352,9 @@ fn darc_tmk_import_rejects_tampered_sealed_tmk() {
     let ctx = &ready.ctx;
     let (mut req, chain) = build_valid_import(&ready, &ready.pota, &[0x5Au8; TMK_LEN]);
 
-    // Flip a byte in the ciphertext region (past the 97-byte `enc`).
-    req.sealed_tmk[SEALED_TMK_LEN - 1] ^= 0xFF;
+    // Flip a ciphertext byte inside the signed payload without re-signing.
+    let payload = transfer_payload_range(&req.sealed_tmk);
+    req.sealed_tmk[payload.start + CIPHERTEXT_OFFSET] ^= 0xFF;
 
     ctx.expect_fw_reject_oob(&req, &chain.der_items(), TborStatus::InvalidArg);
 }
@@ -401,6 +454,7 @@ fn dummy_req(session_id: u16) -> TborDarcTmkImportReq {
     }
 }
 
+/// Import is rejected before the partition is finalized.
 #[test]
 fn darc_tmk_import_rejects_before_finalize() {
     // A rotated CO session but no PartInit/PartFinal → the partition is
@@ -411,6 +465,7 @@ fn darc_tmk_import_rejects_before_finalize() {
     ctx.expect_fw_reject(&dummy_req(session.session_id), TborStatus::InvalidArg);
 }
 
+/// Crypto-User sessions cannot import a DARC TMK.
 #[test]
 fn darc_tmk_import_rejected_on_cu_session() {
     // DarcTmkImport is Crypto-Officer-only: the handler's role gate
@@ -423,6 +478,7 @@ fn darc_tmk_import_rejected_on_cu_session() {
     );
 }
 
+/// A default-PSK CO session cannot import a DARC TMK.
 #[test]
 fn darc_tmk_import_rejected_on_default_psk() {
     // A CO session on the still-default PSK is rejected by the
@@ -443,4 +499,385 @@ fn darc_tmk_import_rejects_bad_masked_key_layout() {
     let ready = sd_initialized_session();
     let (req, _chain) = build_valid_import(&ready, &ready.pota, &[0x5Au8; TMK_LEN]);
     assert_masked_key_layout_rejected(&ready.ctx, &req);
+}
+
+/// A finalized partition without an initialized security domain cannot
+/// import a TMK because the SDMK required for output masking is absent.
+#[test]
+fn darc_tmk_import_rejects_before_sd_init() {
+    let ctx = TestCtx::new();
+    let session = crate::commands::sd_sealing_key_gen::finalized_co_session(&ctx);
+
+    ctx.expect_fw_reject(&dummy_req(session.session_id), TborStatus::InvalidArg);
+}
+
+/// An unallocated session identifier must not authorize the import.
+/// Do not treat session ID zero as invalid: valid CO sessions may use zero.
+#[test]
+fn darc_tmk_import_rejects_max_session_id() {
+    let ready = sd_initialized_session();
+
+    let (mut req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+
+    req.session_id = u16::MAX;
+
+    assert!(
+        ready.ctx.tbor_oob(&req, &chain.der_items()).is_err(),
+        "unallocated session ID must be rejected",
+    );
+}
+
+/// Altering the authenticated masked KEX envelope must prevent the
+/// receiver private key from being recovered.
+#[test]
+fn darc_tmk_import_rejects_corrupted_masked_kex_key() {
+    let ready = sd_initialized_session();
+
+    let (mut req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+
+    let last = req.masked_kex_key.len() - 1;
+    req.masked_kex_key[last] ^= 0x80;
+
+    assert!(
+        ready.ctx.tbor_oob(&req, &chain.der_items()).is_err(),
+        "corrupted masked KEX key must be rejected",
+    );
+}
+
+/// A zero-filled buffer is not a valid masked DARC KEX key.
+#[test]
+fn darc_tmk_import_rejects_zeroed_masked_kex_key() {
+    let ready = sd_initialized_session();
+
+    let (mut req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+
+    req.masked_kex_key.fill(0);
+
+    assert!(
+        ready.ctx.tbor_oob(&req, &chain.der_items()).is_err(),
+        "zeroed masked KEX key must be rejected",
+    );
+}
+
+/// Tampering with the encapsulated HPKE public key must not allow an
+/// unauthenticated TMK to be imported. Each mutation is re-signed, so it
+/// reaches the envelope parser or HPKE decapsulation instead of failing the
+/// outer signature.
+#[test]
+fn darc_tmk_import_rejects_tampered_hpke_encapsulation() {
+    let ready = sd_initialized_session();
+    let (req, chain, signer) =
+        build_valid_import_with_signer(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+    let der = chain.der_items();
+
+    for (offset, status) in [
+        // SEC1 uncompressed-point prefix.
+        (0, TborStatus::InvalidArg),
+        // First and last bytes of X and Y leave the point off the curve.
+        (1, TborStatus::EccPointValidationFailed),
+        (COORD_LEN, TborStatus::EccPointValidationFailed),
+        (COORD_LEN + 1, TborStatus::EccPointValidationFailed),
+        (2 * COORD_LEN, TborStatus::EccPointValidationFailed),
+    ] {
+        let mut bad = req.clone();
+        bad.sealed_tmk = resign_sealed_tmk(&req.sealed_tmk, &signer, |payload| {
+            payload[ENC_OFFSET + offset] ^= 0x01;
+        });
+        ready.ctx.expect_fw_reject_oob(&bad, &der, status);
+    }
+}
+
+/// A sealed TMK is cryptographically bound to the receiver key.
+/// Replacing the masked receiver key with another valid DARC KEX key
+/// must make HPKE opening fail.
+#[test]
+fn darc_tmk_import_rejects_different_receiver_key() {
+    let ready = sd_initialized_session();
+
+    let (mut req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+
+    let other = ready
+        .ctx
+        .tbor(&TborDarcKexKeyGenReq {
+            session_id: ready.session.session_id,
+            scope: SCOPE_LOCAL,
+        })
+        .expect("generate another receiver KEX key");
+
+    req.masked_kex_key = other
+        .masked_key
+        .as_slice()
+        .try_into()
+        .expect("masked KEX key length");
+
+    assert!(
+        ready.ctx.tbor_oob(&req, &chain.der_items()).is_err(),
+        "TMK sealed to one receiver must fail with another receiver",
+    );
+}
+
+/// Both sender chains are trusted by the same POTA, but only the
+/// original sender's private key authenticated the HPKE seal.
+/// A different trusted sender must not be able to import it.
+#[test]
+fn darc_tmk_import_rejects_sender_key_mismatch() {
+    let ready = sd_initialized_session();
+
+    let (req, _original_chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+
+    let (_other_req, other_chain) = build_valid_import(&ready, &ready.pota, &[0xA5; TMK_LEN]);
+
+    let other_der = other_chain.der_items();
+
+    let mut bad = req.clone();
+    for (descriptor, cert) in bad.remote_cert_chain.iter_mut().zip(other_der.iter()) {
+        descriptor.length = (cert.len() as u16).into();
+    }
+
+    assert!(
+        ready.ctx.tbor_oob(&bad, &other_der).is_err(),
+        "a different trusted sender must not authenticate the seal",
+    );
+}
+
+/// The import requires a sender certificate chain.
+#[test]
+fn darc_tmk_import_rejects_empty_cert_chain() {
+    let ready = sd_initialized_session();
+
+    let (mut req, _chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+
+    req.remote_cert_chain.clear();
+
+    assert!(
+        ready.ctx.tbor_oob(&req, &[]).is_err(),
+        "empty certificate chain must be rejected",
+    );
+}
+
+/// A certificate descriptor must reference an actual OOB data block.
+#[test]
+fn darc_tmk_import_rejects_invalid_cert_index() {
+    let ready = sd_initialized_session();
+
+    let (mut req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+
+    req.remote_cert_chain[0].index = u8::MAX;
+
+    assert!(
+        ready.ctx.tbor_oob(&req, &chain.der_items()).is_err(),
+        "out-of-range certificate index must be rejected",
+    );
+}
+
+/// The claimed DER certificate length must agree with the actual OOB
+/// certificate bytes.
+/// The claimed DER certificate length must agree with the actual OOB
+/// certificate bytes.
+#[test]
+fn darc_tmk_import_rejects_cert_length_mismatch() {
+    let ready = sd_initialized_session();
+
+    let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+
+    for cert_index in 0..req.remote_cert_chain.len() {
+        let mut bad = req.clone();
+
+        let original: u16 = bad.remote_cert_chain[cert_index].length.into();
+
+        bad.remote_cert_chain[cert_index].length = original.saturating_sub(1).into();
+
+        assert!(
+            ready.ctx.tbor_oob(&bad, &chain.der_items()).is_err(),
+            "certificate length mismatch must fail",
+        );
+    }
+}
+
+/// A failed authenticated import must not corrupt the session or
+/// prevent a subsequent valid import.
+#[test]
+fn darc_tmk_import_recovers_after_failed_import() {
+    let ready = sd_initialized_session();
+
+    let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+
+    let der = chain.der_items();
+
+    let mut bad = req.clone();
+    bad.sealed_tmk[SEALED_TMK_LEN - 1] ^= 0xFF;
+
+    assert!(
+        ready.ctx.tbor_oob(&bad, &der).is_err(),
+        "tampered import must fail",
+    );
+
+    let recovered = ready
+        .ctx
+        .tbor_oob(&req, &der)
+        .expect("valid import must succeed after failed import");
+
+    assert_eq!(recovered.masked_tmk.len(), MASKED_TMK_LEN);
+    assert!(recovered.masked_tmk.iter().any(|&b| b != 0));
+}
+
+/// Verify that the import command accepts varied valid TMK values,
+/// not just a single repeated-byte fixture.
+/// Verify that the import command accepts varied valid TMK values.
+#[test]
+fn darc_tmk_import_accepts_multiple_tmk_patterns() {
+    let ready = sd_initialized_session();
+
+    let mut ascending = [0u8; TMK_LEN];
+    for (index, byte) in ascending.iter_mut().enumerate() {
+        *byte = index as u8;
+    }
+
+    let mut descending = [0u8; TMK_LEN];
+    for (index, byte) in descending.iter_mut().enumerate() {
+        *byte = (TMK_LEN - 1 - index) as u8;
+    }
+
+    let patterns = [
+        [0x00u8; TMK_LEN],
+        [0xFFu8; TMK_LEN],
+        [0xAAu8; TMK_LEN],
+        [0x55u8; TMK_LEN],
+        ascending,
+        descending,
+    ];
+
+    for pattern in &patterns {
+        let (req, chain) = build_valid_import(&ready, &ready.pota, pattern);
+
+        let resp = ready
+            .ctx
+            .tbor_oob(&req, &chain.der_items())
+            .unwrap_or_else(|_| panic!("TMK pattern import failed"));
+
+        assert!(
+            resp.masked_tmk.len() == MASKED_TMK_LEN,
+            "masked TMK length must match",
+        );
+
+        assert!(
+            resp.masked_tmk.iter().any(|&b| b != 0),
+            "masked output must not be zero",
+        );
+    }
+}
+
+/// Missing OOB certificate material must reject an otherwise valid import.
+#[test]
+fn darc_tmk_import_rejects_missing_oob_certificate() {
+    let ready = sd_initialized_session();
+    let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+    let der = chain.der_items();
+
+    for missing_index in 0..der.len() {
+        let mut incomplete = chain.der_items().to_vec();
+        incomplete.remove(missing_index);
+        assert!(
+            ready.ctx.tbor_oob(&req, &incomplete).is_err(),
+            "missing OOB certificate {missing_index} must be rejected",
+        );
+    }
+}
+
+/// Zero-length certificate descriptors must not authenticate a sender chain.
+#[test]
+fn darc_tmk_import_rejects_zero_length_cert_descriptors() {
+    let ready = sd_initialized_session();
+    let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+    let der = chain.der_items();
+
+    for index in 0..req.remote_cert_chain.len() {
+        let mut bad = req.clone();
+        bad.remote_cert_chain[index].length = 0u16.into();
+        assert!(
+            ready.ctx.tbor_oob(&bad, &der).is_err(),
+            "zero-length certificate descriptor {index} must be rejected",
+        );
+    }
+}
+
+/// Oversized certificate descriptors must not read beyond their OOB payloads.
+#[test]
+fn darc_tmk_import_rejects_oversized_cert_descriptors() {
+    let ready = sd_initialized_session();
+    let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+    let der = chain.der_items();
+
+    for index in 0..req.remote_cert_chain.len() {
+        let mut bad = req.clone();
+        let original: u16 = bad.remote_cert_chain[index].length.into();
+        bad.remote_cert_chain[index].length = original.checked_add(1).expect("DER size").into();
+        assert!(
+            ready.ctx.tbor_oob(&bad, &der).is_err(),
+            "oversized certificate descriptor {index} must be rejected",
+        );
+    }
+}
+
+/// Corrupting either sender certificate must prevent authenticated import.
+#[test]
+fn darc_tmk_import_rejects_corrupted_certificate_der() {
+    let ready = sd_initialized_session();
+    let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+    let der = chain.der_items();
+
+    for index in 0..der.len() {
+        let mut damaged: Vec<Vec<u8>> = der.iter().map(|cert| cert.to_vec()).collect();
+        damaged[index][0] = 0; // Invalidate the outer DER SEQUENCE tag.
+        let damaged_refs: Vec<&[u8]> = damaged.iter().map(Vec::as_slice).collect();
+        assert!(
+            ready.ctx.tbor_oob(&req, &damaged_refs).is_err(),
+            "corrupted DER certificate {index} must be rejected",
+        );
+    }
+}
+
+/// Any mutated HPKE ciphertext or authentication tag must fail import. Each
+/// mutation is re-signed, so it reaches AES-GCM opening instead of failing
+/// the outer signature.
+#[test]
+fn darc_tmk_import_rejects_ciphertext_and_tag_mutations() {
+    let ready = sd_initialized_session();
+    let (req, chain, signer) =
+        build_valid_import_with_signer(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+    let der = chain.der_items();
+
+    for offset in [
+        CIPHERTEXT_OFFSET,
+        CIPHERTEXT_OFFSET + TMK_LEN / 2,
+        CIPHERTEXT_OFFSET + TMK_LEN - 1,
+        TAG_OFFSET,
+        TAG_OFFSET + TAG_LEN - 1,
+    ] {
+        let mut bad = req.clone();
+        bad.sealed_tmk = resign_sealed_tmk(&req.sealed_tmk, &signer, |payload| {
+            payload[offset] ^= 0x01;
+        });
+        ready
+            .ctx
+            .expect_fw_reject_oob(&bad, &der, TborStatus::AesGcmDecryptTagDoesNotMatch);
+    }
+}
+
+/// A malformed certificate attempt must not prevent a later valid import.
+#[test]
+fn darc_tmk_import_recovers_after_bad_certificate() {
+    let ready = sd_initialized_session();
+    let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
+    let der = chain.der_items();
+    let mut bad = req.clone();
+    bad.remote_cert_chain[0].index = u8::MAX;
+
+    assert!(ready.ctx.tbor_oob(&bad, &der).is_err());
+    let response = ready
+        .ctx
+        .tbor_oob(&req, &der)
+        .expect("valid import must succeed after bad certificate descriptor");
+    assert_eq!(response.masked_tmk.len(), MASKED_TMK_LEN);
+    assert!(response.masked_tmk.iter().any(|&b| b != 0));
 }

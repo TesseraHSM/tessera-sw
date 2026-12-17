@@ -484,6 +484,11 @@ pub enum HsmError {
     /// This logical session already committed its one permitted PSK change.
     PskChangeAlreadyUsed = 0x08700114,
 
+    /// The terminal certificate of an end-entity chain is a CA
+    /// (BasicConstraints `cA=true`), so its key cannot stand in for the
+    /// leaf (signer or recipient) key the chain authorizes.
+    X509NotEndEntity = 0x08700115,
+
     // Firmware-internal diagnostic codes logged by the CPU fault and panic
     // exception handlers (`tsra_fw_uno_fault`). These are not DDI protocol
     // statuses: they use the PAL diagnostic facility (`0x08F`) to stay clear of

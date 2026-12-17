@@ -119,7 +119,9 @@ Chains may mix issuer algorithms. Existing policy trust anchors and
 PTA/PID, attestation-report, and sealing-key profiles remain P-384; allowing
 other issuer algorithms does not change those leaf-key requirements.
 Signature, issuer/subject, AKID/SKID, CA, KeyUsage, path-length, and critical
-extension checks still apply.
+extension checks still apply. The leaf of a chain must be an end-entity
+certificate; a CA leaf is rejected with `X509NotEndEntity`. Only the
+`FinalizePart` PTA chain requires its terminal certificate to be a CA.
 
 Each certificate is limited to 8,192 DER bytes. The walker receives adjacent
 certificates into disjoint views of one DMA allocation, sized to the largest

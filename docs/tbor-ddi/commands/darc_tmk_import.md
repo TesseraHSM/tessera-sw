@@ -106,6 +106,7 @@ Carries the 264-byte `masked_tmk`; the local masking format is unchanged.
 | `InvalidArg` | Invalid partition/SD state or policy, non-POTA-anchored source chain, malformed signed envelope, wrong kind/signer/recipient, or invalid TMK length |
 | `UnsupportedKeyScope` | The security-domain masking key (SDMK) is not provisioned yet |
 | `UnsupportedKeyType` | `masked_kex_key` is not a `DarcKex` masked key |
+| `X509NotEndEntity` | The source chain's terminal certificate is a CA rather than the PID leaf |
 | `DdiDecodeFailed` | Malformed request body |
 
 ## See also
