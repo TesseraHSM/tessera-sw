@@ -10,6 +10,7 @@ use tsra_crypto::KeyGenerationOp;
 use tsra_crypto::RsaHashSignAlgo;
 use tsra_crypto::RsaPrivateKey;
 use tsra_crypto::Signer;
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 use tsra_ddi_tbor_test_harness::SessionSuite;
@@ -830,7 +831,10 @@ fn rsa_verify_rejects_invalid_session_id() {
 
     req.session_id = u16::MAX;
 
-    ctx.expect_session_reject(&req, DdiStatus::FileHandleSessionIdDoesNotMatch);
+    ctx.expect_session_reject(
+        &req,
+        &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
+    );
 }
 
 /// Confirms successful verification remains possible after repeated failures.

@@ -15,6 +15,7 @@
 //! * Usage other than encrypt + decrypt is rejected.
 //! * An invalid session id is rejected.
 
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_types::TborAesXtsGenerateKeyReq;
 use tsra_ddi_tbor_types::KEY_KIND_AES_XTS512;
@@ -122,7 +123,10 @@ mod tests {
         let ctx = TestCtx::new();
         let _session = finalized_co_session(&ctx);
         let req = generate_xts_key_req(u16::MAX, SCOPE_LOCAL);
-        ctx.expect_session_reject(&req, DdiStatus::FileHandleSessionIdDoesNotMatch);
+        ctx.expect_session_reject(
+            &req,
+            &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
+        );
     }
 
     /// A zero session id is accepted after PartFinal and

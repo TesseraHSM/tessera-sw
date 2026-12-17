@@ -16,7 +16,6 @@ use arbitrary::*;
 use libfuzzer_sys::*;
 use tsra_ddi_interface::*;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -70,7 +69,7 @@ impl<'a, const MAX: usize> Arbitrary<'a> for BoundedBytes<MAX> {
 #[derive(Debug)]
 enum Expected {
     Success,
-    Status(TborRejection),
+    Status(DdiError),
     /// Altered or arbitrary authenticated envelopes have negligible forgery
     /// probability. Only framing, scope, or authentication rejects are allowed.
     BadKey,
@@ -130,42 +129,46 @@ fn expected(
     tag_only: bool,
     buffers: &[Vec<u8>],
 ) -> Expected {
-    fn reject(status: impl Into<TborRejection>) -> Expected {
-        Expected::Status(status.into())
+    fn reject(status: DdiError) -> Expected {
+        Expected::Status(status)
     }
     if req.session_id != sid {
-        return reject(DdiStatus::FileHandleSessionIdDoesNotMatch);
+        return reject(DdiError::DdiStatus(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        ));
     }
     if buffers.is_empty() {
-        return reject(TborStatus::InvalidArg);
+        return reject(DdiError::TborStatus(TborStatus::InvalidArg));
     }
     if req.tweak.len() != XTS_TWEAK_LEN || req.masked_key.len() != MASKED_AES_XTS_KEY_LEN {
-        return reject(TborStatus::TborInvalidFixedLength);
+        return reject(DdiError::TborStatus(TborStatus::TborInvalidFixedLength));
     }
     let len = usize::from(req.data_len);
     if ![AES_OP_ENCRYPT, AES_OP_DECRYPT].contains(&req.op) || len > XTS_DATA_MAX_LEN {
-        return reject(TborStatus::InvalidArg);
+        return reject(DdiError::TborStatus(TborStatus::InvalidArg));
     }
     let (Some(src), Some(dst)) = (
         buffers.get(usize::from(req.in_index)),
         buffers.get(usize::from(req.out_index)),
     ) else {
-        return reject(TborStatus::InvalidArg);
+        return reject(DdiError::TborStatus(TborStatus::InvalidArg));
     };
     if wrong_kind {
-        return reject(TborStatus::InvalidKeyType);
+        return reject(DdiError::TborStatus(TborStatus::InvalidKeyType));
     }
     // The last four stored IV bytes are ignored when unmasking.
     if req.masked_key[..20] != pristine[..20] || req.masked_key[24..] != pristine[24..] {
         return if tag_only {
-            reject(TborStatus::AesGcmDecryptTagDoesNotMatch)
+            reject(DdiError::TborStatus(
+                TborStatus::AesGcmDecryptTagDoesNotMatch,
+            ))
         } else {
             Expected::BadKey
         };
     }
     let dul = usize::from(req.dul);
     if dul < BLOCK_LEN || !dul.is_multiple_of(BLOCK_LEN) || len == 0 || !len.is_multiple_of(dul) {
-        return reject(TborStatus::AesXtsInvalidBufferSize);
+        return reject(DdiError::TborStatus(TborStatus::AesXtsInvalidBufferSize));
     }
     let tweak = u64::from_le_bytes(
         req.tweak
@@ -174,10 +177,10 @@ fn expected(
             .expect("validated tweak size"),
     );
     if tweak.checked_add((len / dul) as u64).is_none() {
-        return reject(TborStatus::AesXtsInvalidBufferSize);
+        return reject(DdiError::TborStatus(TborStatus::AesXtsInvalidBufferSize));
     }
     if src.len() != len || dst.len() != len {
-        return reject(TborStatus::InvalidArg);
+        return reject(DdiError::TborStatus(TborStatus::InvalidArg));
     }
     Expected::Success
 }
@@ -429,7 +432,7 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
         }
         Expected::Status(status) => {
             let err = result.expect_err("invalid AES-XTS request unexpectedly succeeded");
-            ctx.assert_rejects(&req, &err, status);
+            ctx.assert_rejects(&req, &err, &status);
         }
         Expected::BadKey => {
             let err = result.expect_err("altered/arbitrary masked key unexpectedly authenticated");

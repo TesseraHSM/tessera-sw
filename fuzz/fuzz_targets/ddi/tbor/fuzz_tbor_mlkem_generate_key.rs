@@ -16,8 +16,8 @@ mod common;
 
 use libfuzzer_sys::arbitrary::*;
 use libfuzzer_sys::*;
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::pqc::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
@@ -206,21 +206,23 @@ fn expected_rejection(
     closed: bool,
     default_psk: bool,
     fixture: FixtureState,
-) -> Option<TborRejection> {
+) -> Option<DdiError> {
     if closed {
-        return Some(DdiStatus::FileHandleNoExistingSession.into());
+        return Some(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession));
     }
     if req.session_id != active_id {
-        return Some(DdiStatus::FileHandleSessionIdDoesNotMatch.into());
+        return Some(DdiError::DdiStatus(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        ));
     }
     if default_psk {
-        return Some(TborStatus::DefaultPskMustRotate.into());
+        return Some(DdiError::TborStatus(TborStatus::DefaultPskMustRotate));
     }
     if !matches!(
         req.key_kind,
         MLKEM_KEY_KIND_512_SEED | MLKEM_KEY_KIND_768_SEED | MLKEM_KEY_KIND_1024_SEED
     ) {
-        return Some(TborStatus::InvalidArg.into());
+        return Some(DdiError::TborStatus(TborStatus::InvalidArg));
     }
     let available = match req.scope {
         common::KEY_SCOPE_SESSION => true,
@@ -233,7 +235,7 @@ fn expected_rejection(
     if available {
         None
     } else {
-        Some(TborStatus::UnsupportedKeyScope.into())
+        Some(DdiError::TborStatus(TborStatus::UnsupportedKeyScope))
     }
 }
 
@@ -315,7 +317,7 @@ fuzz_target!(|input: FuzzInput| {
         let expected = expected_rejection(&req, active_id, closed, default_psk, fixture);
         match expected {
             Some(rejection) => {
-                ctx.expect_session_reject(&req, rejection);
+                ctx.expect_session_reject(&req, &rejection);
             }
             None => {
                 let resp = ctx

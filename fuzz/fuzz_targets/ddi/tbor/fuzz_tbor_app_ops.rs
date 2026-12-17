@@ -12,7 +12,6 @@ use libfuzzer_sys::fuzz_target;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
-use tsra_ddi_tbor_test_harness::assertions::assert_session_rejects;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -32,20 +31,16 @@ fn run(ops: Vec<TestAppOps>) {
         for op in ops.iter().take(MAX_OPS) {
             match op {
                 TestAppOps::OpenSession(user_id, pin) => {
-                    let error = ctx
+                    // Use a handle that holds no session, so the transport
+                    // passes the request and firmware's CO slot is the limit.
+                    let secondary = TestCtx::new_with_path(path);
+                    let error = secondary
                         .session_open_init(CO_PSK_ID, SessionSuite::EcdhP384)
                         .expect_err("a second CO session should hit the session limit");
-                    // Socket connections allow multiple sessions, so the
-                    // bootstrap's occupied CO slot is the limiting factor.
-                    if tsra_ddi::sock_selected() {
-                        assert_fw_rejects(&error, TborStatus::VaultSessionLimitReached);
-                    } else {
-                        assert_session_rejects(&error, DdiStatus::FileHandleSessionLimitReached);
-                    }
+                    assert_fw_rejects(&error, TborStatus::VaultSessionLimitReached);
 
                     // The bootstrap occupies the single CO slot. Open the
                     // secondary session as CU so Phase 1 can reach Phase 2.
-                    let secondary = TestCtx::new_with_path(path);
                     let pending =
                         match secondary.session_open_init(CU_PSK_ID, SessionSuite::EcdhP384) {
                             Ok(pending) => pending,

@@ -20,7 +20,6 @@ use libfuzzer_sys::*;
 use tsra_crypto::*;
 use tsra_ddi_interface::*;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -83,7 +82,7 @@ impl<'a> Arbitrary<'a> for FuzzInput {
 #[derive(Debug)]
 enum Expected {
     Success,
-    Status(TborRejection),
+    Status(DdiError),
     /// Arbitrary envelopes may fail framing, scope selection or authentication,
     /// but must never mask transport, driver or response-decoding failures.
     BadKey,
@@ -270,20 +269,22 @@ fn expected(
     scenario: u8,
     authentic: bool,
 ) -> Expected {
-    fn reject(status: impl Into<TborRejection>) -> Expected {
-        Expected::Status(status.into())
+    fn reject(status: DdiError) -> Expected {
+        Expected::Status(status)
     }
     if active_sid.is_none() {
-        return reject(DdiStatus::FileHandleNoExistingSession);
+        return reject(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession));
     }
     if active_sid != Some(req.session_id) {
-        return reject(DdiStatus::FileHandleSessionIdDoesNotMatch);
+        return reject(DdiError::DdiStatus(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        ));
     }
     if req.iv.len() != GCM_IV_LEN
         || req.tag.len() != GCM_TAG_LEN
         || req.masked_key.len() != MASKED_AES_KEY_MAX_LEN
     {
-        return reject(TborStatus::TborInvalidFixedLength);
+        return reject(DdiError::TborStatus(TborStatus::TborInvalidFixedLength));
     }
     let len = usize::from(req.data_len);
     if ![AES_OP_ENCRYPT, AES_OP_DECRYPT].contains(&req.op)
@@ -292,23 +293,27 @@ fn expected(
         || len > GCM_DATA_MAX_LEN
         || padded_aad_len(usize::from(req.aad_len)) > len
     {
-        return reject(TborStatus::InvalidArg);
+        return reject(DdiError::TborStatus(TborStatus::InvalidArg));
     }
     if len != 0
         && (usize::from(req.in_index) >= buffers.len()
             || usize::from(req.out_index) >= buffers.len())
     {
-        return reject(TborStatus::InvalidArg);
+        return reject(DdiError::TborStatus(TborStatus::InvalidArg));
     }
     if scenario == 30 {
-        return reject(TborStatus::InvalidKeyType);
+        return reject(DdiError::TborStatus(TborStatus::InvalidKeyType));
     }
     if scenario == 40 {
-        return reject(TborStatus::AesGcmDecryptTagDoesNotMatch);
+        return reject(DdiError::TborStatus(
+            TborStatus::AesGcmDecryptTagDoesNotMatch,
+        ));
     }
     if req.masked_key != pristine {
         return if matches!(scenario, 24 | 35) {
-            reject(TborStatus::AesGcmDecryptTagDoesNotMatch)
+            reject(DdiError::TborStatus(
+                TborStatus::AesGcmDecryptTagDoesNotMatch,
+            ))
         } else {
             Expected::BadKey
         };
@@ -317,10 +322,12 @@ fn expected(
         && (buffers[usize::from(req.in_index)].len() != len
             || buffers[usize::from(req.out_index)].len() != len)
     {
-        return reject(TborStatus::InvalidArg);
+        return reject(DdiError::TborStatus(TborStatus::InvalidArg));
     }
     if req.op == AES_OP_DECRYPT && !authentic {
-        return reject(TborStatus::AesGcmDecryptTagDoesNotMatch);
+        return reject(DdiError::TborStatus(
+            TborStatus::AesGcmDecryptTagDoesNotMatch,
+        ));
     }
     Expected::Success
 }
@@ -633,7 +640,7 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
         }
         Expected::Status(status) => {
             let err = result.expect_err("invalid GCM request unexpectedly succeeded");
-            ctx.assert_rejects(&req, &err, status);
+            ctx.assert_rejects(&req, &err, &status);
         }
         Expected::BadKey => {
             let err = result.expect_err("arbitrary masked key unexpectedly authenticated");

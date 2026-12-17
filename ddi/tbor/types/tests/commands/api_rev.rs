@@ -309,14 +309,7 @@ fn api_rev_works_after_failed_session_operation() {
         .session_close(u16::MAX)
         .expect_err("invalid session close should fail");
 
-    // The socket transport gates a Duo plaintext close on ownership alone,
-    // so it reports even a handle that holds no session as not owning it.
-    let host = if ctx.is_duo() {
-        DdiStatus::FileHandleSessionIdDoesNotMatch
-    } else {
-        DdiStatus::FileHandleNoExistingSession
-    };
-    ctx.assert_unknown_session_rejects(&err, host);
+    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleNoExistingSession);
 
     let after_error = ctx
         .tbor(&TborApiRevReq::new())

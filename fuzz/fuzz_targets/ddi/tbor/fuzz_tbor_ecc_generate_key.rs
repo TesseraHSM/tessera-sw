@@ -20,8 +20,8 @@ use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::arbitrary::Unstructured;
 use libfuzzer_sys::fuzz_target;
 use tsra_crypto::*;
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_fw_core_crypto_key_masking::aead;
@@ -231,23 +231,21 @@ fn expected_rejection(
     req: &TborEccGenerateKeyReq,
     session_id: u16,
     lifecycle: Lifecycle,
-) -> Option<TborRejection> {
+) -> Option<DdiError> {
     if lifecycle == Lifecycle::Closed {
-        Some(TborRejection::Transport(
-            DdiStatus::FileHandleNoExistingSession,
-        ))
+        Some(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession))
     } else if req.session_id != session_id {
-        Some(TborRejection::Transport(
+        Some(DdiError::DdiStatus(
             DdiStatus::FileHandleSessionIdDoesNotMatch,
         ))
     } else if lifecycle == Lifecycle::DefaultPsk {
-        Some(TborRejection::Fw(TborStatus::DefaultPskMustRotate))
+        Some(DdiError::TborStatus(TborStatus::DefaultPskMustRotate))
     } else if req.key_label.len() > TBOR_KEY_LABEL_MAX_LEN {
-        Some(TborRejection::Fw(TborStatus::TborInvalidFixedLength))
+        Some(DdiError::TborStatus(TborStatus::TborInvalidFixedLength))
     } else if !matches!(req.curve, ECC_CURVE_P256 | ECC_CURVE_P384 | ECC_CURVE_P521) {
-        Some(TborRejection::Fw(TborStatus::InvalidArg))
+        Some(DdiError::TborStatus(TborStatus::InvalidArg))
     } else if req.key_usage != KEY_USAGE_SIGN && req.key_usage != KEY_USAGE_DERIVE {
-        Some(TborRejection::Fw(TborStatus::InvalidPermissions))
+        Some(DdiError::TborStatus(TborStatus::InvalidPermissions))
     } else {
         let available = match req.scope {
             common::KEY_SCOPE_SESSION => true,
@@ -260,7 +258,7 @@ fn expected_rejection(
         if available {
             None
         } else {
-            Some(TborRejection::Fw(TborStatus::UnsupportedKeyScope))
+            Some(DdiError::TborStatus(TborStatus::UnsupportedKeyScope))
         }
     }
 }
@@ -380,7 +378,7 @@ fuzz_target!(|input: FuzzInput| {
         let req = input.request(session_id, lifecycle);
         let expected = expected_rejection(&req, session_id, lifecycle);
         if let Some(rejection) = expected {
-            ctx.expect_session_reject(&req, rejection);
+            ctx.expect_session_reject(&req, &rejection);
         } else {
             let resp = ctx.tbor(&req).expect("valid ECC generation must succeed");
             let curve = check_response(&req, &resp);
