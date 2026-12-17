@@ -45,7 +45,7 @@ fn ensure_bk3_provisioned(dev: &<DdiTest as Ddi>::Dev) {
     }
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_set_then_get_sealed_bk3() {
     if !fresh_partition_available() {
         return;
@@ -64,7 +64,7 @@ fn test_set_then_get_sealed_bk3() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_set_sealed_bk3_twice_fails() {
     if !fresh_partition_available() {
         return;
@@ -85,7 +85,7 @@ fn test_set_sealed_bk3_twice_fails() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_sealed_bk3_before_set_fails() {
     if !fresh_partition_available() {
         return;

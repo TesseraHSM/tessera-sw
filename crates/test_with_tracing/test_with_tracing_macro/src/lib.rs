@@ -25,7 +25,8 @@ use syn::Token;
 /// when the API revision the test run uses is 1.1 or later, and
 /// `api_rev_at_most(MAJOR, MINOR)` only when it is that revision or earlier.
 /// Both can be given, separated by a comma. Otherwise the test prints why it
-/// is skipped and returns. The revision is `api_rev` from `TSRA_TEST_ARGS`,
+/// is skipped and returns, or panics if it is `#[should_panic]` (which then
+/// can't give `expected`). The revision is `api_rev` from `TSRA_TEST_ARGS`,
 /// or 1.1 if unset, as in the API tests' `#[session_test]`; the bounds are
 /// checked by `ddi_sock_server::api_rev_gate`, so a crate that uses them
 /// needs `ddi_sock_server` with its `test-args` feature.
@@ -80,7 +81,9 @@ fn parse_api_rev_bounds(
 
 /// The statement that skips test `item` unless the selected API revision
 /// meets `bounds`, or `None` if there are no bounds. A gated test must
-/// return `()`.
+/// return `()`. A skipped `#[should_panic]` test panics, so it passes like
+/// any other skipped test; it can't also give `expected`, which the skip's
+/// panic wouldn't match.
 fn api_rev_gate(
     item: &ItemFn,
     bounds: &[proc_macro2::TokenStream],
@@ -94,10 +97,27 @@ fn api_rev_gate(
             "a test gated on the API revision must return `()`",
         ));
     }
+    let should_panic = item
+        .attrs
+        .iter()
+        .find(|attr| attr.path().is_ident("should_panic"));
+    if let Some(attr) = should_panic {
+        if !matches!(attr.meta, syn::Meta::Path(_)) {
+            return Err(Error::new(
+                attr.span(),
+                "a test gated on the API revision can't use `should_panic(expected = ..)`",
+            ));
+        }
+    }
+    let skip = if should_panic.is_some() {
+        quote!(panic!())
+    } else {
+        quote!(return)
+    };
     let name = &item.sig.ident;
     Ok(Some(quote! {
         if !::ddi_sock_server::api_rev_gate(stringify!(#name), &[#(#bounds),*]) {
-            return;
+            #skip;
         }
     }))
 }

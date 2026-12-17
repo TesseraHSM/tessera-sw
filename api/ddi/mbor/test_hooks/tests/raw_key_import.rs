@@ -21,13 +21,12 @@ use tsra_crypto::Rng;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_test_hooks::helper_raw_key_import;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_FIPS_VALIDATION_HOOKS;
-use tsra_ddi_mbor_types::DdiApiRev;
 use tsra_ddi_mbor_types::DdiKeyAvailability;
 use tsra_ddi_mbor_types::DdiKeyType;
 use tsra_ddi_mbor_types::DdiKeyUsage;
 use tsra_ddi_mbor_types::DdiStatus;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_invalid_session() {
     ddi_dev_test(
         common_setup,
@@ -51,7 +50,7 @@ fn test_raw_key_import_invalid_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_secret256() {
     ddi_dev_test(
         common_setup,
@@ -74,7 +73,7 @@ fn test_raw_key_import_secret256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_secret384() {
     ddi_dev_test(
         common_setup,
@@ -97,7 +96,7 @@ fn test_raw_key_import_secret384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_secret521() {
     ddi_dev_test(
         common_setup,
@@ -120,7 +119,7 @@ fn test_raw_key_import_secret521() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_hmacsha256() {
     ddi_dev_test(
         common_setup,
@@ -143,7 +142,7 @@ fn test_raw_key_import_hmacsha256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_hmacsha384() {
     ddi_dev_test(
         common_setup,
@@ -166,7 +165,7 @@ fn test_raw_key_import_hmacsha384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_hmacsha512() {
     ddi_dev_test(
         common_setup,
@@ -189,7 +188,7 @@ fn test_raw_key_import_hmacsha512() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_var_hmacsha256() {
     ddi_dev_test(
         common_setup,
@@ -214,7 +213,7 @@ fn test_raw_key_import_var_hmacsha256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_var_hmacsha384() {
     ddi_dev_test(
         common_setup,
@@ -239,7 +238,7 @@ fn test_raw_key_import_var_hmacsha384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_var_hmacsha512() {
     ddi_dev_test(
         common_setup,
@@ -264,7 +263,7 @@ fn test_raw_key_import_var_hmacsha512() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_invalid_key_availability() {
     ddi_dev_test(
         common_setup,
@@ -286,7 +285,7 @@ fn test_raw_key_import_invalid_key_availability() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_invalid_key_type_aes_bulk_key() {
     ddi_dev_test(
         common_setup,
@@ -308,7 +307,7 @@ fn test_raw_key_import_invalid_key_type_aes_bulk_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_invalid_key_type_rsa3kprivate() {
     ddi_dev_test(
         common_setup,
@@ -330,7 +329,7 @@ fn test_raw_key_import_invalid_key_type_rsa3kprivate() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_unwrapping_key() {
     ddi_dev_test(
         common_setup,
@@ -358,7 +357,7 @@ fn test_raw_key_import_unwrapping_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_invalid_key_usage() {
     ddi_dev_test(
         common_setup,
@@ -378,7 +377,7 @@ fn test_raw_key_import_invalid_key_usage() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_rsa2k_decrypt_unsupported_key_usage() {
     ddi_dev_test(
         common_setup,
@@ -398,7 +397,7 @@ fn test_raw_key_import_rsa2k_decrypt_unsupported_key_usage() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_invalid_key_type_rsa4kprivate() {
     ddi_dev_test(
         common_setup,
@@ -420,7 +419,7 @@ fn test_raw_key_import_invalid_key_type_rsa4kprivate() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_aes256_unsupported_key() {
     ddi_dev_test(
         common_setup,
@@ -442,7 +441,7 @@ fn test_raw_key_import_aes256_unsupported_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_multiple_keys_and_validate() {
     ddi_dev_test(
         common_setup,
@@ -475,7 +474,7 @@ fn test_raw_key_import_multiple_keys_and_validate() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_no_session() {
     ddi_dev_test(
         common_setup,
@@ -501,7 +500,7 @@ fn test_raw_key_import_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_fixed_hmac_rejects_derive() {
     ddi_dev_test(
         common_setup,
@@ -523,7 +522,7 @@ fn test_raw_key_import_fixed_hmac_rejects_derive() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_fixed_hmac_readback_normalizes_type_and_preserves_bytes() {
     ddi_dev_test(
         common_setup,
@@ -545,7 +544,7 @@ fn test_raw_key_import_fixed_hmac_readback_normalizes_type_and_preserves_bytes()
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_fixed_hmac_masked_key_round_trip_normalizes_type() {
     ddi_dev_test(
         common_setup,
@@ -571,7 +570,7 @@ fn test_raw_key_import_fixed_hmac_masked_key_round_trip_normalizes_type() {
             let (key_id, bulk_key_id, public_key) = helper_get_new_key_id_from_unmask(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 imported.key_id,
                 imported.masked_key,
             )
@@ -590,7 +589,7 @@ fn test_raw_key_import_fixed_hmac_masked_key_round_trip_normalizes_type() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_fixed_hmac_rejects_noncanonical_lengths() {
     ddi_dev_test(
         common_setup,
@@ -621,7 +620,7 @@ fn test_raw_key_import_fixed_hmac_rejects_noncanonical_lengths() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_var_hmac_readback_preserves_type_and_bytes() {
     ddi_dev_test(
         common_setup,
@@ -643,7 +642,7 @@ fn test_raw_key_import_var_hmac_readback_preserves_type_and_bytes() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_raw_key_import_rsa2k_rejects_replacement() {
     ddi_dev_test(
         common_setup,

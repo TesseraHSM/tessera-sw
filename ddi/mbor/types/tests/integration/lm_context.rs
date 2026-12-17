@@ -14,7 +14,7 @@ use super::common::*;
 // Then it will setup for LM and wait for VF save and restore operation (which can either be done manually or via script)
 // After successfully detecting another flag file, it will do partition provisioning and reopen session operation
 // All the file operation should be done either manually or via a script like VF save and restore operation
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_lm_context_save_and_restore() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -75,7 +75,7 @@ fn test_lm_context_save_and_restore() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,

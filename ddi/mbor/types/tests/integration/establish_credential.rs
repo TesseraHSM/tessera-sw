@@ -54,7 +54,7 @@ fn helper_init_bk3_and_establish_credential(
     )
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_success_prov_failure_bad_masked_bk3() {
     ddi_dev_test(
         setup,
@@ -80,7 +80,7 @@ fn test_establish_credential_success_prov_failure_bad_masked_bk3() {
             let resp = helper_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential.clone(),
                 pub_key.clone(),
                 tampered_masked_bk3,
@@ -106,7 +106,7 @@ fn test_establish_credential_success_prov_failure_bad_masked_bk3() {
             let resp = helper_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 masked_bk3,
@@ -130,7 +130,7 @@ fn test_establish_credential_success_prov_failure_bad_masked_bk3() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_with_session() {
     ddi_dev_test(
         setup,
@@ -142,7 +142,7 @@ fn test_establish_credential_with_session() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 Some(incorrect_session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -157,7 +157,7 @@ fn test_establish_credential_with_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_without_revision() {
     ddi_dev_test(
         setup,
@@ -184,7 +184,7 @@ fn test_establish_credential_without_revision() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential() {
     ddi_dev_test(
         setup,
@@ -196,7 +196,7 @@ fn test_establish_credential() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -212,7 +212,7 @@ fn test_establish_credential() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_without_get_key() {
     ddi_dev_test(
         setup,
@@ -295,7 +295,7 @@ fn test_establish_credential_without_get_key() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -305,7 +305,7 @@ fn test_establish_credential_without_get_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_multiple() {
     ddi_dev_test(
         setup,
@@ -318,7 +318,7 @@ fn test_establish_credential_multiple() {
                 let resp = helper_init_bk3_and_establish_credential(
                     dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential.clone(),
                     pub_key.clone(),
                 );
@@ -336,7 +336,7 @@ fn test_establish_credential_multiple() {
                 let resp = helper_init_bk3_and_establish_credential(
                     dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential.clone(),
                     pub_key.clone(),
                 );
@@ -347,7 +347,7 @@ fn test_establish_credential_multiple() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_multiple_get_key() {
     ddi_dev_test(
         setup,
@@ -360,7 +360,7 @@ fn test_establish_credential_multiple_get_key() {
                 let resp = helper_init_bk3_and_establish_credential(
                     dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -375,18 +375,12 @@ fn test_establish_credential_multiple_get_key() {
             }
 
             for _ in 0..10 {
-                let resp = helper_get_establish_cred_encryption_key(
-                    dev,
-                    None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                );
+                let resp =
+                    helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev()));
                 assert!(resp.is_err(), "resp {:?}", resp);
 
-                let resp = helper_get_establish_cred_encryption_key(
-                    dev,
-                    None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                );
+                let resp =
+                    helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev()));
 
                 assert!(resp.is_err(), "resp {:?}", resp);
             }
@@ -394,7 +388,7 @@ fn test_establish_credential_multiple_get_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_tamper_id() {
     ddi_dev_test(
         setup,
@@ -408,7 +402,7 @@ fn test_establish_credential_tamper_id() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_encrypted_credential,
                 pub_key,
             );
@@ -423,7 +417,7 @@ fn test_establish_credential_tamper_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_tamper_pin() {
     ddi_dev_test(
         setup,
@@ -437,7 +431,7 @@ fn test_establish_credential_tamper_pin() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_encrypted_credential,
                 pub_key,
             );
@@ -452,7 +446,7 @@ fn test_establish_credential_tamper_pin() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_tamper_iv() {
     ddi_dev_test(
         setup,
@@ -466,7 +460,7 @@ fn test_establish_credential_tamper_iv() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_encrypted_credential,
                 pub_key,
             );
@@ -481,7 +475,7 @@ fn test_establish_credential_tamper_iv() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_tamper_nonce() {
     ddi_dev_test(
         setup,
@@ -495,7 +489,7 @@ fn test_establish_credential_tamper_nonce() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_encrypted_credential,
                 pub_key,
             );
@@ -508,7 +502,7 @@ fn test_establish_credential_tamper_nonce() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_tamper_tag() {
     ddi_dev_test(
         setup,
@@ -522,7 +516,7 @@ fn test_establish_credential_tamper_tag() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_encrypted_credential,
                 pub_key,
             );
@@ -537,7 +531,7 @@ fn test_establish_credential_tamper_tag() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_tamper_pub_key() {
     ddi_dev_test(
         setup,
@@ -551,7 +545,7 @@ fn test_establish_credential_tamper_pub_key() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 tampered_pub_key,
             );
@@ -561,7 +555,7 @@ fn test_establish_credential_tamper_pub_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_tamper_signed_pid() {
     ddi_dev_test(
         setup,
@@ -581,7 +575,7 @@ fn test_establish_credential_tamper_signed_pid() {
             let resp = helper_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 masked_bk3,
@@ -606,7 +600,7 @@ fn test_establish_credential_tamper_signed_pid() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_tamper_pota_pub_key() {
     ddi_dev_test(
         setup,
@@ -626,7 +620,7 @@ fn test_establish_credential_tamper_pota_pub_key() {
             let resp = helper_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 masked_bk3,
@@ -646,7 +640,7 @@ fn test_establish_credential_tamper_pota_pub_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_tamper_pota_pub_key_type() {
     ddi_dev_test(
         setup,
@@ -662,7 +656,7 @@ fn test_establish_credential_tamper_pota_pub_key_type() {
             let resp = helper_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 masked_bk3,
@@ -682,7 +676,7 @@ fn test_establish_credential_tamper_pota_pub_key_type() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_null_id() {
     ddi_dev_test(
         setup,
@@ -694,7 +688,7 @@ fn test_establish_credential_null_id() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -708,7 +702,7 @@ fn test_establish_credential_null_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_null_pin() {
     ddi_dev_test(
         setup,
@@ -720,7 +714,7 @@ fn test_establish_credential_null_pin() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -735,7 +729,7 @@ fn test_establish_credential_null_pin() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_verify_nonce_change() {
     ddi_dev_test(
         setup,
@@ -746,7 +740,7 @@ fn test_establish_credential_verify_nonce_change() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_verify_public_key_change() {
     ddi_dev_test(
         setup,
@@ -757,14 +751,14 @@ fn test_establish_credential_verify_public_key_change() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_multi_threaded_single_winner_stress() {
     for _ in 0..10 {
         test_establish_credential_multi_threaded_single_winner();
     }
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_multi_threaded_single_winner() {
     ddi_dev_test(
         setup,
@@ -845,7 +839,7 @@ fn test_thread_fn(
     helper_establish_credential(
         &dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         encrypted_credential,
         pub_key,
         masked_bk3,
@@ -861,7 +855,7 @@ fn test_thread_fn(
     Ok(())
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_null_id_then_proper_id() {
     ddi_dev_test(
         setup,
@@ -877,7 +871,7 @@ fn test_establish_credential_null_id_then_proper_id() {
                 let resp = helper_init_bk3_and_establish_credential(
                     dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -903,7 +897,7 @@ fn test_establish_credential_null_id_then_proper_id() {
                 let resp = helper_init_bk3_and_establish_credential(
                     dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -920,7 +914,7 @@ fn test_establish_credential_null_id_then_proper_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_invalid_public_key_p384_y_as_prime() {
     ddi_dev_test(
         setup,
@@ -944,7 +938,7 @@ fn test_establish_credential_invalid_public_key_p384_y_as_prime() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 invalid_pub_key,
             );
@@ -957,7 +951,7 @@ fn test_establish_credential_invalid_public_key_p384_y_as_prime() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_invalid_public_key_p384_x_as_prime() {
     ddi_dev_test(
         setup,
@@ -981,7 +975,7 @@ fn test_establish_credential_invalid_public_key_p384_x_as_prime() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 invalid_pub_key,
             );
@@ -994,7 +988,7 @@ fn test_establish_credential_invalid_public_key_p384_x_as_prime() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_invalid_public_key_p384_not_on_curve() {
     ddi_dev_test(
         setup,
@@ -1018,7 +1012,7 @@ fn test_establish_credential_invalid_public_key_p384_not_on_curve() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 invalid_pub_key,
             );
@@ -1031,7 +1025,7 @@ fn test_establish_credential_invalid_public_key_p384_not_on_curve() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_invalid_public_key_p384_point_at_infinity() {
     ddi_dev_test(
         setup,
@@ -1055,7 +1049,7 @@ fn test_establish_credential_invalid_public_key_p384_point_at_infinity() {
             let resp = helper_init_bk3_and_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 invalid_pub_key,
             );
@@ -1069,7 +1063,7 @@ fn test_establish_credential_invalid_public_key_p384_point_at_infinity() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_with_reset_in_middle() {
     ddi_dev_test(
         setup,
@@ -1082,7 +1076,7 @@ fn test_establish_credential_with_reset_in_middle() {
                 let resp = helper_init_bk3_and_establish_credential(
                     dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -1106,7 +1100,7 @@ fn test_establish_credential_with_reset_in_middle() {
                 let resp = helper_init_bk3_and_establish_credential(
                     dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -1123,7 +1117,7 @@ fn test_establish_credential_with_reset_in_middle() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_after_reset() {
     ddi_dev_test(
         |_, _, _| 0,

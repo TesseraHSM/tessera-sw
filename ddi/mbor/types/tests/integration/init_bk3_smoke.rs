@@ -56,7 +56,7 @@ pub fn cleanup(
     assert!(resp.is_ok(), "resp {:?}", resp);
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_init_bk3_smoke() {
     if !fresh_partition_available() {
         return;
@@ -81,7 +81,7 @@ fn test_init_bk3_smoke() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_init_bk3_twice_fails() {
     if !fresh_partition_available() {
         return;
@@ -101,7 +101,7 @@ fn test_init_bk3_twice_fails() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_init_bk3_does_not_persist_sealed_bk3() {
     if !fresh_partition_available() {
         return;
@@ -123,7 +123,7 @@ fn test_init_bk3_does_not_persist_sealed_bk3() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_init_bk3_then_set_get_sealed_bk3() {
     if !fresh_partition_available() {
         return;

@@ -29,6 +29,14 @@ path = "junit.xml"
 [profile.ci-sock-res-64.junit]
 path = "junit.xml"
 
+# profiles for running the MBOR types and test hooks tests on sock pinned to
+# API revision 1.0; the unpinned `ci-sock` run covers 1.1
+[profile.ci-mbor-1-0.junit]
+path = "junit.xml"
+
+[profile.ci-mbor-hooks-1-0.junit]
+path = "junit.xml"
+
 # profile for running integration tests
 # test-threads = 1: serial_test uses a per-process mutex; nextest runs each test
 # in its own process, so explicit serialization is required to avoid file collisions.

@@ -16,7 +16,6 @@ use tsra_ddi::DdiDev;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_codec::MborByteArray;
 use tsra_ddi_mbor_types::DdiAesKeySize;
-use tsra_ddi_mbor_types::DdiApiRev;
 use tsra_ddi_mbor_types::DdiKeyAvailability;
 use tsra_ddi_mbor_types::DdiKeyUsage;
 use tsra_ddi_mbor_types::DdiStatus;
@@ -62,7 +61,7 @@ impl ThreadSessionInfo {
         let resp = helper_open_session(
             &dev,
             None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             encrypted_credential,
             pub_key,
         )?;
@@ -121,7 +120,7 @@ impl ThreadSessionInfo {
                         helper_reopen_session(
                             &self.dev,
                             self.session_id,
-                            Some(DdiApiRev { major: 1, minor: 0 }),
+                            Some(selected_api_rev()),
                             new_encrypted_credential,
                             new_pub_key,
                             MborByteArray::from_slice(session_bmk)
@@ -169,7 +168,7 @@ impl ThreadSessionInfo {
 }
 
 // Just simulate live migration
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_live_migration_sim_minimum() {
     let ddi = DdiTest::default();
     let dev_infos = ddi.dev_info_list();
@@ -186,7 +185,7 @@ fn test_live_migration_sim_minimum() {
 }
 
 // Simulate a live migration of the TSRA partition for current VM (VF)
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_live_migration_sim_basic() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -201,7 +200,7 @@ fn test_live_migration_sim_basic() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes256,
                 key_props,
             );
@@ -219,7 +218,7 @@ fn test_live_migration_sim_basic() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -252,7 +251,7 @@ fn test_live_migration_sim_basic() {
             let reopen_resp = helper_reopen_session(
                 dev,
                 session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_encrypted_credential,
                 new_pub_key,
                 MborByteArray::from_slice(setup_res.session_bmk.as_slice())
@@ -274,7 +273,7 @@ fn test_live_migration_sim_basic() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes192,
                 key_props,
             );
@@ -283,7 +282,7 @@ fn test_live_migration_sim_basic() {
     );
 }
 // Test: get sealed BK3, simulate live migration, the sealed BK3 is migrated
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_live_migration_sealed_bk3() {
     ddi_dev_test(
         common_setup,
@@ -337,7 +336,7 @@ fn test_live_migration_sealed_bk3() {
 }
 
 // Test: open two sessions, sim LM, both sessions can be reopened
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_live_migration_two_sessions() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -362,7 +361,7 @@ fn test_live_migration_two_sessions() {
             let resp2 = helper_open_session(
                 &dev2,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential2,
                 pub_key2,
             );
@@ -401,7 +400,7 @@ fn test_live_migration_two_sessions() {
             let reopen_resp1 = helper_reopen_session(
                 dev,
                 session_id1,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_encrypted_credential1,
                 new_pub_key1,
                 MborByteArray::from_slice(session_bmk1.as_slice())
@@ -425,7 +424,7 @@ fn test_live_migration_two_sessions() {
             let reopen_resp2 = helper_reopen_session(
                 &dev2,
                 session_id2,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_encrypted_credential2,
                 new_pub_key2,
                 MborByteArray::from_slice(session_bmk2.as_slice())
@@ -453,7 +452,7 @@ fn test_live_migration_two_sessions() {
 }
 
 // Test: open ZERO sessions, sim LM, reopen session fails
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_live_migration_zero_sessions() {
     let ddi = DdiTest::default();
     let dev_infos = ddi.dev_info_list();
@@ -490,7 +489,7 @@ fn test_live_migration_zero_sessions() {
         let reopen_resp = helper_reopen_session(
             &dev,
             1,
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             new_encrypted_credential,
             new_pub_key,
             MborByteArray::from_slice(&[]).expect("Failed to create empty BMK array"),
@@ -504,7 +503,7 @@ fn test_live_migration_zero_sessions() {
 }
 
 // Test: open session, DON'T sim LM, reopen session fails
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_no_live_migration_sim() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -530,7 +529,7 @@ fn test_reopen_no_live_migration_sim() {
             let reopen_resp = helper_reopen_session(
                 dev,
                 session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_encrypted_credential,
                 new_pub_key,
                 MborByteArray::from_slice(setup_res.session_bmk.as_slice())
@@ -546,7 +545,7 @@ fn test_reopen_no_live_migration_sim() {
 }
 
 // Test: open session, sim LM, close session is successful or reopen then close
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_close_session_after_live_migration_sim() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -563,11 +562,7 @@ fn test_close_session_after_live_migration_sim() {
             );
 
             // After live migration, try to close the session
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
 
             // If close_session succeeds after LM, the test passes
             if resp.is_ok() {
@@ -604,7 +599,7 @@ fn test_close_session_after_live_migration_sim() {
             let resp = helper_reopen_session(
                 dev,
                 session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 MborByteArray::from_slice(setup_res.session_bmk.as_slice())
@@ -613,11 +608,7 @@ fn test_close_session_after_live_migration_sim() {
             assert!(resp.is_ok(), "Reopen session should succeed: {:?}", resp);
 
             // Now close_session should succeed
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(
                 resp.is_ok(),
                 "Close session should succeed after reopen: {:?}",
@@ -628,7 +619,7 @@ fn test_close_session_after_live_migration_sim() {
 }
 
 // Test: open session, sim LM, reopen session on new device handle fails
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_live_migration_reopen_new_device_handle() {
     ddi_dev_test(
         common_setup,
@@ -663,7 +654,7 @@ fn test_live_migration_reopen_new_device_handle() {
             let reopen_resp = helper_reopen_session(
                 &new_dev,
                 session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_encrypted_credential,
                 new_pub_key,
                 MborByteArray::from_slice(&[]).expect("Failed to create empty BMK array"),
@@ -678,7 +669,7 @@ fn test_live_migration_reopen_new_device_handle() {
 }
 
 // Test: open session, repeat live migration and reopen 5 times
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_live_migration_repeated_cycles() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -725,7 +716,7 @@ fn test_live_migration_repeated_cycles() {
                 let reopen_resp = helper_reopen_session(
                     dev,
                     session_id,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     new_encrypted_credential,
                     new_pub_key,
                     MborByteArray::from_slice(session_bmk.as_slice())
@@ -751,7 +742,7 @@ fn test_live_migration_repeated_cycles() {
                 let resp = helper_aes_generate(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiAesKeySize::Aes256,
                     key_props,
                 );
@@ -769,7 +760,7 @@ fn test_live_migration_repeated_cycles() {
 }
 
 // Test: 6 threads - one doing live migrations, adding session keys in other 5 threads
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_live_migration_concurrent_shared_session() {
     let ddi = Arc::new(DdiTest::default());
     let dev_infos = ddi.dev_info_list();
@@ -845,7 +836,7 @@ fn test_live_migration_concurrent_shared_session() {
                     let reopen_resp = helper_reopen_session(
                         &dev_guard,
                         session_id,
-                        Some(DdiApiRev { major: 1, minor: 0 }),
+                        Some(selected_api_rev()),
                         new_encrypted_credential,
                         new_pub_key,
                         MborByteArray::from_slice(setup_res.session_bmk.as_slice())
@@ -904,7 +895,7 @@ fn test_live_migration_concurrent_shared_session() {
                     helper_aes_generate(
                         &dev_guard,
                         Some(session_id),
-                        Some(DdiApiRev { major: 1, minor: 0 }),
+                        Some(selected_api_rev()),
                         DdiAesKeySize::Aes256,
                         key_props,
                     )
@@ -970,7 +961,7 @@ fn test_live_migration_concurrent_shared_session() {
 }
 
 // Test: multiple threads each with their own device handle and session
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_live_migration_concurrent_separate_sessions() {
     let ddi = Arc::new(DdiTest::default());
     let dev_infos = ddi.dev_info_list();
@@ -1055,7 +1046,7 @@ fn test_live_migration_concurrent_separate_sessions() {
                 helper_aes_generate(
                     &thread_session_info.dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiAesKeySize::Aes256,
                     key_props,
                 )
@@ -1224,7 +1215,7 @@ fn test_live_migration_concurrent_separate_sessions() {
 // Check the cert chain hash before and after live migration. emu
 // regenerates its identity on erase; on hardware, certificate(s) only
 // change across an impactless update or similar.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_cert_chain_info_during_live_migration() {
     ddi_dev_test(
         common_setup,

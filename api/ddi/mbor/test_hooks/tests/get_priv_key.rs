@@ -23,11 +23,10 @@ use tsra_ddi::DdiError;
 use tsra_ddi_mbor_test_hooks::helper_get_priv_key;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_FIPS_VALIDATION_HOOKS;
 use tsra_ddi_mbor_types::DdiAesKeySize;
-use tsra_ddi_mbor_types::DdiApiRev;
 use tsra_ddi_mbor_types::DdiKeyType;
 use tsra_ddi_mbor_types::DdiStatus;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_get_and_validate_key() {
     ddi_dev_test(
         common_setup,
@@ -49,7 +48,7 @@ fn test_aes_get_and_validate_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_bulk_get_and_validate_key() {
     ddi_dev_test(
         common_setup,
@@ -85,7 +84,7 @@ fn test_aes_bulk_get_and_validate_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_get_and_validate_key() {
     ddi_dev_test(
         common_setup,
@@ -107,7 +106,7 @@ fn test_secret_get_and_validate_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey() {
     ddi_dev_test(
         common_setup,
@@ -129,7 +128,7 @@ fn test_ecc_get_privkey() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_key_not_found() {
     ddi_dev_test(
         common_setup,
@@ -151,7 +150,7 @@ fn test_ecc_get_privkey_key_not_found() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_deleted_key() {
     ddi_dev_test(
         common_setup,
@@ -167,7 +166,7 @@ fn test_ecc_get_privkey_deleted_key() {
             helper_delete_key(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id,
             )
             .unwrap();
@@ -180,7 +179,7 @@ fn test_ecc_get_privkey_deleted_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_no_session() {
     ddi_dev_test(
         common_setup,
@@ -208,7 +207,7 @@ fn test_ecc_get_privkey_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_incorrect_session() {
     ddi_dev_test(
         common_setup,
@@ -232,7 +231,7 @@ fn test_ecc_get_privkey_incorrect_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_var_hmac_sha256() {
     ddi_dev_test(
         common_setup,
@@ -254,7 +253,7 @@ fn test_var_hmac_sha256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_var_hmac_sha384() {
     ddi_dev_test(
         common_setup,
@@ -276,7 +275,7 @@ fn test_var_hmac_sha384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_var_hmac_sha512() {
     ddi_dev_test(
         common_setup,

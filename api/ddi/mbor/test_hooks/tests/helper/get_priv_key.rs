@@ -21,14 +21,9 @@ fn ecc_gen_key_tsra(
     key_usage: DdiKeyUsage,
 ) -> (u16, DdiDerPublicKey, MborByteArray<3072>) {
     let key_props = helper_key_properties(key_usage, DdiKeyAvailability::App);
-    let resp = helper_ecc_generate_key_pair(
-        dev,
-        session_id,
-        Some(DdiApiRev { major: 1, minor: 0 }),
-        curve,
-        key_props,
-    )
-    .unwrap();
+    let resp =
+        helper_ecc_generate_key_pair(dev, session_id, Some(selected_api_rev()), curve, key_props)
+            .unwrap();
 
     (
         resp.data.private_key_id,
@@ -56,7 +51,7 @@ pub(super) fn create_aes_key(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -
     helper_aes_generate(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         DdiAesKeySize::Aes128,
         key_properties,
     )
@@ -74,7 +69,7 @@ pub(super) fn aes_encrypt_hardware(
     let resp = helper_aes_encrypt_decrypt(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         key_id,
         DdiAesOp::Encrypt,
         MborByteArray::from_slice(plaintext).unwrap(),
@@ -139,7 +134,7 @@ pub(super) fn create_ecdh_secrets(
     let secret_key_id1 = helper_ecdh_key_exchange(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         private_key_id1,
         MborByteArray::from_slice(&public_key2.der.data()[..public_key2.der.len()]).unwrap(),
         secret_key_type,
@@ -153,7 +148,7 @@ pub(super) fn create_ecdh_secrets(
     let secret_key_id2 = helper_ecdh_key_exchange(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         private_key_id2,
         MborByteArray::from_slice(&public_key1.der.data()[..public_key1.der.len()]).unwrap(),
         secret_key_type,
@@ -179,7 +174,7 @@ pub(super) fn create_hmac_key(
     helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id,
         DdiHashAlgorithm::Sha256,
         None,
@@ -214,7 +209,7 @@ pub(super) fn validate_variable_hmac_key(
     let resp = helper_hmac(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         key_id,
         MborByteArray::from_slice(&message).unwrap(),
     )
@@ -240,7 +235,7 @@ pub(super) fn generate_aes_bulk_256_key(
     helper_aes_generate(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         key_size,
         key_properties,
     )

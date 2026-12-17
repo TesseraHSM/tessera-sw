@@ -22,7 +22,7 @@ use tsra_ddi_mbor_test_hooks::helper_get_rng;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_FIPS_VALIDATION_HOOKS;
 use tsra_ddi_mbor_types::DdiStatus;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_rng_invalid_session() {
     ddi_dev_test(
         common_setup,
@@ -43,7 +43,7 @@ fn test_get_rng_invalid_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_rng_no_session() {
     ddi_dev_test(
         common_setup,
@@ -64,7 +64,7 @@ fn test_get_rng_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_rng_smaller_than_max() {
     ddi_dev_test(
         common_setup,
@@ -79,7 +79,7 @@ fn test_get_rng_smaller_than_max() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_rng_equal_to_max() {
     ddi_dev_test(
         common_setup,
@@ -94,7 +94,7 @@ fn test_get_rng_equal_to_max() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_rng_greater_than_max() {
     ddi_dev_test(
         common_setup,
@@ -113,7 +113,7 @@ fn test_get_rng_greater_than_max() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_rng_boundary_lengths() {
     ddi_dev_test(
         common_setup,
@@ -130,7 +130,7 @@ fn test_get_rng_boundary_lengths() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_rng_max_u8_rejected() {
     ddi_dev_test(
         common_setup,

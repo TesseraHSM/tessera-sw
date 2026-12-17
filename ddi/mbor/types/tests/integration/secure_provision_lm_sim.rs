@@ -36,8 +36,6 @@ pub fn cleanup(
 ) {
 }
 
-const API_REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
-
 /// Simulate a live migration onto a fresh target
 fn migrate_sim(dev: &<DdiTest as Ddi>::Dev) {
     let resp = dev.erase();
@@ -46,7 +44,7 @@ fn migrate_sim(dev: &<DdiTest as Ddi>::Dev) {
 
 /// Reads the module FIPS-approval status the host observes via `GetDeviceInfo`.
 fn fips_approved(dev: &<DdiTest as Ddi>::Dev) -> bool {
-    let resp = helper_get_device_info(dev, None, Some(API_REV));
+    let resp = helper_get_device_info(dev, None, Some(selected_api_rev()));
     assert!(resp.is_ok(), "GetDeviceInfo {resp:?}");
     resp.unwrap().data.fips_approved
 }
@@ -82,7 +80,7 @@ fn assert_pin_not_set(err: &DdiError, ctx: &str) {
 /// Recovery then runs a clean full flow (provision + seal) and confirms the
 /// completed provisioning migrates intact, with a one-shot re-seal rejected
 /// (`SealedBk3AlreadySet`).
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secure_provision_lm_midflow_restart() {
     ddi_dev_test(setup, cleanup, |dev, _ddi, _path, _| {
         // Guard: mid-flow scenarios need a genuinely fresh partition. Proceed
@@ -102,7 +100,7 @@ fn test_secure_provision_lm_midflow_restart() {
         // mint-then-migrate: migrate after minting the establish key (no PIN
         // set). With the volatile prov-cred empty, secure_init_bk3 must fail
         // Bk3PinNotSet.
-        let resp = helper_get_establish_cred_encryption_key(dev, None, Some(API_REV));
+        let resp = helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev()));
         assert!(resp.is_ok(), "resp {resp:?}");
         migrate_sim(dev);
         let payload = build_secure_init_bk3_payload(dev, TEST_CRED_ID, TEST_CRED_PIN, &bk3);
@@ -210,7 +208,7 @@ fn test_secure_provision_lm_midflow_restart() {
 ///   `SealedBk3AlreadySet`.
 /// - fips-implies-sealed: a FIPS-approved partition never carries an empty
 ///   sealed BK3.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secure_provision_lm_completed_survives() {
     ddi_dev_test(setup, cleanup, |dev, _ddi, _path, _| {
         // Obtain a securely-provisioned + sealed partition. If the device is not

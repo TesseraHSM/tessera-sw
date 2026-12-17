@@ -45,7 +45,7 @@ fn helper_smoke_establish_credential(
     helper_establish_credential(
         dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         encrypted_credential,
         pub_key,
         masked_bk3,
@@ -60,7 +60,7 @@ fn helper_smoke_establish_credential(
     )
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_smoke() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _| {
         let (encrypted_credential, pub_key) =
@@ -83,7 +83,7 @@ fn test_establish_credential_smoke() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_null_id_smoke() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _| {
         let (encrypted_credential, pub_key) =
@@ -100,7 +100,7 @@ fn test_establish_credential_null_id_smoke() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_null_pin_smoke() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _| {
         let (encrypted_credential, pub_key) =

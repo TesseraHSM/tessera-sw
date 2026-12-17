@@ -128,7 +128,7 @@ pub fn common_setup(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str) 
     let resp = helper_open_session(
         dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         encrypted_credential,
         pub_key,
     );
@@ -150,11 +150,7 @@ pub fn common_cleanup(
 ) {
     // Attempt to close session
     if let Some(session_id) = session_to_close {
-        let _resp = helper_close_session(
-            dev,
-            Some(session_id),
-            Some(DdiApiRev { major: 1, minor: 0 }),
-        );
+        let _resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
     }
 
     let cleanup_dev = ddi.open_dev(path).unwrap();
@@ -342,11 +338,7 @@ pub fn helper_common_establish_credential_no_unwrap(
     pin: [u8; 16],
 ) -> Result<(), DdiError> {
     // Get establish credential encryption key
-    let resp = helper_get_establish_cred_encryption_key(
-        dev,
-        None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
-    )?;
+    let resp = helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev()))?;
 
     // Establish credential
     let nonce = resp.data.nonce;
@@ -367,7 +359,7 @@ pub fn helper_common_establish_credential_no_unwrap(
     let _ = helper_establish_credential(
         dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         ddi_encrypted_credential,
         ddi_public_key,
         masked_bk3,
@@ -395,8 +387,7 @@ pub fn helper_common_establish_credential_with_bmk(
 ) -> MborByteArray<1024> {
     // Get establish credential encryption key
     let resp =
-        helper_get_establish_cred_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }))
-            .unwrap();
+        helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev())).unwrap();
 
     // Establish credential
     let nonce = resp.data.nonce;
@@ -413,7 +404,7 @@ pub fn helper_common_establish_credential_with_bmk(
     let resp = helper_establish_credential(
         dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         ddi_encrypted_credential,
         ddi_public_key,
         masked_bk3,
@@ -441,8 +432,7 @@ pub fn helper_common_establish_credential_with_bmk_no_unwrap(
 ) -> Result<DdiEstablishCredentialCmdResp, DdiError> {
     // Get establish credential encryption key
     let resp =
-        helper_get_establish_cred_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }))
-            .unwrap();
+        helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev())).unwrap();
 
     // Establish credential
     let nonce = resp.data.nonce;
@@ -459,7 +449,7 @@ pub fn helper_common_establish_credential_with_bmk_no_unwrap(
     helper_establish_credential(
         dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         ddi_encrypted_credential,
         ddi_public_key,
         masked_bk3,
@@ -522,7 +512,7 @@ pub fn common_setup_for_lm(
     let resp = helper_open_session(
         dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         encrypted_credential,
         pub_key,
     );
@@ -548,8 +538,7 @@ pub fn helper_common_establish_credential(
 ) {
     // Get establish credential encryption key
 
-    let resp =
-        helper_get_establish_cred_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+    let resp = helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev()));
 
     assert!(resp.is_ok(), "resp {:?}", resp);
     let resp = resp.unwrap();
@@ -571,7 +560,7 @@ pub fn helper_common_establish_credential(
     let resp = helper_establish_credential(
         dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         ddi_encrypted_credential,
         ddi_public_key,
         masked_bk3,
@@ -591,7 +580,7 @@ pub fn helper_common_establish_credential(
 #[allow(unused)]
 pub fn get_device_info(ddi: &DdiTest, path: &str) -> DdiGetDeviceInfoResp {
     let dev = ddi.open_dev(path).unwrap();
-    let resp = helper_get_device_info(&dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+    let resp = helper_get_device_info(&dev, None, Some(selected_api_rev()));
 
     assert!(resp.is_ok(), "resp {:?}", resp);
 
@@ -602,7 +591,7 @@ pub fn get_device_info(ddi: &DdiTest, path: &str) -> DdiGetDeviceInfoResp {
 
 #[allow(unused)]
 pub fn get_device_kind(dev: &mut <DdiTest as Ddi>::Dev) -> DdiDeviceKind {
-    let resp = helper_get_device_info(dev, None, Some(DdiApiRev { major: 1, minor: 0 })).unwrap();
+    let resp = helper_get_device_info(dev, None, Some(selected_api_rev())).unwrap();
 
     resp.data.kind
 }
@@ -614,8 +603,7 @@ pub fn encrypt_userid_pin_for_establish_cred(
     pin: [u8; 16],
 ) -> (DdiEncryptedEstablishCredential, DdiDerPublicKey) {
     let resp =
-        helper_get_establish_cred_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }))
-            .unwrap();
+        helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev())).unwrap();
     let nonce = resp.data.nonce;
     let param_encryption_key = DeviceCredKey::new(&resp.data.pub_key, nonce).unwrap();
     let (establish_cred_encryption_key, ddi_public_key) = param_encryption_key
@@ -635,8 +623,7 @@ pub fn encrypt_userid_pin_for_open_session(
     pin: [u8; 16],
     seed: [u8; 48],
 ) -> (DdiEncryptedSessionCredential, DdiDerPublicKey) {
-    let resp = helper_get_session_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }))
-        .unwrap();
+    let resp = helper_get_session_encryption_key(dev, None, Some(selected_api_rev())).unwrap();
     let nonce = resp.data.nonce;
     let param_encryption_key = DeviceCredKey::new(&resp.data.pub_key, nonce).unwrap();
     let (establish_cred_encryption_key, ddi_public_key) = param_encryption_key
@@ -656,8 +643,7 @@ pub fn encrypt_userid_pin_for_open_session_no_unwrap(
     pin: [u8; 16],
     seed: [u8; 48],
 ) -> Result<(DdiEncryptedSessionCredential, DdiDerPublicKey), Box<dyn std::error::Error>> {
-    let resp =
-        helper_get_session_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }))?;
+    let resp = helper_get_session_encryption_key(dev, None, Some(selected_api_rev()))?;
     let nonce = resp.data.nonce;
     let param_encryption_key = DeviceCredKey::new(&resp.data.pub_key, nonce)?;
     let (establish_cred_encryption_key, ddi_public_key) =
@@ -673,8 +659,7 @@ pub fn encrypt_pin_for_change_pin(
     dev: &<DdiTest as Ddi>::Dev,
     pin: [u8; 16],
 ) -> (DdiEncryptedPin, DdiDerPublicKey) {
-    let resp = helper_get_session_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }))
-        .unwrap();
+    let resp = helper_get_session_encryption_key(dev, None, Some(selected_api_rev())).unwrap();
     let nonce = resp.data.nonce;
     let param_encryption_key = DeviceCredKey::new(&resp.data.pub_key, nonce).unwrap();
     let (establish_cred_encryption_key, ddi_public_key) = param_encryption_key
@@ -707,7 +692,7 @@ pub fn store_rsa_keys_no_crt(
     let resp = rsa_secure_import_key(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         rsa_priv_key,
         DdiKeyClass::Rsa,
         key_usage,
@@ -743,7 +728,7 @@ pub fn store_rsa_keys_crt(
     let resp = rsa_secure_import_key(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         rsa_priv_key,
         DdiKeyClass::RsaCrt,
         key_usage,
@@ -764,7 +749,7 @@ pub fn store_aes_keys(dev: &mut <DdiTest as Ddi>::Dev, sess_id: u16) -> u16 {
     let resp = rsa_secure_import_key(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         &TEST_AES_256,
         DdiKeyClass::Aes,
         DdiKeyUsage::EncryptDecrypt,
@@ -785,13 +770,8 @@ pub fn ecc_gen_key_tsra(
 ) -> (u16, DdiDerPublicKey, MborByteArray<3072>) {
     let key_props = helper_key_properties(key_usage, DdiKeyAvailability::App);
 
-    let resp = helper_ecc_generate_key_pair(
-        dev,
-        session_id,
-        Some(DdiApiRev { major: 1, minor: 0 }),
-        curve,
-        key_props,
-    );
+    let resp =
+        helper_ecc_generate_key_pair(dev, session_id, Some(selected_api_rev()), curve, key_props);
 
     assert!(resp.is_ok(), "resp {:?}", resp);
     let resp = resp.unwrap();
@@ -815,8 +795,7 @@ pub fn get_unwrapping_key(
     loop {
         assert!(timeout_s > 0, "Unwrapping key generation took too long");
 
-        let resp =
-            helper_get_unwrapping_key(dev, Some(sess_id), Some(DdiApiRev { major: 1, minor: 0 }));
+        let resp = helper_get_unwrapping_key(dev, Some(sess_id), Some(selected_api_rev()));
 
         if let Err(err) = resp {
             assert!(
@@ -1043,7 +1022,7 @@ pub fn create_ecdh_secrets(
     let resp = helper_ecc_generate_key_pair(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         curve,
         key_props,
     );
@@ -1063,7 +1042,7 @@ pub fn create_ecdh_secrets(
     let resp = helper_ecc_generate_key_pair(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         curve,
         key_props,
     );
@@ -1082,7 +1061,7 @@ pub fn create_ecdh_secrets(
     let resp = helper_ecdh_key_exchange(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         private_key_id1,
         MborByteArray::new(der2, pub_key2.der.len()).expect("failed to create byte array"),
         secret_key_type,
@@ -1096,7 +1075,7 @@ pub fn create_ecdh_secrets(
     let resp = helper_ecdh_key_exchange(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         private_key_id2,
         MborByteArray::new(der1, pub_key1.der.len()).expect("failed to create byte array"),
         secret_key_type,
@@ -1124,7 +1103,7 @@ pub fn create_hmac_key_ex(
     let resp = helper_ecc_generate_key_pair(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         DdiEccCurve::P256,
         key_props,
     );
@@ -1140,7 +1119,7 @@ pub fn create_hmac_key_ex(
     let resp = helper_ecc_generate_key_pair(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         DdiEccCurve::P256,
         key_props,
     );
@@ -1158,7 +1137,7 @@ pub fn create_hmac_key_ex(
     let resp = helper_ecdh_key_exchange(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         private_key_id1,
         MborByteArray::new(der2, pub_key2.der.len()).expect("failed to create byte array"),
         DdiKeyType::Secret256,
@@ -1174,7 +1153,7 @@ pub fn create_hmac_key_ex(
     helper_hkdf_derive(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id1,
         DdiHashAlgorithm::Sha256,
         None,
@@ -1214,7 +1193,7 @@ pub fn create_hmac_key_kbkdf(
     let resp = helper_ecc_generate_key_pair(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         DdiEccCurve::P256,
         key_props,
     );
@@ -1230,7 +1209,7 @@ pub fn create_hmac_key_kbkdf(
     let resp = helper_ecc_generate_key_pair(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         DdiEccCurve::P256,
         key_props,
     );
@@ -1248,7 +1227,7 @@ pub fn create_hmac_key_kbkdf(
     let resp = helper_ecdh_key_exchange(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         private_key_id1,
         MborByteArray::new(der2, pub_key2.der.len()).expect("failed to create byte array"),
         DdiKeyType::Secret256,
@@ -1264,7 +1243,7 @@ pub fn create_hmac_key_kbkdf(
     let resp = helper_kbkdf_derive(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id1,
         DdiHashAlgorithm::Sha256,
         None,
@@ -1294,7 +1273,7 @@ pub fn generate_aes_bulk_256_key(
     helper_aes_generate(
         dev,
         Some(*app_sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         aes_key_size,
         key_props,
     )
@@ -1304,11 +1283,7 @@ pub fn generate_aes_bulk_256_key(
 #[allow(unused)]
 pub fn close_app_session(dev: &mut <DdiTest as Ddi>::Dev, app_sess_id: u16) {
     // Create the close session request
-    let resp = helper_close_session(
-        dev,
-        Some(app_sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
-    );
+    let resp = helper_close_session(dev, Some(app_sess_id), Some(selected_api_rev()));
     assert!(
         resp.is_ok(),
         "Failed to close session with ID {}: {:?}",
@@ -1331,7 +1306,7 @@ pub fn reopen_session_with_short_app_id(
     let resp = helper_open_session(
         dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         encrypted_credential,
         pub_key,
     );
@@ -1514,11 +1489,7 @@ pub fn set_init_bk3_pin(
     id: [u8; 16],
     pin: [u8; 16],
 ) -> Result<(), DdiError> {
-    let resp = helper_get_establish_cred_encryption_key(
-        dev,
-        None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
-    )?;
+    let resp = helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev()))?;
     let nonce = resp.data.nonce;
     let dev_key = DeviceCredKey::new(&resp.data.pub_key, nonce);
     assert!(dev_key.is_ok(), "DeviceCredKey::new failed: {dev_key:?}");
@@ -1549,11 +1520,7 @@ pub fn build_secure_init_bk3_payload(
     pin: [u8; 16],
     bk3: &[u8; 48],
 ) -> Result<(DdiEncryptedBk3, DdiDerPublicKey), DdiError> {
-    let resp = helper_get_establish_cred_encryption_key(
-        dev,
-        None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
-    )?;
+    let resp = helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev()))?;
     let nonce = resp.data.nonce;
     let dev_key = DeviceCredKey::new(&resp.data.pub_key, nonce);
     assert!(dev_key.is_ok(), "DeviceCredKey::new failed: {dev_key:?}");
@@ -2424,6 +2391,13 @@ pub fn simulator_factory_reset(dev: &<DdiTest as Ddi>::Dev) -> DdiResult<()> {
     }
 }
 
+/// The API revision MBOR requests carry: `api_rev` from `TSRA_TEST_ARGS`, or
+/// 1.1 if unset (see `ddi_sock_server::TestArgs::api_rev_or_default`).
+pub fn selected_api_rev() -> DdiApiRev {
+    let (major, minor) = ddi_sock_server::TestArgs::from_env().api_rev_or_default();
+    DdiApiRev { major, minor }
+}
+
 #[cfg(test)]
 #[allow(dead_code)]
 pub fn ddi_dev_test(
@@ -2457,7 +2431,7 @@ pub fn ddi_dev_test(
 #[cfg(test)]
 #[allow(dead_code)]
 pub fn is_fips_approved_module(dev: &mut <DdiTest as Ddi>::Dev) -> bool {
-    let resp = helper_get_device_info(dev, None, Some(DdiApiRev { major: 1, minor: 0 })).unwrap();
+    let resp = helper_get_device_info(dev, None, Some(selected_api_rev())).unwrap();
     assert_eq!(resp.hdr.op, DdiOp::GetDeviceInfo);
     assert!(resp.hdr.rev.is_some());
     assert!(resp.hdr.sess_id.is_none());

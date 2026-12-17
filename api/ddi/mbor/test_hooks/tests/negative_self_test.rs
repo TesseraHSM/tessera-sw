@@ -35,14 +35,13 @@ use tsra_ddi_mbor_test_hooks::TestActionRequest;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
-const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
 const MAX_NEGATIVE_TEST_ID: u32 = 76;
 
 /// Seconds to wait for the queued self-test to run and, on validation
 /// firmware, for the firmware and driver to recover from the failure.
 const RECOVERY_WAIT_SECS: u64 = 20;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn trigger_negative_periodic_cast() {
     // Validate before the harness so a skipped run never erases the device.
     if read_neg_self_test_env_variable("TSRA_NEGATIVE_TEST_ID").is_err() {
@@ -61,7 +60,7 @@ fn trigger_negative_periodic_cast() {
             let test_id = read_neg_self_test_env_variable("TSRA_NEGATIVE_TEST_ID")
                 .expect("TSRA_NEGATIVE_TEST_ID validated before setup");
 
-            let resp = helper_close_session(dev, Some(session_id), Some(REV));
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "{:?}", resp);
 
             send_negative_self_test(path.to_string(), test_id);
@@ -82,7 +81,7 @@ fn parse_negative_self_test_id(input: &str) -> Result<u32, Box<dyn Error>> {
     Ok(value)
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn validate_negative_self_test_id() {
     assert_eq!(parse_negative_self_test_id("0").unwrap(), 0);
     assert_eq!(parse_negative_self_test_id("76").unwrap(), 76);
@@ -97,7 +96,13 @@ fn send_negative_self_test(device_path: String, test_id: u32) {
 
     let (encrypted_credential, pub_key) =
         encrypt_userid_pin_for_open_session(&dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
-    let resp = helper_open_session(&dev, None, Some(REV), encrypted_credential, pub_key);
+    let resp = helper_open_session(
+        &dev,
+        None,
+        Some(selected_api_rev()),
+        encrypted_credential,
+        pub_key,
+    );
     assert!(resp.is_ok(), "{:?}", resp);
     let session_id = resp.unwrap().hdr.sess_id.unwrap();
 
@@ -113,14 +118,20 @@ fn send_negative_self_test(device_path: String, test_id: u32) {
     thread::sleep(Duration::from_secs(RECOVERY_WAIT_SECS));
 
     // Closing the session should still succeed after recovery.
-    let resp = helper_close_session(&dev, Some(session_id), Some(REV));
+    let resp = helper_close_session(&dev, Some(session_id), Some(selected_api_rev()));
     assert!(resp.is_ok(), "resp {:?}", resp);
 
     // Re-provision and re-open a session to prove the device is back.
     let _ = helper_common_establish_credential_no_unwrap(&mut dev, TEST_CRED_ID, TEST_CRED_PIN);
     let (encrypted_credential, pub_key) =
         encrypt_userid_pin_for_open_session(&dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
-    let resp = helper_open_session(&dev, None, Some(REV), encrypted_credential, pub_key);
+    let resp = helper_open_session(
+        &dev,
+        None,
+        Some(selected_api_rev()),
+        encrypted_credential,
+        pub_key,
+    );
     assert!(resp.is_ok(), "resp {:?}", resp);
 
     // Read the API revision to confirm the firmware is healthy again.

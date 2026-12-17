@@ -21,7 +21,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_cert_chain_info_smoke() {
     ddi_dev_test(common_setup, common_cleanup, |dev, _ddi, _path, _| {
         let resp = helper_get_cert_chain_info(dev).expect("GetCertChainInfo must succeed");
@@ -41,7 +41,7 @@ fn test_get_cert_chain_info_smoke() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_cert_chain_fetch_and_stability_smoke() {
     ddi_dev_test(common_setup, common_cleanup, |dev, _ddi, _path, _| {
         let (num_certs, thumbprint) = helper_get_cert_chain_info_data(dev);
