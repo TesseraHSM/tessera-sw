@@ -249,6 +249,8 @@ pub(super) async fn execute(server: &SocketHsm, hsm: &DuoHsm, request: Request) 
 
 #[cfg(test)]
 mod tests {
+    use tsra_ddi_tbor_test_harness::CO_PSK_ID;
+    use tsra_ddi_tbor_test_harness::CU_PSK_ID;
     use tsra_ddi_tbor_types::TborApiRevReq;
     use tsra_ddi_tbor_types::TborApiRevResp;
     use tsra_ddi_tbor_types::TborOpReq;
@@ -259,10 +261,6 @@ mod tests {
 
     use super::*;
     use crate::test_duo_hsm as duo_hsm;
-
-    /// PSK ids of the Crypto Officer and Crypto User default credentials.
-    const CO_PSK_ID: u8 = 0;
-    const CU_PSK_ID: u8 = 1;
 
     fn run(test: impl std::future::Future<Output = ()>) {
         // Partition setup blocks on its own runtime, so it must run first.
