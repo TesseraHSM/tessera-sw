@@ -11,6 +11,7 @@ use clap::Parser;
 use crate::audit::Audit;
 use crate::cbindgen::Cbindgen;
 use crate::clippy::Clippy;
+use crate::common::nightly_toolchain;
 #[cfg(not(target_os = "windows"))]
 use crate::common::with_test_arg;
 #[cfg(not(target_os = "windows"))]
@@ -30,7 +31,6 @@ use crate::fuzz_smoke::FuzzSmoke;
 use crate::fw_precheck::FwPrecheck;
 use crate::nextest::Nextest;
 use crate::nextest_report::NextestReport;
-use crate::nightly_toolchain;
 use crate::setup::Setup;
 use crate::validate_members::ValidateMembers;
 use crate::Xtask;

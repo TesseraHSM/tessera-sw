@@ -7,12 +7,12 @@
 //! Common helper functions
 
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::path::PathBuf;
 
+use anyhow::Context;
 use xshell::cmd;
 use xshell::Shell;
-
-use crate::nightly_toolchain;
 
 /// Return files tracked by git (excluding those from .gitignore), including
 /// those which have not yet been staged / committed.
@@ -163,6 +163,22 @@ fn prepare_ddi_sock_server(sh: &Shell, toolchain: &Option<String>) -> anyhow::Re
     );
     set_test_arg(sh, "server_bin", bin, false);
     Ok(())
+}
+
+/// Load the pinned nightly toolchain from the repository's CI configuration.
+pub(crate) fn nightly_toolchain() -> anyhow::Result<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(".github")
+        .join("ci.env");
+    let entries = dotenvy::from_path_iter(path).context("open .github/ci.env")?;
+    for entry in entries {
+        let (key, value) = entry.context("parse .github/ci.env")?;
+        if key == "NIGHTLY_TOOLCHAIN" && !value.is_empty() {
+            return Ok(value);
+        }
+    }
+    anyhow::bail!("missing NIGHTLY_TOOLCHAIN in .github/ci.env")
 }
 
 /// Resolve the fuzz toolchain to use, preferring an explicit value, then the environment, and falling back to the pinned nightly.

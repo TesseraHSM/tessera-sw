@@ -10,8 +10,8 @@ use clap::Parser;
 use xshell::cmd;
 use xshell::Shell;
 
+use crate::common::nightly_toolchain;
 use crate::install;
-use crate::nightly_toolchain;
 use crate::rustup_component_add;
 use crate::Xtask;
 use crate::XtaskCtx;

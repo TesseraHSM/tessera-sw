@@ -26,11 +26,7 @@ pub fn nightly_toolchain() -> anyhow::Result<String> {
         .context("failed to locate repository workspace root")?
         .join(".github")
         .join("ci.env");
-    #[expect(
-        deprecated,
-        reason = "Read the pin without mutating the process environment"
-    )]
-    let entries = dotenv::from_path_iter(path).context("open .github/ci.env")?;
+    let entries = dotenvy::from_path_iter(path).context("open .github/ci.env")?;
     for entry in entries {
         let (key, value) = entry.context("parse .github/ci.env")?;
         if key == "NIGHTLY_TOOLCHAIN" && !value.is_empty() {
