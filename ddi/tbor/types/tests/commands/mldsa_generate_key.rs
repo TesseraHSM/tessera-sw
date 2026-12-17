@@ -39,7 +39,7 @@ const GENERATE_KEY_TOC_COUNT: usize = 3;
 const REQUEST_BUFFER_LEN: usize = 256;
 
 /// Host-only: opcode, in-session control and TOC arity.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn mldsa_generate_key_request_wire_shape() {
     let req = TborMlDsaGenerateKeyReq {
         session_id: 0,
@@ -273,7 +273,7 @@ fn mldsa_generate_key_all_parameter_sets_in_one_session() {
 }
 
 /// Verify request opcode, session control, and TOC for all parameter sets.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn mldsa_generate_key_request_wire_shape_all_params() {
     for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
@@ -299,7 +299,7 @@ fn mldsa_generate_key_request_wire_shape_all_params() {
 }
 
 /// Verify identical requests produce identical encoded wire bytes.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn mldsa_generate_key_request_encoding_is_deterministic() {
     for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
@@ -328,7 +328,7 @@ fn mldsa_generate_key_request_encoding_is_deterministic() {
 }
 
 /// Verify request encoding rejects an insufficient output buffer.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn mldsa_generate_key_request_rejects_small_buffer() {
     for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
@@ -354,7 +354,7 @@ fn mldsa_generate_key_request_rejects_small_buffer() {
 }
 
 /// Verify an encoding failure does not prevent a later valid encoding.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn mldsa_generate_key_request_encoding_recovers_after_small_buffer() {
     for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {
@@ -446,7 +446,7 @@ fn mldsa_generate_key_public_key_differs_across_parameter_sets() {
 }
 
 /// Verify encoding succeeds at the exact buffer-size boundary.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn mldsa_generate_key_exact_request_buffer_boundary() {
     for p in PARAMS {
         let req = TborMlDsaGenerateKeyReq {

@@ -34,7 +34,7 @@ use crate::commands::sd_sealing_key_gen::finalized_co_session;
 const SCOPE_LOCAL: u8 = 0b011;
 
 /// Host-only: opcode, in-session control and TOC arity.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn mldsa_verify_request_wire_shape() {
     let req = TborMlDsaVerifyReq {
         session_id: 0,

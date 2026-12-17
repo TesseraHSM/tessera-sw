@@ -47,7 +47,7 @@ const BAD_MU_LENS: [usize; 4] = [0, 1, MLDSA_MU_LEN - 1, MLDSA_MU_LEN + 1];
 const OVERSIZED_KEY_SUFFIX: [u8; 16] = [0xAA; 16];
 
 /// Host-only: opcode, in-session control and TOC arity.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn mldsa_sign_request_wire_shape() {
     let req = TborMlDsaSignReq {
         session_id: 0,

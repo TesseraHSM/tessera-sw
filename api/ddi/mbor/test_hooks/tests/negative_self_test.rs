@@ -81,7 +81,7 @@ fn parse_negative_self_test_id(input: &str) -> Result<u32, Box<dyn Error>> {
     Ok(value)
 }
 
-#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
+#[test]
 fn validate_negative_self_test_id() {
     assert_eq!(parse_negative_self_test_id("0").unwrap(), 0);
     assert_eq!(parse_negative_self_test_id("76").unwrap(), 76);

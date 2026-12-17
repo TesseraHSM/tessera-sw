@@ -703,7 +703,7 @@ fn part_init_modified_inputs_return_fully_valid_artifacts() {
     verify_pta_report(&ctx, &resp.pta_report, &pta_spki);
 }
 
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn mach_seed_aad_layout() {
     let aad = build_part_init_mach_seed_aad(0x1234);
     assert_eq!(

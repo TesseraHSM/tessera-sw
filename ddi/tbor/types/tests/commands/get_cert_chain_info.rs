@@ -300,7 +300,7 @@ fn unsupported_slot_boundaries_rejected() {
 }
 
 /// A response missing the thumbprint TOC entry is rejected as truncated.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn truncated_response_rejected() {
     let mut buf = [0u8; 128];
 
@@ -321,7 +321,7 @@ fn truncated_response_rejected() {
 }
 
 /// A response with the maximum supported TOC count still decodes the known prefix.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn max_toc_response_decodes_known_fields() {
     let mut buf = [0u8; 512];
     let thumbprint = [0xA5u8; CERT_THUMBPRINT_LEN];
@@ -347,7 +347,7 @@ fn max_toc_response_decodes_known_fields() {
 }
 
 /// A response with the wrong TOC type for `num_certs` is rejected.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn wrong_num_certs_type_rejected() {
     let mut buf = [0u8; 512];
     let thumbprint = [0xA5u8; CERT_THUMBPRINT_LEN];
@@ -368,7 +368,7 @@ fn wrong_num_certs_type_rejected() {
 }
 
 /// A response with the wrong TOC type for the thumbprint is rejected.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn wrong_thumbprint_type_rejected() {
     let mut buf = [0u8; 128];
 
@@ -445,7 +445,7 @@ fn callable_while_cu_session_active() {
 
 /// A response containing one additional unknown TOC entry must preserve
 /// the known fields.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn trailing_unknown_toc_type_is_ignored() {
     let mut buf = [0u8; 512];
     let thumbprint = [0x5Au8; CERT_THUMBPRINT_LEN];
@@ -478,7 +478,7 @@ fn trailing_unknown_toc_type_is_ignored() {
 }
 
 /// The request constructor preserves the supplied `slot_id`.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn request_constructor_preserves_slot_id() {
     for slot_id in [0, 1, 2, 127, 254, u8::MAX] {
         let req = TborGetCertChainInfoReq::new(slot_id);
@@ -491,7 +491,7 @@ fn request_constructor_preserves_slot_id() {
 }
 
 /// The derived default request targets slot 0.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn default_request_targets_slot_zero() {
     let req = TborGetCertChainInfoReq::default();
 
@@ -607,7 +607,7 @@ fn maximum_certificate_index_rejected() {
 }
 
 /// A thumbprint buffer shorter than the fixed SHA-256 length is rejected.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn wrong_thumbprint_length_rejected() {
     let mut buf = [0u8; 512];
     let thumbprint = [0xA5u8; CERT_THUMBPRINT_LEN - 1];
@@ -627,7 +627,7 @@ fn wrong_thumbprint_length_rejected() {
 }
 
 /// A thumbprint buffer longer than the fixed SHA-256 length is rejected.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn oversized_thumbprint_rejected() {
     let mut buf = [0u8; 512];
     let thumbprint = [0xA5u8; CERT_THUMBPRINT_LEN + 1];

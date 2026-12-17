@@ -39,7 +39,7 @@ use crate::commands::common::SCOPE_SESSION;
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
 
 /// Host-only: opcode, in-session control and TOC arity.
-#[test(api_rev_at_least(1, 1))]
+#[test]
 fn mlkem_encapsulate_request_wire_shape() {
     let req = TborMlKemEncapsulateReq {
         session_id: 0,
