@@ -8,7 +8,7 @@ use tsra_ddi::*;
 
 use super::common::*;
 
-#[test(api_rev_at_most(1, 1))]
+#[test]
 fn test_ddi_dev_info() {
     let ddi = DdiTest::default();
     let dev_infos = ddi.dev_info_list();

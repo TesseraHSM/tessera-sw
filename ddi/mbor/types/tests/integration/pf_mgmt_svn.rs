@@ -134,7 +134,7 @@ fn c_str(bytes: &[u8]) -> String {
     String::from_utf8_lossy(&bytes[..len]).trim().to_owned()
 }
 
-#[test(api_rev_at_most(1, 1))]
+#[test]
 #[ignore = "needs a Windows host with the Manticore PF driver and AziHSMPfMgmtDll"]
 fn test_pf_mgmt_svn_is_non_zero() {
     let mgmt = PfMgmtDll::load();

@@ -41,9 +41,11 @@ mod tests {
 
     #[test]
     fn get_rng_uses_nested_test_action_payload() {
+        let (major, minor) = ddi_sock_server::TestArgs::from_env().api_rev_or_default();
+        let rev = Some(DdiApiRev { major, minor });
         for rng_len in [0, 1, 32, 64, 65, u8::MAX] {
             let request = DdiGetRngCmdReq {
-                hdr: test_action_header(Some(7), Some(DdiApiRev { major: 1, minor: 1 })),
+                hdr: test_action_header(Some(7), rev),
                 data: DdiTestActionReq::encode(DdiTestAction::GetRng, &DdiGetRngReq { rng_len })
                     .expect("RNG payload must encode"),
                 ext: None,
