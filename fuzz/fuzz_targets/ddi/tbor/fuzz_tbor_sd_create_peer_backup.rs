@@ -9,6 +9,7 @@ mod common;
 use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::x509_fixture::*;
 use tsra_ddi_tbor_test_harness::*;
@@ -433,7 +434,7 @@ fuzz_target!(|input: FuzzInput| {
             let err = ctx
                 .tbor_oob(&req, &oob)
                 .expect_err("closed session must be rejected");
-            ctx.assert_rejects(&req, &err, status);
+            ctx.assert_rejects(&req, &err, &DdiError::DdiStatus(status));
         } else {
             let status = expected_reject.expect("rejection classification set above");
             if missing_oob {

@@ -15,8 +15,8 @@ mod common;
 use libfuzzer_sys::arbitrary::*;
 use libfuzzer_sys::*;
 use tsra_crypto::*;
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -169,10 +169,10 @@ impl CoseMutation {
 }
 
 /// Independent predictions distinguish host encoding errors from FW errors.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 enum Expected {
     Success,
-    Reject(TborRejection),
+    Reject(DdiError),
 }
 
 /// Big-endian field elements and independently computed wire public key.
@@ -441,11 +441,11 @@ fn wrap(tmk: &[u8; TMK_LEN], plaintext: &[u8]) -> Vec<u8> {
 /// checks below describe the wire format, not a call to the handler's decoder.
 fn masked_tmk_outcome(original: &[u8], changed: &[u8]) -> Expected {
     let Ok(env) = aead_envelope::inspect(changed) else {
-        return Expected::Reject(TborStatus::InvalidArg.into());
+        return Expected::Reject(DdiError::TborStatus(TborStatus::InvalidArg));
     };
     let aad = env.aad;
     if aad.len() != 192 || !env.payload.len().is_multiple_of(16) {
-        return Expected::Reject(TborStatus::MaskedKeyDecodeFailed.into());
+        return Expected::Reject(DdiError::TborStatus(TborStatus::MaskedKeyDecodeFailed));
     }
     let label_len = aad[7] as usize;
     if &aad[..4] != b"MKEY"
@@ -455,7 +455,7 @@ fn masked_tmk_outcome(original: &[u8], changed: &[u8]) -> Expected {
         || aad[155..].iter().any(|b| *b != 0)
         || aad[26 + label_len..154].iter().any(|b| *b != 0)
     {
-        return Expected::Reject(TborStatus::MaskedKeyDecodeFailed.into());
+        return Expected::Reject(DdiError::TborStatus(TborStatus::MaskedKeyDecodeFailed));
     }
     let attrs = u64::from_le_bytes(aad[8..16].try_into().expect("usage flags"));
     let scope = ((attrs >> 17) & 7) as u8;
@@ -463,7 +463,7 @@ fn masked_tmk_outcome(original: &[u8], changed: &[u8]) -> Expected {
         scope,
         common::KEY_SCOPE_EPHEMERAL | common::KEY_SCOPE_LOCAL | common::KEY_SCOPE_SECURITY_DOMAIN
     ) {
-        return Expected::Reject(TborStatus::UnsupportedKeyScope.into());
+        return Expected::Reject(DdiError::TborStatus(TborStatus::UnsupportedKeyScope));
     }
     let baseline = aead_envelope::inspect(original).expect("real TMK envelope");
     if env.iv[..12] == baseline.iv[..12]
@@ -473,7 +473,9 @@ fn masked_tmk_outcome(original: &[u8], changed: &[u8]) -> Expected {
     {
         Expected::Success
     } else {
-        Expected::Reject(TborStatus::AesGcmDecryptTagDoesNotMatch.into())
+        Expected::Reject(DdiError::TborStatus(
+            TborStatus::AesGcmDecryptTagDoesNotMatch,
+        ))
     }
 }
 
@@ -510,7 +512,7 @@ fn check(ctx: &TestCtx, req: &TborDarcKeyUnwrapReq, expected: Expected, key: &Ho
         }
         Expected::Reject(status) => {
             let err = ctx.tbor(req).expect_err("invalid DarcKeyUnwrap must fail");
-            ctx.assert_rejects(req, &err, status);
+            ctx.assert_rejects(req, &err, &status);
         }
     }
 }
@@ -540,11 +542,17 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
         wrapped_key: vec![0; 24],
     };
     let early = match input.scenario {
-        Scenario::CryptoUser => Some(Expected::Reject(TborStatus::InvalidPermissions.into())),
-        Scenario::Unfinalized => Some(Expected::Reject(TborStatus::InvalidArg.into())),
+        Scenario::CryptoUser => Some(Expected::Reject(DdiError::TborStatus(
+            TborStatus::InvalidPermissions,
+        ))),
+        Scenario::Unfinalized => Some(Expected::Reject(DdiError::TborStatus(
+            TborStatus::InvalidArg,
+        ))),
         Scenario::NoSecurityDomain => {
             common::finalize_partition(ctx, session.as_ref().expect("session").handshake());
-            Some(Expected::Reject(TborStatus::InvalidArg.into()))
+            Some(Expected::Reject(DdiError::TborStatus(
+                TborStatus::InvalidArg,
+            )))
         }
         Scenario::ClosedSession => {
             session
@@ -552,21 +560,21 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
                 .expect("session")
                 .close()
                 .expect("close before request");
-            Some(Expected::Reject(
-                DdiStatus::FileHandleNoExistingSession.into(),
-            ))
+            Some(Expected::Reject(DdiError::DdiStatus(
+                DdiStatus::FileHandleNoExistingSession,
+            )))
         }
         Scenario::MismatchedSession => {
             req.session_id ^= 1;
-            Some(Expected::Reject(
-                DdiStatus::FileHandleSessionIdDoesNotMatch.into(),
-            ))
+            Some(Expected::Reject(DdiError::DdiStatus(
+                DdiStatus::FileHandleSessionIdDoesNotMatch,
+            )))
         }
         Scenario::ArbitrarySession if input.session_id != active_id => {
             req.session_id = input.session_id;
-            Some(Expected::Reject(
-                DdiStatus::FileHandleSessionIdDoesNotMatch.into(),
-            ))
+            Some(Expected::Reject(DdiError::DdiStatus(
+                DdiStatus::FileHandleSessionIdDoesNotMatch,
+            )))
         }
         _ => None,
     };
@@ -590,11 +598,11 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
             || matches!(input.scenario, Scenario::ArbitraryAlgorithm)
                 && matches!(input.alg, -7 | -35 | -36)
         {
-            Expected::Reject(TborStatus::InvalidArg.into())
+            Expected::Reject(DdiError::TborStatus(TborStatus::InvalidArg))
         } else if valid_permissions(&ops, usage) {
             Expected::Success
         } else {
-            Expected::Reject(TborStatus::InvalidPermissions.into())
+            Expected::Reject(DdiError::TborStatus(TborStatus::InvalidPermissions))
         };
 
         match input.scenario {
@@ -604,7 +612,8 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
                     req.scope,
                     common::KEY_SCOPE_LOCAL | common::KEY_SCOPE_EPHEMERAL
                 ) {
-                    expected = Expected::Reject(TborStatus::UnsupportedKeyScope.into());
+                    expected =
+                        Expected::Reject(DdiError::TborStatus(TborStatus::UnsupportedKeyScope));
                 }
             }
             Scenario::MaskedTmkFlip => {
@@ -623,7 +632,7 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
                     input.extra.get(i).copied().unwrap_or(tmk[i % TMK_LEN])
                 });
                 req.masked_tmk[0] = 0; // Guarantee bad magic independently of arbitrary contents.
-                expected = Expected::Reject(TborStatus::InvalidArg.into());
+                expected = Expected::Reject(DdiError::TborStatus(TborStatus::InvalidArg));
             }
             Scenario::WrappedFlip => {
                 common::EnvelopeMutation::FlipByte {
@@ -642,7 +651,7 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
                         .is_err(),
                         "ciphertext mutation must violate KWP integrity"
                     );
-                    expected = Expected::Reject(TborStatus::AesUnwrapFailed.into());
+                    expected = Expected::Reject(DdiError::TborStatus(TborStatus::AesUnwrapFailed));
                 }
             }
             Scenario::WrappedLength => {
@@ -656,9 +665,9 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
                 };
                 assert_eq!(req.wrapped_key.len(), len);
                 expected = if len > DARC_UNWRAP_WRAPPED_KEY_MAX_LEN {
-                    Expected::Reject(TborStatus::TborInvalidFixedLength.into())
+                    Expected::Reject(DdiError::TborStatus(TborStatus::TborInvalidFixedLength))
                 } else {
-                    Expected::Reject(TborStatus::InvalidArg.into())
+                    Expected::Reject(DdiError::TborStatus(TborStatus::InvalidArg))
                 };
             }
             Scenario::RawWrapped => {
@@ -668,9 +677,9 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
                     req.wrapped_key.push(input.mask);
                 }
                 expected = if req.wrapped_key.len() > DARC_UNWRAP_WRAPPED_KEY_MAX_LEN {
-                    Expected::Reject(TborStatus::TborInvalidFixedLength.into())
+                    Expected::Reject(DdiError::TborStatus(TborStatus::TborInvalidFixedLength))
                 } else {
-                    Expected::Reject(TborStatus::InvalidArg.into())
+                    Expected::Reject(DdiError::TborStatus(TborStatus::InvalidArg))
                 };
             }
             Scenario::WrappedTruncate => {
@@ -681,7 +690,7 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
                 }
                 req.wrapped_key.truncate(len);
                 if len != original_len {
-                    expected = Expected::Reject(TborStatus::InvalidArg.into());
+                    expected = Expected::Reject(DdiError::TborStatus(TborStatus::InvalidArg));
                 }
             }
             Scenario::WrappedAppend => {
@@ -691,7 +700,7 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
                 }
                 req.wrapped_key.extend_from_slice(&input.extra[..len]);
                 if len > 0 {
-                    expected = Expected::Reject(TborStatus::InvalidArg.into());
+                    expected = Expected::Reject(DdiError::TborStatus(TborStatus::InvalidArg));
                 }
             }
             Scenario::WrongKind => {
@@ -706,7 +715,7 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
                     .masked_key
                     .try_into()
                     .expect("P-256 envelope fits TMK field");
-                expected = Expected::Reject(TborStatus::UnsupportedKeyType.into());
+                expected = Expected::Reject(DdiError::TborStatus(TborStatus::UnsupportedKeyType));
             }
             _ => {}
         }

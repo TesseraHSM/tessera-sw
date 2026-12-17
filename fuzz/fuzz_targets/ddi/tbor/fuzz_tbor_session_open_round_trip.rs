@@ -66,7 +66,7 @@ fn round_trip(ctx: &TestCtx, input: &FuzzInput) {
             .expect("SessionClose on a session opened this iteration must succeed");
     } else {
         let err = finish.expect_err("a tampered confirmation must be rejected");
-        assert_session_rejects(&err, TborStatus::SessionAuthFailure);
+        assert_session_rejects(&err, &DdiError::TborStatus(TborStatus::SessionAuthFailure));
         // The failed finish destroyed the slot and the harness dropped its
         // transport keys, so the close travels unsealed.
         let err = ctx

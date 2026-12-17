@@ -9,6 +9,7 @@ mod common;
 use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -129,7 +130,9 @@ fuzz_target!(|input: FuzzInput| {
                     ctx.assert_rejects(
                         &req,
                         &err,
-                        tsra_ddi_mbor_types::DdiStatus::FileHandleSessionIdDoesNotMatch,
+                        &DdiError::DdiStatus(
+                            tsra_ddi_mbor_types::DdiStatus::FileHandleSessionIdDoesNotMatch,
+                        ),
                     );
                 }
                 Err(tsra_ddi_interface::DdiError::TborStatus(_)) => {}

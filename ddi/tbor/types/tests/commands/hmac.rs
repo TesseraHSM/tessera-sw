@@ -34,6 +34,7 @@ use tsra_crypto::HmacAlgo;
 use tsra_crypto::HmacKey;
 use tsra_crypto::ImportableKey;
 use tsra_crypto::Signer;
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
@@ -328,7 +329,7 @@ fn hmac_rejects_invalid_session() {
             masked_key: masked,
             msg: b"invalid session".to_vec(),
         },
-        DdiStatus::FileHandleSessionIdDoesNotMatch,
+        &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
     );
 }
 
@@ -512,7 +513,7 @@ fn hmac_rejects_closed_session() {
             masked_key: masked,
             msg: b"after close".to_vec(),
         },
-        DdiStatus::FileHandleNoExistingSession,
+        &DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession),
     );
 }
 

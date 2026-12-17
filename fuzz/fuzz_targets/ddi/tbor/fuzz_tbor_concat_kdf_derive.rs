@@ -23,7 +23,6 @@ use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
-use tsra_ddi_tbor_test_harness::assertions::TborRejection;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_fw_core_crypto_key_masking::aead;
@@ -321,9 +320,9 @@ fn expected_outcome(
     session_id: u16,
     partition: Partition,
     secret_error: Option<TborStatus>,
-) -> Result<usize, TborRejection> {
+) -> Result<usize, DdiError> {
     if req.session_id != session_id {
-        return Err(TborRejection::Transport(
+        return Err(DdiError::DdiStatus(
             DdiStatus::FileHandleSessionIdDoesNotMatch,
         ));
     }
@@ -332,20 +331,20 @@ fn expected_outcome(
         .contains(&req.masked_secret.len())
         || req.info.len() > CONCAT_INFO_MAX_LEN
     {
-        return Err(TborStatus::TborInvalidFixedLength.into());
+        return Err(DdiError::TborStatus(TborStatus::TborInvalidFixedLength));
     }
     if (req.scope != common::KEY_SCOPE_SESSION && partition == Partition::Cold)
         || !matches!(req.hash_algo, 1..=3)
         || !matches!(req.kdf_alg, CONCAT_KDF_ALG_X963 | CONCAT_KDF_ALG_SP800_56A)
     {
-        return Err(TborStatus::InvalidArg.into());
+        return Err(DdiError::TborStatus(TborStatus::InvalidArg));
     }
-    let len = output_len(req.key_type, req.key_length)?;
+    let len = output_len(req.key_type, req.key_length).map_err(DdiError::TborStatus)?;
     if let Some(status) = secret_error {
-        return Err(status.into());
+        return Err(DdiError::TborStatus(status));
     }
     if !partition.supports(req.scope) {
-        return Err(TborStatus::UnsupportedKeyScope.into());
+        return Err(DdiError::TborStatus(TborStatus::UnsupportedKeyScope));
     }
     Ok(len)
 }
@@ -356,19 +355,19 @@ fn assert_rejection(
     ctx: &TestCtx,
     req: &TborConcatKdfDeriveReq,
     err: &DdiError,
-    expected: TborRejection,
+    expected: DdiError,
 ) {
     let expected = match expected {
-        TborRejection::Fw(status) => TborRejection::Fw(ctx.device_status(req, status)),
+        DdiError::TborStatus(status) => DdiError::TborStatus(ctx.device_status(req, status)),
         host => host,
     };
-    match (err, expected) {
-        (DdiError::DdiError(code), TborRejection::Fw(status))
-            if status != TborStatus::SessionTransportError =>
+    match (err, &expected) {
+        (DdiError::DdiError(code), DdiError::TborStatus(status))
+            if *status != TborStatus::SessionTransportError =>
         {
             assert_eq!(*code, status.0, "wrong backend status")
         }
-        _ => ctx.assert_rejects(req, err, expected),
+        _ => ctx.assert_rejects(req, err, &expected),
     }
 }
 
@@ -505,7 +504,7 @@ fn run(input: &FuzzInput<'_>, ctx: &TestCtx) {
     // need authentic IKM. Earlier rejections use the schema-sized placeholder.
     if matches!(
         expected_outcome(&req, session.session_id, partition, secret_error),
-        Ok(_) | Err(TborRejection::Fw(TborStatus::UnsupportedKeyScope))
+        Ok(_) | Err(DdiError::TborStatus(TborStatus::UnsupportedKeyScope))
     ) {
         let secret_len = req.masked_secret.len();
         req.masked_secret = make_secret(

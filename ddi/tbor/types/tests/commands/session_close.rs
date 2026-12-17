@@ -116,14 +116,7 @@ fn session_close_unknown_id() {
     let err = ctx
         .session_close(0xFFFF)
         .expect_err("close of unknown id must fail");
-    // The socket transport gates a Duo plaintext close on ownership alone,
-    // so it reports even a handle that holds no session as not owning it.
-    let host = if ctx.is_duo() {
-        DdiStatus::FileHandleSessionIdDoesNotMatch
-    } else {
-        DdiStatus::FileHandleNoExistingSession
-    };
-    ctx.assert_unknown_session_rejects(&err, host);
+    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleNoExistingSession);
 }
 
 #[test(api_rev_at_least(1, 1))]

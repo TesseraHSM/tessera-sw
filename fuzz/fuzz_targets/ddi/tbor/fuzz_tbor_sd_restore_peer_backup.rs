@@ -411,7 +411,9 @@ fuzz_target!(|input: FuzzInput| {
                 ctx.assert_rejects(
                     &req,
                     &err,
-                    tsra_ddi_mbor_types::DdiStatus::FileHandleSessionIdDoesNotMatch,
+                    &DdiError::DdiStatus(
+                        tsra_ddi_mbor_types::DdiStatus::FileHandleSessionIdDoesNotMatch,
+                    ),
                 );
             }
             Err(DdiError::TborStatus(_)) if !must_succeed => {}

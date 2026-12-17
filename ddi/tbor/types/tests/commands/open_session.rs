@@ -11,6 +11,7 @@
 //! `session_open_finish` on `TestCtx` directly.
 
 use test_with_tracing::test;
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::assertions::assert_session_rejects;
@@ -539,7 +540,10 @@ fn open_session_second_on_same_fd_rejected() {
     let err = ctx
         .open_session(CU, SessionSuite::EcdhP384)
         .expect_err("second open on the same fd must be rejected");
-    assert_session_rejects(&err, DdiStatus::FileHandleSessionLimitReached);
+    assert_session_rejects(
+        &err,
+        &DdiError::DdiStatus(DdiStatus::FileHandleSessionLimitReached),
+    );
 }
 
 // FW allocates a single 8-slot session table: slot 0 is reserved for
@@ -1019,7 +1023,10 @@ fn pending_session_blocks_second_open_on_same_fd() {
         .session_open_init(CU, SessionSuite::EcdhP384)
         .expect_err("second Phase-1 on the same fd must be rejected");
 
-    assert_session_rejects(&err, DdiStatus::FileHandleSessionLimitReached);
+    assert_session_rejects(
+        &err,
+        &DdiError::DdiStatus(DdiStatus::FileHandleSessionLimitReached),
+    );
 
     let handshake = ctx
         .session_open_finish(pending)
@@ -1181,7 +1188,10 @@ fn failed_finish_mac_keeps_original_fd_session_bound() {
         .open_session(CU, SessionSuite::EcdhP384)
         .expect_err("original fd must remain session-bound");
 
-    assert_session_rejects(&err, DdiStatus::FileHandleSessionLimitReached);
+    assert_session_rejects(
+        &err,
+        &DdiError::DdiStatus(DdiStatus::FileHandleSessionLimitReached),
+    );
 }
 
 /// Socket connections support multiple Pending and Active sessions.
