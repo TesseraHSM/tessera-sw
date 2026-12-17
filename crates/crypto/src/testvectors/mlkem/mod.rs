@@ -6,11 +6,13 @@
 //! Derived from the published NIST ACVP files.
 
 mod mlkem_decap_test_vectors;
+mod mlkem_encap_keycheck_test_vectors;
 mod mlkem_encap_test_vectors;
 mod mlkem_keycheck_test_vectors;
 mod mlkem_keygen_test_vectors;
 
 pub use mlkem_decap_test_vectors::MLKEM_DECAP_TEST_VECTORS;
+pub use mlkem_encap_keycheck_test_vectors::MLKEM_ENCAP_KEYCHECK_TEST_VECTORS;
 pub use mlkem_encap_test_vectors::MLKEM_ENCAP_TEST_VECTORS;
 pub use mlkem_keycheck_test_vectors::MLKEM_KEYCHECK_TEST_VECTORS;
 pub use mlkem_keygen_test_vectors::MLKEM_KEYGEN_TEST_VECTORS;

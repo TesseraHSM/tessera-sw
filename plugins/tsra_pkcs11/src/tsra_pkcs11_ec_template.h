@@ -45,6 +45,17 @@ typedef enum
 /* The first byte of an uncompressed point (SEC 1). */
 #define EC_POINT_UNCOMPRESSED 0x04
 
+/* A DER length byte with this bit set counts the length bytes that follow. */
+#define DER_LONG_FORM 0x80
+
+/* The content octets of id-ecPublicKey, 1.2.840.10045.2.1 (RFC 5480). */
+#define OID_EC_PUBLIC_KEY_LEN 7
+
+/* The length of a DER element with `len` content bytes: its tag, its length
+ * (one byte below DER_LONG_FORM, else a count byte and the length's own
+ * bytes) and its content. */
+CK_ULONG tsra_pkcs11_der_size(CK_ULONG len);
+
 /* The capabilities every EC mechanism row reports: curves over a prime field,
  * named by OID in CKA_EC_PARAMS, with uncompressed points. */
 #define EC_MECH_FLAGS (CKF_EC_F_P | CKF_EC_OID | CKF_EC_UNCOMPRESS)
@@ -84,6 +95,10 @@ CK_ULONG tsra_pkcs11_ec_point_len(tsra_pkcs11_ec_curve_t curve);
 /* The size of `curve` in bits (256, 384 or 521), which is also the size of
  * its ECDH shared secret; 0 for any other value. */
 CK_ULONG tsra_pkcs11_ec_curve_bits(tsra_pkcs11_ec_curve_t curve);
+
+/* The CKA_EC_PARAMS value of `curve`, its DER named-curve OID, with its length
+ * in *len; NULL (and *len 0) for any other value. The bytes are static. */
+const CK_BYTE *tsra_pkcs11_ec_curve_params(tsra_pkcs11_ec_curve_t curve, CK_ULONG *len);
 
 /*
  * The DER SubjectPublicKeyInfo (RFC 5480) of the public key whose uncompressed

@@ -182,6 +182,7 @@ impl core::fmt::Debug for StdHsmPal {
 // scheduling model — sync trait methods create temporary borrows that are
 // dropped before the next yield point, and mutation only occurs in a
 // separate Embassy task between yield points.
+#[allow(unsafe_code)]
 unsafe impl Sync for StdHsmPal {}
 
 impl StdHsmPal {
@@ -230,6 +231,7 @@ impl StdHsmPal {
 /// end, so no real IO can flow. This is used for trait-bound satisfaction
 /// and testing scenarios where the full IO pipeline is not needed.
 impl Default for StdHsmPal {
+    #[allow(clippy::unwrap_used)]
     fn default() -> Self {
         let (_tx, rx) = async_channel::bounded(1);
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -269,7 +271,7 @@ impl Default for StdHsmPal {
 /// Platform hook for commands the core does not implement.
 ///
 /// With the `tsra_test_hooks` feature, MBOR is offered to the emulator's
-/// test hooks (see `crate::test_hooks`), which claim only their own opcodes.
+/// test hooks (see `crate::test_hooks`), which claim only `TestAction`.
 /// Without it, and for TBOR always, the hook claims nothing, so every opcode
 /// is answered exactly as it was before the hook existed, as on a production
 /// image. Stated explicitly rather than inherited from a default, so that

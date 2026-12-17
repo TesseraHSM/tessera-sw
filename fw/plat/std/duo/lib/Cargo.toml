@@ -33,3 +33,6 @@ tsra_test_hooks = ["tsra_fw_hsm_pal_std_duo/tsra_test_hooks"]
 tokio = { features = ["macros", "rt-multi-thread", "time"], workspace = true }
 tsra_fw_ddi_tbor_types.workspace = true
 x509.workspace = true
+
+[lints]
+workspace = true

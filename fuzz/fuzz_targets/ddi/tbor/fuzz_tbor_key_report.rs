@@ -226,12 +226,8 @@ fn import_key(ctx: &TestCtx, session_id: u16, scope: u8, class: u8, der: &[u8]) 
         .expect("GetUnwrappingKey")
         .pub_key;
     let modulus_len = wire.len() - core::mem::size_of::<u32>();
-    let public_be: Vec<u8> = wire[..modulus_len]
-        .iter()
-        .rev()
-        .chain(wire[modulus_len..].iter().rev())
-        .copied()
-        .collect();
+    let mut public_be = dev_rev(&wire[..modulus_len]);
+    public_be.extend(dev_rev(&wire[modulus_len..]));
     let public = RsaPublicKey::from_hsm_bytes(&public_be).expect("unwrapping public key");
     let kek_bytes = Rng::rand_vec(32).expect("host KEK");
     let mut wrapped = Encrypter::encrypt_vec(
@@ -240,7 +236,7 @@ fn import_key(ctx: &TestCtx, session_id: u16, scope: u8, class: u8, der: &[u8]) 
         &kek_bytes,
     )
     .expect("RSA-OAEP wrap KEK");
-    wrapped.reverse();
+    dev_rev_in_place(&mut wrapped);
     let kek = AesKey::from_bytes(&kek_bytes).expect("AES KEK");
     wrapped.extend(
         Encrypter::encrypt_vec(&mut AesKeyWrapPadAlgo::default(), &kek, der)
@@ -324,9 +320,9 @@ fn make_key(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) -> Key
             let key = tsra_crypto::EccPrivateKey::from_curve(curve).expect("host ECC generation");
             let (x, y) = key.coord_vec().expect("host ECC public coordinates");
             let wire_len = input.curve.wire_pub_key_len() / 2;
-            let mut wire: Vec<u8> = x.iter().rev().copied().collect();
+            let mut wire = dev_rev(&x);
             wire.resize(wire_len, 0);
-            wire.extend(y.iter().rev());
+            wire.extend(dev_rev(&y));
             wire.resize(2 * wire_len, 0);
             KeyMaterial {
                 masked: import_key(
@@ -423,15 +419,16 @@ fn key_outcome(masked: &[u8], original: &[u8]) -> Expected {
 
 /// Assert both directions of the oracle, including socket session-ownership rejections.
 fn check_result(
-    result: Result<TborKeyReportResp, DdiError>,
+    ctx: &TestCtx,
+    req: &TborKeyReportReq,
     expected: Expected,
 ) -> Option<TborKeyReportResp> {
-    match (result, expected) {
+    match (ctx.tbor(req), expected) {
         (Ok(response), Expected::Success) => Some(response),
         (Ok(_), _) => panic!("invalid KeyReport unexpectedly succeeded: {expected:?}"),
         (Err(error), Expected::Success) => panic!("valid KeyReport failed: {error:?}"),
         (Err(error), Expected::Status(wanted)) => {
-            assertions::assert_session_rejects(&error, wanted);
+            assertions::assert_session_rejects(&error, ctx.device_status(req, wanted));
             None
         }
         (Err(DdiError::TborStatus(status)), Expected::MalformedKey) => {
@@ -468,13 +465,8 @@ fn verify_report(
 ) {
     assert!(!response.report.is_empty() && response.report.len() <= KEY_REPORT_MAX_LEN);
     assert_eq!(response.report.first(), Some(&0xD2));
-    let info = ctx.cert_chain_info().expect("certificate-chain info");
-    assert!(info.data.num_certs > 0);
-    let leaf = ctx
-        .get_certificate(info.data.num_certs - 1)
-        .expect("PID leaf");
-    let cert =
-        X509Certificate::from_der(leaf.data.certificate.as_slice()).expect("PID certificate");
+    let leaf_der = ctx.leaf_certificate().expect("PID leaf certificate");
+    let cert = X509Certificate::from_der(&leaf_der).expect("PID certificate");
     let public = EccPublicKey::from_bytes(&cert.get_public_key_der().expect("PID SPKI"))
         .expect("PID public key");
     let cose = CoseSign1Object::decode(&response.report).expect("COSE envelope");
@@ -543,9 +535,9 @@ fn verify_report(
             let (wire_len, raw_len) = coord_sizes(wire.len());
             assert_eq!(first.len(), raw_len);
             assert_eq!(second.len(), raw_len);
-            for (be, le) in [first, second].into_iter().zip(wire.chunks_exact(wire_len)) {
-                assert!(be.iter().rev().eq(le[..raw_len].iter()));
-                assert!(le[raw_len..].iter().all(|&b| b == 0));
+            for (be, component) in [first, second].into_iter().zip(wire.chunks_exact(wire_len)) {
+                assert_eq!(dev_rev(be), component[..raw_len]);
+                assert!(component[raw_len..].iter().all(|&b| b == 0));
             }
         }
         PublicKey::Rsa { n, e } => {
@@ -608,7 +600,8 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
             auth_envelope: Vec::new(),
         };
         check_result(
-            ctx.tbor(&req),
+            ctx,
+            &req,
             Expected::Status(TborStatus::DefaultPskMustRotate),
         );
         session.close().expect("close default-PSK session");
@@ -651,7 +644,7 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
     };
     if scenario == Scenario::Unfinalized {
         req.auth_envelope = seal_key_report_auth(&session.param_key, &req).expect("authenticate");
-        check_result(caller.tbor(&req), Expected::Status(TborStatus::InvalidArg));
+        check_result(caller, &req, Expected::Status(TborStatus::InvalidArg));
         caller
             .session_close(session.session_id)
             .expect("close unfinalized session");
@@ -729,7 +722,7 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
             fresh_req.session_id = fresh.session_id;
             fresh_req.auth_envelope = seal_key_report_auth(&fresh.param_key, &fresh_req)
                 .expect("authenticate fresh credential");
-            let response = check_result(other.tbor(&fresh_req), Expected::Success)
+            let response = check_result(&other, &fresh_req, Expected::Success)
                 .expect("fresh credential remains valid");
             verify_report(ctx, &response, &fresh_req, &key, &next_psk[..16]);
             other
@@ -896,15 +889,14 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
         _ => {}
     }
     let request_ctx = extra.as_ref().unwrap_or(caller);
-    if let Some(response) = check_result(request_ctx.tbor(&req), expected) {
+    if let Some(response) = check_result(request_ctx, &req, expected) {
         verify_report(ctx, &response, &req, &key, &psk[..16]);
     }
     if !matches!(expected, Expected::Success)
         && !closed
         && !matches!(scenario, Scenario::StaleCredential | Scenario::Symmetric)
     {
-        let response =
-            check_result(caller.tbor(&original), Expected::Success).expect("valid retry");
+        let response = check_result(caller, &original, Expected::Success).expect("valid retry");
         verify_report(ctx, &response, &original, &key, &psk[..16]);
     }
     if !closed {

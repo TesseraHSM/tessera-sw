@@ -181,6 +181,13 @@ CK_RV tsra_pkcs11_derive_check_template(
     tsra_pkcs11_derive_target *out
 );
 
+/*
+ * The family of the HMAC key type `kt` as HKDF derives it: its device kind,
+ * its one mechanism and, as value_lens[0], its length, which is the hash
+ * length and so the tag length. NULL for any other key type.
+ */
+const tsra_pkcs11_keygen_policy *tsra_pkcs11_hmac_policy(CK_KEY_TYPE kt);
+
 #ifdef __cplusplus
 }
 #endif

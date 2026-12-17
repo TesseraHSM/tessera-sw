@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+#![allow(clippy::unwrap_used)]
+
 //! Self-contained harness for the DDI test-hook integration tests.
 //!
 //! The low-level request helpers are reused from
@@ -116,17 +118,19 @@ impl Drop for HardwareTestLock {
     }
 }
 
-/// Entry check for a test-hook test: call it first, on the test's own
-/// session, before any test-hook command, and return when it returns `false`.
+/// Entry check for every test-hook test: call it first, on the test's own
+/// session, and return when it returns `false`.
 ///
-/// `TestCapabilities` is an in-session command, so it needs a session.
-/// Returns `false`, after printing why, when the firmware has no test hooks
-/// (it answers `UnsupportedCmd`: firmware without the capability query, or
-/// the socket simulator built without its `tsra_test_hooks` feature) or
-/// lacks a `TEST_CAP_*` bit in `required` (wrong test hooks compiled, or a
-/// production image, which reports none). Fails the test (assert) on any
-/// other error. When it returns `true`, the test can treat its test-hook
-/// commands as supported.
+/// `TestCapabilities` is a `TestAction` sub-action, so it needs a session.
+/// [`ddi_dev_test`] opens one per device, so each device is checked before
+/// its test body runs. Returns `false`, after printing why, when the
+/// firmware has no test hooks (it answers `UnsupportedCmd`: a production
+/// image, or the socket simulator built without its `tsra_test_hooks`
+/// feature) or lacks a `TEST_CAP_*` bit in `required` (wrong test hooks
+/// compiled; the socket simulator with that feature reports only
+/// `TEST_CAP_CLEAR_MASKED_BK_BOOT`). Fails the test (assert) on any other
+/// error. When it returns `true`, the test can treat its test-hook commands
+/// as supported.
 pub fn has_test_capabilities(dev: &<DdiTest as Ddi>::Dev, session_id: u16, required: u32) -> bool {
     let caps = helper_test_capabilities(dev, session_id);
     if matches!(caps, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))) {
@@ -317,22 +321,4 @@ pub fn encrypt_userid_pin_for_open_session(
         .unwrap();
 
     (ddi_encrypted_credential, ddi_public_key)
-}
-
-/// Query the device kind (Virtual vs Physical). The FIPS-validation
-/// hooks only run on physical hardware.
-pub fn get_device_kind(dev: &mut <DdiTest as Ddi>::Dev) -> DdiDeviceKind {
-    let resp = helper_get_device_info(dev, None, Some(DdiApiRev { major: 1, minor: 0 })).unwrap();
-    resp.data.kind
-}
-
-/// True when the error is `UnsupportedCmd` — i.e. the firmware was not
-/// built with `fips_validation_hooks`, so the test should skip.
-pub fn is_unsupported_cmd(err: &DdiError) -> bool {
-    if let DdiError::DdiStatus(DdiStatus::UnsupportedCmd) = err {
-        println!("Firmware is not built with fips_validation_hooks.");
-        true
-    } else {
-        false
-    }
 }

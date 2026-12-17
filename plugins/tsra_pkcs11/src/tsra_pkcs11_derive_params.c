@@ -339,14 +339,8 @@ CK_RV tsra_pkcs11_derive_base_check(
     return rv;
 }
 
-/* The family of a key `mech` derives with CKA_KEY_TYPE `kt`, besides AES;
- * NULL for a key type it does not derive. */
-static const tsra_pkcs11_keygen_policy *policy_for(CK_MECHANISM_TYPE mech, CK_KEY_TYPE kt)
+const tsra_pkcs11_keygen_policy *tsra_pkcs11_hmac_policy(CK_KEY_TYPE kt)
 {
-    if (mech == CKM_ECDH1_DERIVE)
-    {
-        return (kt == CKK_GENERIC_SECRET) ? &POLICY_SHARED_SECRET : NULL;
-    }
     for (size_t i = 0; i < (sizeof(POLICY_HMAC) / sizeof(POLICY_HMAC[0])); i++)
     {
         if (POLICY_HMAC[i].key_type == kt)
@@ -355,6 +349,17 @@ static const tsra_pkcs11_keygen_policy *policy_for(CK_MECHANISM_TYPE mech, CK_KE
         }
     }
     return NULL;
+}
+
+/* The family of a key `mech` derives with CKA_KEY_TYPE `kt`, besides AES;
+ * NULL for a key type it does not derive. */
+static const tsra_pkcs11_keygen_policy *policy_for(CK_MECHANISM_TYPE mech, CK_KEY_TYPE kt)
+{
+    if (mech == CKM_ECDH1_DERIVE)
+    {
+        return (kt == CKK_GENERIC_SECRET) ? &POLICY_SHARED_SECRET : NULL;
+    }
+    return tsra_pkcs11_hmac_policy(kt);
 }
 
 static bool has_usage(const tsra_pkcs11_keygen_policy *p, CK_ATTRIBUTE_TYPE t)
@@ -533,10 +538,7 @@ static CK_RV secret_check(
             }
             break;
         case CKA_ALLOWED_MECHANISMS:
-            /* tsra_pkcs11_derive_base_check reads a stored list back into a
-             * buffer of this size. */
-            if ((a->ulValueLen == 0) ||
-                ((a->ulValueLen / sizeof(CK_MECHANISM_TYPE)) > KEYGEN_MAX_ALLOWED_MECHS))
+            if (!tsra_pkcs11_allowed_mechs_ok(a))
             {
                 return CKR_ATTRIBUTE_VALUE_INVALID;
             }
