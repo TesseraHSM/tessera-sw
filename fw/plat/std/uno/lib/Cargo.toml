@@ -26,6 +26,8 @@ tsra_fw_hsm_pal_traits = { workspace = true }
 [features]
 # Forward the per-IO `iic recv` / `oic send` debug traces. Off by default.
 trace-io = ["tsra_fw_hsm_pal_std_uno/trace-io"]
+# Forward the PAL's test-only DDI commands. Off by default.
+tsra_test_hooks = ["tsra_fw_hsm_pal_std_uno/tsra_test_hooks"]
 
 [dev-dependencies]
 hex.workspace = true

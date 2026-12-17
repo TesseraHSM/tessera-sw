@@ -125,10 +125,12 @@ impl Drop for HardwareTestLock {
 /// [`ddi_dev_test`] opens one per device, so each device is checked before
 /// its test body runs. Returns `false`, after printing why, when the
 /// firmware has no test hooks (it answers `UnsupportedCmd`: a production
-/// image or the socket simulator) or lacks a `TEST_CAP_*` bit in `required`
-/// (wrong test hooks compiled). Fails the test (assert) on any other error.
-/// When it returns `true`, the test can treat its test-hook commands as
-/// supported.
+/// image, or the socket simulator built without its `tsra_test_hooks`
+/// feature) or lacks a `TEST_CAP_*` bit in `required` (wrong test hooks
+/// compiled; the socket simulator with that feature reports only
+/// `TEST_CAP_CLEAR_MASKED_BK_BOOT`). Fails the test (assert) on any other
+/// error. When it returns `true`, the test can treat its test-hook commands
+/// as supported.
 pub fn has_test_capabilities(dev: &<DdiTest as Ddi>::Dev, session_id: u16, required: u32) -> bool {
     let caps = helper_test_capabilities(dev, session_id);
     if matches!(caps, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))) {

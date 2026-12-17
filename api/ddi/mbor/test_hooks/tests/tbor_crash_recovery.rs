@@ -10,6 +10,13 @@
 //! waits for the firmware and driver to recover, and then checks the
 //! partition is `Enabled` with its identity kept and can be provisioned again.
 //!
+//! The host's recovery disables and re-enables the partition, so one case
+//! also clears the partition's `Masked_BK_BOOT` with the test-hook
+//! [`TestActionRequest::ClearMaskedBkBoot`] before the crash, leaving it as
+//! the security processor rebuilds it after an update from another firmware
+//! family: the Enable must create a new one, or no session opens after
+//! recovery. `clear_masked_bk_boot.rs` covers the same state reaching NSSR.
+//!
 //! Behaviour on this firmware:
 //! - Skipped on the socket simulator.
 //! - Requires firmware with Tessera test hooks. Before any setup, the test
@@ -17,6 +24,9 @@
 //!   [`common::has_test_capabilities`] on it; production images and the
 //!   socket simulator have no test hooks and the case is skipped, as is
 //!   firmware built without `tsra_test_hooks`.
+//! - The `Masked_BK_BOOT` case also needs the `ClearMaskedBkBoot` hook
+//!   ([`TEST_CAP_CLEAR_MASKED_BK_BOOT`]) and is skipped without it, so no
+//!   test-hook command is sent to firmware that lacks it.
 //! - The crash is sent as an MBOR `TestAction` on a TBOR CU session, through
 //!   the same device handle that owns that session.
 //! - Holds the test-hook suite's cross-process lock, so it never resets or
@@ -44,7 +54,9 @@ use tsra_ddi_mbor_test_hooks::DdiTestActionCrashReqInfo;
 use tsra_ddi_mbor_test_hooks::DdiTestActionCrashType;
 use tsra_ddi_mbor_test_hooks::DdiTestActionSocCpuId;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_CLEAR_MASKED_BK_BOOT;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::x509_fixture::pta_pub_from_csr;
@@ -191,7 +203,10 @@ fn tbor_has_test_capabilities(required: u32) -> bool {
 
 /// Crash the Admin core with the partition provisioned to `stage`, then
 /// confirm it recovers to `Enabled` with the same identity, and that the host
-/// can provision it again and open CO and CU sessions.
+/// can provision it again and open CO and CU sessions. With
+/// `clear_masked_bk_boot`, the partition's `Masked_BK_BOOT` is cleared before
+/// the crash, so those sessions open only if the recovery's Enable creates a
+/// new one.
 ///
 /// Runs the test body under `catch_unwind`, attempts cleanup of an injected
 /// crash, then re-raises the original failure. Not cleaned up here:
@@ -199,13 +214,18 @@ fn tbor_has_test_capabilities(required: u32) -> bool {
 ///   handshake is released by the next test's NSSR.
 /// - Open CO/CU sessions: the next test opens fresh ones after its NSSR.
 /// - A device that does not recover: later tests fail for that reason.
-fn crash_and_recover(stage: Stage) {
+fn crash_and_recover(stage: Stage, clear_masked_bk_boot: bool) {
     if tsra_ddi::sock_selected() {
         println!("Skipped TBOR crash test on the socket simulator.");
         return;
     }
     let _hardware_test_lock = HardwareTestLock::acquire();
-    if !tbor_has_test_capabilities(TEST_CAP_TSRA_TEST_HOOKS) {
+    let required = if clear_masked_bk_boot {
+        TEST_CAP_TSRA_TEST_HOOKS | TEST_CAP_CLEAR_MASKED_BK_BOOT
+    } else {
+        TEST_CAP_TSRA_TEST_HOOKS
+    };
+    if !tbor_has_test_capabilities(required) {
         return;
     }
     let ctx = TestCtx::new();
@@ -214,7 +234,7 @@ fn crash_and_recover(stage: Stage) {
     let crashed_cu = Cell::new(None);
 
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        crash_and_recover_body(&ctx, stage, &crashed_cu);
+        crash_and_recover_body(&ctx, stage, clear_masked_bk_boot, &crashed_cu);
     }));
 
     // Cleanup: wait for recovery, then release the crashed CU slot. Failures
@@ -237,7 +257,12 @@ fn crash_and_recover(stage: Stage) {
 }
 
 /// The checks of [`crash_and_recover`].
-fn crash_and_recover_body(ctx: &TestCtx, stage: Stage, crashed_cu: &Cell<Option<u16>>) {
+fn crash_and_recover_body(
+    ctx: &TestCtx,
+    stage: Stage,
+    clear_masked_bk_boot: bool,
+    crashed_cu: &Cell<Option<u16>>,
+) {
     // Provision through TBOR with a rotated CO session. The driver allows one
     // open session per file handle, so close CO before opening the CU session
     // used to inject the crash.
@@ -251,6 +276,20 @@ fn crash_and_recover_body(ctx: &TestCtx, stage: Stage, crashed_cu: &Cell<Option<
         "before crash: CO session close failed: {close:?}"
     );
     let cu = bootstrap_rotated_cu(ctx, &ROTATED_CU_PSK);
+
+    // Leave the partition without a `Masked_BK_BOOT` for the recovery's
+    // Enable to find. [`crash_and_recover`] checked the hooks first.
+    if clear_masked_bk_boot {
+        let resp = helper_test_action_cmd(
+            ctx.dev(),
+            cu.session_id,
+            TestActionRequest::ClearMaskedBkBoot,
+        );
+        assert!(
+            matches!(&resp, Ok(resp) if resp.hdr.status == DdiStatus::Success),
+            "ClearMaskedBkBoot failed: {resp:?}"
+        );
+    }
 
     // Inject the crash through the handle that owns the CU session.
     crashed_cu.set(Some(cu.session_id));
@@ -322,17 +361,24 @@ fn crash_and_recover_body(ctx: &TestCtx, stage: Stage, crashed_cu: &Cell<Option<
 /// Crash on an `Enabled` partition (no TBOR provisioning).
 #[test]
 fn test_tbor_crash_recovery_hard_fault_admin_enabled() {
-    crash_and_recover(Stage::Enabled);
+    crash_and_recover(Stage::Enabled, false);
 }
 
 /// Crash on an `Initializing` partition (after `PartInit`).
 #[test]
 fn test_tbor_crash_recovery_hard_fault_admin_after_part_init() {
-    crash_and_recover(Stage::PartInit);
+    crash_and_recover(Stage::PartInit, false);
 }
 
 /// Crash on an `Initialized` partition (after `PartFinal`).
 #[test]
 fn test_tbor_crash_recovery_hard_fault_admin_after_part_final() {
-    crash_and_recover(Stage::PartFinal);
+    crash_and_recover(Stage::PartFinal, false);
+}
+
+/// Crash on an `Enabled` partition whose `Masked_BK_BOOT` was cleared: the
+/// recovery's Enable must create a new one.
+#[test]
+fn test_tbor_crash_recovery_enable_creates_missing_masked_bk_boot() {
+    crash_and_recover(Stage::Enabled, true);
 }

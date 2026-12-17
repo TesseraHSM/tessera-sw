@@ -26,7 +26,7 @@ arbitrary = { optional = true, workspace = true }
 # leaf request helpers are reused from `tsra_ddi_mbor_test_helpers`, while
 # provisioning/session orchestration is owned locally in `tests/common`.
 [dev-dependencies]
-ddi_sock_server = { features = ["autostart"], workspace = true }
+ddi_sock_server = { features = ["autostart", "test-hooks"], workspace = true }
 fs2.workspace = true
 test_with_tracing.workspace = true
 tsra_cred_encrypt.workspace = true

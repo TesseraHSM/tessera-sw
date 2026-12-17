@@ -56,14 +56,17 @@
 //! and 27, respectively, enabled only by `fips_validation_hooks`. Their legacy
 //! standalone opcodes 2005, 2008, and 2007 are not accepted.
 //! `TestCapabilities` is TestAction value 28, enabled by either feature; it
-//! replaces the standalone opcode 2009. The host package and firmware must
-//! use the same action selectors and payload schemas.
+//! replaces the standalone opcode 2009. `ClearMaskedBkBoot` is TestAction
+//! value 29, enabled only by `tsra_test_hooks`. The host package and
+//! firmware must use the same action selectors and payload schemas.
 
 use core::future::Future;
 use core::pin::Pin;
 use core::task::Context;
 use core::task::Poll;
 
+#[cfg(feature = "tsra_test_hooks")]
+mod clear_masked_bk_boot;
 #[cfg(feature = "tsra_test_hooks")]
 mod clear_user_credentials;
 #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]

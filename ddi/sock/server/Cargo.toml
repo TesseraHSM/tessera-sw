@@ -21,6 +21,13 @@ autostart = ["test-args"]
 autostart-isolated = ["autostart"]
 # Forward the per-IO `iic recv` / `oic send` debug traces of the served firmware.
 trace-io = ["tsra_fw_hsm_std_duo/trace-io", "tsra_fw_hsm_std_uno/trace-io"]
+# Serve the firmware's test-only DDI commands (`tsra_test_hooks`). Off by
+# default, so the server runs a production-equivalent image; enabled only by
+# the test-hook integration tests.
+test-hooks = [
+  "tsra_fw_hsm_std_duo/tsra_test_hooks",
+  "tsra_fw_hsm_std_uno/tsra_test_hooks",
+]
 
 [dependencies]
 tokio = { features = [

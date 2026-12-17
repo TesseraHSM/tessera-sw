@@ -242,7 +242,25 @@ impl UnoHsmPal {
         part.set_state(HsmPartState::Unallocated);
     }
 
-    /// Creates the partition's `Masked_BK_BOOT` once at allocation.
+    /// Creates a `Masked_BK_BOOT` for a partition that has none, before it is
+    /// published `Enabled` by [`part_enable`] or [`part_migrate`].
+    ///
+    /// A store the SP rebuilt after an update from another firmware family
+    /// carries the resources and identity but none of the HSM-derived key
+    /// material, and either Enable or NSSR may reach such a partition first.
+    ///
+    /// [`part_enable`]: Self::part_enable
+    /// [`part_migrate`]: Self::part_migrate
+    async fn ensure_masked_bk_boot(&self, pid: HsmPartId) -> HsmResult<()> {
+        if PartStore::partition(pid)?.masked_bk_boot().is_empty() {
+            self.provision_masked_bk_boot(pid).await?;
+        }
+        Ok(())
+    }
+
+    /// Creates the partition's `Masked_BK_BOOT` once at allocation, or via
+    /// [`Self::ensure_masked_bk_boot`] for a partition the SP rebuilt after
+    /// a cross-family update.
     ///
     /// Generates a fresh random `BK_BOOT`, envelopes it under the
     /// partition's `BKx`, and persists only the masked form.  The raw
@@ -629,9 +647,12 @@ impl UnoHsmPal {
     ///   recorded and key provisioning is *deferred* to [`part_alloc`], which
     ///   runs when `SetResource` arrives.
     ///
+    /// An `Allocated` partition without a `Masked_BK_BOOT` (one the SP
+    /// rebuilt after a cross-family update) gets one first, as at allocation.
+    ///
     /// Re-enabling an already-`Enabled` partition preserves its keys, PSKs,
     /// and nonce.
-    /// Certificates and BK_BOOT are out of scope.
+    /// Certificates are out of scope.
     ///
     /// A PF left `Faulted` by a failed PCIe-reset free is freed again first,
     /// because its enable arrives before the `SetResource` whose
@@ -650,6 +671,7 @@ impl UnoHsmPal {
         match part.state()? {
             HsmPartState::Allocated | HsmPartState::Disabled => {
                 self.restore_identity(pid).await?;
+                self.ensure_masked_bk_boot(pid).await?;
                 self.provision_enabled_keys(pid).await?;
                 part.bake_default_psks();
                 part.set_state(HsmPartState::Enabled);
@@ -815,6 +837,10 @@ impl UnoHsmPal {
         // migrate always yields a clean, usable partition. A subsequent
         // `part_enable` is an idempotent no-op on an already-Enabled slot.
         self.provision_identity(pid).await?;
+        // `Masked_BK_BOOT` is migrated state and normally survives, but a
+        // partition the SP rebuilt after a cross-family update can reach NSSR
+        // before its first Enable, without one.
+        self.ensure_masked_bk_boot(pid).await?;
         self.provision_enabled_keys(pid).await?;
         part.set_state(HsmPartState::Enabled);
         Ok(())

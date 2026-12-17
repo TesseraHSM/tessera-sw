@@ -19,6 +19,8 @@ use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmResult;
 
 #[cfg(feature = "tsra_test_hooks")]
+use super::clear_masked_bk_boot;
+#[cfg(feature = "tsra_test_hooks")]
 use super::clear_user_credentials;
 use super::common::ReqHdr;
 use super::common::encode_resp;
@@ -79,6 +81,9 @@ enum SupportedTestAction {
     GetRng = 27,
     /// Report which hook features this image has.
     TestCapabilities = 28,
+    /// Clear the partition's `Masked_BK_BOOT`.
+    #[cfg(feature = "tsra_test_hooks")]
+    ClearMaskedBkBoot = 29,
 }
 
 /// Decoded action and field count from the outer TestAction request map.
@@ -121,6 +126,10 @@ impl TryFrom<u32> for SupportedTestAction {
         if value == Self::TestCapabilities as u32 {
             return Ok(Self::TestCapabilities);
         }
+        #[cfg(feature = "tsra_test_hooks")]
+        if value == Self::ClearMaskedBkBoot as u32 {
+            return Ok(Self::ClearMaskedBkBoot);
+        }
         Err(HsmError::UnsupportedCmd)
     }
 }
@@ -151,6 +160,18 @@ pub(super) async fn dispatch<'p>(
         #[cfg(feature = "tsra_test_hooks")]
         SupportedTestAction::ClearUserCredentials => {
             clear_user_credentials::dispatch(
+                pal,
+                io,
+                hdr,
+                decoder,
+                selector.request_field_count,
+                request_len,
+            )
+            .await
+        }
+        #[cfg(feature = "tsra_test_hooks")]
+        SupportedTestAction::ClearMaskedBkBoot => {
+            clear_masked_bk_boot::dispatch(
                 pal,
                 io,
                 hdr,

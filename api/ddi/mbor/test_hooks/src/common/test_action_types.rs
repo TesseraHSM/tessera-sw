@@ -87,6 +87,9 @@ pub enum DdiTestAction {
     /// Report which test-only features the firmware image has: the
     /// `TEST_CAP_*` bitmap, in the response `result`.
     TestCapabilities = 28,
+    /// Clear the partition's `Masked_BK_BOOT`, leaving it as after a
+    /// partition-store rebuild.
+    ClearMaskedBkBoot = 29,
 }
 
 /// Crash type used by [`DdiTestAction::TriggerCrash`].
