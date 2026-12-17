@@ -79,9 +79,10 @@ struct ReggenTarget {
 impl Xtask for Reggen {
     fn run(self, ctx: XtaskCtx) -> anyhow::Result<()> {
         let targets = self.resolve_targets(&ctx)?;
+        let toolchain = tsra_reggen::nightly_toolchain()?;
 
         for target in &targets {
-            self.run_target(target)?;
+            self.run_target(target, &toolchain)?;
         }
 
         Ok(())
@@ -148,7 +149,7 @@ impl Reggen {
         Ok(targets)
     }
 
-    fn run_target(&self, target: &ReggenTarget) -> anyhow::Result<()> {
+    fn run_target(&self, target: &ReggenTarget, toolchain: &str) -> anyhow::Result<()> {
         log::info!("Parsing RDL: {}", target.rdl_file.display());
 
         let file_source = tsra_systemrdl::FsFileSource::new();
@@ -157,11 +158,10 @@ impl Reggen {
         let schema = tsra_reggen::translate::from_ast(&root, &target.name)?;
         log::info!("Found {} peripheral(s)", schema.blocks.len());
 
-        let regs_files = tsra_reggen::regs::generate(&schema);
-        let devs_files = self
-            .devs_dir
-            .as_ref()
-            .map(|_| tsra_reggen::devs::generate(&schema, &target.regs_crate, &target.bus_crate));
+        let regs_files = tsra_reggen::regs::generate(&schema, toolchain);
+        let devs_files = self.devs_dir.as_ref().map(|_| {
+            tsra_reggen::devs::generate(&schema, &target.regs_crate, &target.bus_crate, toolchain)
+        });
 
         if self.check {
             let mut diffs = check_files(&target.regs_dir, &regs_files)?;

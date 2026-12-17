@@ -47,23 +47,20 @@ pub(crate) fn sanitize_desc(s: &str) -> String {
 }
 
 /// Run `rustfmt` on a source string, returning the formatted result.
+/// `toolchain` is the nightly pin resolved by the caller via [`nightly_toolchain`].
 /// Falls back to the original string if `rustfmt` is unavailable or fails.
 /// Uses nightly rustfmt with `imports_granularity = "Crate"` to match the
 /// project's `rustfmt.toml` settings.
 #[allow(clippy::unwrap_used)]
-pub(crate) fn run_rustfmt(code: &str) -> String {
+pub(crate) fn run_rustfmt(code: &str, toolchain: &str) -> String {
     use std::io::Write;
     use std::process::Command;
     use std::process::Stdio;
 
-    let Ok(toolchain) = nightly_toolchain() else {
-        return code.to_string();
-    };
-
     let mut child = match Command::new("rustup")
         .args([
             "run",
-            &toolchain,
+            toolchain,
             "rustfmt",
             "--edition",
             "2021",

@@ -137,11 +137,21 @@ Before running any commands below, ensure you have finished the initial setup st
 
 ### Required Before Each Commit
 
-Always run formatting checks before committing:
+Always run formatting checks before committing. The nightly toolchain pin is
+read from `.github/ci.env`.
+
+Bash (Linux, macOS, WSL):
 
 ```bash
 source .github/ci.env
 cargo xtask fmt --fix --toolchain "$NIGHTLY_TOOLCHAIN"
+```
+
+PowerShell (Windows):
+
+```powershell
+$NightlyToolchain = (Select-String -Path .github/ci.env -Pattern '^NIGHTLY_TOOLCHAIN=(.+)$').Matches[0].Groups[1].Value.Trim()
+cargo xtask fmt --fix --toolchain $NightlyToolchain
 ```
 
 It auto fixes formatting issues. This ensures all source code follows rustfmt standards.
