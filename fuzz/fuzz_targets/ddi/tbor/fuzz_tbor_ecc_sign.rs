@@ -17,6 +17,9 @@ use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
+use tsra_ddi_tbor_test_harness::dev_coord_to_host_be;
+use tsra_ddi_tbor_test_harness::dev_rev;
+use tsra_ddi_tbor_test_harness::device_is_little_endian;
 use tsra_ddi_tbor_types::*;
 
 /// MBOR key availability. TBOR key-generation responses are masked blobs,
@@ -27,8 +30,7 @@ enum KeyAvailability {
     Session,
 }
 
-/// Hash selector from the MBOR request; TBOR identifies the digest algorithm
-/// by its byte length instead.
+/// Hash selector from the MBOR request, carried as TBOR's 1-byte `HashAlgo`.
 #[derive(Arbitrary, Debug)]
 enum DigestAlgorithm {
     Sha1,
@@ -45,7 +47,23 @@ impl DigestAlgorithm {
             Self::Sha256 => 32,
             Self::Sha384 => 48,
             Self::Sha512 => 64,
-            Self::Unknown(value) => *value as usize % (ECC_DIGEST_MAX_LEN + 1),
+            Self::Unknown(value) => *value as usize % 65,
+        }
+    }
+
+    fn tbor(&self) -> u8 {
+        match self {
+            Self::Sha1 => HASH_ALGO_SHA1,
+            Self::Sha256 => HASH_ALGO_SHA256,
+            Self::Sha384 => HASH_ALGO_SHA384,
+            Self::Sha512 => HASH_ALGO_SHA512,
+            // Keep unknown selectors off the SHA-1/SHA-2 discriminants so a
+            // short digest padded into the lane cannot form a valid request
+            // that the expected result treats as invalid.
+            Self::Unknown(value) => match *value as u8 {
+                v @ HASH_ALGO_SHA1..=HASH_ALGO_SHA512 => 0x80 | v,
+                v => v,
+            },
         }
     }
 }
@@ -72,7 +90,7 @@ struct FuzzEccSignReq {
     key_id: u16,
     /// Host-order digest bytes.
     digest: Vec<u8>,
-    /// MBOR hash selector, mapped to TBOR's digest-length selector.
+    /// MBOR hash selector, mapped to TBOR's `HashAlgo`.
     digest_algo: DigestAlgorithm,
     /// Arbitrary masked-key bytes used when a valid key is not generated.
     masked_key: Vec<u8>,
@@ -83,8 +101,7 @@ fn wire_digest(input: &FuzzEccSignReq) -> Vec<u8> {
     let mut digest = input.digest.clone();
     digest.truncate(digest_len);
     digest.resize(digest_len, 0);
-    digest.reverse();
-    digest
+    dev_rev(&digest)
 }
 
 fn fuzzed_masked_key(input: &FuzzEccSignReq) -> Vec<u8> {
@@ -93,39 +110,28 @@ fn fuzzed_masked_key(input: &FuzzEccSignReq) -> Vec<u8> {
     masked_key
 }
 
-/// Reverse the low `len` bytes of `src` into a fresh big-endian vec.
-fn rev(src: &[u8], len: usize) -> Vec<u8> {
-    src[..len].iter().rev().copied().collect()
-}
-
-/// Verify a device wire-LE ECDSA signature on the host, mirroring the
+/// Verify a device-order ECDSA signature on the host, mirroring the
 /// `EccSign` integration-test helper.
-///
-/// * `pub_le` — `x_le ‖ y_le`, each padded to the curve's wire coordinate.
-/// * `sig_le` — `r_le ‖ s_le`, each padded to the curve's wire coordinate.
-/// * `digest_le` — the wire-LE digest that was handed to `EccSign`.
-fn verify_wire_ecdsa(curve: EccCurve, pub_le: &[u8], sig_le: &[u8], digest_le: &[u8]) -> bool {
+fn verify_wire_ecdsa(
+    curve: EccCurve,
+    pub_wire: &[u8],
+    sig_wire: &[u8],
+    digest_wire: &[u8],
+) -> bool {
     let wire_coord = curve.wire_sig_len() / 2;
-    let raw_coord = curve.coord_len();
     assert_eq!(
-        pub_le.len(),
+        pub_wire.len(),
         wire_coord * 2,
         "public key length must match the curve wire length"
     );
 
-    // Reverse each full padded coordinate; trailing LE pad becomes leading
-    // BE zeros, which `from_hsm_bytes` tolerates.
-    let (x_le, y_le) = pub_le.split_at(wire_coord);
-    let mut pub_be = rev(x_le, wire_coord);
-    pub_be.extend(rev(y_le, wire_coord));
+    let (x, y) = pub_wire.split_at(wire_coord);
+    let mut pub_be = dev_coord_to_host_be(x);
+    pub_be.extend(dev_coord_to_host_be(y));
     let pub_key = EccPublicKey::from_hsm_bytes(&pub_be).expect("import generated public key");
 
-    let (r_le, s_le) = sig_le.split_at(wire_coord);
-    let mut sig_be = rev(r_le, raw_coord);
-    sig_be.extend(rev(s_le, raw_coord));
-
-    // The device reverses the wire-LE digest to big-endian before signing.
-    let digest_be = rev(digest_le, digest_le.len());
+    let sig_be = curve.wire_pair_to_be(sig_wire);
+    let digest_be = dev_rev(digest_wire);
 
     Verifier::verify(&mut EccAlgo::default(), &pub_key, &digest_be, &sig_be)
         .expect("host ECDSA verify should run")
@@ -153,14 +159,26 @@ fuzz_target!(|input: FuzzInput| {
         };
 
         let digest = wire_digest(&input.cmdreq_data);
-        // TBOR accepts every supported SHA-2 length on every curve;
-        // ECDSA truncates longer digests to the most significant curve bits.
-        let expect_success = generate_valid_key && matches!(digest.len(), 32 | 48 | 64);
+        let hash_algo = input.cmdreq_data.digest_algo.tbor();
+        // TBOR accepts SHA-256 / SHA-384 / SHA-512 on every curve; ECDSA
+        // truncates longer digests to the most significant curve bits.
+        let expect_success = generate_valid_key
+            && matches!(
+                hash_algo,
+                HASH_ALGO_SHA256 | HASH_ALGO_SHA384 | HASH_ALGO_SHA512
+            )
+            && ecc_sign_hash_algo(digest.len()) == Some(hash_algo);
 
         let req = TborEccSignReq {
             session_id: session.session_id,
+            hash_algo,
             masked_key,
-            digest,
+            input: ecc_sign_input(
+                input.curve.wire_coord_len(),
+                if device_is_little_endian() { 4 } else { 8 },
+                &digest,
+            )
+            .expect("bounded ECC signing layout"),
         };
         let result = ctx.tbor(&req);
 
@@ -176,7 +194,7 @@ fuzz_target!(|input: FuzzInput| {
                     .as_deref()
                     .expect("valid request always carries a generated public key");
                 assert!(
-                    verify_wire_ecdsa(input.curve, pub_key, &resp.signature, &req.digest),
+                    verify_wire_ecdsa(input.curve, pub_key, &resp.signature, &digest),
                     "signature must verify under the generated public key"
                 );
             }

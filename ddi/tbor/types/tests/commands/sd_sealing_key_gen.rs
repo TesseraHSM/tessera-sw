@@ -3,7 +3,7 @@
 
 //! Integration tests for the TBOR `SdSealingKeyGen` command.
 //!
-//! Cross-test isolation comes from `open_dev`'s factory reset; no
+//! Cross-test isolation comes from `open_dev`'s NSSR; no
 //! per-test cleanup is required (see [`tsra_ddi_tbor_test_harness::fixture`]).
 //!
 //! The command generates a P-384 sealing keypair and returns the
@@ -28,17 +28,18 @@
 //! `PartFinal`, whose PTA chain travels out of band, so the tests that
 //! need a finalized partition also need the driver's data-transfer path.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_pta_chain;
 use tsra_ddi_tbor_test_harness::x509_fixture::pta_pub_from_csr;
 use tsra_ddi_tbor_test_harness::x509_fixture::CaKey;
 use tsra_ddi_tbor_test_harness::SessionHandshake;
+use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::CO_PSK_ID as CO;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::ROTATED_CU_PSK;
-use tsra_ddi_tbor_types::SessionType;
 use tsra_ddi_tbor_types::TborSdSealingKeyGenReq;
 use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::MASKED_SEALING_KEY_LEN;
@@ -113,17 +114,17 @@ fn roundtrip_for_scope(scope: u8) {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_sealing_key_gen_ephemeral_roundtrip() {
     roundtrip_for_scope(SCOPE_EPHEMERAL);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_sealing_key_gen_local_roundtrip() {
     roundtrip_for_scope(SCOPE_LOCAL);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_sealing_key_gen_rejects_unsupported_scope() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -140,7 +141,7 @@ fn sd_sealing_key_gen_rejects_unsupported_scope() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_sealing_key_gen_rejects_before_finalize() {
     let ctx = TestCtx::new();
     // Rotated CO session but no PartInit/PartFinal → the partition is not
@@ -154,13 +155,13 @@ fn sd_sealing_key_gen_rejects_before_finalize() {
     ctx.expect_fw_reject(&req, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_sealing_key_gen_rejected_on_cu_session() {
     let ctx = TestCtx::new();
 
     // Rotate the CU PSK out of the default so the dispatcher's default-PSK
     // gate does not fire first; then reopen a CU session under the rotated
-    // PSK.  CU sessions are pinned to `SessionType::PlainText` (CO-only is
+    // PSK.  CU sessions are pinned to `SessionSuite::EcdhP384` (CO-only is
     // `Authenticated`).
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
 
@@ -173,14 +174,14 @@ fn sd_sealing_key_gen_rejected_on_cu_session() {
     ctx.expect_fw_reject(&req, TborStatus::InvalidPermissions);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_sealing_key_gen_rejected_on_default_psk() {
     let ctx = TestCtx::new();
     // Open a CO session WITHOUT rotating the PSK (still the public
     // default) — the dispatcher's default-PSK gate must reject the command
     // before the handler runs.
     let session = ctx
-        .open_session(CO, SessionType::Authenticated)
+        .open_session(CO, SessionSuite::EcdhP384)
         .expect("open_session must succeed");
 
     let req = TborSdSealingKeyGenReq {

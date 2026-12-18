@@ -370,9 +370,19 @@ const IO_DMA_BASE: usize = 0x6102_0D60;
 const IO_DMA_SLOT_SIZE: usize = 0x4000;
 const IO_DMA_SIZE: usize = IO_DMA_SLOT_SIZE * 34;
 
+/// The SP's memory fence entry that lets this core read the IO DMA heap:
+/// GSRAM `0x6100_F000`..`0x610B_8000`, open to the fastpath initiator
+/// (`QMGR_FP`). The key vault directly above is closed to this core, so the
+/// heap must stay inside.
+const IO_FENCE_START: usize = 0x6100_F000;
+const IO_FENCE_END: usize = 0x610B_8000;
+
+const _: () = assert!(IO_FENCE_START <= IO_DMA_BASE && IO_DMA_BASE + IO_DMA_SIZE <= IO_FENCE_END);
+
 /// `len` bytes at `addr` in the IO DMA heap as a shared slice, if the whole
 /// range lies in one slot of it. The HSM keeps the buffer in place until
 /// this core answers.
+#[allow(unsafe_code)]
 pub fn io_dma_range(addr: usize, len: usize) -> Option<&'static [u8]> {
     let end = addr.checked_add(len)?;
     let first = addr.checked_sub(IO_DMA_BASE)?;
@@ -382,9 +392,9 @@ pub fn io_dma_range(addr: usize, len: usize) -> Option<&'static [u8]> {
     if first / IO_DMA_SLOT_SIZE != (first + len - 1) / IO_DMA_SLOT_SIZE {
         return None;
     }
-    // SAFETY: the range is inside the shared IO DMA heap, which is mapped
-    // and readable by this core, and nothing writes the message while the
-    // request is outstanding.
+    // SAFETY: the range is inside the IO DMA heap, which the SP's fence
+    // opens to this core (see `IO_FENCE_START`), and nothing writes the
+    // message while the request is outstanding.
     Some(unsafe { core::slice::from_raw_parts(addr as *const u8, len) })
 }
 
@@ -397,6 +407,7 @@ fn slot(lane: u8) -> *mut u8 {
 ///
 /// Used to hand the crypto its input and output regions in place; see the
 /// `SLOT_*_OFFSET` constants for the sign layout.
+#[allow(unsafe_code)]
 pub fn slot_range_mut(lane: u8, offset: usize, len: usize) -> Option<&'static mut [u8]> {
     if offset.checked_add(len)? > SLOT_SIZE {
         return None;
@@ -415,6 +426,7 @@ pub fn slot_range_mut(lane: u8, offset: usize, len: usize) -> Option<&'static mu
 /// through dTCM and copying it back.
 ///
 /// Returns `None` if either range leaves the slot, or if the two overlap.
+#[allow(unsafe_code)]
 pub fn slot_pair_mut(
     lane: u8,
     a_offset: usize,
@@ -451,6 +463,7 @@ pub fn slot_pair_mut(
 ///
 /// Verify takes four inputs and produces no output, so it can borrow every
 /// operand at once without any of them aliasing.
+#[allow(unsafe_code)]
 pub fn slot_range(lane: u8, offset: usize, len: usize) -> Option<&'static [u8]> {
     if offset.checked_add(len)? > SLOT_SIZE {
         return None;
@@ -475,6 +488,7 @@ pub fn slot_range(lane: u8, offset: usize, len: usize) -> Option<&'static [u8]> 
 ///
 /// # Panics
 /// Debug-asserts that the two slices are the same length.
+#[allow(unsafe_code)]
 pub fn stage(dst: &mut [u8], src: &[u8]) {
     debug_assert_eq!(dst.len(), src.len());
 
@@ -518,6 +532,7 @@ fn mailbox(lane: u8) -> *mut u32 {
 ///
 /// Returns `None` when both mailboxes have been answered, so a duplicate or
 /// spurious doorbell cannot cause the same request to run twice.
+#[allow(unsafe_code)]
 pub fn take_request(core_id: u8) -> Option<(u8, Request)> {
     // SAFETY: this core's own mailboxes, fixed 256-byte slots that lie
     // outside every region described to the linker. Volatile because the
@@ -583,6 +598,7 @@ pub fn take_request(core_id: u8) -> Option<(u8, Request)> {
 /// `response_seq` is written last, so the HSM cannot observe a matching
 /// sequence number alongside a half-written payload.
 ///
+#[allow(unsafe_code)]
 pub fn respond(lane: u8, req: &Request, status: u32, out_len: u32) {
     let mb = mailbox(lane);
 
@@ -601,6 +617,7 @@ pub fn respond(lane: u8, req: &Request, status: u32, out_len: u32) {
 // ===========================================================================
 
 /// Enable the DWT cycle counter (off out of reset).
+#[allow(unsafe_code)]
 pub fn cyc_init() {
     // SAFETY: DEMCR and DWT_CTRL are core peripheral registers.
     unsafe {

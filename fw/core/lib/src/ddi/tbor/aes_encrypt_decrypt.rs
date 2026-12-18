@@ -21,8 +21,8 @@
 //! `Encrypt`, `decrypt` for `Decrypt`; `InvalidPermissions` otherwise).
 //! Available to both Crypto-Officer and Crypto-User sessions.
 
-use tsra_fw_core_crypto_key_masking::aead::peek_scope;
-use tsra_fw_core_crypto_key_masking::aead::unmask;
+use tsra_fw_core_crypto_key_masking::aead::peek_frame;
+use tsra_fw_core_crypto_key_masking::aead::unmask_framed;
 use tsra_fw_ddi_tbor_types::AesMode;
 use tsra_fw_ddi_tbor_types::AesOp;
 use tsra_fw_ddi_tbor_types::TborAesEncryptDecryptReq;
@@ -30,7 +30,6 @@ use tsra_fw_ddi_tbor_types::TborAesEncryptDecryptResp;
 use tsra_fw_ddi_tbor_types::AES_MSG_MAX_LEN;
 use tsra_fw_hsm_pal_traits::HsmAesMode;
 use tsra_fw_hsm_pal_traits::HsmAesOp;
-use tsra_fw_hsm_pal_traits::HsmCmdBuf;
 use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmPal;
 use tsra_fw_hsm_pal_traits::HsmResult;
@@ -39,6 +38,7 @@ use tsra_fw_hsm_pal_traits::HsmVaultKeyKind;
 
 use super::resolve_masking_key;
 use super::validate_active_session;
+use super::TborExchange;
 
 /// Map the wire [`AesOp`] onto the PAL [`HsmAesOp`].  An unrecognized
 /// discriminant is rejected with [`HsmError::InvalidArg`].
@@ -80,10 +80,11 @@ fn assert_aes_kind(kind: HsmVaultKeyKind) -> HsmResult<()> {
 pub(crate) async fn handle<P: HsmPal>(
     pal: &P,
     io: &P::Io,
-    cmd_buf: &mut HsmCmdBuf<'_>,
+    cmd_buf: &mut TborExchange<'_>,
 ) -> HsmResult<usize> {
     async {
-        let req = TborAesEncryptDecryptReq::decode(cmd_buf.request())?;
+        let (req, head) = cmd_buf.request_and_head();
+        let req = TborAesEncryptDecryptReq::decode_from(req, head)?;
         let base = cmd_buf.request().as_ptr() as usize;
         let sess_id = HsmSessId::from(u16::from(req.session_id()));
         validate_active_session(pal, io, sess_id)?;
@@ -119,9 +120,9 @@ pub(crate) async fn handle<P: HsmPal>(
         let masked_key = &mut tail[..key_len];
         let data = &mut head[data_start..region_end];
 
-        let scope = peek_scope(masked_key)?;
+        let (scope, frame) = peek_frame(masked_key)?;
         let masking_key = resolve_masking_key(pal, io, scope, sess_id)?;
-        let view = unmask(pal, io, masking_key, masked_key).await?;
+        let view = unmask_framed(pal, io, masking_key, masked_key, frame).await?;
         assert_aes_kind(view.key_kind)?;
         let permitted = match op {
             HsmAesOp::Encrypt => view.key_attrs.encrypt(),
@@ -133,8 +134,11 @@ pub(crate) async fn handle<P: HsmPal>(
         pal.aes_enc_dec_in_place(io, op, mode, view.target_key, data)
             .await?;
 
+        // The request's revision, echoed as `encode_for_request` would, but
+        // from its parse rather than out of DMA memory.
+        let api_rev = cmd_buf.request_and_head().1.api_rev();
         Ok(
-            TborAesEncryptDecryptResp::encode(cmd_buf.buffer_mut(), 0, false)?
+            TborAesEncryptDecryptResp::encode(cmd_buf.buffer_mut(), api_rev, 0, false)?
                 .msg_existing(msg_len)?
                 .iv_existing(iv_len)?
                 .finish()

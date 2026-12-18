@@ -457,7 +457,7 @@ pub trait HsmMlDsa: HsmIoTypes {
     /// - `io` — caller's I/O context (per-IO scope).
     /// - `param_set` — the ML-DSA parameter set.
     /// - `seed_src` — whether `ξ` is generated or supplied in `seed`.
-    /// - `pct` — pairwise consistency test selector.
+    /// - `pct` — PCT run before use-mode success; `None` skips it.
     /// - `seed` — the seed `ξ`, exactly [`MLDSA_SEED_LEN`] bytes.  Filled
     ///   for [`HsmMlSeedSrc::Random`], read for
     ///   [`HsmMlSeedSrc::Caller`]; either way it holds the key pair's `ξ`
@@ -472,7 +472,9 @@ pub trait HsmMlDsa: HsmIoTypes {
     ///   bytes written (use mode).
     /// - `Err(HsmError::InvalidArg)` — `seed` is not [`MLDSA_SEED_LEN`]
     ///   bytes (checked in both modes), or an output buffer is too short.
-    /// - `Err(HsmError)` — RNG, offload, or PCT failure.
+    /// - `Err(HsmError::PctValidationMlDsaGenKeyFailed)` — the PCT failed
+    ///   (physical Uno enters its FIPS error state).
+    /// - `Err(HsmError)` — RNG or offload failure.
     async fn mldsa_gen_keypair(
         &self,
         io: &Self::Io,
@@ -694,7 +696,7 @@ pub trait HsmMlKem: HsmIoTypes {
     /// - `io` — caller's I/O context (per-IO scope).
     /// - `param_set` — the ML-KEM parameter set.
     /// - `seed_src` — whether `d || z` is generated or supplied in `seed`.
-    /// - `pct` — pairwise consistency test selector.
+    /// - `pct` — PCT run before use-mode success; `None` skips it.
     /// - `seed` — the seed pair `d || z`, exactly [`MLKEM_SEED_LEN`] bytes.
     ///   Filled for [`HsmMlSeedSrc::Random`], read for
     ///   [`HsmMlSeedSrc::Caller`]; either way it holds the key pair's
@@ -709,7 +711,9 @@ pub trait HsmMlKem: HsmIoTypes {
     ///   bytes written (use mode).
     /// - `Err(HsmError::InvalidArg)` — `seed` is not [`MLKEM_SEED_LEN`]
     ///   bytes (checked in both modes), or an output buffer is too short.
-    /// - `Err(HsmError)` — RNG, offload, or PCT failure.
+    /// - `Err(HsmError::PctValidationMlKemGenKeyFailed)` — the PCT failed
+    ///   (physical Uno enters its FIPS error state).
+    /// - `Err(HsmError)` — RNG or offload failure.
     async fn mlkem_gen_keypair(
         &self,
         io: &Self::Io,
@@ -793,8 +797,9 @@ pub trait HsmMlKem: HsmIoTypes {
     ///
     /// - `Ok((ct_len, ss_len))` — the sizes to allocate (query mode) or the
     ///   bytes written (use mode).
-    /// - `Err(HsmError::InvalidArg)` — `pk` has the wrong length or an
-    ///   output buffer is too short.
+    /// - `Err(HsmError::InvalidArg)` — `pk` has the wrong length, an encoded
+    ///   `pk` fails the FIPS 203 modulus check (a coefficient is not below
+    ///   `q`), or an output buffer is too short.
     /// - `Err(HsmError::UnsupportedCmd)` — the key form is not supported.
     /// - `Err(HsmError)` — RNG or offload failure.
     async fn mlkem_encaps(
@@ -827,7 +832,8 @@ pub trait HsmMlKem: HsmIoTypes {
     /// # Returns
     ///
     /// - `Ok((ct_len, ss_len))` — bytes written to `pk_ct` and `ss`.
-    /// - `Err(HsmError::InvalidArg)` — a buffer is too short.
+    /// - `Err(HsmError::InvalidArg)` — a buffer is too short, or an encoded
+    ///   key fails the FIPS 203 modulus check.
     /// - `Err(HsmError::UnsupportedCmd)` — the key form is not supported.
     /// - `Err(HsmError)` — RNG or offload failure.
     async fn mlkem_encaps_in_place(

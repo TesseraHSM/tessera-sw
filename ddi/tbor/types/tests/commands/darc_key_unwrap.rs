@@ -26,6 +26,7 @@
 //! * Before finalize (partition not `Initialized`) → `InvalidArg`.
 //! * Default-PSK gate → `DefaultPskMustRotate` (dispatcher, pre-handler).
 
+use test_with_tracing::test;
 use tsra_crypto::AesKey;
 use tsra_crypto::AesKeyWrapPadAlgo;
 use tsra_crypto::EccCurve;
@@ -37,11 +38,11 @@ use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::dev_rev;
 use tsra_ddi_tbor_test_harness::wire_coord_len;
+use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::CO_PSK_ID as CO;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::ROTATED_CU_PSK;
-use tsra_ddi_tbor_types::SessionType;
 use tsra_ddi_tbor_types::TborDarcKeyUnwrapReq;
 use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::DARC_UNWRAP_MASKED_KEY_MAX_LEN;
@@ -197,7 +198,7 @@ fn expected_wire_pub(key: &HostEcKey) -> Vec<u8> {
     out
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_roundtrip_local() {
     let ready = sd_initialized_session();
     let (req, key) = build_valid_unwrap(
@@ -234,7 +235,7 @@ fn darc_key_unwrap_roundtrip_local() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_roundtrip_ephemeral() {
     let ready = sd_initialized_session();
     let (req, key) = build_valid_unwrap(
@@ -275,21 +276,21 @@ fn assert_roundtrip_on(curve: EccCurve) {
         "masked_key must be a non-empty envelope within the wire max",
     );
     assert!(resp.masked_key.iter().any(|&b| b != 0));
-    // Exercises the curve's wire padding (P-521: 66-byte coords padded to 68).
+    // Exercises the curve's wire padding (P-521: 66-byte coords in 68- or 72-byte lanes).
     assert_eq!(resp.pub_key, expected_wire_pub(&key));
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_roundtrip_p384() {
     assert_roundtrip_on(EccCurve::P384);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_roundtrip_p521() {
     assert_roundtrip_on(EccCurve::P521);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_roundtrip_derive_usage() {
     let ready = sd_initialized_session();
     // A derive-only key: the COSE `key_ops` grants derivation and the
@@ -312,7 +313,7 @@ fn darc_key_unwrap_roundtrip_derive_usage() {
     assert_eq!(resp.pub_key, expected_wire_pub(&key));
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_mismatched_public_key() {
     let ready = sd_initialized_session();
     // A COSE key whose `x` coordinate does not correspond to `d·G`. The
@@ -331,7 +332,7 @@ fn darc_key_unwrap_rejects_mismatched_public_key() {
     ready.ctx.expect_fw_reject(&req, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_tampered_wrapped_key() {
     let ready = sd_initialized_session();
     let (mut req, _) = build_valid_unwrap(
@@ -351,7 +352,7 @@ fn darc_key_unwrap_rejects_tampered_wrapped_key() {
         .expect_fw_reject(&req, TborStatus::AesUnwrapFailed);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_usage_not_granted() {
     let ready = sd_initialized_session();
     // Request `derive` but the COSE key only grants signing → the
@@ -369,7 +370,7 @@ fn darc_key_unwrap_rejects_usage_not_granted() {
         .expect_fw_reject(&req, TborStatus::InvalidPermissions);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_unsupported_scope() {
     let ready = sd_initialized_session();
     // `SecurityDomain` (0b100) is not a permitted output scope for an
@@ -407,7 +408,7 @@ fn alloc_wrapped_stub() -> Vec<u8> {
     vec![0u8; 24]
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_before_finalize() {
     // A rotated CO session but no PartInit/PartFinal → the partition is
     // not Initialized, so the command is rejected at the lifecycle gate
@@ -417,7 +418,7 @@ fn darc_key_unwrap_rejects_before_finalize() {
     ctx.expect_fw_reject(&dummy_req(session.session_id), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejected_on_cu_session() {
     // DarcKeyUnwrap is Crypto-Officer-only: a CU session is rejected at
     // the role gate before any crypto work.
@@ -429,13 +430,13 @@ fn darc_key_unwrap_rejected_on_cu_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejected_on_default_psk() {
     // A CO session on the still-default PSK is rejected by the
     // dispatcher's default-PSK gate before the handler runs.
     let ctx = TestCtx::new();
     let session = ctx
-        .open_session(CO, SessionType::Authenticated)
+        .open_session(CO, SessionSuite::EcdhP384)
         .expect("open_session must succeed");
     let mut req = dummy_req(session.session_id());
     req.session_id = session.session_id();
@@ -443,7 +444,7 @@ fn darc_key_unwrap_rejected_on_default_psk() {
 }
 
 /// Rejects a misaligned masked TMK and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_bad_masked_key_layout() {
     let ready = sd_initialized_session();
     let (req, _) = build_valid_unwrap(

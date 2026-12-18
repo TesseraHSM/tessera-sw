@@ -8,10 +8,12 @@
 //! public key returned when the key was created (`EccGenerateKey` /
 //! `UnwrapKey`), so both commands are pinned to the same wire format.
 
+use test_with_tracing::test;
 use tsra_crypto::*;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::ROTATED_CU_PSK;
@@ -48,7 +50,7 @@ fn get_public_key(ctx: &TestCtx, session_id: u16, masked_key: Vec<u8>) -> Vec<u8
 }
 
 /// Returns the same public key as `EccGenerateKey` on every curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_matches_ecc_generate_key_all_curves() {
     for curve in ECC_CURVES {
         let ctx = TestCtx::new();
@@ -63,7 +65,7 @@ fn get_public_key_matches_ecc_generate_key_all_curves() {
 }
 
 /// Returns the same public key as `UnwrapKey` for imported ECC keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_matches_unwrapped_ecc_key() {
     for curve in [EccCurve::P256, EccCurve::P384, EccCurve::P521] {
         let ctx = TestCtx::new();
@@ -80,7 +82,7 @@ fn get_public_key_matches_unwrapped_ecc_key() {
 
 /// Returns the same public key as `UnwrapKey` for RSA keys, CRT and non-CRT,
 /// across every supported modulus size.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_matches_unwrapped_rsa_key() {
     for modulus_bytes in [256, 384, 512] {
         let key = RsaPrivateKey::generate(modulus_bytes).expect("generate RSA key");
@@ -97,7 +99,7 @@ fn get_public_key_matches_unwrapped_rsa_key() {
 }
 
 /// Crypto-User sessions may query public keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_allowed_on_crypto_user_session() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -109,7 +111,7 @@ fn get_public_key_allowed_on_crypto_user_session() {
 }
 
 /// Symmetric keys have no public component.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_symmetric_key_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -124,7 +126,7 @@ fn get_public_key_symmetric_key_rejected() {
 }
 
 /// A tampered masked key fails AEAD authentication.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_tampered_masked_key_rejected() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -141,15 +143,14 @@ fn get_public_key_tampered_masked_key_rejected() {
 }
 
 /// A session-scoped key cannot be unmasked from a different session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_session_scoped_key_rejected_in_different_session() {
     let ctx = TestCtx::new();
     let session_a = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
     let (masked_key, _) = generate_ecc(&ctx, session_a.session_id, ECC_CURVE_P256);
     ctx.session_close(session_a.session_id)
         .expect("close originating CO session");
-    let opts =
-        SessionOpenInitOptions::new(CO, SessionType::Authenticated).with_psk(&ROTATED_CO_PSK);
+    let opts = SessionOpenInitOptions::new(CO, SessionSuite::EcdhP384).with_psk(&ROTATED_CO_PSK);
     let pending = ctx
         .session_open_init_with_options(opts)
         .expect("open replacement CO session");
@@ -166,11 +167,11 @@ fn get_public_key_session_scoped_key_rejected_in_different_session() {
 }
 
 /// Rejected while the CO PSK is still the default.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_rejects_default_co_psk() {
     let ctx = TestCtx::new();
     let session = ctx
-        .open_session(CO, SessionType::Authenticated)
+        .open_session(CO, SessionSuite::EcdhP384)
         .expect("open CO session under default PSK");
     ctx.expect_fw_reject(
         &TborGetPublicKeyReq {
@@ -182,7 +183,7 @@ fn get_public_key_rejects_default_co_psk() {
 }
 
 /// Rejects a misaligned masked key and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

@@ -8,6 +8,8 @@
 //! to [`StdIic`](crate::drivers::iic::StdIic) for receiving and
 //! [`StdOic`](crate::drivers::oic::StdOic) for completing IOs.
 
+use core::cell::Cell;
+
 use tokio::sync::oneshot::Sender as ReplySender;
 use tsra_fw_hsm_bulk::BulkCqe;
 use tsra_fw_hsm_bulk::BulkCqeEntry;
@@ -127,9 +129,12 @@ pub struct StdHsmIo {
 
     /// Completion entry.
     pub(crate) cqe: StdCqe,
+
+    pub(crate) transport_binding: Cell<Option<tsra_fw_hsm_io::sealed::SessionTransportBinding>>,
 }
 
 // SAFETY: StdHsmIo is only used on the single-threaded Embassy executor.
+#[allow(unsafe_code)]
 unsafe impl Send for StdHsmIo {}
 
 impl StdHsmIo {
@@ -163,6 +168,7 @@ impl StdHsmIo {
             kind: req.kind,
             sqe,
             cqe,
+            transport_binding: Cell::new(None),
         }
     }
 
@@ -311,6 +317,7 @@ impl StdHsmPal {
     }
 
     /// Writes `buf` to the host buffer described by OOB descriptor `index`.
+    #[allow(unsafe_code)]
     pub(crate) async fn oob_write(&self, io: &StdHsmIo, index: usize, buf: &[u8]) -> HsmResult<()> {
         let desc = self.oob_desc(io, index).await?;
         crate::drivers::gdma::validate_raw_src(&desc, buf.len())?;

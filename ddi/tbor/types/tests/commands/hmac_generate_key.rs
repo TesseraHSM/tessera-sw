@@ -23,12 +23,13 @@
 //! * `SecurityDomain` scope before `CreateSD` → `UnsupportedKeyScope`.
 //! * `Ephemeral` scope before `PartFinal` → `InvalidArg`.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
+use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::ROTATED_CU_PSK;
-use tsra_ddi_tbor_types::SessionType;
 use tsra_ddi_tbor_types::TborHmacGenerateKeyReq;
 use tsra_ddi_tbor_types::TborHmacReq;
 use tsra_ddi_tbor_types::TborStatus;
@@ -121,7 +122,7 @@ fn roundtrip(ctx: &TestCtx, session_id: u16, scope: u8, hash: u8, key_len: usize
 }
 
 /// Generates and uses HMAC keys successfully for every supported hash algorithm.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_roundtrip_all_hashes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -137,7 +138,7 @@ fn hmac_generate_key_roundtrip_all_hashes() {
 }
 
 /// Accepts representative minimum, middle, and maximum key lengths for each HMAC variant.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_variable_lengths() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -155,7 +156,7 @@ fn hmac_generate_key_variable_lengths() {
 }
 
 /// Rejects HMAC key lengths outside the valid range for each hash algorithm.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_rejects_out_of_range_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -187,7 +188,7 @@ fn hmac_generate_key_rejects_out_of_range_length() {
 }
 
 /// Generates and uses HMAC keys successfully with every supported non-SD key scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_roundtrip_all_scopes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -205,7 +206,7 @@ fn hmac_generate_key_roundtrip_all_scopes() {
 }
 
 /// Generates and uses a Session-scoped HMAC key before partition finalization.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_session_scope_before_finalize() {
     // Session-scoped keys are masked under the per-session masking key, so
     // they do not require a finalized partition — only an Active session.
@@ -221,7 +222,7 @@ fn hmac_generate_key_session_scope_before_finalize() {
 }
 
 /// Rejects SecurityDomain scope when its masking key has not been provisioned.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_rejects_security_domain_scope() {
     // The SecurityDomain masking key (SDMK) is only provisioned by
     // CreateSD, so the scope is rejected with the dedicated error.
@@ -238,7 +239,7 @@ fn hmac_generate_key_rejects_security_domain_scope() {
 }
 
 /// Rejects Ephemeral and Local HMAC key scopes before partition finalization.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_rejects_non_session_scopes_before_finalize() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -259,7 +260,7 @@ fn hmac_generate_key_rejects_non_session_scopes_before_finalize() {
 
 /// Rejects unsupported HMAC hash algorithm discriminants, including the SHAKE
 /// XOFs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_rejects_unknown_hash() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -276,7 +277,7 @@ fn hmac_generate_key_rejects_unknown_hash() {
 }
 
 /// Rejects unsupported HMAC key scope discriminants.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_rejects_unknown_scope() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -293,7 +294,7 @@ fn hmac_generate_key_rejects_unknown_scope() {
 }
 
 /// CU: generates and uses SHA-256/384/512 HMAC keys with session scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_crypto_user_session_scope() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -309,7 +310,7 @@ fn hmac_generate_key_crypto_user_session_scope() {
 }
 
 /// Accepts a non-empty key label and returns a usable masked key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_accepts_non_empty_key_label() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -344,11 +345,11 @@ fn hmac_generate_key_accepts_non_empty_key_label() {
 }
 
 /// CO: rejects HMAC key generation before the default PSK is rotated.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_rejects_default_psk() {
     let ctx = TestCtx::new();
     let session = ctx
-        .open_session(CO, SessionType::Authenticated)
+        .open_session(CO, SessionSuite::EcdhP384)
         .expect("open session");
     let req = TborHmacGenerateKeyReq {
         session_id: session.session_id(),
@@ -361,7 +362,7 @@ fn hmac_generate_key_rejects_default_psk() {
 }
 
 /// Rejects HMAC key generation after the CO session is closed.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_rejects_closed_session() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -378,7 +379,7 @@ fn hmac_generate_key_rejects_closed_session() {
 }
 
 /// Rejects a request whose session id does not match the active session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_rejects_invalid_session_id() {
     let ctx = TestCtx::new();
 
@@ -417,7 +418,7 @@ fn hmac_generate_key_rejects_invalid_session_id() {
 }
 
 /// Accepts the exact minimum and maximum key length for every HMAC variant.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_accepts_exact_length_boundaries() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -435,7 +436,7 @@ fn hmac_generate_key_accepts_exact_length_boundaries() {
 }
 
 /// Accepts non-boundary key lengths inside each algorithm's valid range.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_accepts_non_digest_key_lengths() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -453,7 +454,7 @@ fn hmac_generate_key_accepts_non_digest_key_lengths() {
 }
 
 /// Accepts an empty key label.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_accepts_empty_key_label() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -476,7 +477,7 @@ fn hmac_generate_key_accepts_empty_key_label() {
 }
 
 /// Accepts arbitrary bytes in the key label.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_accepts_binary_key_label() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -499,7 +500,7 @@ fn hmac_generate_key_accepts_binary_key_label() {
 }
 
 /// Accepts the maximum supported key-label length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_accepts_max_key_label_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -522,7 +523,7 @@ fn hmac_generate_key_accepts_max_key_label_length() {
 }
 
 /// Rejects a key label longer than the supported maximum.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_rejects_oversized_key_label() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -538,7 +539,7 @@ fn hmac_generate_key_rejects_oversized_key_label() {
 }
 
 /// Rejects a generated HMAC key when its masked-key envelope is corrupted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_tampered_masked_key_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -570,7 +571,7 @@ fn hmac_generate_key_tampered_masked_key_rejected() {
 }
 
 /// Rejects a generated HMAC key whose masked-key envelope is truncated.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_truncated_masked_key_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -596,7 +597,7 @@ fn hmac_generate_key_truncated_masked_key_rejected() {
 }
 
 /// CU: generate and use HMAC keys with variable valid key lengths.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_cu_variable_lengths() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -619,7 +620,7 @@ fn hmac_generate_key_cu_variable_lengths() {
 }
 
 /// CU: reject key lengths outside the supported range.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_cu_rejects_invalid_lengths() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -648,7 +649,7 @@ fn hmac_generate_key_cu_rejects_invalid_lengths() {
 }
 
 /// CU: reject unsupported hash algorithm discriminants.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_cu_rejects_unknown_hash() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -667,7 +668,7 @@ fn hmac_generate_key_cu_rejects_unknown_hash() {
 }
 
 /// CU: accept a binary key label and generate a usable key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_cu_accepts_binary_key_label() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -701,7 +702,7 @@ fn hmac_generate_key_cu_accepts_binary_key_label() {
 }
 
 /// CU: reject HmacGenerateKey after its session is closed.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_cu_rejects_closed_session() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -721,7 +722,7 @@ fn hmac_generate_key_cu_rejects_closed_session() {
 }
 
 /// Rejects a 20-byte SHA-256 HMAC key below the minimum supported length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_sha256_rejects_sha1_sized_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -738,7 +739,7 @@ fn hmac_generate_key_sha256_rejects_sha1_sized_key() {
 }
 
 /// CO: rejects SHA-1 HMAC key generation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_co_sha1_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -755,7 +756,7 @@ fn hmac_generate_key_co_sha1_rejected() {
 }
 
 /// CU: rejects SHA-1 HMAC key generation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_cu_sha1_rejected() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -772,7 +773,7 @@ fn hmac_generate_key_cu_sha1_rejected() {
 }
 
 /// Rejects a mismatched session ID while a valid CO session remains active.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_active_session_id_mismatch_rejected() {
     let ctx = TestCtx::new();
 

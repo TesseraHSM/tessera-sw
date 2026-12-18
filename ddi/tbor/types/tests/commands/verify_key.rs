@@ -7,10 +7,12 @@
 //! using it: an intact blob is acknowledged, while a tampered or
 //! wrong-session blob fails AEAD authentication.
 
+use test_with_tracing::test;
 use tsra_crypto::*;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::ROTATED_CU_PSK;
@@ -32,7 +34,7 @@ fn verify_key(ctx: &TestCtx, session_id: u16, masked_key: Vec<u8>) {
 }
 
 /// Accepts intact masked keys of every class: symmetric and asymmetric.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_accepts_intact_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -51,7 +53,7 @@ fn verify_key_accepts_intact_keys() {
 }
 
 /// Expanded PQC envelopes larger than the RSA unwrap limit remain verifiable.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_accepts_large_generated_pqc_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -78,7 +80,7 @@ fn verify_key_accepts_large_generated_pqc_keys() {
 }
 
 /// Crypto-User sessions may verify keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_allowed_on_crypto_user_session() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -88,7 +90,7 @@ fn verify_key_allowed_on_crypto_user_session() {
 
 /// Flipping a byte in the tag, the cleartext metadata (AAD), or the
 /// encrypted key material fails authentication.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_tampered_masked_key_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -109,15 +111,14 @@ fn verify_key_tampered_masked_key_rejected() {
 }
 
 /// A session-scoped key fails authentication in a different session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_session_scoped_key_rejected_in_different_session() {
     let ctx = TestCtx::new();
     let session_a = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
     let (masked_key, _) = generate_ecc(&ctx, session_a.session_id, ECC_CURVE_P256);
     ctx.session_close(session_a.session_id)
         .expect("close originating CO session");
-    let opts =
-        SessionOpenInitOptions::new(CO, SessionType::Authenticated).with_psk(&ROTATED_CO_PSK);
+    let opts = SessionOpenInitOptions::new(CO, SessionSuite::EcdhP384).with_psk(&ROTATED_CO_PSK);
     let pending = ctx
         .session_open_init_with_options(opts)
         .expect("open replacement CO session");
@@ -134,11 +135,11 @@ fn verify_key_session_scoped_key_rejected_in_different_session() {
 }
 
 /// Rejected while the CO PSK is still the default.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_rejects_default_co_psk() {
     let ctx = TestCtx::new();
     let session = ctx
-        .open_session(CO, SessionType::Authenticated)
+        .open_session(CO, SessionSuite::EcdhP384)
         .expect("open CO session under default PSK");
     ctx.expect_fw_reject(
         &TborVerifyKeyReq {
@@ -150,7 +151,7 @@ fn verify_key_rejects_default_co_psk() {
 }
 
 /// Rejects a misaligned masked key and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

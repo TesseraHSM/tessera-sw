@@ -14,12 +14,13 @@
 //! Backend is selected at compile time by
 //! [`tsra_ddi::TsraDdi::default`].
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::CO_PSK_ID;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
-use tsra_ddi_tbor_types::SessionType;
 use tsra_ddi_tbor_types::TborPartInfoReq;
 
 use crate::commands::part_init::known_good_part_policy;
@@ -75,7 +76,7 @@ fn assert_default_part_info(resp: &tsra_ddi_tbor_types::TborPartInfoResp) {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn round_trip() {
     let ctx = TestCtx::new();
     let resp = ctx
@@ -89,7 +90,7 @@ fn round_trip() {
 /// returns a byte-identical response. Catches any regression that would
 /// silently introduce per-call state (e.g. a counter, a cached
 /// allocation) into the out-of-session handler.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_info_repeated_stable() {
     let ctx = TestCtx::new();
     let baseline = ctx
@@ -109,7 +110,7 @@ fn part_info_repeated_stable() {
 /// occupies a session slot, after that slot transitions to Active, and
 /// again once it is closed. Catches any regression that would let
 /// session state leak into the out-of-session handler.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_info_independent_of_session_state() {
     let ctx = TestCtx::new();
 
@@ -121,7 +122,7 @@ fn part_info_independent_of_session_state() {
 
     // CO Pending: init only, do not finish yet.
     let pending = ctx
-        .session_open_init(CO_PSK_ID, SessionType::Authenticated)
+        .session_open_init(CO_PSK_ID, SessionSuite::EcdhP384)
         .expect("SessionOpenInit (CO/Authenticated) for pending-state probe");
     let during_pending = ctx
         .tbor(&TborPartInfoReq::new())
@@ -160,7 +161,7 @@ fn part_info_independent_of_session_state() {
 ///
 /// Closing the CO session used for initialization must not revert the
 /// persistent partition lifecycle state or alter those stable fields.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_info_reflects_part_init_transition() {
     let ctx = TestCtx::new();
 
@@ -270,7 +271,7 @@ fn part_info_reflects_part_init_transition() {
 /// not only that `PartInfo` observes the same partition data while a slot
 /// is Pending, but also that repeated reads do not corrupt the Pending
 /// session state.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_info_does_not_disturb_pending_session() {
     let ctx = TestCtx::new();
 
@@ -280,7 +281,7 @@ fn part_info_does_not_disturb_pending_session() {
     assert_default_part_info(&baseline);
 
     let pending = ctx
-        .session_open_init(CO_PSK_ID, SessionType::Authenticated)
+        .session_open_init(CO_PSK_ID, SessionSuite::EcdhP384)
         .expect("SessionOpenInit (CO/Authenticated)");
 
     for i in 0..16 {
@@ -319,7 +320,7 @@ fn part_info_does_not_disturb_pending_session() {
 /// This exercises multiple Pending → Active → Closed transitions instead
 /// of only one session lifecycle and catches accumulated/session-slot
 /// cleanup bugs that may not appear on the first open/close cycle.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_info_stable_across_repeated_session_cycles() {
     let ctx = TestCtx::new();
 
@@ -330,7 +331,7 @@ fn part_info_stable_across_repeated_session_cycles() {
 
     for i in 0..8 {
         let pending = ctx
-            .session_open_init(CO_PSK_ID, SessionType::Authenticated)
+            .session_open_init(CO_PSK_ID, SessionSuite::EcdhP384)
             .expect("SessionOpenInit during repeated session cycle");
 
         let during_pending = ctx
@@ -375,7 +376,7 @@ fn part_info_stable_across_repeated_session_cycles() {
 ///
 /// This distinguishes persistent partition lifecycle state from transient
 /// session state.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_info_initializing_state_persists_after_session_close() {
     let ctx = TestCtx::new();
 
@@ -434,7 +435,7 @@ fn part_info_initializing_state_persists_after_session_close() {
 /// This complements `part_info_does_not_disturb_pending_session`: after
 /// completing the handshake, repeated out-of-session `PartInfo` requests
 /// must leave the Active session valid and closeable.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_info_does_not_disturb_active_session() {
     let ctx = TestCtx::new();
 
@@ -444,7 +445,7 @@ fn part_info_does_not_disturb_active_session() {
     assert_default_part_info(&baseline);
 
     let pending = ctx
-        .session_open_init(CO_PSK_ID, SessionType::Authenticated)
+        .session_open_init(CO_PSK_ID, SessionSuite::EcdhP384)
         .expect("SessionOpenInit (CO/Authenticated)");
 
     let session = ctx.session_open_finish(pending).expect("SessionOpenFinish");
@@ -482,7 +483,7 @@ fn part_info_does_not_disturb_active_session() {
 /// new authenticated session with rotated CO credentials remains supported.
 /// The session operation must not mutate the partition state or any fields
 /// reported by the out-of-session `PartInfo` handler.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_info_initializing_independent_of_session_state() {
     let ctx = TestCtx::new();
 
@@ -505,8 +506,8 @@ fn part_info_initializing_independent_of_session_state() {
         "partition must be Initializing after PartInit",
     );
 
-    let opts = SessionOpenInitOptions::new(CO_PSK_ID, SessionType::Authenticated)
-        .with_psk(&ROTATED_CO_PSK);
+    let opts =
+        SessionOpenInitOptions::new(CO_PSK_ID, SessionSuite::EcdhP384).with_psk(&ROTATED_CO_PSK);
 
     // SessionOpenInit remains available while the partition is Initializing.
     // Opening a new session must not change the partition state.

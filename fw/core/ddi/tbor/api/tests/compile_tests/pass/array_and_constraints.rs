@@ -1,5 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
+
+#![allow(clippy::unwrap_used)]
 // Valid: fixed-size array and length constraints.
 #![allow(unsafe_code)]
 use tsra_fw_ddi_tbor_api::tbor;
@@ -21,7 +23,7 @@ pub struct ArrayReq<'a> {
 fn main() {
     let nonce = [0u8; 16];
     let mut buf = [0u8; 256];
-    let frame = ArrayReq::encode(&mut buf)
+    let frame = ArrayReq::encode(&mut buf, (1, 1))
         .unwrap()
         .nonce(&nonce)
         .unwrap()

@@ -278,6 +278,7 @@ fuzz_target!(|input: FuzzInput| {
                 let status = expected.unwrap_or_else(|| {
                     panic!("valid XTS generation request failed: {req:?}: {err:?}")
                 });
+                let status = ctx.device_status(&req, status);
                 if closed || req.session_id != session.session_id {
                     assert_session_rejects(&err, status);
                 } else {

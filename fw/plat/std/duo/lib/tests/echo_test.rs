@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+#![allow(clippy::unwrap_used)]
+
 //! Integration tests for the Duo `StdHsm`: TBOR exchanged over 32-dword
 //! Duo SQEs and 16-dword Duo CQEs.
 //!
@@ -19,9 +21,9 @@ use tsra_fw_ddi_tbor_types::TborGetCertChainInfoReq;
 use tsra_fw_ddi_tbor_types::TborGetCertChainInfoResp;
 use tsra_fw_ddi_tbor_types::TborGetCertReq;
 use tsra_fw_ddi_tbor_types::TborGetCertResp;
+use tsra_fw_ddi_tbor_types::TborGetUnwrappingKeyReq;
 use tsra_fw_ddi_tbor_types::TborPartInfoReq;
 use tsra_fw_ddi_tbor_types::TborPartInfoResp;
-use tsra_fw_ddi_tbor_types::TborSessionCloseReq;
 use tsra_fw_ddi_tbor_types::PID_LEN;
 use tsra_fw_ddi_tbor_types::PID_PUB_KEY_LEN;
 use tsra_fw_hsm_io::duo::DuoCmdDword;
@@ -42,21 +44,30 @@ struct AlignedBuf {
 }
 
 // SAFETY: AlignedBuf owns its allocation exclusively.
+#[allow(unsafe_code)]
 unsafe impl Send for AlignedBuf {}
 
 impl AlignedBuf {
+    #[allow(unsafe_code)]
     fn new(len: usize) -> Self {
         let layout = std::alloc::Layout::from_size_align(len, 4096).unwrap();
+        // SAFETY: layout is valid and all test callers request a nonzero size.
         let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
         assert!(!ptr.is_null());
         Self { ptr, len }
     }
 
+    #[allow(unsafe_code)]
     fn as_slice(&self) -> &[u8] {
+        // SAFETY: self owns a non-null allocation of len initialized bytes,
+        // valid for this borrow; &self prevents mutation through this buffer.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 
+    #[allow(unsafe_code)]
     fn as_mut_slice(&mut self) -> &mut [u8] {
+        // SAFETY: self owns a non-null allocation of len initialized bytes,
+        // and &mut self grants exclusive access for the returned slice's lifetime.
         unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
     }
 
@@ -67,8 +78,11 @@ impl AlignedBuf {
 }
 
 impl Drop for AlignedBuf {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         let layout = std::alloc::Layout::from_size_align(self.len, 4096).unwrap();
+        // SAFETY: ptr is the live allocation owned by self, and layout matches
+        // the layout used to allocate it. Drop deallocates it exactly once.
         unsafe { std::alloc::dealloc(self.ptr, layout) };
     }
 }
@@ -122,6 +136,7 @@ fn cqe_status(cqe: &DuoRawCqe) -> u8 {
 }
 
 /// Views host bytes as a [`HsmDmaBuf`] for the TBOR decoders.
+#[allow(unsafe_code)]
 fn dma(bytes: &[u8]) -> &HsmDmaBuf {
     // SAFETY: host tests only read the slice through ordinary accesses;
     // no DMA engine touches it.
@@ -162,7 +177,7 @@ async fn tbor_io(
 }
 
 fn encode_api_rev(buf: &mut [u8]) -> usize {
-    TborApiRevReq::encode(buf)
+    TborApiRevReq::encode(buf, (2, 0))
         .expect("encode")
         .finish()
         .as_bytes()
@@ -270,7 +285,7 @@ async fn tbor_part_info() {
     ensure_io_part().await;
 
     let (c, resp) = tbor_io(IO_PID, DuoOp::Tbor, 800, 0, 0, |buf| {
-        TborPartInfoReq::encode(buf)
+        TborPartInfoReq::encode(buf, (2, 0))
             .expect("encode")
             .finish()
             .as_bytes()
@@ -342,7 +357,7 @@ async fn in_session_command_on_plain_tbor_is_rejected() {
     ensure_io_part().await;
 
     let (c, resp) = tbor_io(IO_PID, DuoOp::Tbor, 701, 1, 0, |buf| {
-        TborSessionCloseReq::encode(buf)
+        TborGetUnwrappingKeyReq::encode(buf, (2, 0))
             .expect("encode")
             .session_id(SessionId(1))
             .expect("session_id")
@@ -501,7 +516,7 @@ async fn part_resource_accounting_after_free() {
 /// Submit `GetCertChainInfo` for `slot_id` on partition `pid`.
 async fn get_cert_chain_info(pid: u8, slot_id: u8) -> (DuoRawCqe, Vec<u8>) {
     tbor_io(pid, DuoOp::Tbor, 1108, 0, 0, |buf| {
-        TborGetCertChainInfoReq::encode(buf)
+        TborGetCertChainInfoReq::encode(buf, (2, 0))
             .expect("encode")
             .slot_id(slot_id)
             .expect("slot_id")
@@ -515,7 +530,7 @@ async fn get_cert_chain_info(pid: u8, slot_id: u8) -> (DuoRawCqe, Vec<u8>) {
 /// Submit `GetCertificate` for slot 0, `cert_id`.
 async fn get_cert(cert_id: u8) -> (DuoRawCqe, Vec<u8>) {
     tbor_io(IO_PID, DuoOp::Tbor, 1109, 0, 0, |buf| {
-        TborGetCertReq::encode(buf)
+        TborGetCertReq::encode(buf, (2, 0))
             .expect("encode")
             .slot_id(0)
             .expect("slot_id")

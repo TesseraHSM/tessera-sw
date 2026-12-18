@@ -77,6 +77,7 @@ fn mark_for(pool: &BufferPool, slot: u16, heap: Heap) -> &Cell<usize> {
 /// Bump-allocate `size` bytes with the given alignment from `(slot,
 /// heap)`. Returns the new `&mut [u8]` view over the freshly
 /// allocated region (disjoint from any prior allocation).
+#[allow(unsafe_code)]
 #[allow(clippy::needless_lifetimes, clippy::mut_from_ref)]
 fn bump<'a>(
     pool: &'a BufferPool,
@@ -111,6 +112,8 @@ fn bump<'a>(
     // reuses the slot after the IO completes (which freezes any prior
     // borrows). The returned `&mut [u8]` therefore aliases nothing.
     let ptr = unsafe { ptr_for(pool, slot, heap).add(start) };
+    // SAFETY: ptr is non-null and points to size initialized bytes within the
+    // pool allocation. The range is disjoint and remains valid as described above.
     Ok(unsafe { core::slice::from_raw_parts_mut(ptr, size) })
 }
 
@@ -141,6 +144,7 @@ impl HsmScopedAlloc for StdScopedAlloc<'_> {
         Ok(s)
     }
 
+    #[allow(unsafe_code)]
     #[inline(always)]
     fn alloc_val<T: Sized>(&self, value: T) -> HsmResult<&mut T> {
         let s = bump(
@@ -159,6 +163,7 @@ impl HsmScopedAlloc for StdScopedAlloc<'_> {
         }
     }
 
+    #[allow(unsafe_code)]
     #[inline(always)]
     fn dma_alloc(&self, size: usize) -> HsmResult<&mut HsmDmaBuf> {
         let s = bump(self.pool, self.slot, Heap::Dma, size, 4)?;
@@ -198,6 +203,7 @@ impl HsmAlloc for StdHsmPal {
         Ok(s)
     }
 
+    #[allow(unsafe_code)]
     #[inline(always)]
     fn alloc_val<T: Sized>(&self, io: &StdHsmIo, value: T) -> HsmResult<&mut T> {
         let s = bump(
@@ -215,6 +221,7 @@ impl HsmAlloc for StdHsmPal {
         }
     }
 
+    #[allow(unsafe_code)]
     #[inline(always)]
     fn dma_alloc(&self, io: &StdHsmIo, size: usize) -> HsmResult<&mut HsmDmaBuf> {
         let s = bump(self.iic.pool(), io.slot, Heap::Dma, size, 4)?;
@@ -222,6 +229,7 @@ impl HsmAlloc for StdHsmPal {
         Ok(unsafe { HsmDmaBuf::from_raw_mut(s) })
     }
 
+    #[allow(unsafe_code)]
     fn dma_alloc_exchange(&self, io: &StdHsmIo, size: usize) -> HsmResult<HsmDmaAllocation<'_>> {
         let pool = self.iic.pool();
         bump(pool, io.slot, Heap::Dma, size, 4)?;
@@ -231,6 +239,7 @@ impl HsmAlloc for StdHsmPal {
         Ok(unsafe { HsmDmaAllocation::from_raw_parts(pool.dma_ptr(io.slot).add(start), size) })
     }
 
+    #[allow(unsafe_code)]
     fn dma_grow(
         &self,
         io: &StdHsmIo,
@@ -269,6 +278,7 @@ impl HsmAlloc for StdHsmPal {
         Ok(s)
     }
 
+    #[allow(unsafe_code)]
     fn dma_alloc_var<F>(&self, io: &StdHsmIo, f: F) -> HsmResult<&mut HsmDmaBuf>
     where
         F: FnOnce(&mut [u8]) -> HsmResult<usize>,
@@ -307,6 +317,7 @@ impl HsmAlloc for StdHsmPal {
         }
     }
 
+    #[allow(unsafe_code)]
     fn dma_alloc_var_with<F, T>(&self, io: &StdHsmIo, f: F) -> HsmResult<(&mut HsmDmaBuf, T)>
     where
         F: FnOnce(&mut [u8]) -> HsmResult<(usize, T)>,
@@ -451,6 +462,26 @@ mod tests {
                 .all(|&b| b == 0));
             pal.drop_io(second).await.unwrap();
         }
+    }
+
+    #[test]
+    fn dma_prefix_can_be_discarded_and_the_tail_grown_without_copying() {
+        let pal = StdHsmPal::default();
+        let io = io(0);
+        let mut request = pal.dma_alloc_exchange(&io, 44).expect("allocate");
+        request.buffer_mut()[..32].fill(0x17);
+        request.buffer_mut()[32..].fill(0x42);
+        let address = request.as_ptr() as usize;
+        let mut request = request.skip_prefix(32).expect("skip AAD");
+        assert_eq!(request.as_ptr() as usize, address + 32);
+        assert_eq!(request.buffer_mut(), &[0x42; 12]);
+        pal.dma_grow(&io, &mut request, 36).expect("grow tail");
+        assert_eq!(request.as_ptr() as usize, address + 32);
+        assert_eq!(&request.buffer_mut()[..12], &[0x42; 12]);
+        let scratch = pal.dma_alloc(&io, 4).expect("allocate scratch");
+        assert_eq!(scratch.as_ptr() as usize, address + 32 + 36);
+        let invalid = pal.dma_alloc_exchange(&io, 4).expect("allocate");
+        assert_eq!(invalid.skip_prefix(5).err(), Some(HsmError::InvalidArg));
     }
 
     #[test]

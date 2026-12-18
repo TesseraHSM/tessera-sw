@@ -16,14 +16,15 @@
 //! primitive's correctness is covered by the MBOR `EcdhKeyExchange` tests and
 //! the std-PAL ECC driver tests, which share the same `pal.ecdh_derive`.
 
+use test_with_tracing::test;
 use tsra_crypto::EccCurve;
 use tsra_crypto::EccPrivateKey;
 use tsra_crypto::ExportableKey;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
-use tsra_ddi_tbor_types::SessionType;
 use tsra_ddi_tbor_types::TborEccGenerateKeyReq;
 use tsra_ddi_tbor_types::TborEcdhDeriveReq;
 use tsra_ddi_tbor_types::TborStatus;
@@ -79,7 +80,7 @@ fn generate_in_scope(ctx: &TestCtx, session_id: u16, scope: u8, curve: u8) -> (V
 }
 
 /// Derives well-formed masked shared secrets in both directions for every supported ECC curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_all_curves() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -106,7 +107,7 @@ fn ecdh_derive_all_curves() {
 }
 
 /// Derives a shared secret into every provisioned output scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_scopes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -131,7 +132,7 @@ fn ecdh_derive_scopes() {
 }
 
 /// Rejects peer public keys whose length is one byte short for every supported curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_bad_peer_pub_len_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -156,7 +157,7 @@ fn ecdh_derive_bad_peer_pub_len_rejected() {
 }
 
 /// Rejects an overlong P-256 peer public key with `InvalidArg`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_p256_peer_pub_trailing_byte_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -177,7 +178,7 @@ fn ecdh_derive_p256_peer_pub_trailing_byte_rejected() {
 }
 
 /// Rejects an overlong P-384 peer public key with `InvalidArg`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_p384_peer_pub_trailing_byte_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -197,8 +198,8 @@ fn ecdh_derive_p384_peer_pub_trailing_byte_rejected() {
     );
 }
 
-/// Rejects a P-521 peer public key that exceeds the 136-byte TBOR field maximum.
-#[test]
+/// Rejects a P-521 peer public key that exceeds the 144-byte TBOR field maximum.
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_p521_peer_pub_trailing_byte_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -206,11 +207,11 @@ fn ecdh_derive_p521_peer_pub_trailing_byte_rejected() {
     let (masked_key, _) = generate_in_scope(&ctx, session.session_id, SCOPE_LOCAL, ECC_CURVE_P521);
     let (_, peer_pub) = generate_in_scope(&ctx, session.session_id, SCOPE_LOCAL, ECC_CURVE_P521);
 
-    // Pad the valid peer public key to 137 bytes, one past the 136-byte
-    // `peer_pub_key` TBOR maximum (a big-endian device key is only 132
+    // Pad the valid peer public key to 145 bytes, one past the 144-byte
+    // `peer_pub_key` TBOR maximum (a little-endian device key is only 136
     // bytes), so TBOR rejects it before curve-specific ECDH validation.
     let mut overlong = peer_pub;
-    overlong.resize(137, 0xAA);
+    overlong.resize(145, 0xAA);
 
     ctx.expect_fw_reject(
         &TborEcdhDeriveReq {
@@ -225,7 +226,7 @@ fn ecdh_derive_p521_peer_pub_trailing_byte_rejected() {
 }
 
 /// Rejects every supported local/peer curve mismatch based on peer wire length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_peer_curve_mismatch_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -256,7 +257,7 @@ fn ecdh_derive_peer_curve_mismatch_rejected() {
 }
 
 /// Rejects all-zero peer coordinates for every supported ECC curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_invalid_peer_coordinates_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -280,7 +281,7 @@ fn ecdh_derive_invalid_peer_coordinates_rejected() {
 }
 
 /// Rejects P-256 peer coordinates that exceed the field modulus upper bound.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_peer_coordinates_above_upper_bound_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -305,7 +306,7 @@ fn ecdh_derive_peer_coordinates_above_upper_bound_rejected() {
 }
 
 /// Rejects an in-range P-256 peer point that does not satisfy the curve equation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_off_curve_peer_point_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -331,7 +332,7 @@ fn ecdh_derive_off_curve_peer_point_rejected() {
 }
 
 /// Rejects a masked private key after its authenticated envelope is tampered with.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_tampered_masked_key_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -354,7 +355,7 @@ fn ecdh_derive_tampered_masked_key_rejected() {
 }
 
 /// Rejects a valid masked key when its key class is AES instead of ECC.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_wrong_key_class_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -374,7 +375,7 @@ fn ecdh_derive_wrong_key_class_rejected() {
 }
 
 /// Rejects derivation into a target scope whose masking key is not provisioned.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_unsupported_target_scope_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -394,7 +395,7 @@ fn ecdh_derive_unsupported_target_scope_rejected() {
 }
 
 /// Rejects a request whose `session_id` does not match the active device-handle session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_unknown_session_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -415,11 +416,11 @@ fn ecdh_derive_unknown_session_rejected() {
 }
 
 /// Rejects ECDH derive from a CO session until the default CO PSK is rotated.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_rejects_default_co_psk() {
     let ctx = TestCtx::new();
     let session = ctx
-        .open_session(CO, SessionType::Authenticated)
+        .open_session(CO, SessionSuite::EcdhP384)
         .expect("open CO session under default PSK");
 
     ctx.expect_fw_reject(
@@ -435,11 +436,11 @@ fn ecdh_derive_rejects_default_co_psk() {
 }
 
 /// Rejects ECDH derive from a CU session until the default CU PSK is rotated.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_rejects_default_cu_psk() {
     let ctx = TestCtx::new();
     let session = ctx
-        .open_session(CU, SessionType::PlainText)
+        .open_session(CU, SessionSuite::EcdhP384)
         .expect("open CU session under default PSK");
 
     ctx.expect_fw_reject(
@@ -455,7 +456,7 @@ fn ecdh_derive_rejects_default_cu_psk() {
 }
 
 /// Allows session-scoped ECDH keys and results before partition finalization.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_session_scope_before_finalize() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -467,17 +468,17 @@ fn ecdh_derive_session_scope_before_finalize() {
 }
 
 /// Allows ECDH derivation from a Crypto-User (`PlainText`) session after PSK rotation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_allowed_on_crypto_user_session() {
     let ctx = TestCtx::new();
     let bootstrap = ctx
-        .open_session(CU, SessionType::PlainText)
+        .open_session(CU, SessionSuite::EcdhP384)
         .expect("open bootstrap CU session");
     ctx.psk_change(bootstrap.handshake(), &ROTATED_CU_PSK)
         .expect("rotate CU PSK");
     bootstrap.close().expect("close bootstrap CU session");
 
-    let opts = SessionOpenInitOptions::new(CU, SessionType::PlainText).with_psk(&ROTATED_CU_PSK);
+    let opts = SessionOpenInitOptions::new(CU, SessionSuite::EcdhP384).with_psk(&ROTATED_CU_PSK);
     let pending = ctx
         .session_open_init_with_options(opts)
         .expect("open CU session under rotated PSK");
@@ -492,7 +493,7 @@ fn ecdh_derive_allowed_on_crypto_user_session() {
 }
 
 /// Derives successfully with an imported ECC private key that has `Derive` usage.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_with_unwrapped_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -518,7 +519,7 @@ fn ecdh_derive_with_unwrapped_key() {
 }
 
 /// Rejects an imported ECC key that lacks `Derive` permission.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_key_without_derive_usage_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -546,7 +547,7 @@ fn ecdh_derive_key_without_derive_usage_rejected() {
 }
 
 /// Rejects a request with an empty peer public-key payload.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_empty_peer_pub_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -565,7 +566,7 @@ fn ecdh_derive_empty_peer_pub_rejected() {
 }
 
 /// Rejects a request with an empty masked private-key envelope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_empty_masked_key_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -584,7 +585,7 @@ fn ecdh_derive_empty_masked_key_rejected() {
 }
 
 /// Rejects a masked private-key envelope that is shorter than its fixed length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_truncated_masked_key_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -607,7 +608,7 @@ fn ecdh_derive_truncated_masked_key_rejected() {
 }
 
 /// Rejects an unknown output-scope discriminant.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_invalid_scope_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -627,7 +628,7 @@ fn ecdh_derive_invalid_scope_rejected() {
 }
 
 /// Rejects a Local output scope before the partition is finalized.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_local_target_before_finalize_rejected() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -649,7 +650,7 @@ fn ecdh_derive_local_target_before_finalize_rejected() {
 }
 
 /// Rejects an Ephemeral output scope before the partition is finalized.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_ephemeral_target_before_finalize_rejected() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -671,7 +672,7 @@ fn ecdh_derive_ephemeral_target_before_finalize_rejected() {
 }
 
 /// Rejects reuse of a session-scoped ECC private key from a replacement session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_session_key_from_other_session_rejected() {
     let ctx = TestCtx::new();
     let session_a = finalized_co_session(&ctx);
@@ -682,8 +683,7 @@ fn ecdh_derive_session_key_from_other_session_rejected() {
     ctx.session_close(session_a.session_id)
         .expect("close originating CO session");
 
-    let opts =
-        SessionOpenInitOptions::new(CO, SessionType::Authenticated).with_psk(&ROTATED_CO_PSK);
+    let opts = SessionOpenInitOptions::new(CO, SessionSuite::EcdhP384).with_psk(&ROTATED_CO_PSK);
 
     let pending = ctx
         .session_open_init_with_options(opts)
@@ -709,7 +709,7 @@ fn ecdh_derive_session_key_from_other_session_rejected() {
 }
 
 /// Allows reuse of a Local-scoped ECC private key after reopening the session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_local_key_across_sessions() {
     let ctx = TestCtx::new();
     let session_a = finalized_co_session(&ctx);
@@ -720,8 +720,7 @@ fn ecdh_derive_local_key_across_sessions() {
     ctx.session_close(session_a.session_id)
         .expect("close originating CO session");
 
-    let opts =
-        SessionOpenInitOptions::new(CO, SessionType::Authenticated).with_psk(&ROTATED_CO_PSK);
+    let opts = SessionOpenInitOptions::new(CO, SessionSuite::EcdhP384).with_psk(&ROTATED_CO_PSK);
 
     let pending = ctx
         .session_open_init_with_options(opts)
@@ -749,7 +748,7 @@ fn ecdh_derive_local_key_across_sessions() {
 }
 
 /// Derives a shared secret with a non-empty key label.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_non_empty_key_label() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -771,7 +770,7 @@ fn ecdh_derive_non_empty_key_label() {
 }
 
 /// Derives successfully with the maximum supported key-label length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_max_key_label_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -792,7 +791,7 @@ fn ecdh_derive_max_key_label_length() {
     assert_eq!(resp.masked_secret.len(), masked_secret_len(ECC_CURVE_P256),);
 }
 /// Rejects a key label longer than the TBOR maximum.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_key_label_too_long_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -813,7 +812,7 @@ fn ecdh_derive_key_label_too_long_rejected() {
 }
 
 /// Derives successfully with distinct non-empty labels for identical ECDH inputs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_different_labels_succeed() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -837,7 +836,7 @@ fn ecdh_derive_different_labels_succeed() {
 }
 
 /// Allows an arbitrary binary key label.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_binary_key_label() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -859,7 +858,7 @@ fn ecdh_derive_binary_key_label() {
 }
 
 /// Rejects a misaligned masked key and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdh_derive_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

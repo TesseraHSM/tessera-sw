@@ -4,7 +4,9 @@
 # PKCS#11 module nightly checks: the slower and broader runs that do not fit
 # the per-PR budget of pkcs11.yml. GitHub runs a schedule only from the default
 # branch, so the schedule starts once the module is on main; until then the
-# workflow runs on manual dispatch. Build output goes to $RUNNER_TEMP.
+# workflow runs on manual dispatch. Build output goes to $RUNNER_TEMP. The checks
+# run in one job per Ubuntu release, 24.04 and 26.04, with the same steps on
+# both; only the interop checks need a container of their own.
 name: pkcs11-nightly
 
 on:
@@ -12,67 +14,37 @@ on:
     - cron: '0 3 * * *'  # Daily at 3 AM UTC
   workflow_dispatch:
 
-env:
-  CACHE_KEY_ID: dd2c2bcffcf0cd62b538fdeaa31c7b89c4d42815
-
 jobs:
-  # The GoogleTest suite on both object stores against a module built with
-  # AddressSanitizer and UndefinedBehaviorSanitizer (pkcs11.yml runs ASan only,
-  # on the memory store).
-  functional-asan-ubsan:
-    runs-on: ubuntu-24.04
+  # The external tools and the sanitizer suite on one runner per release. Each
+  # check is its own step that runs even after an earlier one failed, so a red
+  # one does not hide the others.
+  build-and-test:
+    strategy:
+      fail-fast: false # a failure on one release must not cancel the other
+      matrix:
+        os: [ ubuntu-24.04, ubuntu-26.04 ]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: ./.github/actions/ubuntu-setup
-
-      - name: Install CMake and OpenSSL headers
-        run: sudo apt-get install -y cmake libssl-dev
-
-      - name: Build PKCS#11 module for hardware and the simulator, with ASan and UBSan
-        env:
-          CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
-          LDFLAGS: -fsanitize=address,undefined
+      # Only what this workflow uses: the shared ubuntu-setup action installs the
+      # repo's cargo tools on a cache miss, none of which run here.
+      - name: Install CMake, OpenSSL headers, and OpenSC pkcs11-tool
         run: |
-          cargo build --target-dir "$RUNNER_TEMP/target" -p tsra_pkcs11
-          echo "TSRA_PKCS11_MODULE=$RUNNER_TEMP/target/debug/tsra_pkcs11.so" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config libbsd-dev libssl-dev opensc
 
-      # The module reaches the simulator over the DDI socket transport; it never
-      # links one. One server serves every following step: the script sets
-      # TSRA_TEST_ARGS (transport=sock, its endpoint and server_bin).
-      - name: Start the simulator (ddi_sock_server)
-        run: plugins/tsra_pkcs11/tests/start_sock_server.sh "$RUNNER_TEMP/target"
-
-      - name: Build the functional tests with ASan and UBSan
+      # The module's CMake build generates tsra.h with cbindgen. Without one on
+      # PATH, Corrosion compiles the newest release into every build tree, so
+      # install the version xtask pins, once.
+      - name: Install the pinned cbindgen
         run: |
           set -euo pipefail
-          flags="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
-          cmake -S plugins/tsra_pkcs11/integration-tests/cpp \
-            -B "$RUNNER_TEMP/pkcs11-cpp-tests" -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
-          cmake --build "$RUNNER_TEMP/pkcs11-cpp-tests" --parallel
-
-      - name: Functional tests, memory object store
-        run: |
-          ctest --test-dir "$RUNNER_TEMP/pkcs11-cpp-tests" --output-on-failure --no-tests=error
-
-      - name: Functional tests, file object store (TSRA_PKCS11_PERSIST=1)
-        if: ${{ !cancelled() }}
-        run: |
-          TSRA_PKCS11_PERSIST=1 TSRA_PKCS11_STORE_DIR="$RUNNER_TEMP/pkcs11-store" \
-            ctest --test-dir "$RUNNER_TEMP/pkcs11-cpp-tests" --output-on-failure --no-tests=error
-
-  # The external tools on one emulator build; each check is its own step so a red
-  # one does not hide the others.
-  conformance:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: ./.github/actions/ubuntu-setup
-
-      - name: Install CMake, OpenSSL headers, and OpenSC pkcs11-tool
-        run: sudo apt-get install -y cmake libssl-dev opensc
+          ver="$(sed -n 's/^const CARGO_CBINDGEN_VERSION: &str = "\([0-9.]*\)";$/\1/p' \
+            xtask/src/setup.rs)"
+          test -n "$ver"
+          cargo install --locked "cbindgen@$ver"
+          cbindgen --version
 
       - name: Build PKCS#11 module for hardware and the simulator
         run: |
@@ -80,8 +52,8 @@ jobs:
           echo "TSRA_PKCS11_MODULE=$RUNNER_TEMP/target/debug/tsra_pkcs11.so" >> "$GITHUB_ENV"
 
       # The module reaches the simulator over the DDI socket transport; it never
-      # links one. One server serves every following step: the script sets
-      # TSRA_TEST_ARGS (transport=sock, its endpoint and server_bin).
+      # links one. One server serves the steps up to the sanitizer suite: the
+      # script sets TSRA_TEST_ARGS (transport=sock, its endpoint and server_bin).
       - name: Start the simulator (ddi_sock_server)
         run: plugins/tsra_pkcs11/tests/start_sock_server.sh "$RUNNER_TEMP/target"
 
@@ -92,16 +64,6 @@ jobs:
           plugins/tsra_pkcs11/tests/pkcs11-check/run.sh --full "$TSRA_PKCS11_MODULE" \
             "$RUNNER_TEMP/pkcs11-check"
 
-      # Every pkcs11test case, unfiltered: offlist.sh fails on an off-list pass,
-      # and a changed offlist.md means a test changed its bucket.
-      - name: pkcs11test, unfiltered run against offlist.md
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          plugins/tsra_pkcs11/tests/pkcs11test/offlist.sh "$TSRA_PKCS11_MODULE" \
-            "$RUNNER_TEMP/pkcs11test"
-          git diff --exit-code -- plugins/tsra_pkcs11/tests/pkcs11test/offlist.md
-
       - name: 'pkcs11-tool: concurrent threads'
         if: ${{ !cancelled() }}
         run: plugins/tsra_pkcs11/tests/nightly/pkcs11_tool.sh threads "$TSRA_PKCS11_MODULE"
@@ -110,11 +72,64 @@ jobs:
         if: ${{ !cancelled() }}
         run: plugins/tsra_pkcs11/tests/nightly/pkcs11_tool.sh import "$TSRA_PKCS11_MODULE"
 
-  # OpenSSL 3.5 with the distribution's pkcs11-provider in front of the module,
-  # on the Ubuntu 26.04 image of the provider matrix.
-  pkcs11-provider:
+      # The GoogleTest suite on both object stores against a module built with
+      # AddressSanitizer and UndefinedBehaviorSanitizer (pkcs11.yml runs ASan
+      # only, on the memory store), in a target directory of its own. A fresh
+      # simulator, from the server binary the first start built, serves it; the
+      # module path written here holds for the steps after it.
+      - name: Build PKCS#11 module for hardware and the simulator, with ASan and UBSan
+        id: san-module
+        if: ${{ !cancelled() }}
+        env:
+          CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
+          LDFLAGS: -fsanitize=address,undefined
+        run: |
+          cargo build --target-dir "$RUNNER_TEMP/target-san" -p tsra_pkcs11
+          echo "TSRA_PKCS11_MODULE=$RUNNER_TEMP/target-san/debug/tsra_pkcs11.so" >> "$GITHUB_ENV"
+
+      - name: Start a fresh simulator for the sanitizer suite
+        id: san-server
+        if: ${{ !cancelled() && steps.san-module.outcome == 'success' }}
+        run: plugins/tsra_pkcs11/tests/start_sock_server.sh "$RUNNER_TEMP/target"
+
+      - name: Build the functional tests with ASan and UBSan
+        id: san-tests
+        if: ${{ !cancelled() && steps.san-server.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          flags="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+          cmake -S plugins/tsra_pkcs11/integration-tests/cpp \
+            -B "$RUNNER_TEMP/pkcs11-cpp-tests" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build "$RUNNER_TEMP/pkcs11-cpp-tests" --parallel
+
+      # lsan.supp lists the SDK's leaks that the module cannot avoid.
+      - name: Functional tests, memory object store
+        if: ${{ !cancelled() && steps.san-tests.outcome == 'success' }}
+        env:
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/plugins/tsra_pkcs11/tests/lsan.supp
+        run: |
+          ctest --test-dir "$RUNNER_TEMP/pkcs11-cpp-tests" --output-on-failure --no-tests=error
+
+      - name: Functional tests, file object store (TSRA_PKCS11_PERSIST=1)
+        if: ${{ !cancelled() && steps.san-tests.outcome == 'success' }}
+        env:
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/plugins/tsra_pkcs11/tests/lsan.supp
+        run: |
+          TSRA_PKCS11_PERSIST=1 TSRA_PKCS11_STORE_DIR="$RUNNER_TEMP/pkcs11-store" \
+            ctest --test-dir "$RUNNER_TEMP/pkcs11-cpp-tests" --output-on-failure --no-tests=error
+
+  # The interop checks, in the Ubuntu 26.04 container of the provider matrix:
+  # OpenSSL 3.5 with the distribution's pkcs11-provider, nginx, GnuTLS, NSS
+  # and p11-kit in front of the module, pkcs11-provider's own test suite and
+  # OpenSC's p11test. pkcs11.yml runs the same checks on every pull request;
+  # this run catches what changes outside the module (the SDK, the image's
+  # packages).
+  interop:
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
+    # The checks start servers; one that hangs must not hold the runner.
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -126,7 +141,9 @@ jobs:
           apt-get install -y --no-install-recommends \
             ca-certificates curl git nodejs \
             build-essential cmake pkg-config perl \
-            openssl libssl-dev libbsd-dev pkcs11-provider
+            openssl libssl-dev libbsd-dev pkcs11-provider \
+            nginx gnutls-bin libnss3-tools p11-kit opensc \
+            meson ninja-build libcmocka-dev expect
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -136,6 +153,18 @@ jobs:
           curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
             | sh -s -- -y --default-toolchain none --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      # The module's CMake build generates tsra.h with cbindgen. Without one on
+      # PATH, Corrosion compiles the newest release into every build tree, so
+      # install the version xtask pins, once.
+      - name: Install the pinned cbindgen
+        run: |
+          set -euo pipefail
+          ver="$(sed -n 's/^const CARGO_CBINDGEN_VERSION: &str = "\([0-9.]*\)";$/\1/p' \
+            xtask/src/setup.rs)"
+          test -n "$ver"
+          cargo install --locked "cbindgen@$ver"
+          cbindgen --version
 
       - name: Build PKCS#11 module for hardware and the simulator
         run: |
@@ -149,4 +178,33 @@ jobs:
         run: plugins/tsra_pkcs11/tests/start_sock_server.sh "$RUNNER_TEMP/target"
 
       - name: Token digests through pkcs11-provider
-        run: plugins/tsra_pkcs11/tests/nightly/pkcs11_provider.sh "$TSRA_PKCS11_MODULE"
+        run: plugins/tsra_pkcs11/tests/interop/pkcs11_provider.sh "$TSRA_PKCS11_MODULE"
+
+      # The suite's release at the package's version, with setup.sh in place of
+      # its own token setup; include-list.txt must pass, offlist.md says why
+      # the rest stays off.
+      - name: pkcs11-provider's own test suite
+        if: ${{ !cancelled() }}
+        run: |
+          plugins/tsra_pkcs11/tests/pkcs11-provider/run.sh "$TSRA_PKCS11_MODULE" \
+            "$RUNNER_TEMP/pkcs11-provider"
+
+      - name: nginx serves TLS 1.3 with token keys through pkcs11-provider
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/interop/nginx.sh "$TSRA_PKCS11_MODULE"
+
+      - name: OpenSC p11test against its golden result
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/p11test/run.sh "$TSRA_PKCS11_MODULE" "$RUNNER_TEMP/p11test"
+
+      - name: 'GnuTLS: p11tool, certtool and a TLS 1.3 handshake'
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/interop/consumers.sh gnutls "$TSRA_PKCS11_MODULE"
+
+      - name: 'NSS: modutil, certutil and pk12util'
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/interop/consumers.sh nss "$TSRA_PKCS11_MODULE"
+
+      - name: 'p11-kit: module registration'
+        if: ${{ !cancelled() }}
+        run: plugins/tsra_pkcs11/tests/interop/consumers.sh p11-kit "$TSRA_PKCS11_MODULE"

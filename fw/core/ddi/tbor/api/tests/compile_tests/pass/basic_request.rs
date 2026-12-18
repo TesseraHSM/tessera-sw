@@ -1,5 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
+
+#![allow(clippy::unwrap_used)]
 // Valid: basic request with scalar fields.
 #![allow(unsafe_code)]
 use tsra_fw_ddi_tbor_api::tbor;
@@ -17,7 +19,7 @@ pub struct BasicReq {
 
 fn main() {
     let mut buf = [0u8; 64];
-    let frame = BasicReq::encode(&mut buf)
+    let frame = BasicReq::encode(&mut buf, (1, 1))
         .unwrap()
         .a(1)
         .unwrap()

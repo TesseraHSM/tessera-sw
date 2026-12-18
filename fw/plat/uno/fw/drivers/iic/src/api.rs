@@ -4,6 +4,7 @@
 #![allow(unsafe_code)]
 
 use core::future::poll_fn;
+use core::task::Context;
 use core::task::Poll;
 
 use embassy_sync::waitqueue::WakerRegistration;
@@ -28,6 +29,9 @@ use crate::IoMetaQueue;
 use crate::IsqEntry;
 use crate::Received;
 
+/// Byte stride between the per-controller register blocks.
+pub const CONTROLLER_STRIDE: u32 = 0x4000;
+
 /// Mutable driver state — ring indices and async waker.
 struct ChannelState {
     /// ICQ consumer index — FW advances after reading completions.
@@ -50,7 +54,8 @@ struct ChannelState {
 enum IcqPop {
     /// The ICQ is empty.
     Empty,
-    /// A failed entry was consumed and its slot recycled.
+    /// A failed entry was consumed and its slot recycled, or an entry that
+    /// names no receive buffer of this channel was dropped.
     Recycled,
     /// A successful entry was consumed.
     Ready(Received),
@@ -144,6 +149,7 @@ impl<const DEPTH: usize> core::fmt::Debug for IicDriver<DEPTH> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("IicDriver")
             .field("DEPTH", &DEPTH)
+            .field("controller", &self.config.controller)
             .field("channel", &self.channel)
             .finish()
     }
@@ -180,8 +186,10 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
             let _ = Self::_ASSERT_MIN;
         }
 
-        // SAFETY: IIC_BASE is the aligned, permanently mapped IIC register block.
-        let regs = unsafe { StaticRef::new(IIC_BASE as *const IicRegs) };
+        let base = IIC_BASE + u32::from(config.controller) * CONTROLLER_STRIDE;
+        // SAFETY: Each controller's register block is aligned and permanently
+        // mapped at its stride from IIC_BASE.
+        let regs = unsafe { StaticRef::new(base as *const IicRegs) };
         let isq_ring = config.isq_base as *mut IsqEntry;
 
         Self {
@@ -284,25 +292,30 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
             return;
         }
 
-        // Full program path (POR / plain warm reset / fw-update with queues not
-        // enabled). Warn if a queue is unexpectedly already enabled, since the
-        // full reprogram below will reset a running queue.
+        // Full program path (POR / plain warm reset / fw-update that cannot
+        // attach). A channel left enabled keeps using the rings it latched,
+        // e.g. a bulk_crypto image's FP DTCM rings after an IDFU to this
+        // image, so disable it before reprogramming; Step 5 re-enables it.
         if icq_ctrl & 0x1 != 0 || isq_ctrl & 0x1 != 0 {
             warn!(
                 "iic",
-                "ch={} ALREADY ENABLED before full init! icq_ctrl={:#x} isq_ctrl={:#x}",
+                "ch={} enabled before full init, disabling: icq_ctrl={:#x} isq_ctrl={:#x}",
                 config.channel,
                 icq_ctrl,
                 isq_ctrl
             );
+            isq.ctrl.modify(ISQ_CHANNEL_CTRL::EN::CLEAR);
+            icq.ctrl.modify(ICQ_CHANNEL_CTRL::EN::CLEAR);
         }
 
         // ── Step 1: Pre-fill ISQ with buffer addresses ──────────────
         // The free list is initialized together with the queue pointers
         // below; it is never partially retained. A fw-update attach returns
         // before this point and leaves the free list and its indices intact.
+        let count = self.io_count();
         for i in 0..DEPTH {
-            let buf_addr = config.io_pool_base + (i as u32) * config.io_size;
+            let slot = initial_slot(config.io_first, count, i);
+            let buf_addr = self.buf_addr(slot);
             // SAFETY: Configuration reserves DEPTH aligned ISQ entries, initialized before enable.
             let entry = unsafe { &mut *self.isq_ring.add(i) };
             entry.addr_lo = buf_addr;
@@ -340,9 +353,11 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
         isq.base_lo.set(config.isq_base);
         isq.base_hi.set(0);
         isq.status.write(ISQ_CHANNEL_STATUS::EMPTY::SET);
+        // Only this channel's `count` buffers are posted; the entries past
+        // them lie beyond the tail until `free_io` overwrites them.
         isq.tail
-            .write(ISQ_CHANNEL_TAIL::TAIL.val((DEPTH as u32) - 1));
-        self.state.with(|s| s.isq_tail = (DEPTH - 1) as u16);
+            .write(ISQ_CHANNEL_TAIL::TAIL.val(u32::from(count) - 1));
+        self.state.with(|s| s.isq_tail = count - 1);
         isq.head.write(ISQ_CHANNEL_HEAD::HEAD.val(0));
         isq.ctrl.modify(
             ISQ_CHANNEL_CTRL::DEPTH.val(Self::ENCODED_DEPTH)
@@ -372,7 +387,9 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
     }
 
     /// Free an IO slot: return the buffer to the ISQ for hardware reuse
-    /// and grant a credit back to the source queue.
+    /// and, unless the channel's completions return it (see
+    /// [`ChannelConfig::grant_credit`]), grant a credit back to the source
+    /// queue.
     ///
     /// Both DFL refill and IQ credit release happen together when an IO
     /// is fully processed.
@@ -380,8 +397,25 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
         self.state.with(|s| self.free_io_in(s, index, queue_id));
     }
 
+    /// Free an IO slot whose completion post already granted its credit back
+    /// to the source queue (the OIC's detached post sets the OSQ entry's
+    /// `RX_CREDIT`): return the buffer to the ISQ only.
+    pub fn release_io(&self, index: u16) {
+        self.state.with(|s| self.release_buffer_in(s, index));
+    }
+
     /// [`free_io`](Self::free_io) with the driver state already borrowed.
+    #[inline]
     fn free_io_in(&self, s: &mut ChannelState, index: u16, queue_id: u16) {
+        self.release_buffer_in(s, index);
+        if self.config.grant_credit {
+            self.grant_credit(queue_id);
+        }
+    }
+
+    /// Return slot `index`'s buffer to the ISQ for hardware reuse.
+    #[inline]
+    fn release_buffer_in(&self, s: &mut ChannelState, index: u16) {
         // Return buffer to DFL
         let buf_addr = self.buf_addr(index);
         s.isq_tail = (s.isq_tail + 1) & Self::MASK;
@@ -397,8 +431,11 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
         self.regs.isq_ch[self.channel as usize]
             .tail
             .write(ISQ_CHANNEL_TAIL::TAIL.val(new_pi.into()));
+    }
 
-        // Grant one credit back to the source queue
+    /// Grant one credit back to source queue `queue_id` by a read-modify-write
+    /// of its credit register.
+    fn grant_credit(&self, queue_id: u16) {
         let iq = &self.regs.iq[queue_id as usize];
         let current = iq.credit.read(IQ_QUEUE_CREDIT::CREDIT);
         iq.credit.write(IQ_QUEUE_CREDIT::CREDIT.val(current + 1));
@@ -408,20 +445,13 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
     ///
     /// Waits until an ICQ entry is available, copies metadata into the
     /// IO_META sidecar, and returns the IO_SQ slot index. Failed
-    /// entries (status != 0) are silently recycled.
+    /// entries (status != 0) are silently recycled, and entries that name
+    /// no receive buffer of this channel are dropped.
     ///
     /// When done, call [`free_io`](Self::free_io) to return the slot
     /// and grant credit back.
     pub fn recv(&self) -> impl core::future::Future<Output = Received> + '_ {
-        poll_fn(move |cx| {
-            self.state.with(|s| match self.pop(s) {
-                IcqPop::Ready(rx) => Poll::Ready(rx),
-                IcqPop::Empty | IcqPop::Recycled => {
-                    s.waker.register(cx.waker());
-                    Poll::Pending
-                }
-            })
-        })
+        poll_fn(move |cx| self.state.with(|s| poll_icq(cx, s, DEPTH, |s| self.pop(s))))
     }
 
     /// Takes the next successful inbound IO already in the ICQ, without
@@ -445,7 +475,8 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
     /// A successful entry has its metadata persisted into the IO_META
     /// sidecar and its IO_SQ slot index returned. A failed entry
     /// (status != 0) is recycled: its buffer returns to the ISQ and its
-    /// credit to the source queue.
+    /// credit to the source queue. An entry whose buffer address is not one
+    /// of this channel's receive buffers is dropped.
     fn pop(&self, s: &mut ChannelState) -> IcqPop {
         if !self.icq_pending(s) {
             return IcqPop::Empty;
@@ -455,13 +486,36 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
         // SAFETY: The masked consumer index selects an available entry in the ICQ ring.
         let entry = unsafe { read_icq_entry(self.icq_ring.add(icq_slot)) };
 
-        let success = entry.status.success();
-        let index = self.buf_index(entry.buffer_addr());
-
         s.icq_head = (s.icq_head + 1) & Self::MASK;
         self.regs.icq_ch[self.channel as usize]
             .head
             .write(ICQ_CHANNEL_HEAD::HEAD.val(s.icq_head.into()));
+
+        // The buffer address comes from the hardware. Only one of this
+        // channel's receive buffers yields a valid slot index; any other
+        // address would index IO_META and the IO_SQ out of bounds. Drop such
+        // an entry: the buffer is not this channel's to post back to the
+        // ISQ, and nothing in the entry can be trusted to name the queue
+        // whose credit it took.
+        if !isq_addr_in_pool(
+            entry.addr_lo,
+            entry.addr_hi,
+            self.buf_addr(self.config.io_first),
+            self.buf_size,
+            u32::from(self.io_count()),
+        ) {
+            warn!(
+                "iic",
+                "recv dropped entry outside the buffer pool ch={} addr={:#x}:{:#x}",
+                self.channel,
+                entry.addr_hi,
+                entry.addr_lo
+            );
+            return IcqPop::Recycled;
+        }
+
+        let success = entry.status.success();
+        let index = self.buf_index(entry.buffer_addr());
 
         // Skip failed entries — recycle buffer and return credit
         if !success {
@@ -536,22 +590,62 @@ impl<const DEPTH: usize> IicDriver<DEPTH> {
         ((addr - self.buf_pool_base) / self.buf_size) as u16
     }
 
-    /// Returns `true` if every ISQ entry addresses a receive buffer in this
-    /// firmware's pool.
+    /// Buffers this channel posts: `config.io_count`, held to `1..=DEPTH`.
+    #[inline]
+    fn io_count(&self) -> u16 {
+        self.config.io_count.clamp(1, DEPTH as u16)
+    }
+
+    /// Returns `true` if every ISQ entry addresses one of this channel's
+    /// receive buffers.
     fn isq_entries_ours(&self) -> bool {
+        let first = self.buf_addr(self.config.io_first);
+        let count = u32::from(self.io_count());
         (0..DEPTH).all(|i| {
             // SAFETY: `isq_ring` is the `DEPTH`-entry ISQ ring at
             // `config.isq_base`, owned by this driver; `i < DEPTH`.
             let entry = unsafe { self.isq_ring.add(i).read_volatile() };
-            isq_addr_in_pool(
-                entry.addr_lo,
-                entry.addr_hi,
-                self.buf_pool_base,
-                self.buf_size,
-                DEPTH as u32,
-            )
+            isq_addr_in_pool(entry.addr_lo, entry.addr_hi, first, self.buf_size, count)
         })
     }
+}
+
+/// One [`IicDriver::recv`] poll: consumes ICQ entries with `pop` until one
+/// is ready or the ICQ is empty, but at most `budget` of them.
+///
+/// Entries behind a recycled one may already be in the ICQ with their
+/// interrupt taken, so a recycled entry does not end the poll. A recycled
+/// entry returns its credit, though, so a source whose IOs keep failing can
+/// refill the ICQ as fast as it is drained; the budget keeps such a stream
+/// from holding the cooperative executor. On reaching it the task wakes
+/// itself, so the next poll carries on without another interrupt.
+fn poll_icq(
+    cx: &mut Context<'_>,
+    s: &mut ChannelState,
+    budget: usize,
+    mut pop: impl FnMut(&mut ChannelState) -> IcqPop,
+) -> Poll<Received> {
+    for _ in 0..budget {
+        match pop(s) {
+            IcqPop::Ready(rx) => return Poll::Ready(rx),
+            IcqPop::Recycled => {}
+            IcqPop::Empty => {
+                s.waker.register(cx.waker());
+                return Poll::Pending;
+            }
+        }
+    }
+    cx.waker().wake_by_ref();
+    Poll::Pending
+}
+
+/// Pool slot written to ISQ entry `i` at init: the channel's `count` slots
+/// from `first` in turn. Entries from `count` on repeat earlier slots; they
+/// lie past the posted tail, so the hardware never takes them, but they keep
+/// every entry inside the channel's range for the fw-update attach check.
+#[inline]
+fn initial_slot(first: u16, count: u16, i: usize) -> u16 {
+    first + (i % usize::from(count.max(1))) as u16
 }
 
 /// Whether an ISQ entry address is the start of one of the `depth` receive
@@ -580,8 +674,134 @@ fn should_attach(fw_update: bool, already_enabled: bool, ours: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+    use std::task::Wake;
+    use std::task::Waker;
+
+    use super::initial_slot;
     use super::isq_addr_in_pool;
+    use super::poll_icq;
     use super::should_attach;
+    use super::ChannelState;
+    use super::Context;
+    use super::IcqPop;
+    use super::Poll;
+    use super::Received;
+    use super::WakerRegistration;
+
+    /// Counts how often the task was woken.
+    struct CountingWaker(AtomicUsize);
+
+    impl Wake for CountingWaker {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn counting_waker() -> (Arc<CountingWaker>, Waker) {
+        let count = Arc::new(CountingWaker(AtomicUsize::new(0)));
+        (count.clone(), Waker::from(count))
+    }
+
+    fn channel_state() -> ChannelState {
+        ChannelState {
+            icq_head: 0,
+            icq_tail: 0,
+            isq_tail: 0,
+            waker: WakerRegistration::new(),
+        }
+    }
+
+    fn ready(index: u16) -> IcqPop {
+        IcqPop::Ready(Received {
+            index,
+            axi_id: 0,
+            queue_id: 0,
+        })
+    }
+
+    /// A run of recycled entries as long as the budget ends the poll, and the
+    /// task wakes itself: the next poll takes the valid entry queued behind
+    /// them without another interrupt.
+    #[test]
+    fn recv_poll_yields_at_budget_then_takes_queued_entry() {
+        const BUDGET: usize = 32;
+        let mut icq: VecDeque<IcqPop> = (0..BUDGET).map(|_| IcqPop::Recycled).collect();
+        icq.push_back(ready(7));
+        let (wakes, waker) = counting_waker();
+        let mut cx = Context::from_waker(&waker);
+        let mut s = channel_state();
+        let mut pops = 0;
+        let mut pop = |_: &mut ChannelState| {
+            pops += 1;
+            icq.pop_front().unwrap_or(IcqPop::Empty)
+        };
+
+        assert!(poll_icq(&mut cx, &mut s, BUDGET, &mut pop).is_pending());
+        assert_eq!(wakes.0.load(Ordering::SeqCst), 1);
+
+        assert!(matches!(
+            poll_icq(&mut cx, &mut s, BUDGET, &mut pop),
+            Poll::Ready(rx) if rx.index == 7
+        ));
+        assert_eq!(pops, BUDGET + 1);
+        assert_eq!(wakes.0.load(Ordering::SeqCst), 1);
+    }
+
+    /// A source whose IOs keep failing refills the ICQ as fast as it drains,
+    /// yet every poll stops after the budget.
+    #[test]
+    fn recv_poll_bounded_while_failed_entries_refill() {
+        const BUDGET: usize = 32;
+        let (wakes, waker) = counting_waker();
+        let mut cx = Context::from_waker(&waker);
+        let mut s = channel_state();
+        for poll in 1..=3 {
+            let mut pops = 0;
+            let p = poll_icq(&mut cx, &mut s, BUDGET, |_| {
+                pops += 1;
+                IcqPop::Recycled
+            });
+            assert!(p.is_pending());
+            assert_eq!(pops, BUDGET);
+            assert_eq!(wakes.0.load(Ordering::SeqCst), poll);
+        }
+    }
+
+    /// Recycled entries followed by an empty ICQ wait for the interrupt
+    /// rather than wake the task.
+    #[test]
+    fn recv_poll_waits_for_interrupt_when_empty() {
+        let mut icq = VecDeque::from([IcqPop::Recycled, IcqPop::Recycled]);
+        let (wakes, waker) = counting_waker();
+        let mut cx = Context::from_waker(&waker);
+        let mut s = channel_state();
+
+        let p = poll_icq(&mut cx, &mut s, 32, |_| {
+            icq.pop_front().unwrap_or(IcqPop::Empty)
+        });
+        assert!(p.is_pending());
+        assert_eq!(wakes.0.load(Ordering::SeqCst), 0);
+
+        s.waker.wake();
+        assert_eq!(wakes.0.load(Ordering::SeqCst), 1);
+    }
+
+    /// The first `count` ISQ entries post each of the channel's slots once,
+    /// and no entry addresses a slot outside the channel's range.
+    #[test]
+    fn initial_slots_stay_in_channel_range() {
+        for (first, count) in [(0u16, 32u16), (0, 24), (24, 8), (31, 1)] {
+            let slots: Vec<u16> = (0..32).map(|i| initial_slot(first, count, i)).collect();
+            assert!(slots.iter().all(|&s| s >= first && s < first + count));
+            let mut posted = slots[..count as usize].to_vec();
+            posted.sort_unstable();
+            assert_eq!(posted, (first..first + count).collect::<Vec<_>>());
+        }
+    }
 
     /// Only buffer-start addresses inside the `depth`-entry pool are accepted.
     #[test]

@@ -44,6 +44,7 @@ use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyAttrs;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyKind;
+use tsra_fw_hsm_pal_traits::HsmVaultPct;
 use tsra_fw_hsm_undo::UndoLog;
 use zeroize::Zeroize;
 
@@ -89,13 +90,26 @@ fn decode_class(class: KeyClass) -> HsmResult<DecodeKeyClass> {
 /// - ECC → `sign`+`verify` or `derive`;
 /// - HMAC → `sign`+`verify`.
 ///
-/// Any invalid pairing, multi-usage request, or usage not permitted for
-/// the class is rejected with [`HsmError::InvalidPermissions`].
+/// Unknown usage bits, invalid pairings, multi-usage requests, and usages not
+/// permitted for the class are rejected with [`HsmError::InvalidPermissions`].
 fn attrs_for_class(
     class: KeyClass,
     scope: HsmKeyScope,
     usage: KeyUsage,
 ) -> HsmResult<HsmVaultKeyAttrs> {
+    if usage.bits()
+        & !(KeyUsage::ENCRYPT
+            | KeyUsage::DECRYPT
+            | KeyUsage::SIGN
+            | KeyUsage::VERIFY
+            | KeyUsage::DERIVE
+            | KeyUsage::WRAP
+            | KeyUsage::UNWRAP)
+        != 0
+    {
+        return Err(HsmError::InvalidPermissions);
+    }
+
     // Paired usages must be requested together.
     if usage.sign() != usage.verify() || usage.encrypt() != usage.decrypt() {
         return Err(HsmError::InvalidPermissions);
@@ -263,8 +277,15 @@ pub(crate) async fn handle<'p, P: HsmPal>(
                 let created = async {
                     let decoded = decode(pal, io, &mut *material, dclass, attrs).await?;
                     // Transient, partition-scoped (`None` session): deleted below.
-                    pal.vault_key_create(io, decoded.material, decoded.kind, None, attrs)
-                        .await
+                    pal.vault_key_create(
+                        io,
+                        decoded.material,
+                        decoded.kind,
+                        None,
+                        attrs,
+                        HsmVaultPct::None,
+                    )
+                    .await
                 }
                 .await;
                 material.zeroize();
@@ -336,7 +357,7 @@ async fn encode_and_mask<P: HsmPal>(
 
     // Build the response with both data slots reserved (sized exactly).
     let len = cmd_buf.encode_response(|buf| {
-        Ok(TborUnwrapKeyResp::encode(buf, 0, false)?
+        Ok(TborUnwrapKeyResp::encode_for_request(buf, 0, false)?
             .key_kind(kind.0)?
             .masked_key_reserve(masked_len)?
             .pub_key_reserve(pub_len)?

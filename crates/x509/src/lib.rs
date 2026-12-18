@@ -4,6 +4,8 @@
 //! This module implements utilities for parsing and interacting with X509
 //! certificates.
 
+mod extensions;
+
 #[cfg(target_os = "linux")]
 use openssl::pkey::PKey;
 #[cfg(target_os = "linux")]
@@ -32,6 +34,9 @@ pub enum X509CertificateError {
 
     #[error("Failed to parse DER-encoded certificate")]
     DerParseError,
+
+    #[error("Failed to parse certificate extensions")]
+    ExtensionParseError,
 
     #[error("Failed to verify certificate chain")]
     VerifyError,
@@ -64,7 +69,19 @@ pub trait X509CertificateOp {
     fn from_der(der_bytes: &[u8]) -> Result<X509Certificate, X509CertificateError>;
     fn get_public_key_der(&self) -> Result<Vec<u8>, X509CertificateError>;
     fn from_pem_stack(pem_bytes: &[u8]) -> Result<Vec<X509Certificate>, X509CertificateError>;
-    fn validate_chain(&self, chain: &[X509Certificate]) -> Result<bool, X509CertificateError>;
+    fn validate_chain(&self, chain: &[X509Certificate]) -> Result<bool, X509CertificateError> {
+        self.verified_chain(chain).map(|path| path.is_some())
+    }
+
+    /// Validate signatures, validity and CA constraints, returning the actual
+    /// leaf-to-root path selected by the platform, or `None` if invalid.
+    ///
+    /// Supplied certificates are not necessarily on that path. The caller must
+    /// authenticate its root independently; this does not establish root trust.
+    fn verified_chain(
+        &self,
+        chain: &[X509Certificate],
+    ) -> Result<Option<Vec<X509Certificate>>, X509CertificateError>;
 }
 
 /// A struct representing an X509 certificate.
@@ -89,8 +106,10 @@ struct CertContext {
 /// Drop implementation for `CertContext`, which allows allocated `*mut
 /// CERT_CONTEXT` objects to be auto-freed when a Rust function returns.
 impl Drop for CertContext {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         if !self.ptr.is_null() {
+            // SAFETY: This wrapper owns the non-null certificate context and releases it once.
             let _free_result = unsafe { CertFreeCertificateContext(Some(self.ptr)) };
         }
     }
@@ -115,8 +134,10 @@ impl CertChain {
 /// Drop implementation for `CertChain`, which allows allocated `*mut
 /// CERT_CHAIN_CONTEXT` objects to be auto-freed when a Rust function returns.
 impl Drop for CertChain {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         if !self.ptr.is_null() {
+            // SAFETY: This wrapper owns the non-null chain context and releases it once.
             unsafe { CertFreeCertificateChain(self.ptr) };
         }
     }
@@ -132,7 +153,9 @@ struct CertStore {
 #[cfg(target_os = "windows")]
 /// Drop implementation for `CertStore`, which allows allocated `HCERTSTORE` objects to be auto-freed when a Rust function returns.
 impl Drop for CertStore {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
+        // SAFETY: This wrapper owns the successfully opened store and closes it once.
         let _free_result = unsafe { CertCloseStore(Some(self.store), 0) };
     }
 }
@@ -163,6 +186,7 @@ impl X509Certificate {
     /// Verify this certificate's signature with the supplied issuer's public key.
     ///
     /// Does not check validity dates, CA constraints, or trust.
+    #[allow(unsafe_code)]
     #[cfg(target_os = "windows")]
     pub fn verify_signature(&self, issuer: &Self) -> Result<bool, X509CertificateError> {
         let certificate = self.create_cert_context()?;
@@ -185,14 +209,17 @@ impl X509Certificate {
 
     /// Private helper function for Windows that allocates and returns a pointer
     /// to a CNG `CERT_CONTEXT` object representing the certificate.
+    #[allow(unsafe_code)]
     #[cfg(target_os = "windows")]
     fn create_cert_context(&self) -> Result<CertContext, X509CertificateError> {
         // Retrieve the object's DER encodngina and pass it into
         // `CertCreateCertificateContext` to create a new `CERT_CONTEXT`.
         let der: &[u8] = self.as_der();
+        // SAFETY: The DER slice remains valid for the call, which copies its contents.
         let cert_ctx: *mut CERT_CONTEXT =
             unsafe { CertCreateCertificateContext(X509_ASN_ENCODING, der) };
         if cert_ctx.is_null() {
+            // SAFETY: GetLastError reads thread-local state and has no preconditions.
             let err = unsafe { GetLastError() };
             tracing::error!("CertCreateCertificateContext failed: {:?}", err);
             return Err(X509CertificateError::WinCertContextError);
@@ -216,10 +243,12 @@ impl X509Certificate {
 #[cfg(target_os = "windows")]
 impl X509CertificateOp for X509Certificate {
     /// Create a new `X509Certificate` from a PEM encoding.
+    #[allow(unsafe_code)]
     fn from_pem(pem_bytes: &[u8]) -> Result<Self, X509CertificateError> {
         // Call `CryptStringToBinaryA` once to determine how many bytes we need
         // to store the binary data.
         let mut der_len: u32 = 0;
+        // SAFETY: The input slice and writable length are valid; no output buffer is requested.
         let result = unsafe {
             CryptStringToBinaryA(
                 pem_bytes,
@@ -231,6 +260,7 @@ impl X509CertificateOp for X509Certificate {
             )
         };
         if result.is_err() {
+            // SAFETY: GetLastError reads thread-local state and has no preconditions.
             let err = unsafe { GetLastError() };
             tracing::error!("CryptStringToBinaryA (call #1) failed: {:?}", err);
             return Err(X509CertificateError::PemParseError);
@@ -239,6 +269,7 @@ impl X509CertificateOp for X509Certificate {
         // Allocate a buffer of the required size and call
         // `CryptStringToBinaryA` again to retrieve the binary data.
         let mut der = vec![0u8; der_len as usize];
+        // SAFETY: The input is unchanged and the output buffer has the queried capacity.
         let result = unsafe {
             CryptStringToBinaryA(
                 pem_bytes,
@@ -250,6 +281,7 @@ impl X509CertificateOp for X509Certificate {
             )
         };
         if result.is_err() {
+            // SAFETY: GetLastError reads thread-local state and has no preconditions.
             let err = unsafe { GetLastError() };
             tracing::error!("CryptStringToBinaryA (call #2) failed: {:?}", err);
             return Err(X509CertificateError::PemParseError);
@@ -275,6 +307,7 @@ impl X509CertificateOp for X509Certificate {
 
     /// Parses the public key DER blob from the certificates and returns it in a
     /// vector.
+    #[allow(unsafe_code)]
     fn get_public_key_der(&self) -> Result<Vec<u8>, X509CertificateError> {
         // In order to get the public key blob, we need to create a CNG
         // certificate context from the DER-encoded certificate.
@@ -282,12 +315,14 @@ impl X509CertificateOp for X509Certificate {
 
         // Within the `CERT_CONTEXT` object, look for the
         // `CERT_PUBLIC_KEY_INFO`. This contains information on the public key.
+        // SAFETY: The live certificate context owns its initialized CERT_INFO.
         let spki: CERT_PUBLIC_KEY_INFO =
             unsafe { (*(*cert_ctx.ptr).pCertInfo).SubjectPublicKeyInfo };
 
         // Invoke `CryptEncodeObjectEx` once to determine how many bytes we need
         // to store the DER encoding of the public key.
         let mut der_len: u32 = 0;
+        // SAFETY: The context keeps SPKI data alive; the writable length receives the size.
         let encode_result = unsafe {
             CryptEncodeObjectEx(
                 X509_ASN_ENCODING,
@@ -307,6 +342,7 @@ impl X509CertificateOp for X509Certificate {
         // Allocate a buffer and call `CryptEncodeObjectEx` again to retrieve
         // the DER encoding of the public key.
         let mut public_key_blob_data: Vec<u8> = vec![0u8; der_len as usize];
+        // SAFETY: SPKI data remains alive and the output buffer has the queried capacity.
         let encode_result = unsafe {
             CryptEncodeObjectEx(
                 X509_ASN_ENCODING,
@@ -359,12 +395,17 @@ impl X509CertificateOp for X509Certificate {
 
     /// Validate the chain of certificates from the leaf (self) up to but not
     /// including the root (last certificate in chain slice). This aligns with the openssl implementation.
-    fn validate_chain(&self, chain: &[X509Certificate]) -> Result<bool, X509CertificateError> {
+    #[allow(unsafe_code)]
+    fn verified_chain(
+        &self,
+        chain: &[X509Certificate],
+    ) -> Result<Option<Vec<X509Certificate>>, X509CertificateError> {
         // Convert leaf cert to CERT_CONTEXT
         let leaf_context = self.create_cert_context()?;
 
         // Create a memory store for intermediate and root certificates
         let cert_store = CertStore {
+            // SAFETY: The memory-store provider requires no provider-specific parameters.
             store: unsafe {
                 CertOpenStore(
                     CERT_STORE_PROV_MEMORY,
@@ -380,6 +421,7 @@ impl X509CertificateOp for X509Certificate {
         // Add certificates to store
         for cert in chain.iter().rev() {
             let context = cert.create_cert_context()?;
+            // SAFETY: Both handles are live; the store retains its own certificate reference.
             let res = unsafe {
                 CertAddCertificateContextToStore(
                     Some(cert_store.store),
@@ -389,6 +431,7 @@ impl X509CertificateOp for X509Certificate {
                 )
             };
             if res.is_err() {
+                // SAFETY: GetLastError reads thread-local state and has no preconditions.
                 let win_error = unsafe { GetLastError() };
                 tracing::error!("CertAddCertificateContextToStore failed: {:?}", win_error);
                 Err(X509CertificateError::StoreInitError)?;
@@ -403,6 +446,7 @@ impl X509CertificateOp for X509Certificate {
             ..Default::default()
         };
 
+        // SAFETY: The leaf, store, and parameters are live; the output pointer is writable.
         let res = unsafe {
             CertGetCertificateChain(
                 None,
@@ -418,15 +462,50 @@ impl X509CertificateOp for X509Certificate {
 
         if res.is_ok() && !chain_context.ptr.is_null() {
             // Check the chain trust status directly
+            // SAFETY: The successful call returned a non-null context owned by chain_context.
             let chain_trust_status = unsafe { (*chain_context.ptr).TrustStatus.dwErrorStatus };
 
             // Accept chains with no errors or only untrusted root error
             // We allow untrusted roots to align with openssl implementation, and only validate the chain up to the root cert
             // CERT_TRUST_IS_UNTRUSTED_ROOT means the root is not in Windows trust store and is not self signed
             if chain_trust_status == 0 || chain_trust_status == CERT_TRUST_IS_UNTRUSTED_ROOT {
-                return Ok(true);
+                // SAFETY: CertGetCertificateChain owns these arrays and their
+                // certificate contexts until chain_context is dropped. Copy DER
+                // before releasing them; never return borrowed native pointers.
+                let path = unsafe {
+                    let context = &*chain_context.ptr;
+                    if context.cChain != 1 || context.rgpChain.is_null() {
+                        return Err(X509CertificateError::VerifyError);
+                    }
+                    let simple = (*context.rgpChain)
+                        .as_ref()
+                        .ok_or(X509CertificateError::VerifyError)?;
+                    if simple.cElement == 0 || simple.rgpElement.is_null() {
+                        return Err(X509CertificateError::VerifyError);
+                    }
+                    let mut path = Vec::new();
+                    for index in 0..simple.cElement as usize {
+                        let element = (*simple.rgpElement.add(index))
+                            .as_ref()
+                            .ok_or(X509CertificateError::VerifyError)?;
+                        let certificate = element
+                            .pCertContext
+                            .as_ref()
+                            .ok_or(X509CertificateError::VerifyError)?;
+                        if certificate.pbCertEncoded.is_null() || certificate.cbCertEncoded == 0 {
+                            return Err(X509CertificateError::VerifyError);
+                        }
+                        let der = std::slice::from_raw_parts(
+                            certificate.pbCertEncoded,
+                            certificate.cbCertEncoded as usize,
+                        );
+                        path.push(Self::from_der(der)?);
+                    }
+                    path
+                };
+                return Ok(Some(path));
             } else {
-                return Ok(false);
+                return Ok(None);
             }
         }
 
@@ -516,7 +595,10 @@ impl X509CertificateOp for X509Certificate {
 
     /// Validate the chain of certificates from the leaf (self) up to but not
     /// including the root (last certificate in chain slice). This aligns with the windows implementation.
-    fn validate_chain(&self, chain: &[X509Certificate]) -> Result<bool, X509CertificateError> {
+    fn verified_chain(
+        &self,
+        chain: &[X509Certificate],
+    ) -> Result<Option<Vec<X509Certificate>>, X509CertificateError> {
         // Build a Store that holds root CA
         let mut store_builder =
             X509StoreBuilder::new().map_err(|_| X509CertificateError::StoreInitError)?;
@@ -539,10 +621,28 @@ impl X509CertificateOp for X509Certificate {
         let mut store_ctx =
             X509StoreContext::new().map_err(|_| X509CertificateError::StoreInitError)?;
         let result = store_ctx
-            .init(&store, &self.cert, &stack, |ctx| ctx.verify_cert())
+            .init(&store, &self.cert, &stack, |ctx| {
+                if !ctx.verify_cert()? {
+                    return Ok(None);
+                }
+                Ok(ctx
+                    .chain()
+                    .map(|path| path.iter().map(|cert| cert.to_owned()).collect::<Vec<_>>()))
+            })
             .map_err(|_| X509CertificateError::VerifyError)?;
 
-        Ok(result)
+        result
+            .map(|path| {
+                path.into_iter()
+                    .map(|cert| {
+                        let der = cert
+                            .to_der()
+                            .map_err(|_| X509CertificateError::DerParseError)?;
+                        Ok(Self { der, cert })
+                    })
+                    .collect()
+            })
+            .transpose()
     }
 }
 
@@ -649,8 +749,10 @@ struct LocalAllocBuf {
 
 #[cfg(target_os = "windows")]
 impl Drop for LocalAllocBuf {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         if !self.ptr.is_null() {
+            // SAFETY: This wrapper owns the LocalAlloc buffer and frees it once.
             unsafe {
                 let _ = windows::Win32::Foundation::LocalFree(Some(
                     windows::Win32::Foundation::HLOCAL(self.ptr),
@@ -664,6 +766,7 @@ impl Drop for LocalAllocBuf {
 /// `CryptDecodeObjectEx` with `CRYPT_DECODE_ALLOC_FLAG`; on success
 /// returns the owning buffer plus a typed pointer into it (valid
 /// until the buffer is dropped).
+#[allow(unsafe_code)]
 #[cfg(target_os = "windows")]
 fn decode_alloc<T>(
     struct_type: windows::core::PCSTR,
@@ -672,6 +775,7 @@ fn decode_alloc<T>(
 ) -> Result<(LocalAllocBuf, *const T), X509CertificateError> {
     let mut out_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
     let mut out_len: u32 = 0;
+    // SAFETY: Callers supply a CNG structure identifier; DER and allocation outputs are valid.
     let res = unsafe {
         CryptDecodeObjectEx(
             X509_ASN_ENCODING,
@@ -684,6 +788,7 @@ fn decode_alloc<T>(
         )
     };
     if res.is_err() || out_ptr.is_null() {
+        // SAFETY: GetLastError reads thread-local state and has no preconditions.
         let err = unsafe { GetLastError() };
         tracing::error!("CryptDecodeObjectEx failed: {:?}", err);
         return Err(map_err);
@@ -702,13 +807,16 @@ impl X509CsrOp for X509Csr {
     /// `X509_CERT_REQUEST_TO_BE_SIGNED` structure types); the decoded
     /// blobs are freed before returning and re-decoded lazily by the
     /// other methods.
+    #[allow(unsafe_code)]
     fn from_der(der_bytes: &[u8]) -> Result<Self, X509CertificateError> {
         let (signed_buf, signed_ptr) = decode_alloc::<CERT_SIGNED_CONTENT_INFO>(
             X509_CERT,
             der_bytes,
             X509CertificateError::CsrDerParseError,
         )?;
+        // SAFETY: X509_CERT decodes to CERT_SIGNED_CONTENT_INFO owned by signed_buf.
         let tbs_blob: CRYPT_INTEGER_BLOB = unsafe { (*signed_ptr).ToBeSigned };
+        // SAFETY: CNG's decoded TBS blob spans cbData initialized bytes owned by signed_buf.
         let tbs_slice: &[u8] =
             unsafe { std::slice::from_raw_parts(tbs_blob.pbData, tbs_blob.cbData as usize) };
         let (_tbs_buf, _tbs_ptr) = decode_alloc::<CERT_REQUEST_INFO>(
@@ -723,13 +831,16 @@ impl X509CsrOp for X509Csr {
     }
 
     /// Return the SubjectPublicKeyInfo of the CSR in DER form.
+    #[allow(unsafe_code)]
     fn get_public_key_der(&self) -> Result<Vec<u8>, X509CertificateError> {
         let (signed_buf, signed_ptr) = decode_alloc::<CERT_SIGNED_CONTENT_INFO>(
             X509_CERT,
             &self.der,
             X509CertificateError::CsrDerParseError,
         )?;
+        // SAFETY: X509_CERT decodes to CERT_SIGNED_CONTENT_INFO owned by signed_buf.
         let tbs_blob: CRYPT_INTEGER_BLOB = unsafe { (*signed_ptr).ToBeSigned };
+        // SAFETY: CNG's decoded TBS blob spans cbData initialized bytes owned by signed_buf.
         let tbs_slice: &[u8] =
             unsafe { std::slice::from_raw_parts(tbs_blob.pbData, tbs_blob.cbData as usize) };
         let (tbs_buf, tbs_ptr) = decode_alloc::<CERT_REQUEST_INFO>(
@@ -738,11 +849,13 @@ impl X509CsrOp for X509Csr {
             X509CertificateError::CsrDerParseError,
         )?;
 
+        // SAFETY: The matching decode returned a CERT_REQUEST_INFO owned by live tbs_buf.
         let spki: CERT_PUBLIC_KEY_INFO = unsafe { (*tbs_ptr).SubjectPublicKeyInfo };
 
         // Two-pass CryptEncodeObjectEx — same idiom as
         // X509Certificate::get_public_key_der above.
         let mut out_len: u32 = 0;
+        // SAFETY: tbs_buf keeps SPKI data alive; the writable length receives the size.
         let res = unsafe {
             CryptEncodeObjectEx(
                 X509_ASN_ENCODING,
@@ -759,6 +872,7 @@ impl X509CsrOp for X509Csr {
             return Err(X509CertificateError::PublicKeyToDerError);
         }
         let mut spki_der: Vec<u8> = vec![0u8; out_len as usize];
+        // SAFETY: SPKI data remains alive and the output buffer has the queried capacity.
         let res = unsafe {
             CryptEncodeObjectEx(
                 X509_ASN_ENCODING,
@@ -787,13 +901,16 @@ impl X509CsrOp for X509Csr {
     /// Returns `Ok(true)` for a valid self-signature, `Ok(false)`
     /// when CNG reports `NTE_BAD_SIGNATURE`, and
     /// [`X509CertificateError::CsrVerifyError`] for any other failure.
+    #[allow(unsafe_code)]
     fn verify(&self) -> Result<bool, X509CertificateError> {
         let (signed_buf, signed_ptr) = decode_alloc::<CERT_SIGNED_CONTENT_INFO>(
             X509_CERT,
             &self.der,
             X509CertificateError::CsrDerParseError,
         )?;
+        // SAFETY: X509_CERT decodes to CERT_SIGNED_CONTENT_INFO owned by signed_buf.
         let tbs_blob: CRYPT_INTEGER_BLOB = unsafe { (*signed_ptr).ToBeSigned };
+        // SAFETY: CNG's decoded TBS blob spans cbData initialized bytes owned by signed_buf.
         let tbs_slice: &[u8] =
             unsafe { std::slice::from_raw_parts(tbs_blob.pbData, tbs_blob.cbData as usize) };
         let (tbs_buf, tbs_ptr) = decode_alloc::<CERT_REQUEST_INFO>(
@@ -801,12 +918,14 @@ impl X509CsrOp for X509Csr {
             tbs_slice,
             X509CertificateError::CsrDerParseError,
         )?;
+        // SAFETY: The matching decode returned a CERT_REQUEST_INFO owned by live tbs_buf.
         let mut spki: CERT_PUBLIC_KEY_INFO = unsafe { (*tbs_ptr).SubjectPublicKeyInfo };
 
         let mut der_blob = CRYPT_INTEGER_BLOB {
             cbData: self.der.len() as u32,
             pbData: self.der.as_ptr() as *mut u8,
         };
+        // SAFETY: The flags match the blob and SPKI types; their backing buffers remain live.
         let res = unsafe {
             CryptVerifyCertificateSignatureEx(
                 None,
@@ -1297,6 +1416,8 @@ XsPcbaTx
 
 #[cfg(all(test, target_os = "linux"))]
 mod csr_tests {
+    #![allow(clippy::unwrap_used)]
+
     use openssl::ec::EcGroup;
     use openssl::ec::EcKey;
     use openssl::hash::MessageDigest;

@@ -7,6 +7,7 @@ name = "x509"
 version = "0.1.0"
 
 [dependencies]
+der = { features = ["oid"], workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
@@ -28,7 +29,5 @@ tsra_crypto.workspace = true
 [features]
 default = []
 
-# The Windows implementation of this crate inovkes unsafe functions from Windows
-# API, and thus requires unsafe code.
-[lints.rust]
-unsafe_code = { level = "allow" }
+[lints]
+workspace = true

@@ -28,6 +28,7 @@
 //! * Oversized messages and out-of-range masked-key lengths are rejected.
 //! * IV and ciphertext tampering fail authentication without damaging the key.
 
+use test_with_tracing::test;
 use tsra_crypto::HashAlgo;
 use tsra_crypto::HmacAlgo;
 use tsra_crypto::HmacKey;
@@ -36,11 +37,11 @@ use tsra_crypto::Signer;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
+use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::CO_PSK_ID;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::ROTATED_CU_PSK;
-use tsra_ddi_tbor_types::SessionType;
 use tsra_ddi_tbor_types::TborHmacGenerateKeyReq;
 use tsra_ddi_tbor_types::TborHmacReq;
 use tsra_ddi_tbor_types::TborStatus;
@@ -103,7 +104,7 @@ fn mac(ctx: &TestCtx, session_id: u16, masked_key: &[u8], msg: &[u8]) -> Vec<u8>
     ctx.tbor(&req).expect("Hmac").tag
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_roundtrip_all_hashes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -127,7 +128,7 @@ fn hmac_roundtrip_all_hashes() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_session_scope_roundtrip() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -144,7 +145,7 @@ fn hmac_session_scope_roundtrip() {
 /// recovered key).  A second independent unwrap of the same key must
 /// reproduce the tag, proving the key material survives wrap → unwrap →
 /// mask → unmask intact.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_unwrapped_key_roundtrip() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -164,7 +165,7 @@ fn hmac_unwrapped_key_roundtrip() {
     assert_eq!(tag, tag2, "same unwrapped key must reproduce the MAC");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_empty_message() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -177,7 +178,7 @@ fn hmac_empty_message() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_rejects_tampered_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -198,7 +199,7 @@ fn hmac_rejects_tampered_key() {
 
 /// Compare full tags with a host computation, including the
 /// SHA-2 padding transitions, block boundaries, and the wire message cap.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_matches_host_at_message_boundaries() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -249,7 +250,7 @@ fn hmac_matches_host_at_message_boundaries() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_session_scope_before_finalize() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -264,7 +265,7 @@ fn hmac_session_scope_before_finalize() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_rejects_non_hmac_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -281,7 +282,7 @@ fn hmac_rejects_non_hmac_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_variable_key_lengths_all_scopes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -315,7 +316,7 @@ fn hmac_variable_key_lengths_all_scopes() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_rejects_invalid_session() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -330,7 +331,7 @@ fn hmac_rejects_invalid_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_scope_behavior_after_session_reopen() {
     let ctx = TestCtx::new();
     let first = finalized_co_session(&ctx);
@@ -349,7 +350,7 @@ fn hmac_scope_behavior_after_session_reopen() {
         .expect("close first session");
     let pending = ctx
         .session_open_init_with_options(
-            SessionOpenInitOptions::new(CO_PSK_ID, SessionType::Authenticated)
+            SessionOpenInitOptions::new(CO_PSK_ID, SessionSuite::EcdhP384)
                 .with_psk(&ROTATED_CO_PSK),
         )
         .expect("open second session");
@@ -374,7 +375,7 @@ fn hmac_scope_behavior_after_session_reopen() {
         .expect("close second session");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_rejects_oversized_message() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -389,7 +390,7 @@ fn hmac_rejects_oversized_message() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_rejects_out_of_range_masked_key_lengths() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -408,7 +409,7 @@ fn hmac_rejects_out_of_range_masked_key_lengths() {
 }
 
 /// Tampering with the masked-key IV must be rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_rejects_tampered_iv() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -436,7 +437,7 @@ fn hmac_rejects_tampered_iv() {
 }
 
 /// Tampering with the masked-key ciphertext invalidates the authenticated envelope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_rejects_tampered_ciphertext() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -462,7 +463,7 @@ fn hmac_rejects_tampered_ciphertext() {
     assert_eq!(mac(&ctx, session.session_id, &masked, msg), expected);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_crypto_user_all_hashes_and_scopes() {
     let ctx = TestCtx::new();
     let co = finalized_co_session(&ctx);
@@ -489,7 +490,7 @@ fn hmac_crypto_user_all_hashes_and_scopes() {
 }
 
 /// Hmac rejects use of a masked key after its owning session is closed.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_rejects_closed_session() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -515,7 +516,7 @@ fn hmac_rejects_closed_session() {
 }
 
 /// Repeated Hmac calls do not consume or mutate the masked HMAC key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_masked_key_reusable_after_multiple_calls() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -538,7 +539,7 @@ fn hmac_masked_key_reusable_after_multiple_calls() {
 }
 
 /// Hmac accepts arbitrary binary input containing every possible byte value.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_all_byte_values_matches_host() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -558,7 +559,7 @@ fn hmac_all_byte_values_matches_host() {
 }
 
 /// Corrupting the masked-key envelope header must be rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_rejects_corrupted_masked_key_header() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -583,7 +584,7 @@ fn hmac_rejects_corrupted_masked_key_header() {
 }
 
 /// Alternating HMAC algorithms does not retain stale hash or key state.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_alternating_hashes_do_not_leak_state() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -608,7 +609,7 @@ fn hmac_alternating_hashes_do_not_leak_state() {
 }
 
 /// Verifies that HMAC keys with non-empty labels can be generated and used.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_accepts_non_empty_key_label() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -635,7 +636,7 @@ fn hmac_generate_key_accepts_non_empty_key_label() {
 }
 
 /// Verifies labeled HMAC key generation across all supported hashes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_with_label_all_hashes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -674,7 +675,7 @@ fn hmac_generate_key_with_label_all_hashes() {
 }
 
 /// Verifies that HMAC accepts binary key labels.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_accepts_binary_key_label() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -695,7 +696,7 @@ fn hmac_generate_key_accepts_binary_key_label() {
 }
 
 /// Verifies that HMAC accepts a key label at the maximum allowed length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_generate_key_accepts_max_length_key_label() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -721,7 +722,7 @@ fn hmac_generate_key_accepts_max_length_key_label() {
 }
 
 /// Verifies that a labeled session-scoped HMAC key expires after session reopening.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_labeled_session_key_rejected_after_session_reopen() {
     let ctx = TestCtx::new();
     let first = finalized_co_session(&ctx);
@@ -748,7 +749,7 @@ fn hmac_labeled_session_key_rejected_after_session_reopen() {
 
     let pending = ctx
         .session_open_init_with_options(
-            SessionOpenInitOptions::new(CO_PSK_ID, SessionType::Authenticated)
+            SessionOpenInitOptions::new(CO_PSK_ID, SessionSuite::EcdhP384)
                 .with_psk(&ROTATED_CO_PSK),
         )
         .expect("open second session");
@@ -771,7 +772,7 @@ fn hmac_labeled_session_key_rejected_after_session_reopen() {
 }
 
 /// Verifies CU labeled HMAC keys across all supported hashes and scopes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_cu_labeled_keys_all_hashes_and_scopes() {
     let ctx = TestCtx::new();
     let co = finalized_co_session(&ctx);
@@ -813,7 +814,7 @@ fn hmac_cu_labeled_keys_all_hashes_and_scopes() {
 }
 
 /// Verifies CU HMAC behavior at message-length and hash block boundaries.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_cu_message_boundaries_all_hashes() {
     let ctx = TestCtx::new();
     let co = finalized_co_session(&ctx);
@@ -861,7 +862,7 @@ fn hmac_cu_message_boundaries_all_hashes() {
 }
 
 /// Verifies HMAC accepts imported keys with SIGN and VERIFY permissions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_accepts_key_with_sign_permission() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -894,7 +895,7 @@ fn hmac_accepts_key_with_sign_permission() {
 }
 
 /// Rejects a misaligned masked key and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hmac_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

@@ -30,6 +30,8 @@ static const tsra_pkcs11_keygen_policy POLICY_AES = {
     .value_lens = { AES128_KEY_BYTES, AES192_KEY_BYTES, AES256_KEY_BYTES, 0 },
     .mechs = { CKM_AES_CBC, CKM_AES_CBC_PAD },
     .mech_count = 2,
+    .usages = { CKA_ENCRYPT, CKA_DECRYPT },
+    .usage_count = 2,
 };
 static const tsra_pkcs11_keygen_policy POLICY_AES_GCM = {
     .keygen_mech = CKM_AES_KEY_GEN,
@@ -38,6 +40,8 @@ static const tsra_pkcs11_keygen_policy POLICY_AES_GCM = {
     .value_lens = { AES256_KEY_BYTES, 0 },
     .mechs = { CKM_AES_GCM },
     .mech_count = 1,
+    .usages = { CKA_ENCRYPT, CKA_DECRYPT },
+    .usage_count = 2,
 };
 static const tsra_pkcs11_keygen_policy POLICY_AES_XTS = {
     .keygen_mech = CKM_AES_XTS_KEY_GEN,
@@ -46,6 +50,8 @@ static const tsra_pkcs11_keygen_policy POLICY_AES_XTS = {
     .value_lens = { AES_XTS_KEY_BYTES, 0 },
     .mechs = { CKM_AES_XTS },
     .mech_count = 1,
+    .usages = { CKA_ENCRYPT, CKA_DECRYPT },
+    .usage_count = 2,
 };
 
 static const tsra_pkcs11_cipher_mech CIPHER_MECHS[] = {
@@ -53,6 +59,27 @@ static const tsra_pkcs11_cipher_mech CIPHER_MECHS[] = {
     { CKM_AES_CBC_PAD, TSRA_PKCS11_KIND_AES, CKK_AES },
     { CKM_AES_GCM, TSRA_PKCS11_KIND_AES_GCM, CKK_AES },
     { CKM_AES_XTS, TSRA_PKCS11_KIND_AES_XTS, CKK_AES_XTS },
+    { CKM_RSA_PKCS_OAEP, TSRA_PKCS11_KIND_RSA, CKK_RSA },
+};
+
+static const tsra_pkcs11_sign_mech SIGN_MECHS[] = {
+    { CKM_ECDSA, CKK_EC, false },
+    { CKM_ECDSA_SHA1, CKK_EC, true },
+    { CKM_ECDSA_SHA256, CKK_EC, true },
+    { CKM_ECDSA_SHA384, CKK_EC, true },
+    { CKM_ECDSA_SHA512, CKK_EC, true },
+    { CKM_SHA1_RSA_PKCS, CKK_RSA, true },
+    { CKM_SHA256_RSA_PKCS, CKK_RSA, true },
+    { CKM_SHA384_RSA_PKCS, CKK_RSA, true },
+    { CKM_SHA512_RSA_PKCS, CKK_RSA, true },
+    { CKM_RSA_PKCS_PSS, CKK_RSA, false },
+    { CKM_SHA1_RSA_PKCS_PSS, CKK_RSA, true },
+    { CKM_SHA256_RSA_PKCS_PSS, CKK_RSA, true },
+    { CKM_SHA384_RSA_PKCS_PSS, CKK_RSA, true },
+    { CKM_SHA512_RSA_PKCS_PSS, CKK_RSA, true },
+    { CKM_SHA256_HMAC, CKK_SHA256_HMAC, true },
+    { CKM_SHA384_HMAC, CKK_SHA384_HMAC, true },
+    { CKM_SHA512_HMAC, CKK_SHA512_HMAC, true },
 };
 
 const CK_ATTRIBUTE *tsra_pkcs11_tmpl_find(
@@ -95,13 +122,12 @@ _Static_assert(sizeof(CK_OBJECT_CLASS) == sizeof(CK_ULONG), "CKA_CLASS is CK_ULO
 _Static_assert(sizeof(CK_KEY_TYPE) == sizeof(CK_ULONG), "CKA_KEY_TYPE is CK_ULONG-wide");
 
 /*
- * Read a CK_ULONG-wide template attribute into *out; length must match exactly.
  * pValue is whatever pointer the caller handed us and carries no alignment
  * guarantee (a template packed into a byte buffer is enough to misalign it),
  * so the value is copied out instead of dereferenced through a cast. Reading
  * a CK_BBOOL needs no such care: it is one byte wide.
  */
-static CK_RV tmpl_ulong(const CK_ATTRIBUTE *a, CK_ULONG *out)
+CK_RV tsra_pkcs11_tmpl_ulong(const CK_ATTRIBUTE *a, CK_ULONG *out)
 {
     if ((a == NULL) || (a->pValue == NULL) || (out == NULL))
     {
@@ -115,10 +141,18 @@ static CK_RV tmpl_ulong(const CK_ATTRIBUTE *a, CK_ULONG *out)
     return CKR_OK;
 }
 
+bool tsra_pkcs11_allowed_mechs_ok(const CK_ATTRIBUTE *a)
+{
+    /* tsra_pkcs11_attr_check refused a length that is not whole mechanism
+     * types, so the division drops nothing. */
+    return (a->ulValueLen > 0) &&
+           ((a->ulValueLen / sizeof(CK_MECHANISM_TYPE)) <= KEYGEN_MAX_ALLOWED_MECHS);
+}
+
 /*
  * Entry `i` of a CK_MECHANISM_TYPE array attribute. The value is whatever
  * pointer the caller handed us, with no alignment guarantee, so it is copied
- * out rather than indexed through a cast (see tmpl_ulong).
+ * out rather than indexed through a cast (see tsra_pkcs11_tmpl_ulong).
  */
 static CK_MECHANISM_TYPE mech_at(const void *value, CK_ULONG i)
 {
@@ -223,6 +257,7 @@ CK_RV tsra_pkcs11_keygen_check_template(
     CK_BBOOL have_value_len = CK_FALSE;
     CK_BBOOL have_key_type = CK_FALSE;
     CK_KEY_TYPE key_type = 0;
+    CK_BBOOL priv = CK_TRUE; /* a generated key is private unless the template says otherwise */
     const CK_ATTRIBUTE *allowed = NULL;
 
     CK_RV rv = tsra_pkcs11_tmpl_check_bounds(tmpl, count);
@@ -258,7 +293,7 @@ CK_RV tsra_pkcs11_keygen_check_template(
         switch (a->type)
         {
         case CKA_CLASS:
-            rv = tmpl_ulong(a, &scalar);
+            rv = tsra_pkcs11_tmpl_ulong(a, &scalar);
             if (rv != CKR_OK)
             {
                 return rv;
@@ -269,7 +304,7 @@ CK_RV tsra_pkcs11_keygen_check_template(
             }
             break;
         case CKA_KEY_TYPE:
-            rv = tmpl_ulong(a, &scalar);
+            rv = tsra_pkcs11_tmpl_ulong(a, &scalar);
             if (rv != CKR_OK)
             {
                 return rv;
@@ -284,7 +319,7 @@ CK_RV tsra_pkcs11_keygen_check_template(
             have_key_type = CK_TRUE;
             break;
         case CKA_VALUE_LEN:
-            rv = tmpl_ulong(a, value_len);
+            rv = tsra_pkcs11_tmpl_ulong(a, value_len);
             if (rv != CKR_OK)
             {
                 return rv;
@@ -298,8 +333,7 @@ CK_RV tsra_pkcs11_keygen_check_template(
             have_value_len = CK_TRUE;
             break;
         case CKA_ALLOWED_MECHANISMS:
-            if ((a->ulValueLen == 0) ||
-                ((a->ulValueLen / sizeof(CK_MECHANISM_TYPE)) > KEYGEN_MAX_ALLOWED_MECHS))
+            if (!tsra_pkcs11_allowed_mechs_ok(a))
             {
                 return CKR_ATTRIBUTE_VALUE_INVALID;
             }
@@ -347,11 +381,36 @@ CK_RV tsra_pkcs11_keygen_check_template(
                 return rv;
             }
             break;
+        case CKA_PRIVATE:
+            rv = tsra_pkcs11_tmpl_bool(a, &priv);
+            if (rv != CKR_OK)
+            {
+                return rv;
+            }
+            break;
+        case CKA_ALWAYS_AUTHENTICATE:
+            /* Nothing would enforce it: there is no CKU_CONTEXT_SPECIFIC login. */
+            rv = tsra_pkcs11_tmpl_bool(a, &b);
+            if (rv != CKR_OK)
+            {
+                return rv;
+            }
+            if (b)
+            {
+                return CKR_ATTRIBUTE_VALUE_INVALID;
+            }
+            break;
         default:
             break; /* stored verbatim on the object */
         }
     }
 
+    /* Only a sealed record guards the attributes that limit a token key and
+     * its masked blob, and the file store seals only private records. */
+    if (*token && !priv)
+    {
+        return CKR_TEMPLATE_INCONSISTENT;
+    }
     const tsra_pkcs11_keygen_policy *p = NULL;
     rv = resolve_policy(mech, allowed, &p);
     if (rv != CKR_OK)
@@ -363,21 +422,21 @@ CK_RV tsra_pkcs11_keygen_check_template(
         return CKR_TEMPLATE_INCONSISTENT;
     }
     /* The key-generation mechanisms derive the strength solely from
-     * CKA_VALUE_LEN. */
+     * CKA_VALUE_LEN; an unwrap takes it from the wrapped key instead. */
+    *policy = p;
     if (!have_value_len)
     {
         return CKR_TEMPLATE_INCOMPLETE;
     }
     if (!policy_has_len(p, *value_len))
     {
+        *policy = NULL;
         return CKR_ATTRIBUTE_VALUE_INVALID;
     }
-    *policy = p;
     return CKR_OK;
 }
 
-/* Append `a` unless the caller's template already carries the type. */
-static void tmpl_append(
+void tsra_pkcs11_tmpl_append(
     CK_ATTRIBUTE *full,
     CK_ULONG *n,
     const CK_ATTRIBUTE *tmpl,
@@ -391,10 +450,18 @@ static void tmpl_append(
     }
 }
 
-CK_RV tsra_pkcs11_keygen_build_template(
+/*
+ * The builder behind tsra_pkcs11_keygen_build_template and
+ * tsra_pkcs11_derive_build_template: `local` sets CKA_LOCAL and
+ * CKA_KEY_GEN_MECHANISM, the other two flags are stored as given.
+ */
+static CK_RV build_template(
     const tsra_pkcs11_keygen_policy *policy,
     const CK_ATTRIBUTE *tmpl,
     CK_ULONG count,
+    bool local,
+    CK_BBOOL always_sensitive,
+    CK_BBOOL never_extractable,
     tsra_pkcs11_keygen_fill *fill,
     CK_ATTRIBUTE *full,
     CK_ULONG *n
@@ -402,7 +469,8 @@ CK_RV tsra_pkcs11_keygen_build_template(
 {
     if ((policy == NULL) || (fill == NULL) || (full == NULL) || (n == NULL) ||
         ((tmpl == NULL) && (count > 0)) || (policy->mech_count == 0) ||
-        (policy->mech_count > KEYGEN_MAX_KEY_MECHS))
+        (policy->mech_count > KEYGEN_MAX_KEY_MECHS) ||
+        (policy->usage_count > KEYGEN_MAX_KEY_USAGES))
     {
         return CKR_ARGUMENTS_BAD;
     }
@@ -410,7 +478,7 @@ CK_RV tsra_pkcs11_keygen_build_template(
     fill->kt = policy->key_type;
     fill->btrue = CK_TRUE;
     fill->bfalse = CK_FALSE;
-    fill->kgm = policy->keygen_mech;
+    fill->kgm = local ? policy->keygen_mech : CK_UNAVAILABLE_INFORMATION;
     memcpy(fill->mechs, policy->mechs, policy->mech_count * sizeof(fill->mechs[0]));
 
     CK_ULONG k = 0;
@@ -418,16 +486,28 @@ CK_RV tsra_pkcs11_keygen_build_template(
     {
         full[k++] = tmpl[i];
     }
-    tmpl_append(full, &k, tmpl, count, (CK_ATTRIBUTE){ CKA_CLASS, &fill->cls, sizeof(fill->cls) });
-    tmpl_append(full, &k, tmpl, count, (CK_ATTRIBUTE){ CKA_KEY_TYPE, &fill->kt, sizeof(fill->kt) });
-    tmpl_append(
+    tsra_pkcs11_tmpl_append(
+        full,
+        &k,
+        tmpl,
+        count,
+        (CK_ATTRIBUTE){ CKA_CLASS, &fill->cls, sizeof(fill->cls) }
+    );
+    tsra_pkcs11_tmpl_append(
+        full,
+        &k,
+        tmpl,
+        count,
+        (CK_ATTRIBUTE){ CKA_KEY_TYPE, &fill->kt, sizeof(fill->kt) }
+    );
+    tsra_pkcs11_tmpl_append(
         full,
         &k,
         tmpl,
         count,
         (CK_ATTRIBUTE){ CKA_PRIVATE, &fill->btrue, sizeof(fill->btrue) }
     );
-    tmpl_append(
+    tsra_pkcs11_tmpl_append(
         full,
         &k,
         tmpl,
@@ -435,41 +515,80 @@ CK_RV tsra_pkcs11_keygen_build_template(
         (CK_ATTRIBUTE
         ){ CKA_ALLOWED_MECHANISMS, fill->mechs, policy->mech_count * sizeof(fill->mechs[0]) }
     );
-    tmpl_append(
+    tsra_pkcs11_tmpl_append(
         full,
         &k,
         tmpl,
         count,
         (CK_ATTRIBUTE){ CKA_SENSITIVE, &fill->btrue, sizeof(fill->btrue) }
     );
-    tmpl_append(
+    tsra_pkcs11_tmpl_append(
         full,
         &k,
         tmpl,
         count,
         (CK_ATTRIBUTE){ CKA_EXTRACTABLE, &fill->bfalse, sizeof(fill->bfalse) }
     );
-    tmpl_append(
-        full,
-        &k,
-        tmpl,
-        count,
-        (CK_ATTRIBUTE){ CKA_ENCRYPT, &fill->btrue, sizeof(fill->btrue) }
-    );
-    tmpl_append(
-        full,
-        &k,
-        tmpl,
-        count,
-        (CK_ATTRIBUTE){ CKA_DECRYPT, &fill->btrue, sizeof(fill->btrue) }
-    );
-    /* Rejected by the check as inputs, so always appended. */
-    full[k++] = (CK_ATTRIBUTE){ CKA_LOCAL, &fill->btrue, sizeof(fill->btrue) };
-    full[k++] = (CK_ATTRIBUTE){ CKA_ALWAYS_SENSITIVE, &fill->btrue, sizeof(fill->btrue) };
-    full[k++] = (CK_ATTRIBUTE){ CKA_NEVER_EXTRACTABLE, &fill->btrue, sizeof(fill->btrue) };
+    for (CK_ULONG i = 0; i < policy->usage_count; i++)
+    {
+        tsra_pkcs11_tmpl_append(
+            full,
+            &k,
+            tmpl,
+            count,
+            (CK_ATTRIBUTE){ policy->usages[i], &fill->btrue, sizeof(fill->btrue) }
+        );
+    }
+    /* Rejected by the checks as inputs, so always appended. */
+    CK_BBOOL *is_local = local ? &fill->btrue : &fill->bfalse;
+    CK_BBOOL *was_sensitive = always_sensitive ? &fill->btrue : &fill->bfalse;
+    CK_BBOOL *was_kept = never_extractable ? &fill->btrue : &fill->bfalse;
+    full[k++] = (CK_ATTRIBUTE){ CKA_LOCAL, is_local, sizeof(*is_local) };
+    full[k++] = (CK_ATTRIBUTE){ CKA_ALWAYS_SENSITIVE, was_sensitive, sizeof(*was_sensitive) };
+    full[k++] = (CK_ATTRIBUTE){ CKA_NEVER_EXTRACTABLE, was_kept, sizeof(*was_kept) };
     full[k++] = (CK_ATTRIBUTE){ CKA_KEY_GEN_MECHANISM, &fill->kgm, sizeof(fill->kgm) };
     *n = k;
     return CKR_OK;
+}
+
+CK_RV tsra_pkcs11_keygen_build_template(
+    const tsra_pkcs11_keygen_policy *policy,
+    const CK_ATTRIBUTE *tmpl,
+    CK_ULONG count,
+    bool local,
+    tsra_pkcs11_keygen_fill *fill,
+    CK_ATTRIBUTE *full,
+    CK_ULONG *n
+)
+{
+    /* A key that came from outside the token has been neither local nor
+     * always protected. */
+    CK_BBOOL origin = local ? CK_TRUE : CK_FALSE;
+    return build_template(policy, tmpl, count, local, origin, origin, fill, full, n);
+}
+
+CK_RV tsra_pkcs11_derive_build_template(
+    const tsra_pkcs11_keygen_policy *policy,
+    const CK_ATTRIBUTE *tmpl,
+    CK_ULONG count,
+    CK_BBOOL always_sensitive,
+    CK_BBOOL never_extractable,
+    tsra_pkcs11_keygen_fill *fill,
+    CK_ATTRIBUTE *full,
+    CK_ULONG *n
+)
+{
+    return build_template(
+        policy,
+        tmpl,
+        count,
+        false,
+        always_sensitive,
+        never_extractable,
+        fill,
+        full,
+        n
+    );
 }
 
 tsra_pkcs11_key_scope_t tsra_pkcs11_key_scope_props(CK_BBOOL ck_token, CK_BBOOL ck_private)
@@ -490,6 +609,18 @@ const tsra_pkcs11_cipher_mech *tsra_pkcs11_cipher_mech_find(CK_MECHANISM_TYPE me
         if (CIPHER_MECHS[i].mech == mech)
         {
             return &CIPHER_MECHS[i];
+        }
+    }
+    return NULL;
+}
+
+const tsra_pkcs11_sign_mech *tsra_pkcs11_sign_mech_find(CK_MECHANISM_TYPE mech)
+{
+    for (size_t i = 0; i < (sizeof(SIGN_MECHS) / sizeof(SIGN_MECHS[0])); i++)
+    {
+        if (SIGN_MECHS[i].mech == mech)
+        {
+            return &SIGN_MECHS[i];
         }
     }
     return NULL;
