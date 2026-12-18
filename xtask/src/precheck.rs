@@ -479,6 +479,8 @@ impl Xtask for Precheck {
         if stage.fw_precheck {
             FwPrecheck {
                 skip_audit: self.skip_audit,
+                // skip firmware setup if root setup already ran
+                skip_setup: stage.setup,
             }
             .run(ctx.clone())?;
         }
