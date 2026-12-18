@@ -164,7 +164,7 @@ impl Xtask for Setup {
         // ignore failure in adding Clippy
         if add_clippy.run(ctx.clone()).is_ok() {
             // Check Clippy version
-            let _ = cmd!(sh, "cargo clippy --version").quiet().run();
+            cmd!(sh, "cargo clippy --version").quiet().run()?;
         }
 
         // Add Clippy (pinned nightly)
@@ -175,7 +175,7 @@ impl Xtask for Setup {
         // ignore failure in adding Clippy (pinned nightly)
         if add_clippy.run(ctx.clone()).is_ok() {
             // Check Clippy (pinned nightly) version
-            let _ = cmd!(sh, "cargo {toolchain} clippy --version").quiet().run();
+            cmd!(sh, "cargo {toolchain} clippy --version").quiet().run()?;
         }
 
         // Add Fmt (pinned nightly)
@@ -186,7 +186,7 @@ impl Xtask for Setup {
         // ignore failure in adding Fmt (pinned nightly)
         if add_fmt.run(ctx.clone()).is_ok() {
             // Check Fmt (pinned nightly) version
-            let _ = cmd!(sh, "cargo {toolchain} fmt --version").quiet().run();
+            cmd!(sh, "cargo {toolchain} fmt --version").quiet().run()?;
         }
 
         // Add rust-src (pinned nightly)
@@ -196,9 +196,9 @@ impl Xtask for Setup {
         };
         // ignore failure in adding rust-src (pinned nightly)
         if add_rust_src.run(ctx.clone()).is_ok() {
-            let _ = cmd!(sh, "rustup {toolchain} component list --installed")
+            cmd!(sh, "rustup {toolchain} component list --installed")
                 .quiet()
-                .run();
+                .run()?;
         }
 
         // Verify OpenSSL is discoverable (Linux only).
