@@ -484,6 +484,13 @@ pub enum HsmError {
     /// This logical session already committed its one permitted PSK change.
     PskChangeAlreadyUsed = 0x08700114,
 
+    /// An MBOR command created more IDs than its IO slot's stale-ID ledger
+    /// can record. The create is undone and the command fails, since an
+    /// unrecorded ID could not be undone safely. Like
+    /// [`UndoLogFull`](Self::UndoLogFull) this indicates a firmware sizing
+    /// bug and should never occur.
+    MborLedgerFull = 0x08700115,
+
     // Firmware-internal diagnostic codes logged by the CPU fault and panic
     // exception handlers (`tsra_fw_uno_fault`). These are not DDI protocol
     // statuses: they use the PAL diagnostic facility (`0x08F`) to stay clear of
