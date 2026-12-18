@@ -39,7 +39,7 @@ fn elapsed_us() -> u64 {
 /// Platform trace emitter — outputs via `eprintln!`.
 ///
 /// This function is resolved at link time by the core tracing facade's
-/// `extern "Rust" { fn __hsm_trace_emit(...); }` declaration.
+/// `unsafe extern "Rust"` declaration of `__hsm_trace_emit`.
 #[allow(unsafe_code)]
 #[no_mangle]
 fn __hsm_trace_emit(level: u8, target: &str, args: fmt::Arguments<'_>) {

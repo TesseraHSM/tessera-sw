@@ -1,0 +1,28 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+# The firmware's target, linker script, inline threshold, and core library
+# build (fw/plat/uno/fw/.cargo/config.toml).
+
+[build]
+target = "thumbv7em-none-eabi"
+
+[target.thumbv7em-none-eabi]
+rustflags = [
+  "-C",
+  "link-arg=-Tlink.x",
+  "-C",
+  "target-cpu=cortex-m7",
+  "-C",
+  "llvm-args=-inline-threshold=75",
+]
+
+[unstable]
+build-std = ["compiler_builtins", "core"]
+
+# Uno's debug-log policy, as in fw/plat/uno/fw/.cargo/config.toml, which
+# `cargo xtask precheck --log-map` checks this table against.
+[env]
+TSRA_LOG_MAX_VALUES = { value = "2", force = true }
+TSRA_LOG_VALUE_BITS = { value = "32", force = true }
+TSRA_LOG_PLACEHOLDERS = { value = "{} {:x} {:#x} {:08x} {:#010x}", force = true }

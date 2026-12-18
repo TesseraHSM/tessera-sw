@@ -62,7 +62,6 @@ use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::once_lock::OnceLock;
 use embassy_sync::signal::Signal;
 use tsra_fw_hsm_core::Hsm;
-use tsra_fw_hsm_core_tracing::info;
 use tsra_fw_hsm_pal_traits::*;
 use tsra_fw_uno_drivers_profile as _;
 use tsra_fw_uno_fault as _;
@@ -70,6 +69,8 @@ use tsra_fw_uno_pac as _;
 use tsra_fw_uno_pal::BootPhase;
 use tsra_fw_uno_pal::UnoHsmIo;
 use tsra_fw_uno_pal::UnoHsmPal;
+use tsra_fw_uno_pal::UnoLog;
+use tsra_fw_uno_trace::tracing::info;
 
 // Placeholder so the linker emits a non-empty `.data` section.
 //
@@ -320,6 +321,8 @@ fn main() -> ! {
     // `entry` hands this to `main`, which runs once, as a `&'static mut`.
     static mut EXECUTOR: MaybeUninit<raw::Executor> = MaybeUninit::uninit();
 
+    // Reset the debug-log ring before the first log.
+    UnoLog::boot_reset();
     info!("app", "Tessera Integrated HSM firmware starting up...");
     let _ = HSM.init(Hsm::new(UnoHsmPal::default()));
     let hsm = HSM.try_get();
