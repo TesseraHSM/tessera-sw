@@ -28,6 +28,11 @@ tsra_crypto.workspace = true
 
 [features]
 default = []
+# See crates/crypto/Cargo.toml's `vendored-openssl` feature doc comment for
+# rationale and the ABI-mismatch caveat with plugins/ossl_engine and
+# plugins/ossl_prov; forward the same opt-in here since this crate also
+# links openssl on Linux.
+vendored-openssl = ["openssl/vendored"]
 
 [lints]
 workspace = true
