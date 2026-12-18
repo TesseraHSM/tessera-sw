@@ -37,7 +37,7 @@ impl Xtask for FuzzSmoke {
         log::trace!("running fuzz smoke tests");
 
         let sh = Shell::new()?;
-        let rust_toolchain = resolve_fuzz_toolchain(self.toolchain, sh.var("RUST_TOOLCHAIN").ok())?;
+        let rust_toolchain = resolve_fuzz_toolchain(self.toolchain, sh.var("RUST_TOOLCHAIN").ok());
         let rust_toolchain = format!("+{rust_toolchain}");
 
         // Elevate warnings to errors, but do not clobber existing RUSTFLAGS (e.g., custom linker)

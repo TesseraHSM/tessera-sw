@@ -13,11 +13,13 @@ on:
   push:
     paths:
       - .github/workflows/copilot-setup-steps.yml
-      - .github/ci.env
   pull_request:
     paths:
       - .github/workflows/copilot-setup-steps.yml
-      - .github/ci.env
+env:
+  CACHE_KEY_ID: 9709feeb3d4e548df12fa714f6280701bd98c486
+  # Keep in sync with xtask\src\main.rs.
+  NIGHTLY_TOOLCHAIN: nightly-2026-11-17
 
 jobs:
   # The job MUST be called `copilot-setup-steps` or it will not be picked up by Copilot.
@@ -35,7 +37,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: cat .github/ci.env >> "$GITHUB_ENV"
 
       - name: Install Linux packages
         run: |

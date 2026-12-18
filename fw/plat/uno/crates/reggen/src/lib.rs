@@ -9,32 +9,14 @@
 //! - **Firmware registers**: tock-style `register_bitfields!` definitions
 //! - **Peripheral devices**: `BusDevice` implementations (for host emulator)
 
-use std::path::Path;
-
-use anyhow::Context;
-
 pub mod devs;
 pub mod regs;
 pub mod schema;
 pub mod translate;
 
-/// Load the firmware and generator nightly pin from the repository's CI configuration.
-pub fn nightly_toolchain() -> anyhow::Result<String> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(5)
-        .context("failed to locate repository workspace root")?
-        .join(".github")
-        .join("ci.env");
-    let entries = dotenvy::from_path_iter(path).context("open .github/ci.env")?;
-    for entry in entries {
-        let (key, value) = entry.context("parse .github/ci.env")?;
-        if key == "NIGHTLY_TOOLCHAIN" && !value.is_empty() {
-            return Ok(value);
-        }
-    }
-    anyhow::bail!("missing NIGHTLY_TOOLCHAIN in .github/ci.env")
-}
+/// Firmware and generator nightly; keep in sync with `.github/workflows/fw_uno.yml`.
+/// Nightly 2026-11-18 reports `uncommon_codepoints` in zerocopy-generated code.
+pub const NIGHTLY_TOOLCHAIN: &str = "nightly-2026-11-17";
 
 /// Sanitize a description string for use in Rust comments/doc attributes.
 /// Replaces newlines with spaces and strips stray quotes.
@@ -47,12 +29,11 @@ pub(crate) fn sanitize_desc(s: &str) -> String {
 }
 
 /// Run `rustfmt` on a source string, returning the formatted result.
-/// `toolchain` is the nightly pin resolved by the caller via [`nightly_toolchain`].
 /// Falls back to the original string if `rustfmt` is unavailable or fails.
 /// Uses nightly rustfmt with `imports_granularity = "Crate"` to match the
 /// project's `rustfmt.toml` settings.
 #[allow(clippy::unwrap_used)]
-pub(crate) fn run_rustfmt(code: &str, toolchain: &str) -> String {
+pub(crate) fn run_rustfmt(code: &str) -> String {
     use std::io::Write;
     use std::process::Command;
     use std::process::Stdio;
@@ -60,7 +41,7 @@ pub(crate) fn run_rustfmt(code: &str, toolchain: &str) -> String {
     let mut child = match Command::new("rustup")
         .args([
             "run",
-            toolchain,
+            NIGHTLY_TOOLCHAIN,
             "rustfmt",
             "--edition",
             "2021",

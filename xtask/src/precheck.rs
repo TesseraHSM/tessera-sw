@@ -11,7 +11,6 @@ use clap::Parser;
 use crate::audit::Audit;
 use crate::cbindgen::Cbindgen;
 use crate::clippy::Clippy;
-use crate::common::nightly_toolchain;
 #[cfg(not(target_os = "windows"))]
 use crate::common::with_test_arg;
 #[cfg(not(target_os = "windows"))]
@@ -35,6 +34,7 @@ use crate::setup::Setup;
 use crate::validate_members::ValidateMembers;
 use crate::Xtask;
 use crate::XtaskCtx;
+use crate::NIGHTLY_TOOLCHAIN;
 
 #[derive(Parser, Debug, Clone, Default)]
 struct Stage {
@@ -332,7 +332,7 @@ impl Xtask for Precheck {
                 toolchain: if self.skip_toolchain {
                     None
                 } else {
-                    Some(nightly_toolchain()?)
+                    Some(NIGHTLY_TOOLCHAIN.to_string()) // Use pinned nightly toolchain by default
                 },
             }
             .run(ctx.clone())?;
@@ -445,7 +445,7 @@ impl Xtask for Precheck {
         {
             if stage.fuzz_build {
                 FuzzBuild {
-                    toolchain: Some(nightly_toolchain()?),
+                    toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
                 }
                 .run(ctx.clone())?;
             }
@@ -454,7 +454,7 @@ impl Xtask for Precheck {
                 FuzzSmoke {
                     transport: Some("sock".to_string()),
                     api_rev: Some(API_REV_1_0.to_string()),
-                    toolchain: Some(nightly_toolchain()?),
+                    toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
                 }
                 .run(ctx.clone())?;
             }
@@ -463,7 +463,7 @@ impl Xtask for Precheck {
                 FuzzSmoke {
                     transport: Some("sock".to_string()),
                     api_rev: Some(API_REV_2_0.to_string()),
-                    toolchain: Some(nightly_toolchain()?),
+                    toolchain: Some(NIGHTLY_TOOLCHAIN.to_string()),
                 }
                 .run(ctx.clone())?;
             }

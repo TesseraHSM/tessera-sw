@@ -49,14 +49,8 @@ const HEADER: &str = "\
 /// Generate peripheral code for a single register block.
 ///
 /// `soc_name` is used to derive the fw_regs crate name
-/// (e.g. the regs crate name for the target). `toolchain` is the nightly
-/// toolchain used to run `rustfmt` (see [`crate::nightly_toolchain`]).
-pub fn generate_block(
-    block: &RegisterBlock,
-    regs_crate: &str,
-    bus_crate: &str,
-    toolchain: &str,
-) -> String {
+/// (e.g. the regs crate name for the target).
+pub fn generate_block(block: &RegisterBlock, regs_crate: &str, bus_crate: &str) -> String {
     let pascal = to_pascal_case(&block.name);
     let regs_struct_name = format_ident!("{}Regs", pascal);
     let trait_name = format_ident!("{}", pascal);
@@ -329,8 +323,7 @@ pub fn generate_block(
         #device_def
     };
 
-    let mut formatted =
-        crate::run_rustfmt(&crate::fixup_quote_spacing(&code.to_string()), toolchain);
+    let mut formatted = crate::run_rustfmt(&crate::fixup_quote_spacing(&code.to_string()));
 
     // Add inline comments (quote can't generate comments)
     for (pattern, replacement) in &trait_comments {
@@ -367,21 +360,11 @@ fn compute_block_size(block: &RegisterBlock) -> u32 {
 /// Generate peripheral code for all blocks in the schema.
 ///
 /// Returns a list of `(filename_stem, code)` pairs.
-pub fn generate(
-    schema: &SocSchema,
-    regs_crate: &str,
-    bus_crate: &str,
-    toolchain: &str,
-) -> Vec<(String, String)> {
+pub fn generate(schema: &SocSchema, regs_crate: &str, bus_crate: &str) -> Vec<(String, String)> {
     let mut files: Vec<(String, String)> = schema
         .blocks
         .iter()
-        .map(|b| {
-            (
-                b.name.clone(),
-                generate_block(b, regs_crate, bus_crate, toolchain),
-            )
-        })
+        .map(|b| (b.name.clone(), generate_block(b, regs_crate, bus_crate)))
         .collect();
 
     // Generate mod.rs
@@ -396,10 +379,7 @@ pub fn generate(
     let mod_str = format!(
         "{}\n{}",
         HEADER,
-        crate::run_rustfmt(
-            &crate::fixup_quote_spacing(&mod_code.to_string()),
-            toolchain
-        )
+        crate::run_rustfmt(&crate::fixup_quote_spacing(&mod_code.to_string()))
     );
     files.push(("lib".to_string(), mod_str));
 
@@ -485,8 +465,7 @@ mod tests {
             desc: String::new(),
         };
 
-        let toolchain = crate::nightly_toolchain().expect("resolve nightly toolchain");
-        let code = generate_block(&block, "tsra_test_soc_regs", "tsra_test_bus", &toolchain);
+        let code = generate_block(&block, "tsra_test_soc_regs", "tsra_test_bus");
 
         // Check imports — no more InMemoryRegister
         assert!(code.contains("use tsra_test_soc_regs::my_timer::*;"));

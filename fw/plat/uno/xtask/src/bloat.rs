@@ -10,8 +10,8 @@ use clap::Parser;
 use xshell::cmd;
 use xshell::Shell;
 
-use crate::fw_util::nightly_toolchain;
 use crate::fw_util::FwPaths;
+use crate::fw_util::NIGHTLY_TOOLCHAIN;
 use crate::Xtask;
 use crate::XtaskCtx;
 
@@ -28,7 +28,7 @@ impl Xtask for Bloat {
     fn run(self, ctx: XtaskCtx) -> anyhow::Result<()> {
         let sh = Shell::new()?;
         let fw = FwPaths::new(&ctx)?;
-        let toolchain = format!("+{}", nightly_toolchain()?);
+        let toolchain = format!("+{NIGHTLY_TOOLCHAIN}");
         let _dir = sh.push_dir(&fw.fw_dir);
         let extra = self.args;
 

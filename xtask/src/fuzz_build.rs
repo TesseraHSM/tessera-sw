@@ -27,7 +27,7 @@ impl Xtask for FuzzBuild {
         log::trace!("running fuzz build");
 
         let sh = xshell::Shell::new()?;
-        let rust_toolchain = resolve_fuzz_toolchain(self.toolchain, sh.var("RUST_TOOLCHAIN").ok())?;
+        let rust_toolchain = resolve_fuzz_toolchain(self.toolchain, sh.var("RUST_TOOLCHAIN").ok());
         let rust_toolchain = format!("+{rust_toolchain}");
 
         // Elevate warnings to errors, but do not clobber existing RUSTFLAGS (e.g., custom linker)
