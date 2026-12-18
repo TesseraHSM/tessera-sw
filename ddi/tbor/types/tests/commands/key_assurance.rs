@@ -21,10 +21,14 @@
 //!   rejected with `InvalidArg`. Uno and the std platform behind the socket
 //!   transport run both checks.
 //! * Imports of ECC keys whose private value is 0 or the curve order, which
-//!   every firmware rejects with `InvalidArg`.
+//!   every firmware rejects with `InvalidArg`; the matrix also tests a private
+//!   value immediately above the curve order.
+//! * Successful key use after rejected imports, including recovery of both
+//!   RSA layouts and usages in the same session.
 //! * On-device ECC key generation for every curve and usage, then use of the
-//!   returned blob.
-//! * The partition unwrapping key: availability and stability.
+//!   returned blob, and independence of consecutive generated keys.
+//! * The partition unwrapping key: availability, wire layout, and stability
+//!   across successful and rejected key operations.
 //!
 //! The SP publishes the unwrapping key asynchronously, so tests wait up to
 //! `UNWRAP_KEY_WAIT_SECS` seconds (default 900) for `GetUnwrappingKey`.
@@ -383,11 +387,65 @@ fn import_rsa_4k_crt_decrypt() {
     import_rsa_roundtrip(512, true, RSA_DECRYPT);
 }
 
+/// Check both layouts and usages when the unused private components are
+/// changed. Use one session and one host key for all four imports.
+fn import_rsa_ignored_components(k: usize) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let sid = session.session_id;
+    let hsm_pub = unwrapping_pub(&ctx, sid);
+    let (key, parts) = host_rsa(k);
+
+    let mut plain = parts.clone();
+    plain.dp = plus_two(&plain.dp);
+    plain.dq = plus_two(&plain.dq);
+    plain.qinv = plus_two(&plain.qinv);
+    let mut crt = parts.clone();
+    crt.d = vec![0];
+    let plain_der = plain.pkcs8();
+    let crt_der = crt.pkcs8();
+    let expected_pub = rsa_wire_pub(&parts);
+
+    // Import all four keys before using any of them, so subsequent imports
+    // must not invalidate previously returned blobs.
+    let mut imported = Vec::new();
+    for (class, der) in [(KEY_CLASS_RSA, &plain_der), (KEY_CLASS_RSA_CRT, &crt_der)] {
+        for usage in [SIGN_VERIFY, RSA_DECRYPT] {
+            let resp = import_ok(&ctx, sid, &hsm_pub, class, usage, der);
+            assert_eq!(
+                resp.pub_key, expected_pub,
+                "public key for class {class:#x}"
+            );
+            imported.push((usage, resp.masked_key));
+        }
+    }
+    for (usage, masked_key) in imported {
+        assert_rsa_works(&ctx, sid, &key, masked_key, usage);
+    }
+}
+
+#[test]
+fn import_rsa_3k_ignored_components_both_layouts() {
+    import_rsa_ignored_components(384);
+}
+
+#[test]
+fn import_rsa_4k_ignored_components_both_layouts() {
+    import_rsa_ignored_components(512);
+}
+
 // ───────────────────────── rejected imports ─────────────────────────
 
-/// Imports `bad`, expects `status`, then proves the session still imports a
-/// valid key of the same class and usage.
-fn reject_then_recover(class: u8, usage: u64, bad: &[u8], good: &[u8], status: TborStatus) {
+/// Imports `bad`, expects `status`, then imports and uses a valid key of the
+/// same class and usage in the same session.
+fn reject_then_recover(
+    class: u8,
+    usage: u64,
+    bad: &[u8],
+    good: &[u8],
+    status: TborStatus,
+    check: impl FnOnce(&TestCtx, u16, Vec<u8>, &[u8]),
+) {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
     let hsm_pub = unwrapping_pub(&ctx, session.session_id);
@@ -400,12 +458,23 @@ fn reject_then_recover(class: u8, usage: u64, bad: &[u8], good: &[u8], status: T
         bad,
         status,
     );
-    import_ok(&ctx, session.session_id, &hsm_pub, class, usage, good);
+    let resp = import_ok(&ctx, session.session_id, &hsm_pub, class, usage, good);
+    check(&ctx, session.session_id, resp.masked_key, &resp.pub_key);
 }
 
 fn reject_ecc(curve: Curve, usage: u64, status: TborStatus, bad: impl Fn(&HostEcc) -> Vec<u8>) {
     let key = HostEcc::generate(curve.ecc);
-    reject_then_recover(KEY_CLASS_ECC, usage, &bad(&key), &key.pkcs8(), status);
+    reject_then_recover(
+        KEY_CLASS_ECC,
+        usage,
+        &bad(&key),
+        &key.pkcs8(),
+        status,
+        |ctx, sid, masked_key, pub_le| {
+            assert_eq!(pub_le, ecc_wire_pub(&key).as_slice(), "recovery public key");
+            assert_ecc_works(ctx, sid, curve, usage, masked_key, pub_le);
+        },
+    );
 }
 
 /// The embedded public key belongs to a different key on the same curve.
@@ -444,6 +513,19 @@ fn order_d(key: &HostEcc) -> Vec<u8> {
         false,
         Some(&key.point(0x04)),
     )
+}
+
+/// A private value immediately above the curve order (`n + 1`).
+fn above_order_d(key: &HostEcc) -> Vec<u8> {
+    let mut d = key.curve.order.to_vec();
+    for byte in d.iter_mut().rev() {
+        let (value, carry) = byte.overflowing_add(1);
+        *byte = value;
+        if !carry {
+            return ecc_pkcs8(key.curve.oid, &d, false, Some(&key.point(0x04)));
+        }
+    }
+    unreachable!("supported curve order must have room for n + 1");
 }
 
 #[test(api_rev_at_least(1, 1))]
@@ -580,7 +662,7 @@ fn reject_rsa_with(
     corrupt: impl Fn(&mut RsaParts),
     status: TborStatus,
 ) {
-    let (_, parts) = host_rsa(k);
+    let (key, parts) = host_rsa(k);
     let mut bad = parts.clone();
     corrupt(&mut bad);
     let class = if crt {
@@ -588,7 +670,21 @@ fn reject_rsa_with(
     } else {
         KEY_CLASS_RSA
     };
-    reject_then_recover(class, usage, &bad.pkcs8(), &parts.pkcs8(), status);
+    reject_then_recover(
+        class,
+        usage,
+        &bad.pkcs8(),
+        &parts.pkcs8(),
+        status,
+        |ctx, sid, masked_key, pub_le| {
+            assert_eq!(
+                pub_le,
+                rsa_wire_pub(&parts).as_slice(),
+                "recovery public key"
+            );
+            assert_rsa_works(ctx, sid, &key, masked_key, usage);
+        },
+    );
 }
 
 #[test(api_rev_at_least(1, 1))]
@@ -852,10 +948,11 @@ fn reject_repeated_then_ecc_valid() {
     }
 }
 
-/// Every malformed-import leaf in one test, with no valid import in between:
-/// ECC 3 curves × 2 usages × 9 variants, and RSA 3 sizes × 2 usages × 6
-/// component errors. Each must be rejected with its check's exact status.
-/// Valid P-256 imports must still work afterwards.
+/// Malformed-import matrix with no valid import in between:
+/// ECC 3 curves × 2 usages × 11 variants, RSA 3 sizes × 2 usages × 9
+/// variants, plus zero public exponent for both RSA layouts on the decrypt
+/// path (6 cases). Each must be rejected with its check's exact status.
+/// Valid ECC and RSA imports must still work afterwards.
 #[test(api_rev_at_least(1, 1))]
 fn reject_matrix() {
     let ctx = TestCtx::new();
@@ -882,6 +979,7 @@ fn reject_matrix() {
             let point = |q: &[u8]| ecc_pkcs8(curve.ecc.oid, &key.d, false, Some(q));
             let variants = [
                 ("mismatched", point(&other.point(0x04)), BAD_STRUCTURE),
+                ("off-curve", off_curve_q(&key), BAD_STRUCTURE),
                 (
                     "missing",
                     ecc_pkcs8(curve.ecc.oid, &key.d, false, None),
@@ -894,6 +992,7 @@ fn reject_matrix() {
                 ("[0] parameters", params_then_q(&key), BAD_DECODE),
                 ("d = 0", zero_d(&key), BAD_SCALAR),
                 ("d = n", order_d(&key), BAD_SCALAR),
+                ("d = n + 1", above_order_d(&key), BAD_SCALAR),
             ];
             for (name, der, want) in variants {
                 expect_rejected(
@@ -957,6 +1056,39 @@ fn reject_matrix() {
                     TborStatus::PctValidationRsaUnwrapRsaKeyFailed,
                 );
             }
+
+            expect_rejected(
+                format!("rsa {}-bit usage={usage:#x} plain oversized d", k * 8),
+                KEY_CLASS_RSA,
+                usage,
+                &corrupt(&oversized_d),
+                TborStatus::InvalidArg,
+            );
+
+            for class in [KEY_CLASS_RSA, KEY_CLASS_RSA_CRT] {
+                expect_rejected(
+                    format!(
+                        "rsa {}-bit class={class:#x} usage={usage:#x} identity",
+                        k * 8
+                    ),
+                    class,
+                    usage,
+                    &corrupt(&identity_exponents),
+                    TborStatus::PctValidationRsaUnwrapRsaKeyFailed,
+                );
+
+                // The existing zero-exponent tests pin InvalidArg on the
+                // decrypt path. Do not assume the sign path has the same status.
+                if usage == RSA_DECRYPT {
+                    expect_rejected(
+                        format!("rsa {}-bit class={class:#x} zero e decrypt", k * 8),
+                        class,
+                        usage,
+                        &corrupt(&zero_public_exponent),
+                        TborStatus::InvalidArg,
+                    );
+                }
+            }
         }
     }
 
@@ -977,6 +1109,22 @@ fn reject_matrix() {
         &key.pkcs8(),
     );
     assert_ecc_signs(&ctx, sid, resp.masked_key, &resp.pub_key, P256.digest_len);
+
+    // The RSA import path must recover too, for both layouts and both PCT
+    // usages, without opening a new session.
+    let (key, parts) = host_rsa(256);
+    let der = parts.pkcs8();
+    for class in [KEY_CLASS_RSA, KEY_CLASS_RSA_CRT] {
+        for usage in [SIGN_VERIFY, RSA_DECRYPT] {
+            let resp = import_ok(&ctx, sid, &hsm_pub, class, usage, &der);
+            assert_eq!(
+                resp.pub_key,
+                rsa_wire_pub(&parts),
+                "recovery RSA public key"
+            );
+            assert_rsa_works(&ctx, sid, &key, resp.masked_key, usage);
+        }
+    }
 }
 
 // ───────────────────────── generation ─────────────────────────
@@ -1042,6 +1190,70 @@ fn generate_ecc_p521_derive() {
     generate_roundtrip(P521, KEY_USAGE_DERIVE);
 }
 
+/// Generate two keys of the same curve and usage in one session. Neither
+/// generation may overwrite or invalidate the other key.
+fn generate_distinct_keys(curve: Curve, usage: u64) {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let sid = session.session_id;
+    let generate = || {
+        ctx.tbor(&TborEccGenerateKeyReq {
+            session_id: sid,
+            scope: SCOPE_LOCAL,
+            curve: curve.wire,
+            key_usage: if usage == SIGN_VERIFY {
+                KEY_USAGE_SIGN
+            } else {
+                KEY_USAGE_DERIVE
+            },
+            key_label: Vec::new(),
+        })
+        .expect("EccGenerateKey")
+    };
+
+    let first = generate();
+    let second = generate();
+    assert_ne!(
+        first.pub_key, second.pub_key,
+        "generated public keys must differ"
+    );
+    for resp in [first, second] {
+        assert_eq!(resp.pub_key.len(), 2 * wire_coord_len(curve.ecc.raw));
+        assert!(resp.pub_key.iter().any(|&b| b != 0), "non-zero public key");
+        assert_ecc_works(&ctx, sid, curve, usage, resp.masked_key, &resp.pub_key);
+    }
+}
+
+#[test]
+fn generate_ecc_p256_distinct_sign() {
+    generate_distinct_keys(P256, SIGN_VERIFY);
+}
+
+#[test]
+fn generate_ecc_p256_distinct_derive() {
+    generate_distinct_keys(P256, KEY_USAGE_DERIVE);
+}
+
+#[test]
+fn generate_ecc_p384_distinct_sign() {
+    generate_distinct_keys(P384, SIGN_VERIFY);
+}
+
+#[test]
+fn generate_ecc_p384_distinct_derive() {
+    generate_distinct_keys(P384, KEY_USAGE_DERIVE);
+}
+
+#[test]
+fn generate_ecc_p521_distinct_sign() {
+    generate_distinct_keys(P521, SIGN_VERIFY);
+}
+
+#[test]
+fn generate_ecc_p521_distinct_derive() {
+    generate_distinct_keys(P521, KEY_USAGE_DERIVE);
+}
+
 // ───────────────────────── unwrapping key ─────────────────────────
 
 /// The unwrapping key becomes available and stays the same across calls.
@@ -1054,4 +1266,84 @@ fn unwrapping_key_available_and_stable() {
     assert_eq!(first.len(), 260, "RSA-2048 n ‖ e");
     assert_eq!(first, second, "the unwrapping key must be stable");
     assert!(first.iter().any(|&b| b != 0), "a published key is non-zero");
+}
+
+/// The published RSA-2048 key must contain an odd, full-width modulus and
+/// an odd public exponent greater than one in the device's byte order.
+#[test]
+fn unwrapping_key_wire_components() {
+    const RSA_2048_MODULUS_BYTES: usize = 256;
+    const RSA_PUBLIC_EXPONENT_BYTES: usize = 4;
+
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let pub_key = unwrapping_pub(&ctx, session.session_id);
+    assert_eq!(
+        pub_key.len(),
+        RSA_2048_MODULUS_BYTES + RSA_PUBLIC_EXPONENT_BYTES
+    );
+    let (n, e) = pub_key.split_at(RSA_2048_MODULUS_BYTES);
+    assert_ne!(n[0] & 1, 0, "RSA modulus must be odd");
+    assert_ne!(
+        n[RSA_2048_MODULUS_BYTES - 1] & 0x80,
+        0,
+        "RSA modulus must be 2048-bit"
+    );
+    let exponent = u32::from_le_bytes(e.try_into().expect("four-byte RSA public exponent"));
+    assert!(
+        exponent > 1 && exponent % 2 == 1,
+        "invalid public exponent {exponent}"
+    );
+}
+
+/// A failed import must not replace the partition unwrapping key, and the
+/// original public key must still wrap a valid import after ECC generation.
+#[test]
+fn unwrapping_key_stable_after_key_operations() {
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    let sid = session.session_id;
+    let hsm_pub = unwrapping_pub(&ctx, sid);
+    let key = HostEcc::generate(P256.ecc);
+
+    import_rejected(
+        &ctx,
+        sid,
+        &hsm_pub,
+        KEY_CLASS_ECC,
+        SIGN_VERIFY,
+        &mismatched_q(&key),
+        BAD_STRUCTURE,
+    );
+    assert_eq!(hsm_pub, unwrapping_pub(&ctx, sid), "after rejected import");
+
+    let generated = ctx
+        .tbor(&TborEccGenerateKeyReq {
+            session_id: sid,
+            scope: SCOPE_LOCAL,
+            curve: P256.wire,
+            key_usage: KEY_USAGE_SIGN,
+            key_label: Vec::new(),
+        })
+        .expect("EccGenerateKey");
+    assert_ecc_signs(
+        &ctx,
+        sid,
+        generated.masked_key,
+        &generated.pub_key,
+        P256.digest_len,
+    );
+    assert_eq!(hsm_pub, unwrapping_pub(&ctx, sid), "after key generation");
+
+    let resp = import_ok(
+        &ctx,
+        sid,
+        &hsm_pub,
+        KEY_CLASS_ECC,
+        SIGN_VERIFY,
+        &key.pkcs8(),
+    );
+    assert_eq!(resp.pub_key, ecc_wire_pub(&key), "imported public key");
+    assert_ecc_signs(&ctx, sid, resp.masked_key, &resp.pub_key, P256.digest_len);
+    assert_eq!(hsm_pub, unwrapping_pub(&ctx, sid), "after valid import");
 }
