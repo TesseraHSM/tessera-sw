@@ -18,6 +18,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/.." && pwd)"
+REPO="$(cd "$PLUGIN/../.." && pwd)"
 
 case "${SANITIZE:-ubsan}" in
     ubsan) SAN=(-fsanitize=undefined -fno-sanitize-recover=all) ;;
@@ -35,6 +36,12 @@ else
     OUT="$(mktemp -d)"
     trap 'rm -rf "$OUT"' EXIT
 fi
+
+# The module includes the SDK header as tsra.h, which its cargo build
+# generates with cbindgen; the harnesses read the committed output of the same
+# generator under that name.
+mkdir -p "$OUT/sdk"
+ln -sf "$REPO/api/native/include/tsra_api.h" "$OUT/sdk/tsra.h"
 
 STORE="tsra_pkcs11_objstore_file.c tsra_pkcs11_objstore_mem.c tsra_pkcs11_store_io.c \
 tsra_pkcs11_store_record.c tsra_pkcs11_attr_types.c"
@@ -56,6 +63,7 @@ tsra_pkcs11_derive_params.c tsra_pkcs11_rsa_params.c"
     "ec_template_test tsra_pkcs11_ec_template.c tsra_pkcs11_template.c tsra_pkcs11_attr_types.c"
     "config_test tsra_pkcs11_config.c tsra_pkcs11_store_io.c"
     "config_file_test tsra_pkcs11_config.c tsra_pkcs11_store_io.c"
+    "resiliency_test tsra_pkcs11_resiliency.c tsra_pkcs11_store_io.c"
     "unwrap_params_test tsra_pkcs11_unwrap_params.c tsra_pkcs11_unwrap_private.c \
 tsra_pkcs11_template.c tsra_pkcs11_ec_template.c tsra_pkcs11_attr_types.c tsra_pkcs11_digest.c \
 tsra_pkcs11_rsa_params.c"
@@ -70,10 +78,8 @@ for entry in "${HARNESS[@]}"; do
     read -r -a words <<< "$entry"
     name="${words[0]}"
     srcs=("${words[@]:1}")
-    # TSRA_WITH_HSM: the hardware build's configuration rules. No harness links
-    # the device code.
-    gcc -Wall -Wextra -Werror "${SAN[@]}" -DTSRA_WITH_HSM \
-        -I"$PLUGIN/include/pkcs11-v3.1" -I"$PLUGIN/src" \
+    gcc -Wall -Wextra -Werror "${SAN[@]}" \
+        -I"$PLUGIN/include/pkcs11-v3.1" -I"$PLUGIN/src" -I"$OUT/sdk" \
         "$HERE/$name.c" "${srcs[@]/#/$PLUGIN/src/}" \
         -o "$OUT/$name" -lpthread
     if ! "$OUT/$name" > "$OUT/$name.log" 2>&1; then

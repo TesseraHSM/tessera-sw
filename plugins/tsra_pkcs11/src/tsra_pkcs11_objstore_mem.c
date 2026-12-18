@@ -9,9 +9,9 @@
  * vtable so it can be swapped in without touching the framework layer).
  *
  * Uses libc malloc/free rather than the OpenSSL allocators the rest of the tree
- * prefers, on purpose: the object store links no libcrypto so it also compiles
- * in the no-device smoke build. It performs no internal locking — the framework
- * layer holds the module lock across every call.
+ * prefers, on purpose: the object store links no libcrypto, so its unit
+ * harnesses need a compiler alone. It performs no internal locking: the
+ * framework layer holds the module lock across every call.
  */
 
 #include "tsra_pkcs11_attr_types.h"

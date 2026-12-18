@@ -14,7 +14,8 @@ extern "C"
  * Host-side digest operations (SHA-1/256/384/512). Digests run on the host
  * rather than through the SDK because the SDK digest needs a logged-in TSRA
  * session while PKCS#11 digests must work in public sessions; self-contained
- * FIPS 180-4 cores also keep the no-device build free of libcrypto.
+ * FIPS 180-4 cores also keep it free of libcrypto, so its unit harness and the
+ * template fuzzer link it with a compiler alone.
  */
 
 /* Digest lengths in bytes (FIPS 180-4). */

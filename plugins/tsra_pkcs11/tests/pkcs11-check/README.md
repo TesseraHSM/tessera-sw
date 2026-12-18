@@ -31,16 +31,15 @@ gate, and so does any crash in the run that `baseline.txt` does not list.
 
 `--pr` is the same gate for the listed tests in the files `PR_FILES` in
 `run.sh` names: return codes, security probes, attributes, data objects,
-buffers, digests, mechanism flags, multi-part calls and known answers. It is
-the part that fits the per-PR budget of three minutes, and the pkcs11
-workflow runs it on every pull request.
+buffers, digests, mechanism flags, multi-part calls and known answers, the
+part that fits the budget of a pull request.
 
 `--full` runs the whole fast profile. On top of the gate rules it fails when a
 test passes that is neither listed nor in `baseline.txt`: that test belongs on
-the list. The nightly workflow runs it.
+the list.
 
-Measured on the socket simulator (2026-11-18, a shared 8-core host): `--pr`
-313 tests in 110 s, the gate 1017 tests in 144 s, `--full` about 5 minutes.
+Where each mode runs is in the module README's Testing section, and the
+counts are in `tests/CONFORMANCE.md`.
 
 ## The include-list and the baseline
 
@@ -96,14 +95,8 @@ pinned wheels into a directory and point `PIP_FIND_LINKS` at it with
 
 ```sh
 cargo build -p tsra_pkcs11
-cargo build -p ddi_sock_server
-target/debug/ddi_sock_server tcp://127.0.0.1:23456 &
-export TSRA_DDI_ARGS="transport=sock;sock=tcp://127.0.0.1:23456"
-export TSRA_PKCS11_ID=01010101010101010101010101010101
-export TSRA_PKCS11_OBK_PATH="$(mktemp)"
-head -c 48 /dev/urandom > "$TSRA_PKCS11_OBK_PATH"
+eval "$(plugins/tsra_pkcs11/tests/start_sock_server.sh target)"
 plugins/tsra_pkcs11/tests/pkcs11-check/run.sh --pr target/debug/tsra_pkcs11.so
 ```
 
-`tests/run_validation.sh` runs the `--pr` gate too, when the emulator module is
-present.
+`tests/run_validation.sh` runs the `--pr` gate too.

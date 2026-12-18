@@ -7,11 +7,11 @@ hardware. `tests/HARDWARE.md` lists what only a device can show. The module's
 deviations from PKCS#11 are in the README, under Deviations from PKCS#11 and
 Using the token from applications.
 
-"Per PR" means `.github/workflows/pkcs11.yml` on every pull request into main
-that touches the module; "nightly" means `.github/workflows/pkcs11-nightly.yml`.
-The interop checks run in the `ubuntu:26.04` container with the release's
-packages, at the versions below when this summary was written; the gates run
-on Ubuntu 24.04 and 26.04 alike.
+Where and when each check runs is in the README, under Testing. pkcs11-check,
+pkcs11-tool and the import tool run on Ubuntu 24.04 and 26.04; p11test,
+pkcs11-provider's suite and the other applications run in the
+`ubuntu:26.04` container with the release's packages, at the versions below
+when this summary was written.
 
 ## Conformance gates
 
@@ -25,7 +25,7 @@ and why; the tests that take random data from the token, which has no
 generator, are among them.
 
 **OpenSC p11test** 0.27.1 (`tests/p11test/`), built alone against cmocka.
-Per PR and nightly, in the container. The token holds one key of each kind:
+The token holds one key of each kind:
 EC P-256 that signs, EC P-384 that derives, RSA-2048 that signs and one that
 decrypts (imported), AES-256. p11test's JSON report must equal `golden.json`.
 7 tests run their cases and pass: the mechanism list, the interface list,
@@ -44,11 +44,13 @@ and the unwrap are covered by the functional suite.
 leaves the device.
 
 **pkcs11-provider's test suite**, release 1.2.0, the version of the Ubuntu
-26.04 package (`tests/pkcs11-provider/`). Per PR and nightly, in the
-container, the suite runs as released, with the distribution's provider in
-front of the module and `setup.sh` in place of its own token setup. 9 of
-its 30 tests must pass: `certs`, `democa`, `digest`, `ecc`, `oaepsha2` (on
-an RSA key that decrypts), `pubkey`, `readkeys`, `rsapss` and `session`.
+26.04 package (`tests/pkcs11-provider/`). The suite runs as released, with
+OpenSSL 3.5.5 and the distribution's provider in front of the module and
+`setup.sh` in place of its own token setup. 9 of its 30 tests must pass:
+`certs`, `democa`, `digest`, `ecc`, `oaepsha2` (on an RSA key that
+decrypts), `pubkey`, `readkeys`, `rsapss` and `session`. `digest` takes the
+SHA digests from the provider by name and compares them with OpenSSL's, and
+fails when the provider's digests are blocked, so the token computed them.
 `offlist.md` gives the reason for each of the other 21: Ed25519, Ed448,
 X25519, X448 and ML-DSA keys; RSA key generation and EC keys that sign and
 derive (`basic` and `tls` end with them); ECDH; plaintext key import (AES,
@@ -59,12 +61,10 @@ TLS handshakes with token keys run in the nginx check below.
 
 ## Applications
 
-The checks of `tests/interop/` run per PR and nightly, in the container;
-pkcs11-tool and the import tool run on the runners, as their entries say. Each
-is judged by its output and a proof that the token did the work:
+The checks run in the container, except pkcs11-tool and the import tool,
+which run on both releases. Each is judged by its output and a proof that
+the token did the work:
 
-- **OpenSSL 3.5.5 with pkcs11-provider 1.2.0**: `openssl dgst` with the four
-  SHA digests on the token; the provider's debug log must show `C_DigestInit`.
 - **nginx 1.28.3** through pkcs11-provider: TLS 1.3 with a token EC P-256
   key and an imported RSA-2048 key, a master with two workers, checked with
   curl. Both certificates are signed on the token; the provider's debug log
@@ -78,13 +78,14 @@ is judged by its output and a proof that the token did the work:
   EC key (signs and derives), an RSA key and a `pk12util` import are refused.
 - **p11-kit 0.26.2**: the module registered in a private configuration shows
   in `p11-kit list-modules`, and `p11tool` finds the token through it.
-- **OpenSC pkcs11-tool** (the release's package): per PR, the information,
-  slot and digest calls, AES and EC key generation, and the refusals of a
-  dual-use EC key and of a plaintext import; nightly, three threads at once.
+- **OpenSC pkcs11-tool** (the release's package, `tests/pkcs11_tool.sh`): the
+  README's commands. An AES key with `--sensitive --private` and an EC key
+  pair with `--usage-sign` are generated; an EC key pair without a usage and
+  a plaintext key written with `--write-object` are refused.
 - **The import tool** (`tools/tsra_pkcs11_import.c`,
-  `tests/import_tool_test.sh`): per PR, on both releases. RSA keys of every
-  size that sign and decrypt, one with a 4-byte public exponent, and EC keys
-  of every curve that sign, imported and used on the token, the results
+  `tests/import_tool_test.sh`): RSA keys of every size that sign and decrypt,
+  one with a 4-byte public exponent, and EC keys of every curve that sign,
+  imported and used on the token, the results
   checked on the host; EC keys of every curve imported to derive, which the
   token lists with that usage alone; the ID the tool reports; wrong PIN, PIN
   lines too long or with a NUL byte, bad and encrypted PEM files, unsupported
@@ -98,33 +99,36 @@ is judged by its output and a proof that the token did the work:
 ## Reproducing a run
 
 Each check is a script that takes the module and finds the simulator through
-`TSRA_DDI_ARGS`, `TSRA_PKCS11_ID` and `TSRA_PKCS11_OBK_PATH`, as
-`tests/start_sock_server.sh` sets them up in CI and `tests/run_validation.sh`
-locally. The per-PR part of pkcs11-check and the import tool's test run in
-`run_validation.sh`. p11test, pkcs11-provider's suite and the
-interop checks need the container's packages:
+`TSRA_DDI_ARGS`, `TSRA_PKCS11_ID`, `TSRA_PKCS11_OBK_PATH` and
+`TSRA_PKCS11_RESILIENCY_DIR`, which `tests/start_sock_server.sh` sets for a
+simulator of its own. `tests/run_validation.sh` runs the checks that need no
+container. The others need the packages of Ubuntu 26.04: start the
+simulator on the host and run them in a container that mounts the checkout
+at the same path. The module takes a recovery directory only from its
+owner, so the container runs as the user who started the simulator, from an
+image with the packages the CI container job installs, except nodejs, which
+only its actions need. The container loads the module built on the host,
+so build it on a release whose glibc is no newer than Ubuntu 26.04's:
 
 ```sh
-cargo build -p tsra_pkcs11 && cargo build -p ddi_sock_server
-(umask 077; head -c 48 /dev/urandom > target/owner-backup-key.bin)
-target/debug/ddi_sock_server tcp://127.0.0.1:0 &   # prints its endpoint
-docker run --rm --network host -v "$PWD:$PWD" -w "$PWD" \
-    -e TSRA_DDI_ARGS="transport=sock;sock=<endpoint>" \
-    -e TSRA_PKCS11_ID=01010101010101010101010101010101 \
-    -e TSRA_PKCS11_OBK_PATH="$PWD/target/owner-backup-key.bin" \
-    ubuntu:26.04 bash -c '
-        apt-get update && apt-get install -y --no-install-recommends \
-            ca-certificates curl build-essential openssl libssl-dev pkcs11-provider \
-            nginx gnutls-bin libnss3-tools p11-kit opensc meson ninja-build \
-            libcmocka-dev expect &&
+docker build -t tsra-pkcs11-checks - <<'EOF'
+FROM ubuntu:26.04
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git build-essential cmake pkg-config perl \
+    openssl libssl-dev libbsd-dev pkcs11-provider nginx gnutls-bin \
+    libnss3-tools p11-kit opensc meson ninja-build libcmocka-dev expect
+EOF
+cargo build -p tsra_pkcs11
+eval "$(plugins/tsra_pkcs11/tests/start_sock_server.sh target)"
+docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD:$PWD" -w "$PWD" -e TSRA_DDI_ARGS -e TSRA_PKCS11_ID \
+    -e TSRA_PKCS11_OBK_PATH -e TSRA_PKCS11_RESILIENCY_DIR tsra-pkcs11-checks bash -c '
         m=target/debug/tsra_pkcs11.so t=plugins/tsra_pkcs11/tests &&
-        $t/pkcs11-provider/run.sh $m /tmp/pkcs11-provider &&
-        $t/p11test/run.sh $m /tmp/p11test &&
-        $t/interop/pkcs11_provider.sh $m && $t/interop/nginx.sh $m &&
-        $t/interop/consumers.sh gnutls $m && $t/interop/consumers.sh nss $m &&
-        $t/interop/consumers.sh p11-kit $m'
+        $t/pkcs11-provider/run.sh $m && $t/p11test/run.sh $m &&
+        $t/interop/nginx.sh $m && $t/interop/consumers.sh gnutls $m &&
+        $t/interop/consumers.sh nss $m && $t/interop/consumers.sh p11-kit $m'
+kill "$TSRA_SOCK_SERVER_PID"
 ```
 
-The owner backup key file holds 48 random bytes, mode 0600. The checks keep
-their work and their stores in the container's `/tmp`, so the root-owned
-files go with the container.
+The checks keep their work and their stores in the container's `/tmp`, so
+they go with the container.
