@@ -11,7 +11,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_no_session() {
     ddi_dev_test(
         common_setup,
@@ -25,7 +25,7 @@ fn test_rsa_3k_sign_no_session() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv,
                 MborByteArray::from_slice(&[0x1; 32]).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -41,7 +41,7 @@ fn test_rsa_3k_sign_no_session() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv_crt,
                 MborByteArray::from_slice(&[0x1; 32]).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -57,7 +57,7 @@ fn test_rsa_3k_sign_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_incorrect_session_id() {
     ddi_dev_test(
         common_setup,
@@ -72,7 +72,7 @@ fn test_rsa_3k_sign_incorrect_session_id() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv,
                 MborByteArray::from_slice(&[0x1; 32]).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -88,7 +88,7 @@ fn test_rsa_3k_sign_incorrect_session_id() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv_crt,
                 MborByteArray::from_slice(&[0x1; 32]).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -104,7 +104,7 @@ fn test_rsa_3k_sign_incorrect_session_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_incorrect_key_num_table() {
     ddi_dev_test(
         common_setup,
@@ -113,7 +113,7 @@ fn test_rsa_3k_sign_incorrect_key_num_table() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 0x0300,
                 MborByteArray::from_slice(&[0x1; 32]).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -124,7 +124,7 @@ fn test_rsa_3k_sign_incorrect_key_num_table() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_incorrect_key_num_entry() {
     ddi_dev_test(
         common_setup,
@@ -133,7 +133,7 @@ fn test_rsa_3k_sign_incorrect_key_num_entry() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 0x0020,
                 MborByteArray::from_slice(&[0x1; 32]).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -149,7 +149,7 @@ fn test_rsa_3k_sign_incorrect_key_num_entry() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_incorrect_key_type() {
     ddi_dev_test(
         common_setup,
@@ -166,7 +166,7 @@ fn test_rsa_3k_sign_incorrect_key_type() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id_wrong_type,
                 MborByteArray::from_slice(&[0x1; 32]).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -182,7 +182,7 @@ fn test_rsa_3k_sign_incorrect_key_type() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_incorrect_permission() {
     ddi_dev_test(
         common_setup,
@@ -191,7 +191,7 @@ fn test_rsa_3k_sign_incorrect_permission() {
             let resp = rsa_secure_import_key(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 &TEST_RSA_3K_PRIVATE_KEY,
                 DdiKeyClass::Rsa,
                 DdiKeyUsage::EncryptDecrypt,
@@ -204,7 +204,7 @@ fn test_rsa_3k_sign_incorrect_permission() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 resp.data.key_id,
                 MborByteArray::from_slice(&[0x1; 32]).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -219,7 +219,7 @@ fn test_rsa_3k_sign_incorrect_permission() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_message_data_below_lower_limit() {
     ddi_dev_test(
         common_setup,
@@ -248,7 +248,7 @@ fn test_rsa_3k_sign_message_data_below_lower_limit() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv,
                 msg,
                 DdiRsaOpType::Sign,
@@ -265,7 +265,7 @@ fn test_rsa_3k_sign_message_data_below_lower_limit() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv_crt,
                 msg,
                 DdiRsaOpType::Sign,
@@ -281,7 +281,7 @@ fn test_rsa_3k_sign_message_data_below_lower_limit() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_message_data_above_upper_limit() {
     ddi_dev_test(
         common_setup,
@@ -306,7 +306,7 @@ fn test_rsa_3k_sign_message_data_above_upper_limit() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv,
                 MborByteArray::new([0xff; 512], 384).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -323,7 +323,7 @@ fn test_rsa_3k_sign_message_data_above_upper_limit() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv_crt,
                 MborByteArray::new([0xff; 512], 384).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -339,7 +339,7 @@ fn test_rsa_3k_sign_message_data_above_upper_limit() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_and_verify_pkcs15_sha1() {
     ddi_dev_test(
         common_setup,
@@ -360,7 +360,7 @@ fn test_rsa_3k_sign_and_verify_pkcs15_sha1() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv,
                 MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -419,7 +419,7 @@ fn test_rsa_3k_sign_and_verify_pkcs15_sha1() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv_crt,
                 MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -434,7 +434,7 @@ fn test_rsa_3k_sign_and_verify_pkcs15_sha1() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_and_verify_pkcs15_sha256() {
     ddi_dev_test(
         common_setup,
@@ -455,7 +455,7 @@ fn test_rsa_3k_sign_and_verify_pkcs15_sha256() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv,
                 MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -514,7 +514,7 @@ fn test_rsa_3k_sign_and_verify_pkcs15_sha256() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv_crt,
                 MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -529,7 +529,7 @@ fn test_rsa_3k_sign_and_verify_pkcs15_sha256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_and_verify_pkcs15_sha384() {
     ddi_dev_test(
         common_setup,
@@ -550,7 +550,7 @@ fn test_rsa_3k_sign_and_verify_pkcs15_sha384() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv,
                 MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -609,7 +609,7 @@ fn test_rsa_3k_sign_and_verify_pkcs15_sha384() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv_crt,
                 MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -624,7 +624,7 @@ fn test_rsa_3k_sign_and_verify_pkcs15_sha384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_and_verify_pkcs15_sha512() {
     ddi_dev_test(
         common_setup,
@@ -645,7 +645,7 @@ fn test_rsa_3k_sign_and_verify_pkcs15_sha512() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv,
                 MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -704,7 +704,7 @@ fn test_rsa_3k_sign_and_verify_pkcs15_sha512() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa3k_priv_crt,
                 MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                 DdiRsaOpType::Sign,
@@ -719,7 +719,7 @@ fn test_rsa_3k_sign_and_verify_pkcs15_sha512() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_and_verify_pss_sha1() {
     ddi_dev_test(
         common_setup,
@@ -749,7 +749,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha1() {
                 let resp = helper_rsa_mod_exp(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_rsa3k_priv,
                     MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -810,7 +810,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha1() {
                 let resp = helper_rsa_mod_exp(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_rsa3k_priv_crt,
                     MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -840,7 +840,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha1() {
                 let resp = helper_rsa_mod_exp(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_rsa3k_priv,
                     MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -862,7 +862,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha1() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_and_verify_pss_sha256() {
     ddi_dev_test(
         common_setup,
@@ -892,7 +892,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha256() {
                 let resp = helper_rsa_mod_exp(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_rsa3k_priv,
                     MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -953,7 +953,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha256() {
                 let resp = helper_rsa_mod_exp(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_rsa3k_priv_crt,
                     MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -983,7 +983,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha256() {
                 let resp = helper_rsa_mod_exp(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_rsa3k_priv,
                     MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -1005,7 +1005,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_and_verify_pss_sha384() {
     ddi_dev_test(
         common_setup,
@@ -1035,7 +1035,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha384() {
                 let resp = helper_rsa_mod_exp(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_rsa3k_priv,
                     MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -1096,7 +1096,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha384() {
                 let resp = helper_rsa_mod_exp(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_rsa3k_priv_crt,
                     MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -1126,7 +1126,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha384() {
                 let resp = helper_rsa_mod_exp(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_rsa3k_priv,
                     MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -1148,7 +1148,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_3k_sign_and_verify_pss_sha512() {
     ddi_dev_test(
         common_setup,
@@ -1178,7 +1178,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha512() {
                 let resp = helper_rsa_mod_exp(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_rsa3k_priv,
                     MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -1239,7 +1239,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha512() {
                 let resp = helper_rsa_mod_exp(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_rsa3k_priv_crt,
                     MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -1269,7 +1269,7 @@ fn test_rsa_3k_sign_and_verify_pss_sha512() {
                 let resp = helper_rsa_mod_exp(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_rsa3k_priv,
                     MborByteArray::new(y, padded_hash.len()).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,

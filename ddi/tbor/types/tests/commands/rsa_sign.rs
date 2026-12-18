@@ -3,6 +3,7 @@
 
 //! Interoperability tests for TBOR `RsaSign`.
 
+use test_with_tracing::test;
 use tsra_crypto::ExportableKey;
 use tsra_crypto::HashAlgo;
 use tsra_crypto::KeyGenerationOp;
@@ -85,7 +86,7 @@ pub(super) fn import_session_rsa(ctx: &TestCtx, session_id: u16) -> (Vec<u8>, Rs
     (masked_key, private)
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_rejects_cipher_only_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -113,7 +114,7 @@ fn rsa_sign_rejects_cipher_only_keys() {
 
 /// Device PSS signing hashes the raw OOB bytes once and emits a signature
 /// that an independent host implementation verifies over those same bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_pss_sha256_hashes_raw_oob_message() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -138,7 +139,7 @@ fn rsa_sign_pss_sha256_hashes_raw_oob_message() {
 
 /// The device verifies a host-generated signature over raw bytes, using the
 /// exact explicit PSS salt length from the request.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_device_accepts_host_pss_signature() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -161,7 +162,7 @@ fn rsa_sign_device_accepts_host_pss_signature() {
 }
 
 /// Empty messages are hashed without an OOB descriptor.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_empty_message_needs_no_oob_descriptor() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -186,7 +187,7 @@ fn rsa_sign_empty_message_needs_no_oob_descriptor() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_accepts_rfc_maximum_pss_salt() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -214,7 +215,7 @@ fn rsa_sign_accepts_rfc_maximum_pss_salt() {
 
 /// Chunking preserves the exact raw byte stream through SHA padding and the
 /// final short DMA chunk, including the inclusive 8192-byte maximum.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_hash_chunk_and_padding_boundaries() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -262,7 +263,7 @@ fn rsa_sign_hash_chunk_and_padding_boundaries() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_supports_all_key_sizes_forms_hashes_and_paddings() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -329,7 +330,7 @@ fn rsa_sign_supports_all_key_sizes_forms_hashes_and_paddings() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_rejects_missing_mismatched_and_oversized_oob_messages() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -359,7 +360,7 @@ fn rsa_sign_rejects_missing_mismatched_and_oversized_oob_messages() {
 }
 
 /// Rejects unsupported RSA padding selectors.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_rejects_invalid_padding() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -380,7 +381,7 @@ fn rsa_sign_rejects_invalid_padding() {
 }
 
 /// Rejects unsupported RSA hash algorithm selectors.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_rejects_invalid_hash_algorithm() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -401,7 +402,7 @@ fn rsa_sign_rejects_invalid_hash_algorithm() {
 }
 
 /// Rejects PSS salt lengths exceeding the RSA encoding limit.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_rejects_oversized_pss_salt() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -424,7 +425,7 @@ fn rsa_sign_rejects_oversized_pss_salt() {
 }
 
 /// Rejects an empty masked RSA key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_rejects_empty_masked_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -444,7 +445,7 @@ fn rsa_sign_rejects_empty_masked_key() {
 }
 
 /// Rejects truncated masked keys in both RSA key forms.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_rejects_truncated_masked_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -483,7 +484,7 @@ fn rsa_sign_rejects_truncated_masked_keys() {
 }
 
 /// Rejects masked RSA keys with corrupted bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_rejects_tampered_masked_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -522,7 +523,7 @@ fn rsa_sign_rejects_tampered_masked_keys() {
 }
 
 /// Rejects signing requests with an invalid session ID.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_rejects_invalid_session_id() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -543,7 +544,7 @@ fn rsa_sign_rejects_invalid_session_id() {
 }
 
 /// Signs the message selected by a non-zero OOB descriptor index.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_accepts_nonzero_message_index() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -576,7 +577,7 @@ fn rsa_sign_accepts_nonzero_message_index() {
 }
 
 /// Signs empty messages using PKCS1 v1.5 without an OOB descriptor.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_pkcs1_accepts_empty_message() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -606,7 +607,7 @@ fn rsa_sign_pkcs1_accepts_empty_message() {
 }
 
 /// Produces identical PKCS1 signatures for repeated signing requests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_pkcs1_is_deterministic() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -644,7 +645,7 @@ fn rsa_sign_pkcs1_is_deterministic() {
 }
 
 /// Produces identical PSS signatures when the salt length is zero.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_pss_zero_salt_is_deterministic() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -682,7 +683,7 @@ fn rsa_sign_pss_zero_salt_is_deterministic() {
 }
 
 /// Produces distinct valid PSS signatures when random salts are used.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_pss_nonzero_salt_is_randomized() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -724,7 +725,7 @@ fn rsa_sign_pss_nonzero_salt_is_randomized() {
 }
 
 /// Accepts valid PSS salt lengths across both encoding boundaries.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_pss_salt_length_boundaries() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -758,7 +759,7 @@ fn rsa_sign_pss_salt_length_boundaries() {
 }
 
 /// Verifies that RSA signatures have the same length as the modulus.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_signature_length_matches_modulus() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -791,7 +792,7 @@ fn rsa_sign_signature_length_matches_modulus() {
 }
 
 /// Rejects verification of a device signature against a modified message.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_signature_is_bound_to_original_message() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -839,7 +840,7 @@ fn rsa_sign_signature_is_bound_to_original_message() {
 }
 
 /// Rejects verification of an RSA signature using an unrelated public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_signature_is_bound_to_original_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -884,7 +885,7 @@ fn rsa_sign_signature_is_bound_to_original_key() {
 }
 
 /// Preserves valid signing operations after a rejected request.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_recovers_after_invalid_request() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -919,7 +920,7 @@ fn rsa_sign_recovers_after_invalid_request() {
 }
 
 /// Rejects signing with cipher-only RSA keys across both key forms and paddings.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_rejects_cipher_only_keys_all_forms_and_paddings() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -954,7 +955,7 @@ fn rsa_sign_rejects_cipher_only_keys_all_forms_and_paddings() {
 }
 
 /// Enforces the hash-dependent maximum PSS salt length across RSA key sizes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_enforces_hash_dependent_pss_salt_limits() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1011,7 +1012,7 @@ fn rsa_sign_enforces_hash_dependent_pss_salt_limits() {
 }
 
 /// Rejects an authenticated AES key when supplied to RsaSign.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_rejects_wrong_key_class() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1032,7 +1033,7 @@ fn rsa_sign_rejects_wrong_key_class() {
 }
 
 /// Rejects a session-scoped RSA key from a replacement CO session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_sign_rejects_key_from_other_session() {
     let ctx = TestCtx::new();
     let session_a = finalized_co_session(&ctx);

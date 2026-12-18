@@ -17,7 +17,8 @@
 //! * AES-XTS key — a 64-byte `K1 ‖ K2` imports as `AesXts512`; wrong
 //!   lengths, equal halves, and non-cipher usage are rejected.
 //! * HMAC key — the recovered key's kind is `VarLenHmacSha256` and it
-//!   carries no public key; each HMAC class enforces its key-length range.  (Using the recovered key via `Hmac` to
+//!   carries no public key; each HMAC class enforces its key-length range.
+//!   (Using the recovered key via `Hmac` to
 //!   compute a MAC is exercised by the HMAC command's own emu tests,
 //!   which build on this command.)
 //! * ECC P-256 — PKCS#8 decode and public-key re-derivation.
@@ -29,6 +30,7 @@ use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 
+use test_with_tracing::test;
 use tsra_crypto::*;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_test_harness::dev_rev;
@@ -133,17 +135,17 @@ fn rsa_4k_unwrap_roundtrip(crt: bool) {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_rsa_4k() {
     rsa_4k_unwrap_roundtrip(false);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_rsa_4k_crt() {
     rsa_4k_unwrap_roundtrip(true);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_aes() {
     for (key_size, key_kind, masked_len) in [
         (AES_KEY_SIZE_128, KEY_KIND_AES128, MASKED_AES_KEY_MIN_LEN),
@@ -184,7 +186,7 @@ fn unwrap_key_aes() {
 /// Expanded ML-KEM private keys are not supported by UnwrapKey. Sweep the
 /// class byte so a newly added ML-KEM class cannot silently bypass this
 /// regression; enabling import requires revisiting this expectation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_mlkem_rejected() {
     for variant in [
         MlKemVariant::MlKem512,
@@ -247,7 +249,7 @@ pub(crate) fn get_unwrapping_key(ctx: &TestCtx, session_id: u16) -> Vec<u8> {
 }
 
 /// Verifies all OAEP hashes unwrap symmetric keys and preserve an ECC public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_all_oaep_hashes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -299,7 +301,7 @@ fn unwrap_key_all_oaep_hashes() {
 
 /// Verifies unknown OAEP selectors, including the SHAKE XOFs, are rejected
 /// even for a valid wrapped key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_unknown_oaep_hash_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -321,7 +323,7 @@ fn unwrap_key_unknown_oaep_hash_rejected() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_ecc_p256() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -344,7 +346,7 @@ fn unwrap_key_ecc_p256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_hmac() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -369,7 +371,7 @@ fn unwrap_key_hmac() {
 
 /// Every HMAC class accepts its exact `[min, max]` key-length bounds and
 /// rejects lengths just outside them, on every platform.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_hmac_key_length_bounds() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -391,7 +393,7 @@ fn unwrap_key_hmac_key_length_bounds() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_rejects_invalid_usage_for_class() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -415,7 +417,7 @@ fn unwrap_key_rejects_invalid_usage_for_class() {
 
 /// Unknown usage bits must be rejected even when ENCRYPT+DECRYPT is otherwise valid.
 /// Each size, scope, and reserved-bit case uses a fresh fixture and a successful control.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_aes_rejects_unknown_usage() {
     for key_size in [AES_KEY_SIZE_128, AES_KEY_SIZE_192, AES_KEY_SIZE_256] {
         for unknown_bit in [1u64 << 7, 1u64 << 63] {
@@ -441,7 +443,7 @@ fn unwrap_key_aes_rejects_unknown_usage() {
 }
 
 /// All recognized AES usages other than exactly ENCRYPT+DECRYPT are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_aes_rejects_invalid_usage() {
     let valid_usage = KEY_USAGE_ENCRYPT | KEY_USAGE_DECRYPT;
     for usage in [
@@ -480,7 +482,7 @@ fn unwrap_key_aes_rejects_invalid_usage() {
 }
 
 /// Invalid and unprovisioned scopes reject a valid wrapped AES key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_aes_rejects_unsupported_scope() {
     for key_size in [AES_KEY_SIZE_128, AES_KEY_SIZE_192, AES_KEY_SIZE_256] {
         for scope in [0, SCOPE_SECURITY_DOMAIN, SCOPE_SECURITY_DOMAIN + 1, u8::MAX] {
@@ -504,7 +506,7 @@ fn unwrap_key_aes_rejects_unsupported_scope() {
 }
 
 /// A 128-byte label succeeds before the corresponding 129-byte label is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_aes_rejects_oversized_label() {
     for key_size in [AES_KEY_SIZE_128, AES_KEY_SIZE_192, AES_KEY_SIZE_256] {
         for scope in [SCOPE_SESSION, SCOPE_EPHEMERAL, SCOPE_LOCAL] {
@@ -531,7 +533,7 @@ fn unwrap_key_aes_rejects_oversized_label() {
 
 /// A 64-byte `K1 ‖ K2` imports as a single `AesXts512` key with no public
 /// key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_aes_xts() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -550,7 +552,7 @@ fn unwrap_key_aes_xts() {
 
 /// The AES-XTS class accepts exactly 64 bytes with distinct halves, and the
 /// plain AES class does not accept a 64-byte key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_aes_xts_rejects_invalid_material() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -575,7 +577,7 @@ fn unwrap_key_aes_xts_rejects_invalid_material() {
 /// A maximum-size blob (6 KiB AES-KWP plaintext) passes the size checks
 /// and reaches AES-KWP: tampered, it fails the integrity check; intact, the
 /// oversized material is rejected by key decode.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_max_size_blob_reaches_kwp() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -591,7 +593,7 @@ fn unwrap_key_max_size_blob_reaches_kwp() {
 
 /// An AES-XTS key is a cipher key: any usage other than encrypt+decrypt is
 /// rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrap_key_aes_xts_rejects_non_cipher_usage() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;

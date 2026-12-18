@@ -11,7 +11,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin() {
     ddi_dev_test(
         common_setup,
@@ -22,7 +22,7 @@ fn test_change_pin() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_pin,
                 pub_key,
             );
@@ -45,7 +45,7 @@ fn test_change_pin() {
                 let resp = helper_open_session(
                     &new_dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -69,7 +69,7 @@ fn test_change_pin() {
                 let resp = helper_open_session(
                     &new_dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -82,7 +82,7 @@ fn test_change_pin() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_pin,
                 pub_key,
             );
@@ -92,7 +92,7 @@ fn test_change_pin() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_tampered_pin() {
     ddi_dev_test(
         common_setup,
@@ -106,7 +106,7 @@ fn test_change_pin_tampered_pin() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_new_pin,
                 pub_key,
             );
@@ -129,7 +129,7 @@ fn test_change_pin_tampered_pin() {
                 let resp = helper_open_session(
                     &new_dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -139,7 +139,7 @@ fn test_change_pin_tampered_pin() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_tampered_iv() {
     ddi_dev_test(
         common_setup,
@@ -152,7 +152,7 @@ fn test_change_pin_tampered_iv() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_new_pin,
                 pub_key,
             );
@@ -175,7 +175,7 @@ fn test_change_pin_tampered_iv() {
                 let resp = helper_open_session(
                     &new_dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -185,7 +185,7 @@ fn test_change_pin_tampered_iv() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_tampered_nonce() {
     ddi_dev_test(
         common_setup,
@@ -198,7 +198,7 @@ fn test_change_pin_tampered_nonce() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_new_pin,
                 pub_key,
             );
@@ -221,7 +221,7 @@ fn test_change_pin_tampered_nonce() {
                 let resp = helper_open_session(
                     &new_dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -232,7 +232,7 @@ fn test_change_pin_tampered_nonce() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_tampered_tag() {
     ddi_dev_test(
         common_setup,
@@ -245,7 +245,7 @@ fn test_change_pin_tampered_tag() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_new_pin,
                 pub_key,
             );
@@ -268,7 +268,7 @@ fn test_change_pin_tampered_tag() {
                 let resp = helper_open_session(
                     &new_dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -279,7 +279,7 @@ fn test_change_pin_tampered_tag() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_tampered_pub_key() {
     ddi_dev_test(
         common_setup,
@@ -292,7 +292,7 @@ fn test_change_pin_tampered_pub_key() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_pin,
                 tampered_pub_key,
             );
@@ -315,7 +315,7 @@ fn test_change_pin_tampered_pub_key() {
                 let resp = helper_open_session(
                     &new_dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -326,7 +326,7 @@ fn test_change_pin_tampered_pub_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_null_pin() {
     ddi_dev_test(
         common_setup,
@@ -337,7 +337,7 @@ fn test_change_pin_null_pin() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_pin,
                 pub_key,
             );
@@ -360,7 +360,7 @@ fn test_change_pin_null_pin() {
                 let resp = helper_open_session(
                     &new_dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -370,7 +370,7 @@ fn test_change_pin_null_pin() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_verify_nonce_change() {
     ddi_dev_test(
         common_setup,
@@ -381,7 +381,7 @@ fn test_change_pin_verify_nonce_change() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_pin.clone(),
                 pub_key,
             );
@@ -397,7 +397,7 @@ fn test_change_pin_verify_nonce_change() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_pin,
                 pub_key,
             );
@@ -407,7 +407,7 @@ fn test_change_pin_verify_nonce_change() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_verify_public_key_not_change() {
     ddi_dev_test(
         common_setup,
@@ -418,7 +418,7 @@ fn test_change_pin_verify_public_key_not_change() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_pin.clone(),
                 pub_key.clone(),
             );
@@ -437,7 +437,7 @@ fn test_change_pin_verify_public_key_not_change() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_pin,
                 pub_key,
             );
@@ -447,7 +447,7 @@ fn test_change_pin_verify_public_key_not_change() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_same_pin() {
     ddi_dev_test(
         common_setup,
@@ -458,7 +458,7 @@ fn test_change_pin_same_pin() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_pin,
                 pub_key,
             );
@@ -481,7 +481,7 @@ fn test_change_pin_same_pin() {
                 let resp = helper_open_session(
                     &new_dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -504,7 +504,7 @@ fn test_change_pin_same_pin() {
                 let resp = helper_open_session(
                     &new_dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -515,7 +515,7 @@ fn test_change_pin_same_pin() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_multiple() {
     ddi_dev_test(
         common_setup,
@@ -527,7 +527,7 @@ fn test_change_pin_multiple() {
                 let resp = helper_change_pin(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     new_pin.clone(),
                     pub_key.clone(),
                 );
@@ -538,7 +538,7 @@ fn test_change_pin_multiple() {
                 let resp = helper_change_pin(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     new_pin.clone(),
                     pub_key.clone(),
                 );
@@ -551,7 +551,7 @@ fn test_change_pin_multiple() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_pin,
                 pub_key,
             );
@@ -561,14 +561,14 @@ fn test_change_pin_multiple() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_multi_threaded_single_winner_stress() {
     for _ in 0..10 {
         test_change_pin_multi_threaded_single_winner();
     }
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_multi_threaded_single_winner() {
     ddi_dev_test(
         common_setup,
@@ -589,7 +589,7 @@ fn test_change_pin_multi_threaded_single_winner() {
                 let resp = helper_open_session(
                     &dev_item,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential.clone(),
                     pub_key.clone(),
                 )
@@ -635,7 +635,7 @@ fn test_change_pin_multi_threaded_single_winner() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_pin,
                 pub_key,
             );
@@ -665,7 +665,7 @@ fn test_thread_fn(
     helper_change_pin(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         new_pin,
         pub_key,
     )?;

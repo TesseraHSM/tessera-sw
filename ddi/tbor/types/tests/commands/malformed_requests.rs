@@ -8,6 +8,7 @@
 //! entries is sent in a live session. Firmware must reject it with a TBOR
 //! error status, and the session must remain usable afterwards.
 
+use test_with_tracing::test;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_codec::EncodeError;
 use tsra_ddi_tbor_codec::RequestEncoder;
@@ -177,7 +178,7 @@ impl TborOpReq for AllNoneReq {
 
 /// Every command rejects an all-`none` request with a TBOR error status,
 /// and the session it was sent in stays usable.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn malformed_requests_for_every_command_are_rejected_and_session_survives() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -213,7 +214,7 @@ fn malformed_requests_for_every_command_are_rejected_and_session_survives() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn malformed_ecc_verify_is_rejected_by_default_psk_gate() {
     let ctx = TestCtx::new();
     let session = ctx

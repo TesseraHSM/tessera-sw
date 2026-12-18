@@ -17,7 +17,7 @@ pub fn generate_keys(dev: &mut <DdiTest as Ddi>::Dev, sess_id: u16) -> (u16, u16
     let resp = helper_aes_generate(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         DdiAesKeySize::Aes128,
         key_props,
     );
@@ -31,7 +31,7 @@ pub fn generate_keys(dev: &mut <DdiTest as Ddi>::Dev, sess_id: u16) -> (u16, u16
     let resp = helper_aes_generate(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         DdiAesKeySize::Aes192,
         key_props,
     );
@@ -45,7 +45,7 @@ pub fn generate_keys(dev: &mut <DdiTest as Ddi>::Dev, sess_id: u16) -> (u16, u16
     let resp = helper_aes_generate(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         DdiAesKeySize::Aes256,
         key_props,
     );
@@ -58,7 +58,7 @@ pub fn generate_keys(dev: &mut <DdiTest as Ddi>::Dev, sess_id: u16) -> (u16, u16
     (key_id_aes_128, key_id_aes_192, key_id_aes_256)
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_cbc_encrypt_decrypt_malformed_ddi() {
     ddi_dev_test(
         common_setup,
@@ -74,7 +74,7 @@ fn test_aes_cbc_encrypt_decrypt_malformed_ddi() {
                     dev,
                     DdiOp::AesEncryptDecrypt,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                 );
 
                 assert!(resp.is_err(), "resp {:?}", resp);
@@ -87,7 +87,7 @@ fn test_aes_cbc_encrypt_decrypt_malformed_ddi() {
                     dev,
                     DdiOp::AesEncryptDecrypt,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                 );
 
                 assert!(resp.is_err(), "resp {:?}", resp);
@@ -102,7 +102,7 @@ fn test_aes_cbc_encrypt_decrypt_malformed_ddi() {
                     dev,
                     DdiOp::AesEncryptDecrypt,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     0x1,
                     MborByteArray::from_slice(&[0x1; 32]).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -118,7 +118,7 @@ fn test_aes_cbc_encrypt_decrypt_malformed_ddi() {
                     dev,
                     DdiOp::AesEncryptDecrypt,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     0x1,
                     MborByteArray::from_slice(&[0x1; 32]).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -134,7 +134,7 @@ fn test_aes_cbc_encrypt_decrypt_malformed_ddi() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_cbc_encrypt_decrypt_no_session() {
     ddi_dev_test(
         common_setup,
@@ -150,7 +150,7 @@ fn test_aes_cbc_encrypt_decrypt_no_session() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_aes_256,
                 DdiAesOp::Encrypt,
                 MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -166,7 +166,7 @@ fn test_aes_cbc_encrypt_decrypt_no_session() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_aes_256,
                 DdiAesOp::Decrypt,
                 MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -182,7 +182,7 @@ fn test_aes_cbc_encrypt_decrypt_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_cbc_encrypt_decrypt_msg_is_not_aligned_to_block_length() {
     ddi_dev_test(
         common_setup,
@@ -198,7 +198,7 @@ fn test_aes_cbc_encrypt_decrypt_msg_is_not_aligned_to_block_length() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_aes_256,
                 DdiAesOp::Encrypt,
                 MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -210,7 +210,7 @@ fn test_aes_cbc_encrypt_decrypt_msg_is_not_aligned_to_block_length() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_aes_256,
                 DdiAesOp::Decrypt,
                 MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -222,7 +222,7 @@ fn test_aes_cbc_encrypt_decrypt_msg_is_not_aligned_to_block_length() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_cbc_encrypt_decrypt_incorrect_key_type() {
     ddi_dev_test(
         common_setup,
@@ -232,7 +232,7 @@ fn test_aes_cbc_encrypt_decrypt_incorrect_key_type() {
             let resp = helper_ecc_generate_key_pair(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
                 key_props,
             );
@@ -251,7 +251,7 @@ fn test_aes_cbc_encrypt_decrypt_incorrect_key_type() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 imported_ecc_key,
                 DdiAesOp::Encrypt,
                 MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -263,7 +263,7 @@ fn test_aes_cbc_encrypt_decrypt_incorrect_key_type() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 imported_ecc_key,
                 DdiAesOp::Decrypt,
                 MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -275,7 +275,7 @@ fn test_aes_cbc_encrypt_decrypt_incorrect_key_type() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_cbc_encrypt_decrypt_incorrect_permissions() {
     ddi_dev_test(
         common_setup,
@@ -286,7 +286,7 @@ fn test_aes_cbc_encrypt_decrypt_incorrect_permissions() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -298,7 +298,7 @@ fn test_aes_cbc_encrypt_decrypt_incorrect_permissions() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -308,7 +308,7 @@ fn test_aes_cbc_encrypt_decrypt_incorrect_permissions() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_cbc_encrypt_decrypt_incorrect_key_id() {
     ddi_dev_test(
         common_setup,
@@ -324,7 +324,7 @@ fn test_aes_cbc_encrypt_decrypt_incorrect_key_id() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     20,
                     DdiAesOp::Encrypt,
                     MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -340,7 +340,7 @@ fn test_aes_cbc_encrypt_decrypt_incorrect_key_id() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     20,
                     DdiAesOp::Decrypt,
                     MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -357,7 +357,7 @@ fn test_aes_cbc_encrypt_decrypt_incorrect_key_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_cbc_encrypt_decrypt_128() {
     ddi_dev_test(
         common_setup,
@@ -375,7 +375,7 @@ fn test_aes_cbc_encrypt_decrypt_128() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_aes_128,
                     DdiAesOp::Encrypt,
                     MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -388,7 +388,7 @@ fn test_aes_cbc_encrypt_decrypt_128() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_aes_128,
                     DdiAesOp::Decrypt,
                     MborByteArray::new(resp.data.msg.data_take(), resp.data.msg.len())
@@ -408,7 +408,7 @@ fn test_aes_cbc_encrypt_decrypt_128() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_aes_128,
                     DdiAesOp::Encrypt,
                     MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -421,7 +421,7 @@ fn test_aes_cbc_encrypt_decrypt_128() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_aes_128,
                     DdiAesOp::Decrypt,
                     MborByteArray::new(resp.data.msg.data_take(), resp.data.msg.len())
@@ -439,7 +439,7 @@ fn test_aes_cbc_encrypt_decrypt_128() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_cbc_encrypt_decrypt_192() {
     ddi_dev_test(
         common_setup,
@@ -457,7 +457,7 @@ fn test_aes_cbc_encrypt_decrypt_192() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_aes_192,
                     DdiAesOp::Encrypt,
                     MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -470,7 +470,7 @@ fn test_aes_cbc_encrypt_decrypt_192() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_aes_192,
                     DdiAesOp::Decrypt,
                     MborByteArray::new(resp.data.msg.data_take(), resp.data.msg.len())
@@ -489,7 +489,7 @@ fn test_aes_cbc_encrypt_decrypt_192() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_aes_192,
                     DdiAesOp::Encrypt,
                     MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -502,7 +502,7 @@ fn test_aes_cbc_encrypt_decrypt_192() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_aes_192,
                     DdiAesOp::Decrypt,
                     MborByteArray::new(resp.data.msg.data_take(), resp.data.msg.len())
@@ -520,7 +520,7 @@ fn test_aes_cbc_encrypt_decrypt_192() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_cbc_encrypt_decrypt_256() {
     ddi_dev_test(
         common_setup,
@@ -538,7 +538,7 @@ fn test_aes_cbc_encrypt_decrypt_256() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_aes_256,
                     DdiAesOp::Encrypt,
                     MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -550,7 +550,7 @@ fn test_aes_cbc_encrypt_decrypt_256() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_aes_256,
                     DdiAesOp::Decrypt,
                     MborByteArray::new(resp.data.msg.data_take(), resp.data.msg.len())
@@ -569,7 +569,7 @@ fn test_aes_cbc_encrypt_decrypt_256() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_aes_256,
                     DdiAesOp::Encrypt,
                     MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -582,7 +582,7 @@ fn test_aes_cbc_encrypt_decrypt_256() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id_aes_256,
                     DdiAesOp::Decrypt,
                     MborByteArray::new(resp.data.msg.data_take(), resp.data.msg.len())
@@ -599,7 +599,7 @@ fn test_aes_cbc_encrypt_decrypt_256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_cbc_iv_chaining_encrypt_then_decrypt() {
     ddi_dev_test(
         common_setup,
@@ -624,7 +624,7 @@ fn test_aes_cbc_iv_chaining_encrypt_then_decrypt() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_aes_128,
                 DdiAesOp::Encrypt,
                 MborByteArray::new(msg_data1, 16).expect("failed to create byte array"),
@@ -637,7 +637,7 @@ fn test_aes_cbc_iv_chaining_encrypt_then_decrypt() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_aes_128,
                 DdiAesOp::Encrypt,
                 MborByteArray::new(msg_data2, 16).expect("failed to create byte array"),
@@ -663,7 +663,7 @@ fn test_aes_cbc_iv_chaining_encrypt_then_decrypt() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_aes_128,
                 DdiAesOp::Decrypt,
                 MborByteArray::new(combined_encrypted, 32).expect("failed to create byte array"),
@@ -679,7 +679,7 @@ fn test_aes_cbc_iv_chaining_encrypt_then_decrypt() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_cbc_encrypt_then_iv_chaining_decrypt() {
     ddi_dev_test(
         common_setup,
@@ -698,7 +698,7 @@ fn test_aes_cbc_encrypt_then_iv_chaining_decrypt() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_aes_128,
                 DdiAesOp::Encrypt,
                 MborByteArray::new(msg_data, msg_len).expect("failed to create byte array"),
@@ -716,7 +716,7 @@ fn test_aes_cbc_encrypt_then_iv_chaining_decrypt() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_aes_128,
                 DdiAesOp::Decrypt,
                 MborByteArray::new(resp_data1, 16).expect("failed to create byte array"),
@@ -729,7 +729,7 @@ fn test_aes_cbc_encrypt_then_iv_chaining_decrypt() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_aes_128,
                 DdiAesOp::Decrypt,
                 MborByteArray::new(resp_data2, 16).expect("failed to create byte array"),

@@ -59,7 +59,7 @@ pub fn fuzz_ddi_rsa_mod_exp(input: FuzzInput) {
     };
 
     let cmdreq_data = input.cmdreq_data;
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    let rev = Some(fuzz_api_rev());
     let mut key_id = cmdreq_data.key_id;
     let key_size = input.key_size as usize;
 

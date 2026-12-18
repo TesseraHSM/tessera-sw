@@ -23,7 +23,7 @@ pub fn setup(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str) -> u16 
     session_id
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_part_prov_test_provisioning() {
     ddi_dev_test(setup, common_cleanup, |dev, ddi, path, _session_id| {
         if get_device_kind(dev) != DdiDeviceKind::Physical {
@@ -37,7 +37,7 @@ fn test_part_prov_test_provisioning() {
 
         let mut bk3 = vec![0u8; 48];
         Rng::rand_bytes(&mut bk3).unwrap();
-        let masked_bk3 = helper_get_or_init_bk3(&dev);
+        let masked_bk3 = helper_get_or_init_bk3(&dev, Some(selected_api_rev()));
 
         assert!(verify_iv_not_default_from_masked_key(masked_bk3.as_slice()).unwrap_or(false));
 
@@ -61,7 +61,7 @@ fn test_part_prov_test_provisioning() {
         let resp = helper_open_session(
             &dev,
             None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             encrypted_credential,
             pub_key,
         );
@@ -71,7 +71,7 @@ fn test_part_prov_test_provisioning() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_part_prov_test_lm() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -115,7 +115,7 @@ fn test_part_prov_test_lm() {
             let resp = helper_open_session(
                 &setup_dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -126,7 +126,7 @@ fn test_part_prov_test_lm() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_part_prov_fail_then_succeed() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -197,7 +197,7 @@ fn test_part_prov_fail_then_succeed() {
             let resp = helper_open_session(
                 &setup_dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );

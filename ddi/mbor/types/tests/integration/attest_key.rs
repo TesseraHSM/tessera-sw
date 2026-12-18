@@ -13,7 +13,7 @@ use x509::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_ecc_signing_key() {
     ddi_dev_test(
         common_setup,
@@ -37,7 +37,7 @@ fn test_attest_ecc_signing_key() {
             let result = helper_attest_key_cmd(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 report_data,
                 private_key_id,
             );
@@ -103,7 +103,7 @@ fn test_attest_ecc_signing_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_ecc_seed_key() {
     ddi_dev_test(
         common_setup,
@@ -127,7 +127,7 @@ fn test_attest_ecc_seed_key() {
             let result = helper_attest_key_cmd(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 report_data,
                 private_key_id,
             );
@@ -193,7 +193,7 @@ fn test_attest_ecc_seed_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_rsa_unwrapping_key() {
     ddi_dev_test(
         common_setup,
@@ -212,7 +212,7 @@ fn test_attest_rsa_unwrapping_key() {
             let result = helper_attest_key_cmd(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 report_data,
                 private_key_id,
             );
@@ -274,7 +274,7 @@ fn test_attest_rsa_unwrapping_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_rsa_decryption_key() {
     ddi_dev_test(
         common_setup,
@@ -293,7 +293,7 @@ fn test_attest_rsa_decryption_key() {
             let result = helper_attest_key_cmd(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 report_data,
                 private_key_id,
             );
@@ -355,7 +355,7 @@ fn test_attest_rsa_decryption_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_masked_key_rsa_2k_no_crt_der_import() {
     ddi_dev_test(
         common_setup,
@@ -366,7 +366,7 @@ fn test_attest_masked_key_rsa_2k_no_crt_der_import() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_masked_key_rsa_3k_no_crt_der_import() {
     ddi_dev_test(
         common_setup,
@@ -377,7 +377,7 @@ fn test_attest_masked_key_rsa_3k_no_crt_der_import() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_masked_key_rsa_4k_no_crt_der_import() {
     ddi_dev_test(
         common_setup,
@@ -388,7 +388,7 @@ fn test_attest_masked_key_rsa_4k_no_crt_der_import() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_masked_key_rsa_2k_der_import() {
     ddi_dev_test(
         common_setup,
@@ -399,7 +399,7 @@ fn test_attest_masked_key_rsa_2k_der_import() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_masked_key_rsa_3k_der_import() {
     ddi_dev_test(
         common_setup,
@@ -410,7 +410,7 @@ fn test_attest_masked_key_rsa_3k_der_import() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_masked_key_rsa_4k_der_import() {
     ddi_dev_test(
         common_setup,
@@ -421,7 +421,7 @@ fn test_attest_masked_key_rsa_4k_der_import() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_aes_key() {
     ddi_dev_test(
         common_setup,
@@ -439,7 +439,7 @@ fn test_attest_aes_key() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -450,7 +450,7 @@ fn test_attest_aes_key() {
             let result = helper_attest_key_cmd(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 report_data,
                 key_id,
             );
@@ -488,7 +488,7 @@ fn test_attest_aes_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_aes_xts_bulk_key() {
     ddi_dev_test(
         common_setup,
@@ -506,7 +506,7 @@ fn test_attest_aes_xts_bulk_key() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::AesXtsBulk256,
                 key_props,
             );
@@ -517,7 +517,7 @@ fn test_attest_aes_xts_bulk_key() {
             let result = helper_attest_key_cmd(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 report_data,
                 key_id,
             );
@@ -554,7 +554,7 @@ fn test_attest_aes_xts_bulk_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_hmac_key() {
     ddi_dev_test(
         common_setup,
@@ -573,7 +573,7 @@ fn test_attest_hmac_key() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -587,7 +587,7 @@ fn test_attest_hmac_key() {
             let result = helper_attest_key_cmd(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 report_data,
                 hmac_key_id,
             );
@@ -625,7 +625,7 @@ fn test_attest_hmac_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_secret_key() {
     ddi_dev_test(
         common_setup,
@@ -641,7 +641,7 @@ fn test_attest_secret_key() {
             let (priv_key_id1, _, _, _, pub_key2, pub_key2_len) = helper_create_ecc_key_pairs(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
             );
 
@@ -649,7 +649,7 @@ fn test_attest_secret_key() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -667,7 +667,7 @@ fn test_attest_secret_key() {
             let result = helper_attest_key_cmd(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 report_data,
                 secret_key_id,
             );
@@ -720,7 +720,7 @@ fn assert_derived_aes_attestation(
     let result = helper_attest_key_cmd(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         report_data,
         aes_key_id,
     );
@@ -757,7 +757,7 @@ fn assert_derived_aes_attestation(
     }
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_hkdf_derived_aes_key() {
     ddi_dev_test(
         common_setup,
@@ -777,7 +777,7 @@ fn test_attest_hkdf_derived_aes_key() {
             let resp = helper_hkdf_derive(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 secret_key_id,
                 DdiHashAlgorithm::Sha256,
                 None,
@@ -794,7 +794,7 @@ fn test_attest_hkdf_derived_aes_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_kbkdf_derived_aes_key() {
     ddi_dev_test(
         common_setup,
@@ -814,7 +814,7 @@ fn test_attest_kbkdf_derived_aes_key() {
             let resp = helper_kbkdf_derive(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 secret_key_id,
                 DdiHashAlgorithm::Sha256,
                 None,
@@ -840,7 +840,7 @@ pub(crate) fn helper_get_cert_chain(dev: &mut <DdiTest as Ddi>::Dev) -> Vec<Vec<
     //    cert id is 0 to num_certs - 1.
     // 3. Gets the partition id cert using DDI command GetCertificate which is the last cert in the chain
 
-    let result = helper_get_cert_chain_info(dev);
+    let result = helper_get_cert_chain_info(dev, Some(selected_api_rev()));
     assert!(result.is_ok(), "result {:?}", result);
 
     let resp = result.unwrap();
@@ -848,7 +848,7 @@ pub(crate) fn helper_get_cert_chain(dev: &mut <DdiTest as Ddi>::Dev) -> Vec<Vec<
 
     let mut cert_chain: Vec<Vec<u8>> = Vec::with_capacity(num_certs as usize);
     for i in 0..num_certs {
-        let result = helper_get_certificate(dev, i);
+        let result = helper_get_certificate(dev, Some(selected_api_rev()), i);
         assert!(result.is_ok(), "result {:?}", result);
 
         let resp = result.unwrap();
@@ -876,7 +876,7 @@ fn import_rsa_key(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> (u16, Vec
     let result = helper_rsa_unwrap(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         unwrap_key_id,
         MborByteArray::new(der, der_len).expect("failed to create byte array"),
         DdiKeyClass::Rsa,
@@ -1115,7 +1115,7 @@ fn test_attest_rsa_der_import(
     let result = helper_attest_key_cmd(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         report_data,
         key_id_priv,
     );
@@ -1135,7 +1135,7 @@ fn test_attest_rsa_der_import(
     let resp = helper_get_new_key_id_from_unmask(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         key_id_priv,
         masked_key,
     );
@@ -1146,7 +1146,7 @@ fn test_attest_rsa_der_import(
     let result = helper_attest_key_cmd(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         new_report_data,
         new_key_id,
     );

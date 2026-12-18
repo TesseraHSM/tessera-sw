@@ -37,13 +37,13 @@ fn try_open_session_with_pin(
     helper_open_session(
         &login_dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         encrypted_credential,
         pub_key,
     )
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_smoke() {
     ddi_dev_test(
         common_setup,
@@ -54,7 +54,7 @@ fn test_change_pin_smoke() {
             let resp = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_pin,
                 pub_key,
             )
@@ -91,7 +91,7 @@ fn test_change_pin_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_change_pin_tampered_pin_smoke() {
     ddi_dev_test(
         common_setup,
@@ -106,7 +106,7 @@ fn test_change_pin_tampered_pin_smoke() {
             let err = helper_change_pin(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_pin,
                 pub_key,
             )
