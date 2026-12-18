@@ -46,14 +46,13 @@ use tsra_ddi_mbor_test_hooks::RNG_HW_FAILURE_RCT;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_FIPS_VALIDATION_HOOKS;
 use tsra_ddi_mbor_types::*;
 
-const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
 const TEST_NUMBER_VAR: &str = "RNG_HW_FAILURE_TEST_NUMBER";
 const VALID_RNG_HW_FAILURE_SELECTORS: [u32; 2] = [RNG_HW_FAILURE_APT, RNG_HW_FAILURE_RCT];
 /// Selectors the firmware must reject with `InvalidArg`: the first value past
 /// the valid range and the maximum value.
 const INVALID_RNG_HW_FAILURE_SELECTORS: [u32; 2] = [RNG_HW_FAILURE_RCT + 1, u32::MAX];
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn trigger_rng_hw_failure() {
     // Validate before the harness so a skipped run never erases the device.
     let Ok(input) = env::var(TEST_NUMBER_VAR) else {
@@ -75,7 +74,7 @@ fn trigger_rng_hw_failure() {
             let rng_test_id = read_rng_hw_failure_test_env_variable(TEST_NUMBER_VAR)
                 .expect("RNG_HW_FAILURE_TEST_NUMBER validated before setup");
 
-            let resp = helper_close_session(dev, Some(session_id), Some(REV));
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "{:?}", resp);
 
             send_rng_hw_failure_request(path.to_string(), rng_test_id);
@@ -92,7 +91,7 @@ fn rng_hw_failure_cleanup(
     session_to_close: Option<u16>,
 ) {
     if let Some(session_id) = session_to_close {
-        let _ = helper_close_session(dev, Some(session_id), Some(REV));
+        let _ = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
     }
     if let Ok(cleanup_dev) = ddi.open_dev(path) {
         if let Err(err) = cleanup_dev.erase() {
@@ -129,7 +128,7 @@ fn validate_rng_hw_failure_test_number() {
     assert!(parse_rng_hw_failure_test_number("invalid").is_err());
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn trigger_rng_hw_failure_invalid_selector() {
     ddi_dev_test(
         common_setup,
@@ -143,6 +142,7 @@ fn trigger_rng_hw_failure_invalid_selector() {
                 let resp = helper_test_action_cmd(
                     dev,
                     session_id,
+                    Some(selected_api_rev()),
                     TestActionRequest::TriggerRngHwFailure(selector),
                 );
                 assert!(
@@ -160,13 +160,20 @@ fn send_rng_hw_failure_request(device_path: String, test: u32) {
 
     let (encrypted_credential, pub_key) =
         encrypt_userid_pin_for_open_session(&dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
-    let resp = helper_open_session(&dev, None, Some(REV), encrypted_credential, pub_key);
+    let resp = helper_open_session(
+        &dev,
+        None,
+        Some(selected_api_rev()),
+        encrypted_credential,
+        pub_key,
+    );
     assert!(resp.is_ok(), "{:?}", resp);
     let session_id = resp.unwrap().hdr.sess_id.unwrap();
 
     let resp = helper_test_action_cmd(
         &dev,
         session_id,
+        Some(selected_api_rev()),
         TestActionRequest::TriggerRngHwFailure(test),
     );
     assert!(resp.is_ok(), "resp {:?}", resp);
