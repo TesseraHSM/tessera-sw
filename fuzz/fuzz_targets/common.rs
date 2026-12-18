@@ -4,6 +4,7 @@
 //! Shared types and helpers for TBOR fuzz targets.
 
 #![allow(dead_code)]
+#![allow(clippy::unwrap_used)]
 
 // Starts a private in-process DDI sock server before the fuzzer's `main`;
 // libFuzzer `-jobs`/`-fork` workers each get their own.
@@ -117,8 +118,8 @@ pub fn import_rsa_private_key(
         .pub_key;
     assert_eq!(unwrapping_key.len(), 260);
     let mut public_key_be = Vec::with_capacity(unwrapping_key.len());
-    public_key_be.extend(unwrapping_key[..256].iter().rev());
-    public_key_be.extend(unwrapping_key[256..].iter().rev());
+    public_key_be.extend(dev_rev(&unwrapping_key[..256]));
+    public_key_be.extend(dev_rev(&unwrapping_key[256..]));
     let public_key =
         RsaPublicKey::from_hsm_bytes(&public_key_be).expect("parse unwrapping public key");
 
@@ -129,7 +130,7 @@ pub fn import_rsa_private_key(
         &kek,
     )
     .expect("RSA-OAEP wrap AES key");
-    encrypted_kek.reverse();
+    dev_rev_in_place(&mut encrypted_kek);
     let kek = AesKey::from_bytes(&kek).expect("construct AES key-encryption key");
     let encrypted_private_key =
         Encrypter::encrypt_vec(&mut AesKeyWrapPadAlgo::default(), &kek, &private_der)
@@ -404,7 +405,7 @@ pub const FUZZ_REQ_BUF_SIZE: usize =
 pub const FUZZ_RESP_BUF_SIZE: usize =
     RESP_HEADER_LEN + MAX_TOC_ENTRIES * TOC_ENTRY_LEN + MAX_DATA_SIZE;
 
-static mut DEVICE_DISPLAY: bool = false;
+static DEVICE_DISPLAY: std::sync::Once = std::sync::Once::new();
 
 pub fn common_fuzz_test(test: &dyn Fn(&TestCtx, &str)) {
     let ddi = DdiTest::default();
@@ -415,20 +416,21 @@ pub fn common_fuzz_test(test: &dyn Fn(&TestCtx, &str)) {
 
     let path = match std::env::var("FUZZ_DEVICE") {
         Ok(path) => path,
-        Err(_) => dev_infos.first().unwrap().path.clone(),
+        Err(_) => dev_infos
+            .first()
+            .expect("first entry should be present")
+            .path
+            .clone(),
     };
 
     // Display all device paths and the selected device path if it hasn't been
     // displayed yet.
-    unsafe {
-        if !DEVICE_DISPLAY {
-            for dev_info in &dev_infos {
-                println!("Found device: {}", dev_info.path);
-            }
-            println!("Selected device: {}", path);
-            DEVICE_DISPLAY = true;
+    DEVICE_DISPLAY.call_once(|| {
+        for dev_info in &dev_infos {
+            println!("Found device: {}", dev_info.path);
         }
-    }
+        println!("Selected device: {}", path);
+    });
 
     let ctx = TestCtx::new_primary_with_path(&path);
 

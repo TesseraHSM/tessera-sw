@@ -430,6 +430,8 @@ impl HsmMlKem for StdHsmPal {
 }
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use tokio::runtime::Handle;
     use tsra_crypto::HashAlgo;
     use tsra_crypto::Hasher;
