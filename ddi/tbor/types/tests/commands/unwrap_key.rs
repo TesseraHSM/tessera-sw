@@ -394,8 +394,9 @@ fn unwrap_key_hmac_key_length_bounds() {
 }
 
 /// The requests reported in issue #272: a 1-byte HMAC-SHA-384 key (session
-/// scope, OAEP SHA-1) and a 31-byte HMAC-SHA-512 key with invalid scope `0`
-/// are both rejected for their length, before the scope is checked.
+/// scope, OAEP SHA-1) and a 31-byte HMAC-SHA-512 key (invalid scope `0`,
+/// OAEP SHA-384) are both rejected for their length, before the scope is
+/// checked.
 #[test(api_rev_at_least(1, 1))]
 fn unwrap_key_hmac_length_checked_before_scope() {
     let ctx = TestCtx::new();
@@ -415,8 +416,8 @@ fn unwrap_key_hmac_length_checked_before_scope() {
             KEY_CLASS_HMAC_SHA512,
             31,
             0,
-            HASH_ALGO_SHA256,
-            HashAlgo::sha256(),
+            HASH_ALGO_SHA384,
+            HashAlgo::sha384(),
         ),
     ] {
         let req = TborUnwrapKeyReq {
