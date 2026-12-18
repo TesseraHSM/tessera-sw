@@ -17,7 +17,7 @@
 //! * AES-XTS key — a 64-byte `K1 ‖ K2` imports as `AesXts512`; wrong
 //!   lengths, equal halves, and non-cipher usage are rejected.
 //! * HMAC key — the recovered key's kind is `VarLenHmacSha256` and it
-//!   carries no public key.  (Using the recovered key via `Hmac` to
+//!   carries no public key; each HMAC class enforces its key-length range.  (Using the recovered key via `Hmac` to
 //!   compute a MAC is exercised by the HMAC command's own emu tests,
 //!   which build on this command.)
 //! * ECC P-256 — PKCS#8 decode and public-key re-derivation.
@@ -365,6 +365,30 @@ fn unwrap_key_hmac() {
         resp.masked_key.iter().any(|&b| b != 0),
         "masked HMAC key must not be all-zero",
     );
+}
+
+/// Every HMAC class accepts its exact `[min, max]` key-length bounds and
+/// rejects lengths just outside them, on every platform.
+#[test]
+fn unwrap_key_hmac_key_length_bounds() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let usage = KEY_USAGE_SIGN | KEY_USAGE_VERIFY;
+    let key: Vec<u8> = (1..=129u8).collect();
+
+    for (class, min, max) in [
+        (KEY_CLASS_HMAC_SHA256, 32, 64),
+        (KEY_CLASS_HMAC_SHA384, 48, 128),
+        (KEY_CLASS_HMAC_SHA512, 64, 128),
+    ] {
+        for len in [min, max] {
+            unwrap(&ctx, sid, class, &key[..len]);
+        }
+        for len in [1, min - 1, max + 1] {
+            let req = unwrap_req(&ctx, sid, class, usage, &key[..len]);
+            ctx.expect_fw_reject(&req, TborStatus::InvalidKeyLength);
+        }
+    }
 }
 
 #[test]

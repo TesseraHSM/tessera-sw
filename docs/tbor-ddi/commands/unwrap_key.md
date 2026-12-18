@@ -46,6 +46,8 @@ validates against the class:
 - `Ecc` → PKCS#8 DER ECC private key; `sign`+`verify` or `derive`.
 - `HmacSha256` / `HmacSha384` / `HmacSha512` → raw variable-length HMAC
   key stored as the matching `VarLenHmacSha*` vault kind; `sign`+`verify`.
+  The key length must be 32–64 B (SHA-256), 48–128 B (SHA-384), or
+  64–128 B (SHA-512), the same ranges `HmacGenerateKey` accepts.
 
 `sign`+`verify` and `encrypt`+`decrypt` are matched pairs and exactly one
 usage group may be set; any invalid pairing, multi-usage request, or usage
@@ -119,6 +121,7 @@ keys).
 | `UnsupportedKeyScope` | The requested scope has no masking key yet (`Ephemeral` / `Local` before `PartFinal`, or `SecurityDomain` before `CreateSD`) |
 | `UnsupportedCmd` | An unknown `key_class` discriminant |
 | `InvalidPermissions` | The requested `key_usage` is an invalid pairing, sets more than one usage group, or is not permitted for `key_class` |
+| `InvalidKeyLength` | The recovered HMAC key's length is outside the range for its `key_class` |
 | `PendingKeyGeneration` | The partition's unwrapping key is still being generated; call `GetUnwrappingKey` and retry |
 | `RsaUnwrapInvalidRequest` | The wrapped blob is shorter than the modulus-sized OAEP segment |
 | `RsaUnwrapInvalidKek` | The recovered KEK has an invalid length |

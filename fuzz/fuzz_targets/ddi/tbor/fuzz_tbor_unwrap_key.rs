@@ -181,6 +181,16 @@ fn asymmetric_material(class: u8, size: usize) -> Material {
     }
 }
 
+/// Valid key lengths for an HMAC `class`; `None` for non-HMAC classes.
+fn hmac_key_len_range(class: u8) -> Option<std::ops::RangeInclusive<usize>> {
+    match class {
+        KEY_CLASS_HMAC_SHA256 => Some(32..=64),
+        KEY_CLASS_HMAC_SHA384 => Some(48..=128),
+        KEY_CLASS_HMAC_SHA512 => Some(64..=128),
+        _ => None,
+    }
+}
+
 /// Build valid imported plaintext, varying every supported class and key size.
 fn valid_material(input: &Input<'_>, class: u8) -> Material {
     let size = usize::from(input.byte(2) % 3);
@@ -331,7 +341,11 @@ fn build_case(input: &Input<'_>, session_id: u16, public: &RsaPublicKey) -> Case
         class = KEY_CLASS_AES;
     }
     let mut material = valid_material(input, class);
-    let mut crypto = Ok(());
+    // Key decode rejects HMAC material outside the SHA variant's length range.
+    let mut crypto = match hmac_key_len_range(class) {
+        Some(range) if !range.contains(&material.bytes.len()) => Err(TborStatus::InvalidKeyLength),
+        _ => Ok(()),
+    };
     if scenario == Scenario::Material {
         match class {
             KEY_CLASS_AES => {
@@ -367,7 +381,7 @@ fn build_case(input: &Input<'_>, session_id: u16, public: &RsaPublicKey) -> Case
         } else if !matches!(len, 16 | 24 | 32) {
             Err(TborStatus::AesInvalidKeyLength)
         } else {
-            Ok(())
+            crypto
         };
     }
     let payload_kek = if matches!(kek_bytes.len(), 16 | 24 | 32) {
@@ -600,12 +614,6 @@ fn assert_success(ctx: &TestCtx, case: &Case) {
             masked_key: resp.masked_key,
             msg: req.key_label.clone(),
         };
-        // Unwrap accepts nonempty HMAC material beyond Hmac's envelope bounds.
-        if !(MASKED_HMAC_KEY_MIN_LEN..=MASKED_HMAC_KEY_MAX_LEN).contains(&mac_req.masked_key.len())
-        {
-            ctx.expect_fw_reject(&mac_req, TborStatus::TborInvalidFixedLength);
-            return;
-        }
         let actual = ctx
             .tbor(&mac_req)
             .expect("imported HMAC key must be usable");
