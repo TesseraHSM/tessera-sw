@@ -43,7 +43,7 @@ fn helper_get_session_encryption_key_with_sig_verify(
     Ok(resp)
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_with_session() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _session_id| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
@@ -61,33 +61,30 @@ fn test_get_session_encryption_key_with_session() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_verify() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _session_id| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
 
-        let resp =
-            helper_get_session_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+        let resp = helper_get_session_encryption_key(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_ok(), "resp: {:?}", resp);
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_twice() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _session_id| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
 
-        let resp =
-            helper_get_session_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+        let resp = helper_get_session_encryption_key(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_ok(), "resp: {:?}", resp);
         let resp_data = resp.unwrap().data;
         let session_encrypt_pub_key = resp_data.pub_key;
         let session_encrypt_nonce = resp_data.nonce;
 
-        let resp =
-            helper_get_session_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+        let resp = helper_get_session_encryption_key(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_ok(), "resp: {:?}", resp);
 
@@ -100,7 +97,7 @@ fn test_get_session_encryption_key_twice() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_multi_threaded_stress() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, path, _session_id| {
         let thread_count = 128;
@@ -138,24 +135,20 @@ fn test_get_session_encryption_key_thread_fn(
     let ddi = DdiTest::default();
     let mut dev = ddi.open_dev(device_path.as_str()).unwrap();
 
-    let resp = helper_get_session_encryption_key_with_sig_verify(
-        &mut dev,
-        None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
-    );
+    let resp =
+        helper_get_session_encryption_key_with_sig_verify(&mut dev, None, Some(selected_api_rev()));
 
     assert!(resp.is_ok(), "resp: {:?}", resp);
     let resp = resp.unwrap();
     (resp.data.pub_key.der.data().to_vec(), resp.data.nonce)
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_changes_after_reset() {
     ddi_dev_test(setup, common_cleanup, |dev, ddi, path, _session_id| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
 
-        let resp =
-            helper_get_session_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+        let resp = helper_get_session_encryption_key(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_ok(), "resp: {:?}", resp);
         let resp = resp.unwrap();
@@ -167,8 +160,7 @@ fn test_get_session_encryption_key_changes_after_reset() {
         common_cleanup(dev, ddi, path, None);
 
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
-        let resp =
-            helper_get_session_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+        let resp = helper_get_session_encryption_key(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_ok(), "resp: {:?}", resp);
         let resp = resp.unwrap();
@@ -184,11 +176,10 @@ fn test_get_session_encryption_key_changes_after_reset() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_without_establish_cred() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _session_id| {
-        let resp =
-            helper_get_session_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+        let resp = helper_get_session_encryption_key(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_err(), "resp: {:?}", resp);
 
@@ -201,7 +192,7 @@ fn test_get_session_encryption_key_without_establish_cred() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_with_session_with_sig_verify() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _session_id| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
@@ -219,42 +210,33 @@ fn test_get_session_encryption_key_with_session_with_sig_verify() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_verify_with_sig_verify() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _session_id| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
 
-        let resp = helper_get_session_encryption_key_with_sig_verify(
-            dev,
-            None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
-        );
+        let resp =
+            helper_get_session_encryption_key_with_sig_verify(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_ok(), "resp: {:?}", resp);
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_twice_with_sig_verify() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _session_id| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
 
-        let resp = helper_get_session_encryption_key_with_sig_verify(
-            dev,
-            None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
-        );
+        let resp =
+            helper_get_session_encryption_key_with_sig_verify(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_ok(), "resp: {:?}", resp);
         let resp_data = resp.unwrap().data;
         let session_encrypt_pub_key = resp_data.pub_key;
         let session_encrypt_nonce = resp_data.nonce;
 
-        let resp = helper_get_session_encryption_key_with_sig_verify(
-            dev,
-            None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
-        );
+        let resp =
+            helper_get_session_encryption_key_with_sig_verify(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_ok(), "resp: {:?}", resp);
 
@@ -267,16 +249,13 @@ fn test_get_session_encryption_key_twice_with_sig_verify() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_changes_after_reset_with_sig_verify() {
     ddi_dev_test(setup, common_cleanup, |dev, ddi, path, _session_id| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
 
-        let resp = helper_get_session_encryption_key_with_sig_verify(
-            dev,
-            None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
-        );
+        let resp =
+            helper_get_session_encryption_key_with_sig_verify(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_ok(), "resp: {:?}", resp);
         let resp = resp.unwrap();
@@ -288,11 +267,8 @@ fn test_get_session_encryption_key_changes_after_reset_with_sig_verify() {
         common_cleanup(dev, ddi, path, None);
 
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
-        let resp = helper_get_session_encryption_key_with_sig_verify(
-            dev,
-            None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
-        );
+        let resp =
+            helper_get_session_encryption_key_with_sig_verify(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_ok(), "resp: {:?}", resp);
         let resp = resp.unwrap();
@@ -308,14 +284,11 @@ fn test_get_session_encryption_key_changes_after_reset_with_sig_verify() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_without_establish_cred_with_sig_verify() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _session_id| {
-        let resp = helper_get_session_encryption_key_with_sig_verify(
-            dev,
-            None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
-        );
+        let resp =
+            helper_get_session_encryption_key_with_sig_verify(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_err(), "resp: {:?}", resp);
 

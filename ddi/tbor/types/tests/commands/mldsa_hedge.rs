@@ -19,6 +19,7 @@
 
 use std::sync::OnceLock;
 
+use test_with_tracing::test;
 use tsra_crypto::HashAlgo;
 use tsra_crypto::Hasher;
 use tsra_crypto::ImportableKey;
@@ -142,7 +143,7 @@ fn expect_deterministic_rejected(ctx: &TestCtx, sid: u16, masked_key: &[u8], mu:
 /// signatures over the same `μ` differ, and both verify. A device that
 /// signed deterministically would still verify, so only the inequality
 /// catches it.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_hedged_signatures_differ() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -173,7 +174,7 @@ fn mldsa_sign_hedged_signatures_differ() {
 
 /// Deterministic signing gives the same signature every time, and it
 /// verifies.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_deterministic_signatures_repeat() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -204,7 +205,7 @@ fn mldsa_sign_deterministic_signatures_repeat() {
 }
 
 /// Values other than PKCS#11's three hedge types are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_rejects_unknown_hedge() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -220,7 +221,7 @@ fn mldsa_sign_rejects_unknown_hedge() {
 }
 
 /// Switching supported hedge modes preserves correct signing behavior.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_hedge_mode_switching() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -280,7 +281,7 @@ fn mldsa_sign_hedge_mode_switching() {
 }
 
 /// Repeated hedged signing produces distinct signatures without breaking verification.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_hedged_many_signatures_unique() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -314,7 +315,7 @@ fn mldsa_sign_hedged_many_signatures_unique() {
 }
 
 /// Different device-generated keys must not validate each other's signatures.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_hedge_cross_key_verification() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -346,7 +347,7 @@ fn mldsa_sign_hedge_cross_key_verification() {
 }
 
 /// Invalid hedge values do not corrupt the session or its signing key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_hedge_recovery_after_invalid_value() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -392,7 +393,7 @@ fn mldsa_sign_hedge_recovery_after_invalid_value() {
 }
 
 /// Invalid hedge requests do not prevent subsequent randomized signing.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_hedge_recovery_to_required() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -429,7 +430,7 @@ fn mldsa_sign_hedge_recovery_to_required() {
 }
 
 /// Each supported hedge mode signs the supplied mu rather than a previously used message.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_hedge_binds_message() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -481,7 +482,7 @@ fn mldsa_sign_hedge_binds_message() {
 }
 
 /// Every hedge mode rejects mu lengths other than MLDSA_MU_LEN.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_hedge_rejects_invalid_mu_lengths() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -517,7 +518,7 @@ fn mldsa_sign_hedge_rejects_invalid_mu_lengths() {
 }
 
 /// Signatures in every supported hedge mode are bound to the original context.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_hedge_context_binding() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -552,7 +553,7 @@ fn mldsa_sign_hedge_context_binding() {
 }
 
 /// Interleaved hedged operations leave deterministic signatures unchanged.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_deterministic_stable_after_many_hedged_calls() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -595,7 +596,7 @@ fn mldsa_sign_deterministic_stable_after_many_hedged_calls() {
 }
 
 /// Invalid hedge values do not prevent subsequent use of any supported mode.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_hedge_invalid_then_all_valid_modes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -625,7 +626,7 @@ fn mldsa_sign_hedge_invalid_then_all_valid_modes() {
 }
 
 /// Signing a second message does not alter the first deterministic signature.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_deterministic_message_interleaving() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -666,7 +667,7 @@ fn mldsa_sign_deterministic_message_interleaving() {
 }
 
 /// Deterministic signing either succeeds or is explicitly rejected, and required hedge still works.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_rejects_unsupported_deterministic_mode() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

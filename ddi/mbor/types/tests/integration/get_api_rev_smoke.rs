@@ -23,7 +23,7 @@ pub fn cleanup(
 ) {
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_api_rev() {
     ddi_dev_test(setup, cleanup, |dev, _ddi, _path, _| {
         let resp = helper_get_api_rev(dev, None, None).unwrap();
@@ -46,7 +46,7 @@ fn test_get_api_rev() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_api_rev_with_invalid_session() {
     ddi_dev_test(setup, cleanup, |dev, _ddi, _path, _| {
         let resp = helper_get_api_rev(dev, Some(0x50), None);
@@ -60,10 +60,10 @@ fn test_get_api_rev_with_invalid_session() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_api_rev_with_invalid_rev() {
     ddi_dev_test(setup, cleanup, |dev, _ddi, _path, _| {
-        let resp = helper_get_api_rev(dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+        let resp = helper_get_api_rev(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_err(), "resp {:?}", resp);
 

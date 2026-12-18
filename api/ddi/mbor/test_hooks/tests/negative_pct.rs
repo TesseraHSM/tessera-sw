@@ -439,6 +439,7 @@ fn arm_negative_pct_failure(
     let resp = helper_test_action_cmd(
         dev,
         session_id,
+        Some(REV),
         TestActionRequest::TriggerNegativePctFailure(DdiTestActionNegativePctFailureReqInfo {
             neg_pct_skip_cnt: skip,
             pct_kind: kind,

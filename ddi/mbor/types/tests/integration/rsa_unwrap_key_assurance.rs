@@ -65,7 +65,7 @@ fn check_import(
     want: Option<DdiStatus>,
     failures: &mut Vec<String>,
 ) {
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    let rev = Some(selected_api_rev());
     let wrapped = wrap_data(unwrap_pub_der.to_vec(), der);
     let result = helper_rsa_unwrap(
         dev,
@@ -130,7 +130,7 @@ fn run_import_matrix(
 
 /// ECC structure and private-value checks through MBOR `RsaUnwrap`: 6 valid
 /// ECC keys with 54 malformed variants.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn rsa_unwrap_ecc_structure_matrix() {
     ddi_dev_test(
         common_setup,
@@ -194,7 +194,7 @@ fn rsa_unwrap_ecc_structure_matrix() {
 
 /// RSA pairwise consistency tests through MBOR `RsaUnwrap`: 12 valid RSA keys
 /// with 36 malformed variants.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn rsa_unwrap_rsa_pct_matrix() {
     ddi_dev_test(
         common_setup,
@@ -242,7 +242,7 @@ fn rsa_unwrap_rsa_pct_matrix() {
 /// about 325 of them. This rejects 330 inconsistent RSA-4096 CRT keys in a row,
 /// then imports a valid one: if each rejection had leaked a stored key, the
 /// vault would have run out of space first.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn rsa_unwrap_rejected_imports_store_nothing() {
     ddi_dev_test(
         common_setup,

@@ -12,6 +12,7 @@
 //! external-`μ` vectors; compute `μ` on the device itself with `Hash`
 //! (SHAKE256); and pin the length of `μ`.
 
+use test_with_tracing::test;
 use tsra_crypto::testvectors::mldsa::MLDSA_EXTERNAL_MU_SIGVER_TEST_VECTORS;
 use tsra_crypto::ExportableKey;
 use tsra_crypto::HashAlgo;
@@ -159,7 +160,7 @@ fn device_mu(ctx: &TestCtx, session_id: u16, pub_key: &[u8]) -> Vec<u8> {
 
 /// A signature over `μ` is a pure signature over the message it was computed
 /// from: the host accepts it as one, and the device accepts it over `μ`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_sign_external_mu_verifies_as_pure() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -187,7 +188,7 @@ fn mldsa_sign_external_mu_verifies_as_pure() {
 /// A pure signature made by the host verifies on the device over the `μ` of
 /// its message; any change to `μ` breaks it, for the device's signatures
 /// too.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_verify_external_mu_accepts_pure_signatures() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -236,7 +237,7 @@ fn mldsa_verify_external_mu_accepts_pure_signatures() {
 /// NIST's external-`μ` verification vectors replay directly, since the
 /// public key travels on the wire; each passing one is replayed again with
 /// a flipped signature bit, which must be rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_external_mu_nist_acvp_vectors() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -267,7 +268,7 @@ fn mldsa_external_mu_nist_acvp_vectors() {
 /// The device can compute `μ` itself, with two SHAKE256 `Hash` calls: it
 /// matches the host's, and a signature over it is a pure signature over the
 /// message.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_external_mu_computed_on_device() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -299,7 +300,7 @@ fn mldsa_external_mu_computed_on_device() {
 
 /// `μ` is exactly 64 bytes; any other length fails to decode, on both
 /// commands.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_rejects_mu_of_the_wrong_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -369,7 +370,7 @@ fn assert_external_mu_round_trip(
 
 /// Changing either the message or context changes `mu` and invalidates
 /// the original signature, without changing the verification public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_external_mu_binds_message_and_context() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -399,7 +400,7 @@ fn mldsa_external_mu_binds_message_and_context() {
 }
 
 /// Empty messages and binary messages (including NUL) work in both paths.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_external_mu_empty_and_binary_messages() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -415,7 +416,7 @@ fn mldsa_external_mu_empty_and_binary_messages() {
 }
 
 /// Exercise the empty, one-byte and maximum 255-byte context encodings.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_external_mu_context_length_boundaries() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -433,7 +434,7 @@ fn mldsa_external_mu_context_length_boundaries() {
 
 /// Equal concatenations of context and message must still produce distinct
 /// representatives because the context length is part of the framing.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_external_mu_binds_context_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -456,7 +457,7 @@ fn mldsa_external_mu_binds_context_length() {
 
 /// `tr` binds the public key into `mu`, even for an identical message and
 /// context. Change only `mu` during verification, not the public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_external_mu_binds_public_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -487,7 +488,7 @@ fn mldsa_external_mu_binds_public_key() {
 
 /// Pin SHAKE256 absorption across its 136-byte rate boundary. With an empty
 /// context, `tr`, the domain byte and the context length occupy 66 bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_external_mu_shake256_rate_boundary() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -504,7 +505,7 @@ fn mldsa_external_mu_shake256_rate_boundary() {
 
 /// Extend the original wrong-length test to every parameter set and prove
 /// that both sign and verify still work after the decoder rejects the request.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_external_mu_wrong_lengths_all_parameter_sets() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
