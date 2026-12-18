@@ -10,7 +10,6 @@
 //! Run all of them with `cargo test --test rollback`, or one command's tests
 //! with a module filter such as `cargo test --test rollback aes::`.
 
-#[allow(clippy::unwrap_used)]
 #[path = "../common/mod.rs"]
 mod common;
 mod helper;

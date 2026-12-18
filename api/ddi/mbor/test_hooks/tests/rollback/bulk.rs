@@ -43,11 +43,8 @@ use tsra_ddi_mbor_types::*;
 use crate::common::*;
 use crate::helper;
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_aes_bulk_rollback() {
-    if !helper::api_rev_supported() {
-        return;
-    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -57,11 +54,8 @@ fn test_aes_bulk_rollback() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_hkdf_bulk_rollback() {
-    if !helper::api_rev_supported() {
-        return;
-    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -71,11 +65,8 @@ fn test_hkdf_bulk_rollback() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_kbkdf_bulk_rollback() {
-    if !helper::api_rev_supported() {
-        return;
-    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -85,11 +76,8 @@ fn test_kbkdf_bulk_rollback() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_bulk_rollback() {
-    if !helper::api_rev_supported() {
-        return;
-    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -99,11 +87,8 @@ fn test_rsa_unwrap_bulk_rollback() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_unmask_bulk_rollback() {
-    if !helper::api_rev_supported() {
-        return;
-    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
@@ -120,12 +105,10 @@ fn check_bulk_cases(
     setup_session_id: u16,
     op: DdiOp,
 ) {
-    if !helper::api_rev_supported()
-        || !has_test_capabilities(dev, setup_session_id, TEST_CAP_TSRA_TEST_HOOKS)
-    {
+    if !has_test_capabilities(dev, setup_session_id, TEST_CAP_TSRA_TEST_HOOKS) {
         return;
     }
-    let rev = helper::api_rev();
+    let rev = Some(selected_api_rev());
     let mut bulk_dev = ddi.open_dev(path).expect("open bulk session handle");
     let (credential, public) =
         encrypt_userid_pin_for_open_session(dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
@@ -197,7 +180,7 @@ fn prepare_input(
     size: DdiAesKeySize,
     keys: &mut Vec<u16>,
 ) -> BulkInput {
-    let rev = helper::api_rev();
+    let rev = Some(selected_api_rev());
     let empty = MborByteArray::from_slice(&[]).expect("empty input");
     let mut source_bulk_id = None;
     let (key_id, blob) = match op {
@@ -242,7 +225,7 @@ fn create_bulk_key(
     kind: DdiKeyType,
     input: &BulkInput,
 ) -> Result<(u16, u16), DdiError> {
-    let rev = helper::api_rev();
+    let rev = Some(selected_api_rev());
     let (key_id, bulk_id) = match op {
         DdiOp::AesGenerateKey => {
             let resp = helper_aes_generate(dev, Some(session_id), rev, size, bulk_properties())?;

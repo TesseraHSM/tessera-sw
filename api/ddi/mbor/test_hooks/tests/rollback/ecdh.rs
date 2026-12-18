@@ -30,22 +30,17 @@ use tsra_ddi_mbor_types::*;
 use crate::common::*;
 use crate::helper;
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecdh_with_rollback_after_exhaust_keys() {
-    if !helper::api_rev_supported() {
-        return;
-    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !helper::api_rev_supported()
-                || !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS)
-            {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
-            let rev = helper::api_rev();
+            let rev = Some(selected_api_rev());
             let mut input_keys = Vec::new();
             let mut secrets = Vec::new();
             let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {

@@ -25,18 +25,13 @@ use tsra_ddi_mbor_types::*;
 use crate::common::*;
 use crate::helper;
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_kbkdf_with_rollback_after_exhaust_keys() {
-    if !helper::api_rev_supported() {
-        return;
-    }
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !helper::api_rev_supported()
-                || !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS)
-            {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_TSRA_TEST_HOOKS) {
                 return;
             }
 
@@ -48,7 +43,7 @@ fn test_kbkdf_with_rollback_after_exhaust_keys() {
                     helper_kbkdf_derive(
                         dev,
                         Some(session_id),
-                        helper::api_rev(),
+                        Some(selected_api_rev()),
                         *key_id,
                         DdiHashAlgorithm::Sha256,
                         None,
