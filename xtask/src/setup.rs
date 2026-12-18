@@ -175,7 +175,9 @@ impl Xtask for Setup {
         // ignore failure in adding Clippy (pinned nightly)
         if add_clippy.run(ctx.clone()).is_ok() {
             // Check Clippy (pinned nightly) version
-            cmd!(sh, "cargo {toolchain} clippy --version").quiet().run()?;
+            cmd!(sh, "cargo {toolchain} clippy --version")
+                .quiet()
+                .run()?;
         }
 
         // Add Fmt (pinned nightly)
