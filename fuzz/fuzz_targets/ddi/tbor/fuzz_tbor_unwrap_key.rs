@@ -199,14 +199,18 @@ fn valid_material(input: &Input<'_>, class: u8) -> Material {
             return asymmetric_material(class, size);
         }
         KEY_CLASS_AES_XTS512 => (64, KEY_KIND_AES_XTS512),
-        KEY_CLASS_HMAC_SHA256 | KEY_CLASS_HMAC_SHA384 | KEY_CLASS_HMAC_SHA512 => (
-            [1, 16, 31, 32, 48, 64, 65, 128, 129, 256][usize::from(input.byte(2) % 10)],
-            [
-                KEY_KIND_VAR_LEN_HMAC_SHA256,
-                KEY_KIND_VAR_LEN_HMAC_SHA384,
-                KEY_KIND_VAR_LEN_HMAC_SHA512,
-            ][usize::from(class - KEY_CLASS_HMAC_SHA256)],
-        ),
+        KEY_CLASS_HMAC_SHA256 | KEY_CLASS_HMAC_SHA384 | KEY_CLASS_HMAC_SHA512 => {
+            let range = hmac_key_len_range(class).expect("HMAC class has a length range");
+            let (min, max) = (*range.start(), *range.end());
+            (
+                [min, min + 1, (min + max) / 2, max - 1, max][usize::from(input.byte(2) % 5)],
+                [
+                    KEY_KIND_VAR_LEN_HMAC_SHA256,
+                    KEY_KIND_VAR_LEN_HMAC_SHA384,
+                    KEY_KIND_VAR_LEN_HMAC_SHA512,
+                ][usize::from(class - KEY_CLASS_HMAC_SHA256)],
+            )
+        }
         _ => (
             [16, 24, 32][size],
             [KEY_KIND_AES128, KEY_KIND_AES192, KEY_KIND_AES256][size],
@@ -341,11 +345,7 @@ fn build_case(input: &Input<'_>, session_id: u16, public: &RsaPublicKey) -> Case
         class = KEY_CLASS_AES;
     }
     let mut material = valid_material(input, class);
-    // Key decode rejects HMAC material outside the SHA variant's length range.
-    let mut crypto = match hmac_key_len_range(class) {
-        Some(range) if !range.contains(&material.bytes.len()) => Err(TborStatus::InvalidKeyLength),
-        _ => Ok(()),
-    };
+    let mut crypto = Ok(());
     if scenario == Scenario::Material {
         match class {
             KEY_CLASS_AES => {
@@ -367,6 +367,13 @@ fn build_case(input: &Input<'_>, session_id: u16, public: &RsaPublicKey) -> Case
                 material.bytes[0] = 0;
                 crypto = Err(TborStatus::InvalidArg);
             }
+            KEY_CLASS_HMAC_SHA256 | KEY_CLASS_HMAC_SHA384 | KEY_CLASS_HMAC_SHA512 => {
+                let range = hmac_key_len_range(class).expect("HMAC class has a length range");
+                let len =
+                    [1, range.start() - 1, range.end() + 1, 256][usize::from(input.byte(21) % 4)];
+                material.bytes = input.bytes(len);
+                crypto = Err(TborStatus::InvalidKeyLength);
+            }
             _ => {}
         }
     }
@@ -381,7 +388,7 @@ fn build_case(input: &Input<'_>, session_id: u16, public: &RsaPublicKey) -> Case
         } else if !matches!(len, 16 | 24 | 32) {
             Err(TborStatus::AesInvalidKeyLength)
         } else {
-            crypto
+            Ok(())
         };
     }
     let payload_kek = if matches!(kek_bytes.len(), 16 | 24 | 32) {
@@ -451,6 +458,10 @@ fn build_case(input: &Input<'_>, session_id: u16, public: &RsaPublicKey) -> Case
             }
         }
         Scenario::Cleanup => [0, 5, 6, u8::MAX][usize::from(input.byte(6) % 4)],
+        // Mixed fault: an out-of-range HMAC length is rejected before the scope.
+        Scenario::Material if hmac_key_len_range(class).is_some() && input.byte(23) & 1 == 1 => {
+            [0, 5, 6, u8::MAX][usize::from(input.byte(6) % 4)]
+        }
         _ => match partition {
             0 => common::KEY_SCOPE_SESSION,
             1 => [
