@@ -36,7 +36,9 @@ use tsra_crypto::ExportableKey;
 use tsra_crypto::KeyGenerationOp;
 use tsra_crypto::RsaKeyOp;
 use tsra_crypto::RsaPrivateKey;
+use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_test_helpers::KeyAttestationReport;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::coord_sizes;
@@ -80,19 +82,26 @@ use crate::commands::unwrap_key::unwrap;
 fn rebound_caller_report(role: u8) {
     use tsra_session_ex_crypto::seal_key_report_auth;
 
-    let ctx = TestCtx::new();
-    let co = finalized_co_session(&ctx);
-    let (masked_key, public_key) = masked_sealing_key(&ctx, co.session_id, SCOPE_LOCAL);
-    let caller = if role == CO_PSK_ID {
-        co
+    let co_ctx = TestCtx::new();
+    let co = finalized_co_session(&co_ctx);
+    let (masked_key, public_key) = masked_sealing_key(&co_ctx, co.session_id, SCOPE_LOCAL);
+    // The driver allows one session per handle (`TSRA_MAX_SESSIONS_PER_FD =
+    // 1`), so a CU caller opens its session on its own handle.
+    let cu_ctx: TestCtx;
+    let (caller_ctx, caller) = if role == CO_PSK_ID {
+        (&co_ctx, co)
     } else {
-        let pending = ctx
+        cu_ctx = TestCtx::new_with_path(co_ctx.path());
+        let pending = cu_ctx
             .session_open_init(role, SessionSuite::EcdhP384)
             .expect("CU init");
-        ctx.session_open_finish(pending).expect("CU finish")
+        let cu = cu_ctx.session_open_finish(pending).expect("CU finish");
+        (&cu_ctx, cu)
     };
     let new_psk = [0xD5; 32];
-    ctx.psk_change(&caller, &new_psk).expect("rotate caller");
+    caller_ctx
+        .psk_change(&caller, &new_psk)
+        .expect("rotate caller");
     let mut request = TborKeyReportReq {
         session_id: caller.session_id,
         masked_key,
@@ -101,12 +110,14 @@ fn rebound_caller_report(role: u8) {
     };
     request.auth_envelope =
         seal_key_report_auth(&caller.param_key, &request).expect("authenticate report");
-    let response = ctx
+    let response = caller_ctx
         .tbor(&request)
         .expect("same-session report after rotation");
-    let decoded = verify_key_report(&ctx, &response.report, &public_key, &request.report_data);
+    let decoded = verify_key_report(&co_ctx, &response.report, &public_key, &request.report_data);
     assert_eq!(&decoded.app_uuid[..], &new_psk[..16]);
-    ctx.session_close(caller.session_id).expect("close caller");
+    caller_ctx
+        .session_close(caller.session_id)
+        .expect("close caller");
 }
 
 #[test(api_rev_at_least(1, 1))]
@@ -637,7 +648,7 @@ fn key_report_rejects_invalid_session() {
             masked_key,
             report_data: sample_report_data(),
         },
-        TborStatus::FileHandleSessionIdDoesNotMatch,
+        &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
     );
 }
 
@@ -1371,7 +1382,7 @@ fn imported_rsa_invalid_session_rejected(class: u8) {
             masked_key: masked_key.clone(),
             report_data,
         },
-        TborStatus::FileHandleSessionIdDoesNotMatch,
+        &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
     );
 
     // An invalid-session request must not affect the valid session.

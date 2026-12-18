@@ -21,7 +21,23 @@ which connection owns each session (`SessionOwner`); a connection may only
 submit TBOR/bulk operations against sessions it itself opened, so other
 clients' concurrent sessions are unaffected. An operation against a session
 owned by a different connection fails with `TRANSPORT_SESSION_NOT_OWNED`
-rather than succeeding or corrupting that session.
+rather than succeeding or corrupting that session. Like the device driver's
+per-handle bookkeeping, an in-session or close command (including the
+plaintext close) from a connection that holds no session fails with
+`TRANSPORT_NO_SESSION` instead. The client reports
+both as host-side errors, for TBOR and MBOR alike:
+`DdiStatus::FileHandleSessionIdDoesNotMatch` and
+`DdiStatus::FileHandleNoExistingSession` respectively.
+
+Two kinds of request always get `TRANSPORT_SESSION_NOT_OWNED` for a session
+the connection does not own, even when it holds no session at all:
+
+- A TBOR session reopen (a `SessionOpenInit` that names the session it
+  recovers), since a connection may send it before it holds one. An MBOR
+  `ReopenSession` is an in-session command, so it follows the rule above.
+- Bulk requests, which are checked separately: a session invalidated by a
+  reset gets `TRANSPORT_SESSION_NEEDS_RENEGOTIATION` instead. The device
+  driver's bulk path reports its own statuses.
 
 When a connection disconnects, only *its own* sessions are cleaned up (each is
 flush-closed), not the whole partition. An in-band `RequestFrame::Reset`
@@ -106,9 +122,11 @@ cargo run --release -p ddi_sock_server -- --api-rev 2_0 tcp://127.0.0.1:1234
 Revision 1.x selects Uno (64-byte command SQEs plus the 128-byte bulk queue);
 2.x selects Duo, whose 128-byte SQEs and 64-byte CQEs travel in the same
 32/16-dword fields that carry bulk entries on Uno. Duo sessions are owned by
-the connection whose `SessionOpenInit` created them; `TborSecure` and
-`FlushSession` submissions from other connections fail with
-`TRANSPORT_SESSION_NOT_OWNED`. An unsupported revision fails startup.
+the connection whose `SessionOpenInit` created them; `TborSecure`,
+`FlushSession` and unencrypted `SessionClose` submissions from other
+connections fail with
+`TRANSPORT_SESSION_NOT_OWNED` (or `TRANSPORT_NO_SESSION` when the connection
+holds no session). An unsupported revision fails startup.
 
 Clients identify the hosted device with an in-band `RequestFrame::Discover`,
 answered with its model and supported API revision range. `DdiSockDev` sends

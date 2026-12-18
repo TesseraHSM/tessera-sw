@@ -12,12 +12,12 @@
 //! [`tsra_ddi::TsraDdi::default`].
 
 use test_with_tracing::test;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::CO_PSK_ID;
 use tsra_ddi_tbor_types::tbor_int::U16;
 use tsra_ddi_tbor_types::TborApiRevReq;
-use tsra_ddi_tbor_types::TborStatus;
 
 /// The SDK API revision range the device model reports: Uno 1.0..=1.1,
 /// Duo 2.0..=2.0.
@@ -309,7 +309,7 @@ fn api_rev_works_after_failed_session_operation() {
         .session_close(u16::MAX)
         .expect_err("invalid session close should fail");
 
-    ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleNoExistingSession);
 
     let after_error = ctx
         .tbor(&TborApiRevReq::new())

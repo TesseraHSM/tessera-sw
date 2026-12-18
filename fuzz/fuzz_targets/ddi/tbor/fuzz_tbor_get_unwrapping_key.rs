@@ -18,7 +18,7 @@ use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi_interface::DdiError;
-use tsra_ddi_tbor_test_harness::assertions::assert_session_rejects;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -65,7 +65,7 @@ impl FuzzInput {
 #[derive(Debug)]
 enum Expected {
     Success,
-    Reject(TborStatus),
+    Reject(DdiError),
 }
 
 /// Predict the result in transport-before-dispatch order from established state.
@@ -75,11 +75,13 @@ fn expected_outcome(
     default_psk: bool,
 ) -> Expected {
     match bound_session_id {
-        None => Expected::Reject(TborStatus::SessionNotFound),
-        Some(bound) if request_session_id != bound => {
-            Expected::Reject(TborStatus::FileHandleSessionIdDoesNotMatch)
+        None => Expected::Reject(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession)),
+        Some(bound) if request_session_id != bound => Expected::Reject(DdiError::DdiStatus(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        )),
+        Some(_) if default_psk => {
+            Expected::Reject(DdiError::TborStatus(TborStatus::DefaultPskMustRotate))
         }
-        Some(_) if default_psk => Expected::Reject(TborStatus::DefaultPskMustRotate),
         Some(_) => Expected::Success,
     }
 }
@@ -139,7 +141,7 @@ fn check_request(
         }
         (Expected::Success, Err(DdiError::TborStatus(TborStatus::PendingKeyGeneration))) => None,
         (Expected::Reject(status), Err(err)) => {
-            assert_session_rejects(&err, ctx.device_status(&request, status));
+            ctx.assert_rejects(&request, &err, &status);
             None
         }
         (Expected::Success, Err(err)) => {

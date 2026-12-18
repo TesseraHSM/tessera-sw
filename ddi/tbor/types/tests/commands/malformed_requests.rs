@@ -10,6 +10,7 @@
 
 use test_with_tracing::test;
 use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_codec::EncodeError;
 use tsra_ddi_tbor_codec::RequestEncoder;
 use tsra_ddi_tbor_codec::MAX_TOC_ENTRIES;
@@ -177,7 +178,9 @@ impl TborOpReq for AllNoneReq {
 }
 
 /// Every command rejects an all-`none` request with a TBOR error status,
-/// and the session it was sent in stays usable.
+/// and the session it was sent in stays usable. On a device driver,
+/// SessionOpenInit is rejected first by the driver's one-session-per-handle
+/// limit, a host-side `DdiStatus`.
 #[test(api_rev_at_least(1, 1))]
 fn malformed_requests_for_every_command_are_rejected_and_session_survives() {
     let ctx = TestCtx::new();
@@ -188,16 +191,21 @@ fn malformed_requests_for_every_command_are_rejected_and_session_survives() {
             opcode,
             session_id: session.session_id,
         });
-        match result {
-            Err(DdiError::TborStatus(status)) => assert_ne!(
-                status.0, 0,
-                "opcode {opcode:#04x}: rejection carries a non-zero status"
-            ),
-            other => panic!(
-                "opcode {opcode:#04x}: expected a FW TBOR status rejection of an \
-                 all-none request, got {other:?}"
-            ),
-        }
+        // A driver allows one session per handle, so it rejects SessionOpenInit
+        // on this handle, which holds the CO session, before firmware sees it.
+        let host_rejected_open = opcode == TBOR_OP_SESSION_OPEN_INIT
+            && matches!(
+                result,
+                Err(DdiError::DdiStatus(
+                    DdiStatus::FileHandleSessionLimitReached
+                ))
+            );
+        assert!(
+            host_rejected_open
+                || matches!(result, Err(DdiError::TborStatus(status)) if status.0 != 0),
+            "opcode {opcode:#04x}: expected a non-zero FW TBOR status rejection of an \
+             all-none request, got {result:?}"
+        );
 
         let digest = ctx
             .tbor(&TborHashReq {
