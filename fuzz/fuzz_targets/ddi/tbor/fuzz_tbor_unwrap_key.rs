@@ -191,6 +191,13 @@ fn hmac_key_len_range(class: u8) -> Option<std::ops::RangeInclusive<usize>> {
     }
 }
 
+/// Plaintext outside an HMAC `class`'s length range; `None` for non-HMAC classes.
+fn out_of_range_hmac(input: &Input<'_>, class: u8) -> Option<Vec<u8>> {
+    let range = hmac_key_len_range(class)?;
+    let len = [1, range.start() - 1, range.end() + 1, 256][usize::from(input.byte(21) % 4)];
+    Some(input.bytes(len))
+}
+
 /// Build valid imported plaintext, varying every supported class and key size.
 fn valid_material(input: &Input<'_>, class: u8) -> Material {
     let size = usize::from(input.byte(2) % 3);
@@ -368,13 +375,17 @@ fn build_case(input: &Input<'_>, session_id: u16, public: &RsaPublicKey) -> Case
                 crypto = Err(TborStatus::InvalidArg);
             }
             KEY_CLASS_HMAC_SHA256 | KEY_CLASS_HMAC_SHA384 | KEY_CLASS_HMAC_SHA512 => {
-                let range = hmac_key_len_range(class).expect("HMAC class has a length range");
-                let len =
-                    [1, range.start() - 1, range.end() + 1, 256][usize::from(input.byte(21) % 4)];
-                material.bytes = input.bytes(len);
+                material.bytes = out_of_range_hmac(input, class).expect("HMAC class");
                 crypto = Err(TborStatus::InvalidKeyLength);
             }
             _ => {}
+        }
+    }
+    // A valid KEK must still reach the HMAC length check.
+    if scenario == Scenario::Kek && input.byte(23) & 1 == 1 {
+        if let Some(bytes) = out_of_range_hmac(input, class) {
+            material.bytes = bytes;
+            crypto = Err(TborStatus::InvalidKeyLength);
         }
     }
     let hash = input.byte(3) % 4;
@@ -388,7 +399,7 @@ fn build_case(input: &Input<'_>, session_id: u16, public: &RsaPublicKey) -> Case
         } else if !matches!(len, 16 | 24 | 32) {
             Err(TborStatus::AesInvalidKeyLength)
         } else {
-            Ok(())
+            crypto
         };
     }
     let payload_kek = if matches!(kek_bytes.len(), 16 | 24 | 32) {
