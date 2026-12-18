@@ -10,6 +10,7 @@
 use core::future::poll_fn;
 use core::future::Future;
 use core::task::Poll;
+use std::io;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -42,8 +43,8 @@ static HSM: OnceLock<Hsm<StdHsmPal>> = OnceLock::new();
 
 /// Guards the one-instance-ever [`StdHsm`] build reservation.
 ///
-/// Claimed via compare-exchange at the very start of
-/// [`StdHsmBuilder::build`], before any other setup. Unlike initializing
+/// Claimed via compare-exchange after validating the UDS configuration and
+/// before starting any runtime or thread. Unlike initializing
 /// [`HSM`] itself (which cannot be rolled back — [`OnceLock::init`] has no
 /// corresponding "uninit"), this reservation *is* released if a later step
 /// — creating the owned Tokio runtime, or spawning the Embassy thread —
@@ -404,23 +405,42 @@ impl StdHsmBuilder {
     /// Panics if a [`StdHsm`] has already been built in this process (and
     /// not yet rolled back by a failed build — see [`BUILD_RESERVED`]), or
     /// if the Embassy thread or tokio runtime fails to start. Also panics
-    /// if the supplied Tokio handle belongs to a current-thread runtime.
+    /// if the supplied Tokio handle belongs to a current-thread runtime or
+    /// the device UDS cannot be loaded/generated. Use [`try_build`](Self::try_build)
+    /// to handle startup errors.
     ///
     /// A failure to create the owned Tokio runtime or spawn the Embassy
     /// thread releases the reservation (see [`BUILD_RESERVED`]), so a
     /// later `build()` call in the same process can still succeed.
     pub fn build(self) -> StdHsm {
+        self.try_build().unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Build and start the HSM, returning configuration and startup errors.
+    ///
+    /// Reads `TSRA_EMU_ARGS` and initializes the device UDS before starting
+    /// any background work. A failed startup leaves the build reservation free.
+    pub fn try_build(self) -> io::Result<StdHsm> {
         if let Some(handle) = &self.tokio_handle {
-            assert!(
-                matches!(
-                    handle.runtime_flavor(),
-                    tokio::runtime::RuntimeFlavor::MultiThread
-                ),
-                "StdHsm requires a multi-thread Tokio runtime"
-            );
+            if !matches!(
+                handle.runtime_flavor(),
+                tokio::runtime::RuntimeFlavor::MultiThread
+            ) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "StdHsm requires a multi-thread Tokio runtime",
+                ));
+            }
         }
 
-        // Claim the one-instance-ever reservation before any other setup.
+        let uds = StdUds::from_env().map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("failed to initialize emulator UDS: {error}"),
+            )
+        })?;
+
+        // Claim the one-instance-ever reservation before starting background work.
         // See the `BUILD_RESERVED` doc comment for why this is a separate
         // atomic rather than relying on `HSM.init` for both the
         // reservation and the data.
@@ -428,7 +448,10 @@ impl StdHsmBuilder {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
-            panic!("StdHsm can only be built once per process");
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "StdHsm can only be built once per process",
+            ));
         }
 
         let (owned_rt, handle) = if let Some(h) = self.tokio_handle {
@@ -445,7 +468,10 @@ impl StdHsmBuilder {
                     // succeed: nothing has been initialized yet (`HSM`
                     // included), so there is nothing else to unwind.
                     BUILD_RESERVED.store(false, Ordering::Release);
-                    panic!("failed to create tokio runtime: {e}");
+                    return Err(io::Error::new(
+                        e.kind(),
+                        format!("failed to create tokio runtime: {e}"),
+                    ));
                 }
             };
             let h = rt.handle().clone();
@@ -487,7 +513,7 @@ impl StdHsmBuilder {
                 // whatever stack its caller happens to have — including
                 // the default-sized main thread of an ordinary SDK
                 // consumer's process.
-                let pal = StdHsmPal::new(io_rx, pool_handle);
+                let pal = StdHsmPal::with_uds(io_rx, pool_handle, uds);
                 let hsm = Hsm::new(pal);
 
                 // Publish the `Hsm` core only now that this Embassy
@@ -520,34 +546,26 @@ impl StdHsmBuilder {
             }) {
             Ok(thread) => thread,
             Err(e) => {
-                // Roll back the reservation so a later retry can succeed.
-                // `owned_rt` is still in scope here, so unwinding this
-                // panic would drop it. Plain `drop` blocks, and would
-                // additionally panic outright if this `build()` call is
-                // itself executing inside a Tokio context (e.g. a second
-                // `StdHsm::build()` from a `#[tokio::test]`), since Tokio
-                // disallows blocking-dropping a runtime from within
-                // another runtime's context. Dispose of `owned_rt`
-                // explicitly via `shutdown_background` (which never
-                // blocks and is documented as safe from any context)
-                // before panicking, so correctness here does not depend
-                // on Tokio's undocumented panic-while-unwinding
-                // suppression.
+                // Dropping an owned runtime inside a Tokio context would
+                // panic. Shut it down without blocking before returning.
                 if let Some(rt) = owned_rt {
                     rt.shutdown_background();
                 }
                 BUILD_RESERVED.store(false, Ordering::Release);
-                panic!("failed to spawn Embassy thread: {e}");
+                return Err(io::Error::new(
+                    e.kind(),
+                    format!("failed to spawn Embassy thread: {e}"),
+                ));
             }
         };
 
-        StdHsm {
+        Ok(StdHsm {
             io_tx,
             ipc_tx,
             embassy_thread: Some(embassy_thread),
             tokio_rt: owned_rt,
             tokio_handle: handle,
-        }
+        })
     }
 }
 
@@ -1108,6 +1126,36 @@ mod tests {
             .build()
             .expect("failed to create tokio runtime");
         let _hsm = StdHsm::with_tokio(runtime.handle().clone());
+    }
+
+    #[test]
+    fn invalid_uds_configuration_leaves_builder_available() {
+        const CHILD: &str = "TSRA_TEST_UDS_INVALID_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let error = StdHsm::builder()
+                .try_build()
+                .expect_err("invalid UDS setting");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            assert!(!BUILD_RESERVED.load(Ordering::Acquire));
+            return;
+        }
+
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "std_hsm::tests::invalid_uds_configuration_leaves_builder_available",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("TSRA_EMU_ARGS", "uds_file=")
+            .output()
+            .expect("run child");
+        assert!(
+            output.status.success(),
+            "child failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
     }
 
     #[test]
