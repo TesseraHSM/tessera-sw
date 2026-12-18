@@ -96,8 +96,8 @@ impl<const DEPTH: usize, const ENGINES: usize> UpkaDriver<DEPTH, ENGINES> {
     /// Initialize the PKA engine pool.
     ///
     /// Engines are always present and command status is reported through the
-    /// per-engine status registers; the only setup is writing the shared
-    /// `MEM_WIPE` descriptor in GSRAM.
+    /// per-engine status registers. Setup writes the shared `MEM_WIPE`
+    /// descriptor in GSRAM and reads every engine's status register once.
     ///
     /// # Returns
     ///
@@ -119,6 +119,15 @@ impl<const DEPTH: usize, const ENGINES: usize> UpkaDriver<DEPTH, ENGINES> {
         );
 
         EngineExecutor::init_wipe_descriptor();
+
+        // After a non-POR reset (such as the security processor's reset from
+        // the FIPS error state), a COMMAND write to an engine whose STATUS has
+        // not been read since the reset faults the bus. Read each engine's
+        // STATUS once here, waiting out any command left running across the
+        // reset, before anything can submit a command.
+        for id in 0..ENGINES as u8 {
+            EngineExecutor::wait_until_idle(id);
+        }
 
         Self {
             state: Masked::new(UpkaState {
