@@ -10,7 +10,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_no_session() {
     ddi_dev_test(
         common_setup,
@@ -29,7 +29,7 @@ fn test_secret_hkdf_no_session() {
             let resp = helper_hkdf_derive(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 secret_key_id1,
                 hash_algorithm,
                 salt,
@@ -48,7 +48,7 @@ fn test_secret_hkdf_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_invalid_session() {
     ddi_dev_test(
         common_setup,
@@ -67,7 +67,7 @@ fn test_secret_hkdf_invalid_session() {
             let resp = helper_hkdf_derive(
                 dev,
                 Some(20),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 secret_key_id1,
                 hash_algorithm,
                 salt,
@@ -86,7 +86,7 @@ fn test_secret_hkdf_invalid_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_invalid_input_key_type() {
     ddi_dev_test(
         common_setup,
@@ -104,7 +104,7 @@ fn test_secret_hkdf_invalid_input_key_type() {
             let resp = helper_ecc_generate_key_pair(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
                 key_properties,
             );
@@ -117,7 +117,7 @@ fn test_secret_hkdf_invalid_input_key_type() {
             let resp = helper_hkdf_derive(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id1,
                 hash_algorithm,
                 salt,
@@ -136,7 +136,7 @@ fn test_secret_hkdf_invalid_input_key_type() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_invalid_output_key_type() {
     ddi_dev_test(
         common_setup,
@@ -157,7 +157,7 @@ fn test_secret_hkdf_invalid_output_key_type() {
             let resp = helper_hkdf_derive(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 secret_key_id1,
                 hash_algorithm,
                 salt,
@@ -176,7 +176,7 @@ fn test_secret_hkdf_invalid_output_key_type() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_invalid_secret521_output_key_type() {
     ddi_dev_test(
         common_setup,
@@ -196,7 +196,7 @@ fn test_secret_hkdf_invalid_secret521_output_key_type() {
             let resp = helper_hkdf_derive(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 secret_key_id1,
                 hash_algorithm,
                 salt,
@@ -214,7 +214,7 @@ fn test_secret_hkdf_invalid_secret521_output_key_type() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_invalid_output_key_usage() {
     ddi_dev_test(
         common_setup,
@@ -233,7 +233,7 @@ fn test_secret_hkdf_invalid_output_key_usage() {
             let resp = helper_hkdf_derive(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 secret_key_id1,
                 hash_algorithm,
                 salt,
@@ -252,7 +252,7 @@ fn test_secret_hkdf_invalid_output_key_usage() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_different_info_len() {
     ddi_dev_test(
         common_setup,
@@ -282,7 +282,7 @@ fn test_secret_hkdf_different_info_len() {
             let resp = helper_hkdf_derive(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 secret_key_id1,
                 hash_algorithm,
                 salt,
@@ -308,7 +308,7 @@ fn test_secret_hkdf_different_info_len() {
             let resp = helper_hkdf_derive(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 secret_key_id1,
                 hash_algorithm,
                 salt,
@@ -330,7 +330,7 @@ fn test_secret_hkdf_different_info_len() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 derived_key_id1,
                 DdiAesOp::Encrypt,
                 MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -343,7 +343,7 @@ fn test_secret_hkdf_different_info_len() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 derived_key_id2,
                 DdiAesOp::Encrypt,
                 resp.data.msg,
@@ -405,7 +405,7 @@ fn test_secret_hkdf_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id1,
         hash_algorithm,
         salt,
@@ -423,7 +423,7 @@ fn test_secret_hkdf_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id2,
         hash_algorithm,
         salt,
@@ -445,7 +445,7 @@ fn test_secret_hkdf_helper(
     let resp = helper_aes_encrypt_decrypt(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         derived_key_id1,
         DdiAesOp::Encrypt,
         MborByteArray::new(msg, msg_len).expect("failed to create byte array"),
@@ -460,7 +460,7 @@ fn test_secret_hkdf_helper(
     let resp = helper_aes_encrypt_decrypt(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         derived_key_id2,
         DdiAesOp::Decrypt,
         resp.data.msg,
@@ -476,7 +476,7 @@ fn test_secret_hkdf_helper(
     (derived_key_id1, derived_key_id2)
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf() {
     ddi_dev_test(
         common_setup,
@@ -502,7 +502,7 @@ fn test_secret_hkdf() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_sha1() {
     ddi_dev_test(
         common_setup,
@@ -528,7 +528,7 @@ fn test_secret_hkdf_sha1() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_no_salt() {
     ddi_dev_test(
         common_setup,
@@ -554,7 +554,7 @@ fn test_secret_hkdf_no_salt() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_no_info() {
     ddi_dev_test(
         common_setup,
@@ -580,7 +580,7 @@ fn test_secret_hkdf_no_info() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes128() {
     ddi_dev_test(
         common_setup,
@@ -606,7 +606,7 @@ fn test_secret_hkdf_aes128() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes192() {
     ddi_dev_test(
         common_setup,
@@ -661,7 +661,7 @@ fn test_secret_hkdf_aes_gcm_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id1,
         hash_algorithm,
         salt,
@@ -678,7 +678,7 @@ fn test_secret_hkdf_aes_gcm_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id2,
         hash_algorithm,
         salt,
@@ -785,7 +785,7 @@ fn test_secret_hkdf_aes_xts_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id2,
         hash_algorithm,
         None,
@@ -801,7 +801,7 @@ fn test_secret_hkdf_aes_xts_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id1,
         hash_algorithm,
         salt,
@@ -819,7 +819,7 @@ fn test_secret_hkdf_aes_xts_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id2,
         hash_algorithm,
         None,
@@ -835,7 +835,7 @@ fn test_secret_hkdf_aes_xts_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id2,
         hash_algorithm,
         salt,
@@ -895,7 +895,7 @@ fn test_secret_hkdf_aes_xts_helper(
     close_app_session(dev, session_id);
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes_gcm_unapproved_secret256() {
     ddi_dev_test(
         common_setup,
@@ -925,7 +925,7 @@ fn test_secret_hkdf_aes_gcm_unapproved_secret256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes_gcm_unapproved_secret384() {
     ddi_dev_test(
         common_setup,
@@ -955,7 +955,7 @@ fn test_secret_hkdf_aes_gcm_unapproved_secret384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes_gcm_unapproved_secret521() {
     ddi_dev_test(
         common_setup,
@@ -985,7 +985,7 @@ fn test_secret_hkdf_aes_gcm_unapproved_secret521() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes_gcm_approved_secret256() {
     ddi_dev_test(
         common_setup,
@@ -1015,7 +1015,7 @@ fn test_secret_hkdf_aes_gcm_approved_secret256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes_gcm_approved_secret384() {
     ddi_dev_test(
         common_setup,
@@ -1045,7 +1045,7 @@ fn test_secret_hkdf_aes_gcm_approved_secret384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes_gcm_approved_secret521() {
     ddi_dev_test(
         common_setup,
@@ -1075,7 +1075,7 @@ fn test_secret_hkdf_aes_gcm_approved_secret521() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes_xts_secret256() {
     ddi_dev_test(
         common_setup,
@@ -1105,7 +1105,7 @@ fn test_secret_hkdf_aes_xts_secret256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes_xts_secret384() {
     ddi_dev_test(
         common_setup,
@@ -1135,7 +1135,7 @@ fn test_secret_hkdf_aes_xts_secret384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes_xts_secret521() {
     ddi_dev_test(
         common_setup,
@@ -1216,7 +1216,7 @@ fn test_secret_hkdf_aes_hmac_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id1,
         hash_algorithm,
         salt,
@@ -1234,7 +1234,7 @@ fn test_secret_hkdf_aes_hmac_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id2,
         hash_algorithm,
         salt,
@@ -1253,7 +1253,7 @@ fn test_secret_hkdf_aes_hmac_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id1,
         hash_algorithm,
         salt,
@@ -1274,7 +1274,7 @@ fn test_secret_hkdf_aes_hmac_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id2,
         hash_algorithm,
         salt,
@@ -1296,7 +1296,7 @@ fn test_secret_hkdf_aes_hmac_helper(
     let resp = helper_aes_encrypt_decrypt(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         aes_key_id1,
         DdiAesOp::Encrypt,
         MborByteArray::new(msg, msg_len).expect("failed to create byte array"),
@@ -1312,7 +1312,7 @@ fn test_secret_hkdf_aes_hmac_helper(
     let resp = helper_hmac(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         hmac_key_id1,
         encrypted_msg,
     );
@@ -1325,7 +1325,7 @@ fn test_secret_hkdf_aes_hmac_helper(
     let resp = helper_hmac(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         hmac_key_id2,
         encrypted_msg,
     );
@@ -1339,7 +1339,7 @@ fn test_secret_hkdf_aes_hmac_helper(
     let resp = helper_aes_encrypt_decrypt(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         aes_key_id2,
         DdiAesOp::Decrypt,
         encrypted_msg,
@@ -1355,7 +1355,7 @@ fn test_secret_hkdf_aes_hmac_helper(
     tag.data()[..tag.len()].to_vec()
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes256_sha256() {
     ddi_dev_test(
         common_setup,
@@ -1381,7 +1381,7 @@ fn test_secret_hkdf_aes256_sha256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes256_sha384() {
     ddi_dev_test(
         common_setup,
@@ -1407,7 +1407,7 @@ fn test_secret_hkdf_aes256_sha384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes192_sha512() {
     ddi_dev_test(
         common_setup,
@@ -1433,7 +1433,7 @@ fn test_secret_hkdf_aes192_sha512() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_aes128_sha256() {
     ddi_dev_test(
         common_setup,
@@ -1461,7 +1461,7 @@ fn test_secret_hkdf_aes128_sha256() {
 
 // Unmask the masked key returned in a DdiHkdfDeriveResp
 // And see if it can be used normally
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_and_unmask() {
     ddi_dev_test(
         common_setup,
@@ -1512,7 +1512,7 @@ fn test_secret_hkdf_and_unmask() {
             let resp = helper_hkdf_derive(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 secret_key_id1,
                 hash_algorithm,
                 salt,
@@ -1537,12 +1537,8 @@ fn test_secret_hkdf_and_unmask() {
             ));
 
             // Unmask this key
-            let resp = helper_unmask_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp =
+                helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
             assert!(resp.is_ok(), "resp {:?}", resp);
             let unmasked_derived_key_id1 = resp.unwrap().data.key_id;
             assert_ne!(unmasked_derived_key_id1, derived_key_id1);
@@ -1551,7 +1547,7 @@ fn test_secret_hkdf_and_unmask() {
             let resp = helper_hkdf_derive(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 secret_key_id2,
                 hash_algorithm,
                 salt,
@@ -1573,7 +1569,7 @@ fn test_secret_hkdf_and_unmask() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unmasked_derived_key_id1, // use unmasked key instead of original key
                 DdiAesOp::Encrypt,
                 MborByteArray::new(msg, msg_len).expect("failed to create byte array"),
@@ -1587,7 +1583,7 @@ fn test_secret_hkdf_and_unmask() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 derived_key_id2,
                 DdiAesOp::Decrypt,
                 resp.data.msg,
@@ -1604,7 +1600,7 @@ fn test_secret_hkdf_and_unmask() {
 }
 
 // Unmask the key returned in DdiEcdhKeyExchangeResp
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secret_hkdf_and_unmask_ecdh_key() {
     ddi_dev_test(common_setup, common_cleanup, |dev, _ddi, _path, sess_id| {
         // Run this test only for a virtual device
@@ -1639,7 +1635,7 @@ fn test_secret_hkdf_and_unmask_ecdh_key() {
             let resp = helper_ecc_generate_key_pair(
                 dev,
                 Some(sess_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 curve,
                 key_props,
             );
@@ -1659,7 +1655,7 @@ fn test_secret_hkdf_and_unmask_ecdh_key() {
             let resp = helper_ecc_generate_key_pair(
                 dev,
                 Some(sess_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 curve,
                 key_props,
             );
@@ -1678,7 +1674,7 @@ fn test_secret_hkdf_and_unmask_ecdh_key() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(sess_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id1,
                 MborByteArray::new(der2, pub_key2.der.len()).expect("failed to create byte array"),
                 secret_key_type,
@@ -1698,12 +1694,7 @@ fn test_secret_hkdf_and_unmask_ecdh_key() {
             ));
 
             // Unmask this secret key
-            let resp = helper_unmask_key(
-                dev,
-                Some(sess_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp = helper_unmask_key(dev, Some(sess_id), Some(selected_api_rev()), masked_key);
             assert!(resp.is_ok(), "resp {:?}", resp);
             let unmasked_secret_key_id1 = resp.unwrap().data.key_id;
             assert_ne!(unmasked_secret_key_id1, secret_key_id1);
@@ -1712,7 +1703,7 @@ fn test_secret_hkdf_and_unmask_ecdh_key() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(sess_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id2,
                 MborByteArray::new(der1, pub_key1.der.len()).expect("failed to create byte array"),
                 secret_key_type,
@@ -1754,7 +1745,7 @@ fn test_secret_hkdf_and_unmask_ecdh_key() {
         let resp = helper_hkdf_derive(
             dev,
             Some(sess_id),
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             secret_key_id1,
             hash_algorithm,
             salt,
@@ -1772,7 +1763,7 @@ fn test_secret_hkdf_and_unmask_ecdh_key() {
         let resp = helper_hkdf_derive(
             dev,
             Some(sess_id),
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             secret_key_id2,
             hash_algorithm,
             salt,
@@ -1794,7 +1785,7 @@ fn test_secret_hkdf_and_unmask_ecdh_key() {
         let resp = helper_aes_encrypt_decrypt(
             dev,
             Some(sess_id),
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             derived_key_id1,
             DdiAesOp::Encrypt,
             MborByteArray::new(msg, msg_len).expect("failed to create byte array"),
@@ -1809,7 +1800,7 @@ fn test_secret_hkdf_and_unmask_ecdh_key() {
         let resp = helper_aes_encrypt_decrypt(
             dev,
             Some(sess_id),
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             derived_key_id2,
             DdiAesOp::Decrypt,
             resp.data.msg,

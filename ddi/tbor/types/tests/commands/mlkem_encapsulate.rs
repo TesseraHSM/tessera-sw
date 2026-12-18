@@ -10,6 +10,7 @@
 //! session and binds the request to it, as the ECC/AES tests do.
 //! Session-scope checks are the exception: they do not need partition finalization.
 
+use test_with_tracing::test;
 use tsra_crypto::testvectors::mlkem::MLKEM_ENCAP_KEYCHECK_TEST_VECTORS;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_codec::RequestView;
@@ -107,23 +108,23 @@ fn encapsulate_case(p: &MlKemParams, scope: u8) {
     assert_derive_only_secret(&resp.masked_shared_secret, scope);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_smoke_512() {
     encapsulate_case(&ML_KEM_512, SCOPE_LOCAL);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_smoke_768() {
     encapsulate_case(&ML_KEM_768, SCOPE_LOCAL);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_smoke_1024() {
     encapsulate_case(&ML_KEM_1024, SCOPE_LOCAL);
 }
 
 /// Replay the ACVP encapsulation-key checks on the wire, without a host key import.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_nist_key_checks() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -174,7 +175,7 @@ fn mlkem_encapsulate_nist_key_checks() {
 }
 
 /// Each parameter set preserves the requested output scope with DERIVE-only usage.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_output_scopes() {
     for params in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
         for scope in [SCOPE_SESSION, SCOPE_EPHEMERAL] {
@@ -184,7 +185,7 @@ fn mlkem_encapsulate_output_scopes() {
 }
 
 /// Unknown scopes and an unprovisioned SecurityDomain scope are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_unsupported_scopes() {
     for params in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
         let ctx = TestCtx::new();
@@ -217,7 +218,7 @@ fn mlkem_encapsulate_unsupported_scopes() {
 }
 
 /// Only Session output is available before partition finalization.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_unprovisioned_scopes() {
     for params in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
         let ctx = TestCtx::new();
@@ -251,7 +252,7 @@ fn mlkem_encapsulate_unprovisioned_scopes() {
 
 /// Rejects an otherwise valid request whose payload data starts after a
 /// non-canonical 4-byte gap.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_payload_gap() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

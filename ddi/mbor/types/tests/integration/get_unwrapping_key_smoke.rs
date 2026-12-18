@@ -22,18 +22,14 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_unwrapping_key_smoke() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            let resp = helper_get_unwrapping_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            )
-            .expect("get_unwrapping_key should succeed");
+            let resp = helper_get_unwrapping_key(dev, Some(session_id), Some(selected_api_rev()))
+                .expect("get_unwrapping_key should succeed");
 
             assert_eq!(resp.hdr.op, DdiOp::GetUnwrappingKey);
             assert_eq!(resp.hdr.status, DdiStatus::Success);
@@ -71,24 +67,16 @@ fn test_get_unwrapping_key_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_unwrapping_key_stable_across_calls_smoke() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            let r1 = helper_get_unwrapping_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            )
-            .expect("first get_unwrapping_key");
-            let r2 = helper_get_unwrapping_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            )
-            .expect("second get_unwrapping_key");
+            let r1 = helper_get_unwrapping_key(dev, Some(session_id), Some(selected_api_rev()))
+                .expect("first get_unwrapping_key");
+            let r2 = helper_get_unwrapping_key(dev, Some(session_id), Some(selected_api_rev()))
+                .expect("second get_unwrapping_key");
 
             assert_eq!(
                 r1.data.key_id, r2.data.key_id,
@@ -103,13 +91,13 @@ fn test_get_unwrapping_key_stable_across_calls_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_unwrapping_key_no_session_smoke() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, _session_id| {
-            let err = helper_get_unwrapping_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }))
+            let err = helper_get_unwrapping_key(dev, None, Some(selected_api_rev()))
                 .expect_err("must be rejected without a session");
 
             assert!(

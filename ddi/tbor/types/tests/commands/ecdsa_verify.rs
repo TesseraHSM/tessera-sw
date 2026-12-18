@@ -3,6 +3,7 @@
 
 //! Integration tests for message-level TBOR `EcdsaVerify`.
 
+use test_with_tracing::test;
 use tsra_crypto::EccAlgo;
 use tsra_crypto::EccCurve;
 use tsra_crypto::EccPrivateKey;
@@ -47,7 +48,7 @@ fn host_signature_to_wire(signature: &[u8], raw_len: usize, lane_len: usize) -> 
     wire
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_accepts_device_signature_over_raw_oob_message() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
@@ -108,7 +109,7 @@ fn ecdsa_verify_accepts_device_signature_over_raw_oob_message() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_nonzero_p521_component_padding() {
     with_generated_ecc_key(ECC_CURVES[2], |ctx, session_id, masked_key, _| {
         let message = b"check P-521 padded signature lanes";
@@ -143,7 +144,7 @@ fn ecdsa_verify_rejects_nonzero_p521_component_padding() {
     });
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_accepts_independent_host_signatures_for_all_curves_and_hashes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -196,7 +197,7 @@ fn ecdsa_verify_accepts_independent_host_signatures_for_all_curves_and_hashes() 
         .expect("session close should succeed");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_derive_only_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -225,7 +226,7 @@ fn ecdsa_verify_rejects_derive_only_keys() {
         .expect("session close should succeed");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_accepts_empty_message_without_oob_item() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
         let sign = ctx
@@ -255,7 +256,7 @@ fn ecdsa_verify_accepts_empty_message_without_oob_item() {
     });
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_invalid_oob_references_and_lengths() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
         let message = b"descriptor check";
@@ -299,7 +300,7 @@ fn ecdsa_verify_rejects_invalid_oob_references_and_lengths() {
     });
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_oversized_message_before_oob_read() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
         ctx.expect_fw_reject_oob(
@@ -318,7 +319,7 @@ fn ecdsa_verify_rejects_oversized_message_before_oob_read() {
 }
 
 /// Verifies that signatures are rejected when the verification hash algorithm differs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_mismatched_hash_algorithm() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
@@ -359,7 +360,7 @@ fn ecdsa_verify_rejects_mismatched_hash_algorithm() {
 }
 
 /// Verifies that malformed signature lengths are rejected for every curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_invalid_signature_lengths() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
@@ -406,7 +407,7 @@ fn ecdsa_verify_rejects_invalid_signature_lengths() {
 }
 
 /// Verifies that signatures containing zero-valued components are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_zero_signature_components() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
@@ -454,7 +455,7 @@ fn ecdsa_verify_rejects_zero_signature_components() {
 }
 
 /// Verifies that signatures cannot be verified using an unrelated ECC key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_signature_with_wrong_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -525,7 +526,7 @@ fn ecdsa_verify_rejects_signature_with_wrong_key() {
 }
 
 /// Verifies that corrupted masked ECC keys are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_tampered_masked_key() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
@@ -574,7 +575,7 @@ fn ecdsa_verify_rejects_tampered_masked_key() {
 }
 
 /// Verifies that truncated masked ECC keys are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_truncated_masked_key() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
@@ -622,7 +623,7 @@ fn ecdsa_verify_rejects_truncated_masked_key() {
 }
 
 /// Verifies that unsupported hash algorithm identifiers are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_invalid_hash_algorithm() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
         let message = b"ECDSA invalid hash algorithm";
@@ -656,7 +657,7 @@ fn ecdsa_verify_rejects_invalid_hash_algorithm() {
 }
 
 /// Verifies that ECDSA verification rejects an invalid session identifier.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_invalid_session_id() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
         let message = b"";
@@ -689,7 +690,7 @@ fn ecdsa_verify_rejects_invalid_session_id() {
 }
 
 /// Verifies valid signatures across message size and alignment boundaries.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_accepts_message_length_boundaries() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
@@ -732,7 +733,7 @@ fn ecdsa_verify_accepts_message_length_boundaries() {
 }
 
 /// Verifies that the requested nonzero OOB message index is honored.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_accepts_nonzero_message_index() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
         let message = b"actual message";
@@ -777,7 +778,7 @@ fn ecdsa_verify_accepts_nonzero_message_index() {
 }
 
 /// Verifies that nonzero padding in the P-521 s component is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_nonzero_p521_s_component_padding() {
     with_generated_ecc_key(ECC_CURVES[2], |ctx, session_id, masked_key, _| {
         let message = b"P-521 s component padding";
@@ -819,7 +820,7 @@ fn ecdsa_verify_rejects_nonzero_p521_s_component_padding() {
 }
 
 /// Verifies that failed verification does not invalidate subsequent requests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_recovers_after_failed_verification() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
@@ -872,7 +873,7 @@ fn ecdsa_verify_recovers_after_failed_verification() {
 }
 
 /// Verifies empty messages without OOB items across all supported curves and hashes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_accepts_empty_messages_for_all_curves_and_hashes() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
@@ -916,7 +917,7 @@ fn ecdsa_verify_accepts_empty_messages_for_all_curves_and_hashes() {
 }
 
 /// Rejects an authenticated key whose class is AES rather than ECC.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_wrong_key_class() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -939,7 +940,7 @@ fn ecdsa_verify_rejects_wrong_key_class() {
 }
 
 /// A session-scoped ECC key cannot be used by a replacement session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_verify_rejects_key_from_other_session() {
     let ctx = TestCtx::new();
     let session_a = finalized_co_session(&ctx);

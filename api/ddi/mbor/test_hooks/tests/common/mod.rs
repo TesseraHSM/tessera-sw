@@ -130,7 +130,7 @@ impl Drop for HardwareTestLock {
 /// When it returns `true`, the test can treat its test-hook commands as
 /// supported.
 pub fn has_test_capabilities(dev: &<DdiTest as Ddi>::Dev, session_id: u16, required: u32) -> bool {
-    let caps = helper_test_capabilities(dev, session_id);
+    let caps = helper_test_capabilities(dev, session_id, Some(selected_api_rev()));
     if matches!(caps, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))) {
         println!("Skipped: firmware has no test hooks (TestCapabilities answered UnsupportedCmd).");
         return false;
@@ -144,6 +144,13 @@ pub fn has_test_capabilities(dev: &<DdiTest as Ddi>::Dev, session_id: u16, requi
         return false;
     }
     true
+}
+
+/// The API revision MBOR requests carry: `api_rev` from `TSRA_TEST_ARGS`, or
+/// 1.1 if unset (see `ddi_sock_server::TestArgs::api_rev_or_default`).
+pub fn selected_api_rev() -> DdiApiRev {
+    let (major, minor) = ddi_sock_server::TestArgs::from_env().api_rev_or_default();
+    DdiApiRev { major, minor }
 }
 
 /// Run `test` against every discovered device, wrapping it in the shared
@@ -195,7 +202,7 @@ pub fn common_setup(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str) 
     let resp = helper_open_session(
         dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         encrypted_credential,
         pub_key,
     );
@@ -214,11 +221,7 @@ pub fn common_cleanup(
     session_to_close: Option<u16>,
 ) {
     if let Some(session_id) = session_to_close {
-        let _resp = helper_close_session(
-            dev,
-            Some(session_id),
-            Some(DdiApiRev { major: 1, minor: 0 }),
-        );
+        let _resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
     }
 
     let cleanup_dev = ddi.open_dev(path).unwrap();
@@ -229,8 +232,13 @@ pub fn common_cleanup(
 /// Sign the device's attestation public key with the test POTA key to
 /// produce the POTA endorsement `(signature, pota_pub_key)` pair.
 pub fn helper_get_pota_endorsement(dev: &<DdiTest as Ddi>::Dev) -> (Vec<u8>, Vec<u8>) {
-    let get_cert_chain_info = helper_get_cert_chain_info(dev).unwrap();
-    let cert_resp = helper_get_certificate(dev, get_cert_chain_info.data.num_certs - 1).unwrap();
+    let get_cert_chain_info = helper_get_cert_chain_info(dev, Some(selected_api_rev())).unwrap();
+    let cert_resp = helper_get_certificate(
+        dev,
+        Some(selected_api_rev()),
+        get_cert_chain_info.data.num_certs - 1,
+    )
+    .unwrap();
     let cert = cert_resp.data.certificate.as_slice();
     let cert = X509Certificate::from_der(cert).unwrap();
     let cert_pub_key_der = cert.get_public_key_der().unwrap();
@@ -261,11 +269,7 @@ pub fn helper_common_establish_credential_no_unwrap(
     id: [u8; 16],
     pin: [u8; 16],
 ) -> Result<(), DdiError> {
-    let resp = helper_get_establish_cred_encryption_key(
-        dev,
-        None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
-    )?;
+    let resp = helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev()))?;
 
     let nonce = resp.data.nonce;
     let param_encryption_key = DeviceCredKey::new(&resp.data.pub_key, nonce).unwrap();
@@ -276,13 +280,13 @@ pub fn helper_common_establish_credential_no_unwrap(
         .encrypt_establish_credential(id, pin, nonce)
         .unwrap();
 
-    let masked_bk3 = helper_get_or_init_bk3(dev);
+    let masked_bk3 = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
     let (signature, pota_pub_key) = helper_get_pota_endorsement(dev);
 
     let _ = helper_establish_credential(
         dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         ddi_encrypted_credential,
         ddi_public_key,
         masked_bk3,
@@ -307,8 +311,7 @@ pub fn encrypt_userid_pin_for_open_session(
     pin: [u8; 16],
     seed: [u8; 48],
 ) -> (DdiEncryptedSessionCredential, DdiDerPublicKey) {
-    let resp = helper_get_session_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }))
-        .unwrap();
+    let resp = helper_get_session_encryption_key(dev, None, Some(selected_api_rev())).unwrap();
     let nonce = resp.data.nonce;
     let param_encryption_key = DeviceCredKey::new(&resp.data.pub_key, nonce).unwrap();
     let (establish_cred_encryption_key, ddi_public_key) = param_encryption_key

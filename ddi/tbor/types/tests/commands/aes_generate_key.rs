@@ -181,6 +181,7 @@ fn generate_key_req(session_id: u16, scope: u8, key_size: u8) -> TborAesGenerate
 }
 
 mod tests {
+    use test_with_tracing::test;
     use tsra_ddi_tbor_types::TborAesEncryptDecryptReq;
     use tsra_ddi_tbor_types::TborStatus;
     use tsra_ddi_tbor_types::AES_MODE_CBC;
@@ -196,7 +197,7 @@ mod tests {
     use crate::commands::sd_sealing_key_gen::finalized_co_session;
 
     /// Generates every supported AES size under each masking scope exercised after `PartFinal`.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_roundtrip_all_sizes_after_part_final() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -209,7 +210,7 @@ mod tests {
     }
 
     /// Verifies Session-scoped generation works for every AES size before `PartFinal`.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_session_scope_all_sizes_before_finalize() {
         let ctx = TestCtx::new();
         let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -221,7 +222,7 @@ mod tests {
 
     /// Requires exactly ENCRYPT+DECRYPT for every supported size and masking scope.
     /// Each negative keeps the other request attributes valid and has a successful control.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_rejects_invalid_usage() {
         let valid_usage = KEY_USAGE_ENCRYPT | KEY_USAGE_DECRYPT;
         let invalid_usages = [
@@ -264,7 +265,7 @@ mod tests {
     }
 
     /// Preserves empty, short, boundary-length, and binary labels in every AES kind and scope.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_labels_roundtrip() {
         for key_label in [
             Vec::new(),
@@ -296,7 +297,7 @@ mod tests {
     }
 
     /// Rejects 129-byte labels in firmware, with a successful 128-byte control per case.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_rejects_oversized_label() {
         for scope in [SCOPE_SESSION, SCOPE_EPHEMERAL, SCOPE_LOCAL] {
             for key_size in [AES_KEY_SIZE_128, AES_KEY_SIZE_192, AES_KEY_SIZE_256] {
@@ -314,7 +315,7 @@ mod tests {
     }
 
     /// Rejects Ephemeral scope before `PartFinal` for every supported AES size.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_rejects_ephemeral_before_finalize_all_sizes() {
         let ctx = TestCtx::new();
         let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -327,7 +328,7 @@ mod tests {
     }
 
     /// Rejects Local scope before `PartFinal` for every supported AES size.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_rejects_local_before_finalize_all_sizes() {
         let ctx = TestCtx::new();
         let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -340,7 +341,7 @@ mod tests {
     }
 
     /// Rejects SecurityDomain scope for every supported AES key size.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_rejects_security_domain_scope_all_sizes() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -353,7 +354,7 @@ mod tests {
     }
 
     /// Rejects minimum and maximum invalid AES key-size discriminants.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_rejects_unknown_sizes() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -366,7 +367,7 @@ mod tests {
     }
 
     /// Rejects key-size discriminants adjacent to the supported AES sizes.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_rejects_adjacent_invalid_sizes() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -394,7 +395,7 @@ mod tests {
     }
 
     /// Rejects an invalid AES key size across every masking scope exercised after `PartFinal`.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_rejects_invalid_size_after_part_final_scopes() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -407,7 +408,7 @@ mod tests {
     }
 
     /// Rejects an invalid AES key size before `PartFinal` for Session scope.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_rejects_invalid_size_before_finalize() {
         let ctx = TestCtx::new();
         let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -418,7 +419,7 @@ mod tests {
     }
 
     /// Rejects invalid key-scope discriminants across every supported AES size.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_rejects_invalid_scopes_for_all_sizes() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -433,7 +434,7 @@ mod tests {
     }
 
     /// Rejects a request whose session ID does not match the active file-handle session.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_rejects_session_id_mismatch() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -451,7 +452,7 @@ mod tests {
     }
 
     /// Verifies repeated generations do not reuse an earlier masked-key blob.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_repeated_generations_are_distinct() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -471,7 +472,7 @@ mod tests {
     }
 
     /// Verifies repeated generation across every AES size on one active session.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_multiple_sizes_same_session() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -485,7 +486,7 @@ mod tests {
 
     /// Verifies AES keys generated under each masking scope exercised after `PartFinal` can be
     /// consumed successfully by `AesEncryptDecrypt`.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_after_part_final_scopes_usable_by_aes_encrypt_decrypt() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -537,7 +538,7 @@ mod tests {
     }
 
     /// Verifies invalid key size takes precedence when both size and scope are invalid.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_invalid_size_takes_precedence_over_invalid_scope() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -548,7 +549,7 @@ mod tests {
     }
 
     /// Rejects the firmware-reserved `Internal` key-scope discriminant (0b101).
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_generate_key_rejects_internal_scope() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);

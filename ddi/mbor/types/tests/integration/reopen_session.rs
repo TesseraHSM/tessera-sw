@@ -18,7 +18,7 @@ use tsra_ddi_mbor_types::*;
 use super::common::*;
 use super::invalid_ecc_pub_key_vectors::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_with_session() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -54,7 +54,7 @@ fn test_reopen_session_with_session() {
             let resp = helper_reopen_session(
                 dev,
                 incorrect_session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -65,7 +65,7 @@ fn test_reopen_session_with_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_without_revision() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -116,7 +116,7 @@ fn test_reopen_session_without_revision() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -151,7 +151,7 @@ fn test_reopen_session() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -169,7 +169,7 @@ fn test_reopen_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_restores_socket_bulk_access() {
     // Only applicable to the socket transport: `SessionNeedsRenegotiation` on
     // bulk I/O is a socket transport status; the ioctl path reports bulk
@@ -213,7 +213,7 @@ fn test_reopen_session_restores_socket_bulk_access() {
             let failed = helper_reopen_session(
                 dev,
                 setup.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 MborByteArray::from_slice(&[]).expect("invalid session backup"),
@@ -237,7 +237,7 @@ fn test_reopen_session_restores_socket_bulk_access() {
                 hdr: DdiReqHdr {
                     op: DdiOp::ReopenSession,
                     sess_id: Some(setup.session_id),
-                    rev: Some(DdiApiRev { major: 1, minor: 0 }),
+                    rev: Some(selected_api_rev()),
                 },
                 data: DdiReopenSessionReq {
                     encrypted_credential,
@@ -278,7 +278,7 @@ fn test_reopen_session_restores_socket_bulk_access() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_mismatch_sessions() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -314,7 +314,7 @@ fn test_reopen_session_mismatch_sessions() {
             let resp = helper_open_session(
                 &file_handle,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential.clone(),
                 pub_key.clone(),
             );
@@ -330,7 +330,7 @@ fn test_reopen_session_mismatch_sessions() {
             let resp = helper_reopen_session(
                 &file_handle,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -341,7 +341,7 @@ fn test_reopen_session_mismatch_sessions() {
     )
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_invalid_public_key_p384_y_as_prime() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -383,7 +383,7 @@ fn test_reopen_session_invalid_public_key_p384_y_as_prime() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 invalid_pub_key,
                 setup_res.session_bmk,
@@ -394,7 +394,7 @@ fn test_reopen_session_invalid_public_key_p384_y_as_prime() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_invalid_public_key_p384_x_as_prime() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -441,7 +441,7 @@ fn test_reopen_session_invalid_public_key_p384_x_as_prime() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 invalid_pub_key,
                 setup_res.session_bmk,
@@ -452,7 +452,7 @@ fn test_reopen_session_invalid_public_key_p384_x_as_prime() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_invalid_public_key_p384_not_on_curve() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -494,7 +494,7 @@ fn test_reopen_session_invalid_public_key_p384_not_on_curve() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 invalid_pub_key,
                 setup_res.session_bmk,
@@ -505,7 +505,7 @@ fn test_reopen_session_invalid_public_key_p384_not_on_curve() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_invalid_public_key_p384_point_at_infinity() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -552,7 +552,7 @@ fn test_reopen_session_invalid_public_key_p384_point_at_infinity() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 invalid_pub_key,
                 setup_res.session_bmk,
@@ -563,7 +563,7 @@ fn test_reopen_session_invalid_public_key_p384_point_at_infinity() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_without_get_key() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -627,7 +627,7 @@ fn test_reopen_session_without_get_key() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -638,7 +638,7 @@ fn test_reopen_session_without_get_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_multiple() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -674,7 +674,7 @@ fn test_reopen_session_multiple() {
                 let resp = helper_reopen_session(
                     dev,
                     setup_res.session_id,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential.clone(),
                     pub_key.clone(),
                     setup_res.session_bmk,
@@ -694,7 +694,7 @@ fn test_reopen_session_multiple() {
                 let resp = helper_reopen_session(
                     dev,
                     setup_res.session_id,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential.clone(),
                     pub_key.clone(),
                     setup_res.session_bmk,
@@ -706,7 +706,7 @@ fn test_reopen_session_multiple() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_tamper_id() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -743,7 +743,7 @@ fn test_reopen_session_tamper_id() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -759,7 +759,7 @@ fn test_reopen_session_tamper_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_tamper_pin() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -796,7 +796,7 @@ fn test_reopen_session_tamper_pin() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -812,7 +812,7 @@ fn test_reopen_session_tamper_pin() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_tamper_iv() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -849,7 +849,7 @@ fn test_reopen_session_tamper_iv() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -860,7 +860,7 @@ fn test_reopen_session_tamper_iv() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_tamper_nonce() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -897,7 +897,7 @@ fn test_reopen_session_tamper_nonce() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -908,7 +908,7 @@ fn test_reopen_session_tamper_nonce() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_tamper_tag() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -945,7 +945,7 @@ fn test_reopen_session_tamper_tag() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 tampered_encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -956,7 +956,7 @@ fn test_reopen_session_tamper_tag() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_tamper_pub_key() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -993,7 +993,7 @@ fn test_reopen_session_tamper_pub_key() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 tampered_pub_key,
                 setup_res.session_bmk,
@@ -1004,7 +1004,7 @@ fn test_reopen_session_tamper_pub_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_null_id() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -1039,7 +1039,7 @@ fn test_reopen_session_null_id() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -1050,7 +1050,7 @@ fn test_reopen_session_null_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_null_pin() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -1085,7 +1085,7 @@ fn test_reopen_session_null_pin() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -1096,7 +1096,7 @@ fn test_reopen_session_null_pin() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_verify_nonce_change() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -1131,7 +1131,7 @@ fn test_reopen_session_verify_nonce_change() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential.clone(),
                 pub_key,
                 setup_res.session_bmk,
@@ -1161,7 +1161,7 @@ fn test_reopen_session_verify_nonce_change() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_verify_public_key_not_change() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -1196,7 +1196,7 @@ fn test_reopen_session_verify_public_key_not_change() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key.clone(),
                 setup_res.session_bmk,
@@ -1226,7 +1226,7 @@ fn test_reopen_session_verify_public_key_not_change() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_null_id_then_proper_id() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -1264,7 +1264,7 @@ fn test_reopen_session_null_id_then_proper_id() {
                 let resp = helper_reopen_session(
                     dev,
                     setup_res.session_id,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                     setup_res.session_bmk,
@@ -1290,7 +1290,7 @@ fn test_reopen_session_null_id_then_proper_id() {
                 let resp = helper_reopen_session(
                     dev,
                     setup_res.session_id,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                     setup_res.session_bmk,
@@ -1309,7 +1309,7 @@ fn test_reopen_session_null_id_then_proper_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_incorrect_id() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -1344,7 +1344,7 @@ fn test_reopen_session_incorrect_id() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -1355,7 +1355,7 @@ fn test_reopen_session_incorrect_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_incorrect_pin() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -1390,7 +1390,7 @@ fn test_reopen_session_incorrect_pin() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -1401,7 +1401,7 @@ fn test_reopen_session_incorrect_pin() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_dest_smaller_svn() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -1428,12 +1428,9 @@ fn test_reopen_session_dest_smaller_svn() {
             update_svn_in_bmk(partition_bmk_copy.as_mut_slice(), updated_svn);
 
             // Get establish credential encryption key
-            let resp = helper_get_establish_cred_encryption_key(
-                dev,
-                None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            )
-            .unwrap();
+            let resp =
+                helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev()))
+                    .unwrap();
             // Establish credential
             let nonce = resp.data.nonce;
             let param_encryption_key = DeviceCredKey::new(&resp.data.pub_key, nonce).unwrap();
@@ -1448,7 +1445,7 @@ fn test_reopen_session_dest_smaller_svn() {
             let resp = helper_establish_credential(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 ddi_encrypted_credential,
                 ddi_public_key,
                 setup_res.masked_bk3,
@@ -1490,7 +1487,7 @@ fn test_reopen_session_dest_smaller_svn() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential.clone(),
                 pub_key.clone(),
                 session_bmk_copy,
@@ -1507,7 +1504,7 @@ fn test_reopen_session_dest_smaller_svn() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -1517,7 +1514,7 @@ fn test_reopen_session_dest_smaller_svn() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_after_lm_with_max() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -1564,7 +1561,7 @@ fn test_reopen_session_after_lm_with_max() {
                 let resp = helper_open_session(
                     &new_dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -1626,7 +1623,7 @@ fn test_reopen_session_after_lm_with_max() {
             let reopen_resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 reopen_enc_cred,
                 reopen_pub_key,
                 setup_res.session_bmk,
@@ -1652,11 +1649,8 @@ fn test_reopen_session_after_lm_with_max() {
             // Step 6: Close S1 cleanly to free slot 0 (cleanup hygiene). The other
             // 7 sessions opened on new file handles are freed implicitly when their
             // file handles are dropped (FlushSession on driver close).
-            let close_resp = helper_close_session(
-                dev,
-                Some(setup_res.session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let close_resp =
+                helper_close_session(dev, Some(setup_res.session_id), Some(selected_api_rev()));
             assert!(
                 close_resp.is_ok(),
                 "CloseSession of S1 after reopen must succeed: {:?}",
@@ -1677,7 +1671,7 @@ fn test_reopen_session_after_lm_with_max() {
             let sanity_resp = helper_open_session(
                 &sanity_dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -1691,7 +1685,7 @@ fn test_reopen_session_after_lm_with_max() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_with_invalid_session_id() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -1728,7 +1722,7 @@ fn test_reopen_session_with_invalid_session_id() {
                 let resp = helper_reopen_session(
                     dev,
                     9999, // invalid session id
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                     setup_res.session_bmk,
@@ -1755,7 +1749,7 @@ fn test_reopen_session_with_invalid_session_id() {
                 let resp = helper_open_session(
                     &new_dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -1778,7 +1772,7 @@ fn test_reopen_session_with_invalid_session_id() {
                 let resp = helper_reopen_session(
                     &new_dev,
                     active_session_id,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                     setup_res.session_bmk,
@@ -1788,18 +1782,14 @@ fn test_reopen_session_with_invalid_session_id() {
                     "ReopenSession on a session that doesn't need reopening should fail, got: {:?}",
                     resp
                 );
-                helper_close_session(
-                    &new_dev,
-                    Some(active_session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                )
-                .expect("a rejected reopen must leave the active session intact");
+                helper_close_session(&new_dev, Some(active_session_id), Some(selected_api_rev()))
+                    .expect("a rejected reopen must leave the active session intact");
             }
         },
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_multi_threaded_single_winner() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -1882,7 +1872,7 @@ fn test_thread_fn_open_session_single_winner(
     helper_reopen_session(
         dev,
         session_id,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         encrypted_credential,
         pub_key,
         bmk,

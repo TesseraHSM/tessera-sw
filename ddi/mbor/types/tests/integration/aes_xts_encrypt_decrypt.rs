@@ -10,17 +10,13 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_xts_encrypt_decrypt() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp: {:?}", resp);
 
             let (encrypted_credential, pub_key) = encrypt_userid_pin_for_open_session(
@@ -33,7 +29,7 @@ fn test_aes_xts_encrypt_decrypt() {
             let resp = helper_open_session(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -100,27 +96,19 @@ fn test_aes_xts_encrypt_decrypt() {
             assert_eq!(decrypted_resp.data, data);
 
             // Close App Session
-            let resp = helper_close_session(
-                dev,
-                Some(app_sess_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(app_sess_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp: {:?}", resp);
         },
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_xts_encrypt_with_identical_key_content() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp: {:?}", resp);
 
             let (encrypted_credential, pub_key) = encrypt_userid_pin_for_open_session(
@@ -133,7 +121,7 @@ fn test_aes_xts_encrypt_with_identical_key_content() {
             let resp = helper_open_session(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -153,7 +141,7 @@ fn test_aes_xts_encrypt_with_identical_key_content() {
             let resp = rsa_secure_import_key(
                 dev,
                 Some(app_sess_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 buf.as_slice(),
                 DdiKeyClass::AesXtsBulk,
                 DdiKeyUsage::EncryptDecrypt,
@@ -169,7 +157,7 @@ fn test_aes_xts_encrypt_with_identical_key_content() {
             let resp = rsa_secure_import_key(
                 dev,
                 Some(app_sess_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 buf.as_slice(),
                 DdiKeyClass::AesXtsBulk,
                 DdiKeyUsage::EncryptDecrypt,
@@ -206,27 +194,19 @@ fn test_aes_xts_encrypt_with_identical_key_content() {
             assert!(resp.is_err(), "resp: {:?}", resp);
 
             // Close App Session
-            let resp = helper_close_session(
-                dev,
-                Some(app_sess_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(app_sess_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp: {:?}", resp);
         },
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_xts_encrypt_with_gcm_key_in_the_mix() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp: {:?}", resp);
 
             let (encrypted_credential, pub_key) = encrypt_userid_pin_for_open_session(
@@ -239,7 +219,7 @@ fn test_aes_xts_encrypt_with_gcm_key_in_the_mix() {
             let resp = helper_open_session(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -263,7 +243,7 @@ fn test_aes_xts_encrypt_with_gcm_key_in_the_mix() {
             let resp = rsa_secure_import_key(
                 dev,
                 Some(app_sess_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 buf.as_slice(),
                 DdiKeyClass::AesXtsBulk,
                 DdiKeyUsage::EncryptDecrypt,
@@ -279,7 +259,7 @@ fn test_aes_xts_encrypt_with_gcm_key_in_the_mix() {
             let resp = rsa_secure_import_key(
                 dev,
                 Some(app_sess_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 gcm_key_buf.as_slice(),
                 DdiKeyClass::AesGcmBulkUnapproved,
                 DdiKeyUsage::EncryptDecrypt,
@@ -316,11 +296,7 @@ fn test_aes_xts_encrypt_with_gcm_key_in_the_mix() {
             assert!(resp.is_err(), "resp: {:?}", resp);
 
             // Close App Session
-            let resp = helper_close_session(
-                dev,
-                Some(app_sess_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(app_sess_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp: {:?}", resp);
         },
     );

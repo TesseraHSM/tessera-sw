@@ -261,7 +261,7 @@ pub struct Precheck {
     /// DDI transport to test against, set as `transport` in `TSRA_TEST_ARGS` (used with --nextest/--coverage)
     #[clap(long, value_parser = crate::common::TRANSPORTS)]
     transport: Option<String>,
-    /// API revision for tsra_api_tests, set as `api_rev` in `TSRA_TEST_ARGS` (used with --nextest/--coverage)
+    /// API revision the API, MBOR and TBOR tests run at, set as `api_rev` in `TSRA_TEST_ARGS` (used with --nextest/--coverage)
     #[clap(long, value_parser = crate::common::API_REVS)]
     api_rev: Option<String>,
 }

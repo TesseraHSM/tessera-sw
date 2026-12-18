@@ -10,6 +10,7 @@
 //! `Drop`; negative paths drive `session_open_init` /
 //! `session_open_finish` on `TestCtx` directly.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::build_mac_fin;
 use tsra_ddi_tbor_test_harness::SessionSuite;
@@ -29,7 +30,7 @@ use tsra_session_ex_crypto::SessionInitiator;
 /// Every key-establishment suite the host supports.
 const SUITES: [SessionSuite; 1] = [SessionSuite::EcdhP384];
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_reopen_rejects_another_slots_valid_recovery_material() {
     use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 
@@ -71,7 +72,7 @@ fn session_reopen_rejects_another_slots_valid_recovery_material() {
     .expect("close stale peer");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_reopen_and_plaintext_close_are_serialized() {
     use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
     use tsra_ddi_tbor_types::TborSessionClosePlainReq;
@@ -119,7 +120,7 @@ fn session_reopen_and_plaintext_close_are_serialized() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_reopen_after_migration_restores_masked_keys_under_default_psk_for_both_roles() {
     use tsra_crypto::ExportableKey;
     use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
@@ -202,7 +203,7 @@ fn session_reopen_after_migration_restores_masked_keys_under_default_psk_for_bot
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_reopen_failed_recovery_is_retryable() {
     use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 
@@ -239,7 +240,7 @@ fn session_reopen_failed_recovery_is_retryable() {
     ctx.session_close(original.session_id).expect("close");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_reopen_abandoned_handshake_can_be_replaced() {
     use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 
@@ -265,7 +266,7 @@ fn session_reopen_abandoned_handshake_can_be_replaced() {
     ctx.session_close(original.session_id).expect("close");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_reopen_rejects_active_and_fresh_pending_slots() {
     use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 
@@ -310,7 +311,7 @@ fn raw_ecdh_init_req(pk_init: Vec<u8>) -> TborSessionOpenInitReq {
 /// Opens CO and CU sessions under every suite and verifies the handshake
 /// metadata. The close travels encrypted under the session transport, so
 /// a successful close also proves both sides derived the same keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_session_every_role_and_suite_happy() {
     let ctx = TestCtx::new();
     for suite in SUITES {
@@ -332,7 +333,7 @@ fn open_session_every_role_and_suite_happy() {
 
 /// Rejects every session type other than `Encrypted` (`0`), including the
 /// retired authenticated value (`1`), for both roles.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_session_legacy_session_types_rejected() {
     let ctx = TestCtx::new();
     for (role, session_type) in [(CO, 1u8), (CU, 1), (CO, 2), (CU, 2)] {
@@ -344,7 +345,7 @@ fn open_session_legacy_session_types_rejected() {
 }
 
 /// Rejects out-of-range PSK IDs before opening a session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_session_invalid_psk_id() {
     // Only `0` (CO) and `1` (CU) are valid `psk_id` values. Spot-check
     // a small set of out-of-range values covering: the smallest invalid
@@ -361,7 +362,7 @@ fn open_session_invalid_psk_id() {
 }
 
 /// Rejects an invalid raw session-type byte.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_session_invalid_session_type_byte() {
     // Bypass the typed `SessionType` enum to ship an out-of-range
     // byte directly. The FW `SessionType::from_u8` must reject.
@@ -372,7 +373,7 @@ fn open_session_invalid_session_type_byte() {
 }
 
 /// Rejects unsupported session-suite identifiers.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_session_unsupported_suite_id() {
     // Only 0x01 (ECDH P-384) is supported, including rejection of the
     // removed 0x02 suite before any key-agreement work happens.
@@ -388,7 +389,7 @@ fn open_session_unsupported_suite_id() {
 }
 
 /// Rejects a `pk_init` whose length does not match the selected suite.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_session_pk_init_length_mismatch_rejected() {
     let ctx = TestCtx::new();
     let ecdh_pk = SessionInitiator::generate(SessionSuite::EcdhP384, (1, 1))
@@ -402,7 +403,7 @@ fn open_session_pk_init_length_mismatch_rejected() {
 }
 
 /// Rejects MAC tampering at multiple positions during Phase-2.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_open_finish_mac_tampered() {
     let base = TestCtx::new();
     let path = base.path().to_owned();
@@ -428,7 +429,7 @@ fn session_open_finish_mac_tampered() {
 }
 
 /// Rejects a Phase-2 finish request for an unknown session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_open_finish_unknown_session_id() {
     // Pick a session id that cannot possibly correspond to a live
     // pending slot. The FW pre-check fails to load the blob.
@@ -446,7 +447,7 @@ fn session_open_finish_unknown_session_id() {
 }
 
 /// Rejects a second finish request for an already active session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_session_double_finish() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -466,7 +467,7 @@ fn open_session_double_finish() {
 }
 
 /// Rejects a malformed authenticated seed envelope during Phase-2.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_open_finish_seed_envelope_tampered() {
     // Build a finish request by hand so we can corrupt the seed_envelope
     // ciphertext byte after Phase-1 succeeds but before shipping it.
@@ -494,7 +495,7 @@ fn session_open_finish_seed_envelope_tampered() {
 }
 
 /// Opens concurrent CU sessions with distinct session IDs on separate handles.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_session_multiple_concurrent() {
     let ctx_a = TestCtx::new();
     let a = ctx_a
@@ -520,7 +521,7 @@ fn open_session_multiple_concurrent() {
 }
 
 /// Enforces the per-file-descriptor limit of one active session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_session_second_on_same_fd_rejected() {
     // Not applicable to the socket transport: a socket connection may hold
     // several sessions, so the one-session-per-handle limit doesn't apply.
@@ -548,7 +549,7 @@ fn open_session_second_on_same_fd_rejected() {
 const CU_SESSION_LIMIT: usize = 7;
 
 /// Verifies CU table exhaustion and slot recovery after a session closes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_session_fills_cu_table_then_recovers() {
     let ctx = TestCtx::new();
     // Two-phase construction: allocate all secondary `TestCtx`s
@@ -593,7 +594,7 @@ fn open_session_fills_cu_table_then_recovers() {
 }
 
 /// Verifies CO slot exhaustion and recovery after its session closes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_session_fills_co_slot_then_recovers() {
     let ctx = TestCtx::new();
 
@@ -619,7 +620,7 @@ fn open_session_fills_co_slot_then_recovers() {
 }
 
 /// Verifies independent CO and CU slot limits and recovery in a full table.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_session_fills_full_table_then_recovers() {
     let ctx = TestCtx::new();
 
@@ -683,7 +684,7 @@ fn open_session_fills_full_table_then_recovers() {
 }
 
 /// Confirms a new session opens successfully after a prior session closes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_close_then_open_new_session() {
     let ctx = TestCtx::new();
     let first = ctx
@@ -699,7 +700,7 @@ fn open_close_then_open_new_session() {
 
 /// Verifies independent handshakes bind distinct transcripts and derive
 /// distinct host confirmations under every suite.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn handshakes_derive_unique_transcripts() {
     let ctx = TestCtx::new();
     for suite in SUITES {
@@ -731,7 +732,7 @@ fn handshakes_derive_unique_transcripts() {
 
 /// Verifies the partition identity certificate the handshake signature is
 /// checked against is stable across handshakes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn partition_pk_hsm_stable_across_handshakes() {
     let ctx = TestCtx::new();
     let leaf_a = ctx.leaf_certificate().expect("first leaf certificate");
@@ -747,7 +748,7 @@ fn partition_pk_hsm_stable_across_handshakes() {
 }
 
 /// Rejects an all-zero P-384 initialization public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn pk_init_all_zero_rejected() {
     let ctx = TestCtx::new();
     let req = raw_ecdh_init_req(vec![0u8; SESSION_P384_SEC1_LEN]);
@@ -758,7 +759,7 @@ fn pk_init_all_zero_rejected() {
 }
 
 /// Rejects an initialization public key whose coordinates are off-curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn pk_init_not_on_curve_rejected() {
     let ctx = TestCtx::new();
     let mut pk_init = vec![0xFFu8; SESSION_P384_SEC1_LEN];
@@ -806,7 +807,7 @@ fn pack_sec1_uncompressed(x_be: &[u8; 48], y_be: &[u8; 48]) -> Vec<u8> {
 }
 
 /// Rejects a P-384 initialization public key with X equal to the field prime.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn pk_init_x_as_prime_rejected() {
     let ctx = TestCtx::new();
     let pk_init = pack_sec1_uncompressed(&P384_PRIME_BE, &P384_INVALID_Y_FOR_X_AS_PRIME_BE);
@@ -818,7 +819,7 @@ fn pk_init_x_as_prime_rejected() {
 }
 
 /// Rejects a P-384 initialization public key with Y equal to the field prime.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn pk_init_y_as_prime_rejected() {
     let ctx = TestCtx::new();
     let pk_init = pack_sec1_uncompressed(&P384_INVALID_X_FOR_Y_AS_PRIME_BE, &P384_PRIME_BE);
@@ -830,7 +831,7 @@ fn pk_init_y_as_prime_rejected() {
 }
 
 /// Rejects a bit-flipped P-384 ephemeral initialization public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn pk_init_single_byte_tampered_rejected() {
     let ctx = TestCtx::new();
     let mut pk_init = SessionInitiator::generate(SessionSuite::EcdhP384, (1, 1))
@@ -847,7 +848,7 @@ fn pk_init_single_byte_tampered_rejected() {
 }
 
 /// Verifies concurrent native-backend CU opens all succeed with unique IDs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn open_session_multi_threaded_all_should_open() {
     let ctx = TestCtx::new();
     let path = ctx.path();
@@ -898,7 +899,7 @@ fn open_session_multi_threaded_all_should_open() {
 }
 
 /// Verifies a rejected session type leaves the handle reusable.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rejected_session_type_does_not_poison_fd() {
     let ctx = TestCtx::new();
 
@@ -916,7 +917,7 @@ fn rejected_session_type_does_not_poison_fd() {
 }
 
 /// Verifies an unsupported suite rejection does not consume CU capacity.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rejected_suite_does_not_consume_session_slot() {
     let ctx = TestCtx::new();
 
@@ -958,7 +959,7 @@ fn rejected_suite_does_not_consume_session_slot() {
 }
 
 /// Verifies an invalid public key rejection does not consume CU capacity.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rejected_pk_init_does_not_consume_session_slot() {
     let ctx = TestCtx::new();
 
@@ -997,7 +998,7 @@ fn rejected_pk_init_does_not_consume_session_slot() {
 }
 
 /// Verifies a pending Phase-1 session blocks another open on the same handle.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn pending_session_blocks_second_open_on_same_fd() {
     // Not applicable to the socket transport: a socket connection may hold
     // several sessions, so the one-session-per-handle limit doesn't apply.
@@ -1025,7 +1026,7 @@ fn pending_session_blocks_second_open_on_same_fd() {
 }
 
 /// Verifies failed Phase-2 MAC authentication reclaims its pending CU slot.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn failed_finish_mac_reclaims_session_state() {
     let ctx = TestCtx::new();
 
@@ -1078,7 +1079,7 @@ fn failed_finish_mac_reclaims_session_state() {
 }
 
 /// Rejects cross-session MAC substitution without damaging the source session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_open_finish_rejects_mac_from_another_session() {
     let ctx_a = TestCtx::new();
 
@@ -1118,7 +1119,7 @@ fn session_open_finish_rejects_mac_from_another_session() {
 }
 
 /// Verifies an unknown finish request preserves an unrelated pending session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unknown_finish_does_not_destroy_pending_session() {
     let ctx = TestCtx::new();
 
@@ -1150,7 +1151,7 @@ fn unknown_finish_does_not_destroy_pending_session() {
 }
 
 /// Verifies failed Phase-2 authentication leaves the original handle session-bound.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn failed_finish_mac_keeps_original_fd_session_bound() {
     // Not applicable to the socket transport: a socket connection may hold
     // several sessions, so the one-session-per-handle limit doesn't apply.
@@ -1180,7 +1181,7 @@ fn failed_finish_mac_keeps_original_fd_session_bound() {
 }
 
 /// Socket connections support multiple Pending and Active sessions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn socket_connection_supports_multiple_sessions() {
     // Only applicable to the socket transport: hardware limits each device
     // handle to one session.
@@ -1208,7 +1209,7 @@ fn socket_connection_supports_multiple_sessions() {
 }
 
 /// Failed authentication does not prevent a fresh open on a socket connection.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn socket_connection_can_open_after_failed_finish() {
     // Only applicable to the socket transport: hardware limits each device
     // handle to one session.

@@ -42,18 +42,16 @@ use tsra_ddi_mbor_test_hooks::TestActionRequest;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 use tsra_ddi_mbor_types::*;
 
-const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
-
 /// Seconds to wait for the firmware and driver to recover after a crash.
 const RECOVERY_WAIT_SECS: u64 = 10;
 
 fn close_setup_session(dev: &<DdiTest as Ddi>::Dev, session_id: u16) {
-    let resp = helper_close_session(dev, Some(session_id), Some(REV));
+    let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
     assert!(resp.is_ok(), "Failed to close setup session: {resp:?}");
 }
 
 /// Trigger a hard fault in the Admin core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hard_fault_crash_admin() {
     ddi_dev_test(
         common_setup,
@@ -74,7 +72,7 @@ fn test_trigger_hard_fault_crash_admin() {
 }
 
 /// Trigger a panic in the Admin core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_panic_in_admin() {
     ddi_dev_test(
         common_setup,
@@ -95,7 +93,7 @@ fn test_trigger_panic_in_admin() {
 }
 
 /// Trigger a hang in the Admin core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hang_crash_admin() {
     ddi_dev_test(
         common_setup,
@@ -116,7 +114,7 @@ fn test_trigger_hang_crash_admin() {
 }
 
 /// Trigger an explicit crash in the Admin core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_explicit_fault_crash_admin() {
     ddi_dev_test(
         common_setup,
@@ -137,7 +135,7 @@ fn test_trigger_explicit_fault_crash_admin() {
 }
 
 /// Trigger a hard fault in the HSM core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hard_fault_crash_hsm() {
     ddi_dev_test(
         common_setup,
@@ -158,7 +156,7 @@ fn test_trigger_hard_fault_crash_hsm() {
 }
 
 /// Trigger a panic in the HSM core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_panic_in_hsm() {
     ddi_dev_test(
         common_setup,
@@ -179,7 +177,7 @@ fn test_trigger_panic_in_hsm() {
 }
 
 /// Trigger an explicit crash in the HSM core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_explicit_fault_crash_hsm() {
     ddi_dev_test(
         common_setup,
@@ -200,7 +198,7 @@ fn test_trigger_explicit_fault_crash_hsm() {
 }
 
 /// Trigger a hard fault in the FP0 core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hard_fault_crash_fp0() {
     ddi_dev_test(
         common_setup,
@@ -221,7 +219,7 @@ fn test_trigger_hard_fault_crash_fp0() {
 }
 
 /// Trigger a hard fault in the FP1 core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hard_fault_crash_fp1() {
     ddi_dev_test(
         common_setup,
@@ -242,7 +240,7 @@ fn test_trigger_hard_fault_crash_fp1() {
 }
 
 /// Trigger a hard fault in the FP2 core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hard_fault_crash_fp2() {
     ddi_dev_test(
         common_setup,
@@ -263,7 +261,7 @@ fn test_trigger_hard_fault_crash_fp2() {
 }
 
 /// Trigger an explicit crash in the FP2 core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_explicit_fault_crash_fp2() {
     ddi_dev_test(
         common_setup,
@@ -284,7 +282,7 @@ fn test_trigger_explicit_fault_crash_fp2() {
 }
 
 /// Trigger a hang in the FP2 core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hang_in_fp2() {
     ddi_dev_test(
         common_setup,
@@ -305,7 +303,7 @@ fn test_trigger_hang_in_fp2() {
 }
 
 /// Trigger a hang in the FP1 core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hang_in_fp1() {
     ddi_dev_test(
         common_setup,
@@ -326,7 +324,7 @@ fn test_trigger_hang_in_fp1() {
 }
 
 /// Trigger a hang in the FP0 core.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_hang_in_fp0() {
     ddi_dev_test(
         common_setup,
@@ -363,7 +361,13 @@ fn trigger_crash(
     // Open a session using the credential established by `common_setup`.
     let (encrypted_credential, pub_key) =
         encrypt_userid_pin_for_open_session(&dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
-    let resp = helper_open_session(&dev, None, Some(REV), encrypted_credential, pub_key);
+    let resp = helper_open_session(
+        &dev,
+        None,
+        Some(selected_api_rev()),
+        encrypted_credential,
+        pub_key,
+    );
     assert!(resp.is_ok(), "resp {:?}", resp);
     let session_id = resp.unwrap().hdr.sess_id.unwrap();
 
@@ -371,6 +375,7 @@ fn trigger_crash(
     let resp = helper_test_action_cmd(
         &dev,
         session_id,
+        Some(selected_api_rev()),
         TestActionRequest::TriggerCrash(DdiTestActionCrashReqInfo { crash_type, cpu_id }),
     );
 
@@ -401,14 +406,20 @@ fn trigger_crash(
     thread::sleep(Duration::from_secs(RECOVERY_WAIT_SECS));
 
     // Closing the crashed session should still succeed (same as LM).
-    let resp = helper_close_session(&dev, Some(session_id), Some(REV));
+    let resp = helper_close_session(&dev, Some(session_id), Some(selected_api_rev()));
     assert!(resp.is_ok(), "resp {:?}", resp);
 
     // Re-provision and re-open a session to prove the device is back.
     let _ = helper_common_establish_credential_no_unwrap(&mut dev, TEST_CRED_ID, TEST_CRED_PIN);
     let (encrypted_credential, pub_key) =
         encrypt_userid_pin_for_open_session(&dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
-    let resp = helper_open_session(&dev, None, Some(REV), encrypted_credential, pub_key);
+    let resp = helper_open_session(
+        &dev,
+        None,
+        Some(selected_api_rev()),
+        encrypted_credential,
+        pub_key,
+    );
     assert!(resp.is_ok(), "resp {:?}", resp);
 
     // Read the API revision to confirm the firmware is healthy again.
