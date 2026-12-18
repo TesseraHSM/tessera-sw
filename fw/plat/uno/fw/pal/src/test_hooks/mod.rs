@@ -31,6 +31,8 @@
 //!   features this image has.
 //! - [`get_priv_key`] / [`raw_key_import`] — FIPS-validation action handlers.
 //! - [`get_rng`] — the `GetRng` FIPS-validation action handler.
+//! - [`trigger_rng_hw_failure`] — the RNG health-test fault injection
+//!   FIPS-validation action handler.
 //!
 //! # Test hooks are in-session commands
 //!
@@ -82,6 +84,8 @@ mod test_action;
 mod test_capabilities;
 #[cfg(feature = "tsra_test_hooks")]
 mod trigger_crash;
+#[cfg(feature = "fips_validation_hooks")]
+mod trigger_rng_hw_failure;
 
 #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 use common::ReqHdr;
