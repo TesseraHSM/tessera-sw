@@ -8,7 +8,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_generate_malformed_ddi() {
     ddi_dev_test(
         common_setup,
@@ -20,7 +20,7 @@ fn test_aes_generate_malformed_ddi() {
                     dev,
                     DdiOp::AesGenerateKey,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                 );
 
                 assert!(resp.is_err(), "resp {:?}", resp);
@@ -35,7 +35,7 @@ fn test_aes_generate_malformed_ddi() {
                     dev,
                     DdiOp::AesGenerateKey,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     0x1,
                     MborByteArray::from_slice(&[0x1; 32]).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -51,7 +51,7 @@ fn test_aes_generate_malformed_ddi() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_generate_no_session() {
     ddi_dev_test(
         common_setup,
@@ -63,7 +63,7 @@ fn test_aes_generate_no_session() {
             let resp = helper_aes_generate(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -77,7 +77,7 @@ fn test_aes_generate_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_generate_invalid_session() {
     ddi_dev_test(
         common_setup,
@@ -89,7 +89,7 @@ fn test_aes_generate_invalid_session() {
             let resp = helper_aes_generate(
                 dev,
                 Some(20),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -103,7 +103,7 @@ fn test_aes_generate_invalid_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_generate_invalid_key_usage() {
     ddi_dev_test(
         common_setup,
@@ -114,7 +114,7 @@ fn test_aes_generate_invalid_key_usage() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -124,7 +124,7 @@ fn test_aes_generate_invalid_key_usage() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_generate_session_only_key() {
     ddi_dev_test(
         common_setup,
@@ -136,7 +136,7 @@ fn test_aes_generate_session_only_key() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -146,7 +146,7 @@ fn test_aes_generate_session_only_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_generate() {
     ddi_dev_test(
         common_setup,
@@ -158,7 +158,7 @@ fn test_aes_generate() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -169,7 +169,7 @@ fn test_aes_generate() {
 }
 
 // Unmask the key in DdiAesGenerateKeyResp
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_generate_and_unmask() {
     ddi_dev_test(
         common_setup,
@@ -187,7 +187,7 @@ fn test_aes_generate_and_unmask() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -210,12 +210,8 @@ fn test_aes_generate_and_unmask() {
             ));
 
             // Import/unmask the key
-            let resp = helper_unmask_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp =
+                helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
             assert!(resp.is_ok(), "resp {:?}", resp);
             let data = resp.unwrap().data;
             let unmasked_key_id = data.key_id;
@@ -230,7 +226,7 @@ fn test_aes_generate_and_unmask() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 original_key_id,
                 DdiAesOp::Encrypt,
                 MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -243,7 +239,7 @@ fn test_aes_generate_and_unmask() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unmasked_key_id,
                 DdiAesOp::Decrypt,
                 MborByteArray::new(resp.data.msg.data_take(), resp.data.msg.len())
@@ -260,7 +256,7 @@ fn test_aes_generate_and_unmask() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_generate_and_unmask_tampered() {
     ddi_dev_test(
         common_setup,
@@ -278,7 +274,7 @@ fn test_aes_generate_and_unmask_tampered() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -293,12 +289,8 @@ fn test_aes_generate_and_unmask_tampered() {
                 masked_key.data_mut()[0] = masked_key.data_mut()[0].wrapping_add(1);
 
                 // Import/unmask the key
-                let resp = helper_unmask_key(
-                    dev,
-                    Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                    masked_key,
-                );
+                let resp =
+                    helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
 
                 assert!(resp.is_err(), "resp {:?}", resp);
                 assert!(matches!(
@@ -315,12 +307,8 @@ fn test_aes_generate_and_unmask_tampered() {
                     MborByteArray::new(data, data.len() / 10).expect("failed to create byte array");
 
                 // Import/unmask the key
-                let resp = helper_unmask_key(
-                    dev,
-                    Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                    masked_key,
-                );
+                let resp =
+                    helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
 
                 assert!(resp.is_err(), "resp {:?}", resp);
                 assert!(matches!(

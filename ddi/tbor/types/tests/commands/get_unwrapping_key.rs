@@ -13,6 +13,7 @@
 //! * Stability — a second call returns the same (stable) key.
 //! * Role access — Crypto-User sessions can also fetch the key.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::dev_rev;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 use tsra_ddi_tbor_test_harness::SessionSuite;
@@ -36,7 +37,7 @@ const RSA_PUBLIC_EXPONENT: u32 = 65_537;
 const SECOND_ROTATED_CO_PSK: [u8; PSK_LEN] = [0x5A; PSK_LEN];
 
 /// Returns a well-formed RSA-2048 partition unwrapping public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_unwrapping_key_returns_rsa_pub_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -47,7 +48,7 @@ fn get_unwrapping_key_returns_rsa_pub_key() {
 }
 
 /// Returns the same stable partition unwrapping key across repeated calls.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_unwrapping_key_is_stable() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -63,7 +64,7 @@ fn get_unwrapping_key_is_stable() {
 }
 
 /// Allows a Crypto-User with a rotated PSK to fetch the unwrapping key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_unwrapping_key_available_to_cu() {
     let ctx = TestCtx::new();
 
@@ -131,7 +132,7 @@ fn get_unwrapping_key_available_to_cu() {
 }
 
 /// Rejects a request that references a closed session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_unwrapping_key_closed_session_rejected() {
     let ctx = TestCtx::new();
 
@@ -147,7 +148,7 @@ fn get_unwrapping_key_closed_session_rejected() {
 }
 
 /// Preserves the same partition unwrapping key across separate CO sessions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_unwrapping_key_stable_across_co_sessions() {
     let ctx = TestCtx::new();
 
@@ -180,7 +181,7 @@ fn get_unwrapping_key_stable_across_co_sessions() {
 }
 
 /// Returns the same partition unwrapping key to CO and CU sessions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_unwrapping_key_same_for_co_and_cu() {
     let ctx = TestCtx::new();
 
@@ -222,7 +223,7 @@ fn get_unwrapping_key_same_for_co_and_cu() {
 }
 
 /// Rejects a Crypto-User request while the CU PSK is still the default.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_unwrapping_key_default_cu_psk_rejected() {
     let ctx = TestCtx::new();
 
@@ -239,7 +240,7 @@ fn get_unwrapping_key_default_cu_psk_rejected() {
 }
 
 /// Rejects a request that references an unknown session ID.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_unwrapping_key_unknown_session_rejected() {
     let ctx = TestCtx::new();
 
@@ -263,7 +264,7 @@ fn get_unwrapping_key_unknown_session_rejected() {
 }
 
 /// Preserves the same partition unwrapping key across separate CU sessions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_unwrapping_key_stable_across_cu_sessions() {
     let ctx = TestCtx::new();
 
@@ -318,7 +319,7 @@ fn get_unwrapping_key_stable_across_cu_sessions() {
 }
 
 /// Preserves the partition unwrapping key across a CO PSK rotation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_unwrapping_key_stable_across_co_psk_rotation() {
     let ctx = TestCtx::new();
 
@@ -338,7 +339,7 @@ fn get_unwrapping_key_stable_across_co_psk_rotation() {
 }
 
 /// Preserves the partition unwrapping key across a CU PSK rotation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_unwrapping_key_stable_across_cu_psk_rotation() {
     let ctx = TestCtx::new();
 
@@ -392,7 +393,7 @@ fn get_unwrapping_key_stable_across_cu_psk_rotation() {
 }
 
 /// Preserves the same partition unwrapping key across CO -> CU -> CO sessions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_unwrapping_key_stable_across_role_transitions() {
     let ctx = TestCtx::new();
 

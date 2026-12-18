@@ -16,7 +16,7 @@ pub fn create_key(dev: &mut <DdiTest as Ddi>::Dev, sess_id: u16) -> u16 {
     let resp = helper_aes_generate(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         DdiAesKeySize::Aes128,
         key_props,
     );
@@ -28,7 +28,7 @@ pub fn create_key(dev: &mut <DdiTest as Ddi>::Dev, sess_id: u16) -> u16 {
     resp.data.key_id
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_delete_key_no_session() {
     ddi_dev_test(
         common_setup,
@@ -36,12 +36,7 @@ fn test_delete_key_no_session() {
         |dev, _ddi, _path, session_id| {
             let key_to_delete = create_key(dev, session_id);
 
-            let resp = helper_delete_key(
-                dev,
-                None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                key_to_delete,
-            );
+            let resp = helper_delete_key(dev, None, Some(selected_api_rev()), key_to_delete);
             assert!(resp.is_err(), "resp {:?}", resp);
 
             assert!(matches!(
@@ -52,7 +47,7 @@ fn test_delete_key_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_delete_key_incorrect_session_id() {
     ddi_dev_test(
         common_setup,
@@ -65,7 +60,7 @@ fn test_delete_key_incorrect_session_id() {
             let resp = helper_delete_key(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_to_delete,
             );
             assert!(resp.is_err(), "resp {:?}", resp);
@@ -78,35 +73,25 @@ fn test_delete_key_incorrect_session_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_delete_key_incorrect_key_num_table() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            let resp = helper_delete_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                0x0300,
-            );
+            let resp = helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), 0x0300);
             assert!(resp.is_err(), "resp {:?}", resp);
         },
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_delete_key_incorrect_key_num_entry() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            let resp = helper_delete_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                0x0020,
-            );
+            let resp = helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), 0x0020);
             assert!(resp.is_err(), "resp {:?}", resp);
 
             assert!(matches!(
@@ -117,7 +102,7 @@ fn test_delete_key_incorrect_key_num_entry() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_delete_key_unwrapping_key() {
     ddi_dev_test(
         common_setup,
@@ -128,7 +113,7 @@ fn test_delete_key_unwrapping_key() {
             let resp = helper_delete_key(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrapping_key_id,
             );
             assert!(resp.is_err(), "resp {:?}", resp);
@@ -141,7 +126,7 @@ fn test_delete_key_unwrapping_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_delete_key() {
     ddi_dev_test(
         common_setup,
@@ -152,7 +137,7 @@ fn test_delete_key() {
             let resp = helper_delete_key(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_to_delete,
             );
             assert!(resp.is_ok(), "resp {:?}", resp);
@@ -162,7 +147,7 @@ fn test_delete_key() {
             let resp = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_to_delete,
                 DdiAesOp::Encrypt,
                 MborByteArray::from_slice(&raw_msg).expect("failed to create byte array"),
@@ -179,7 +164,7 @@ fn test_delete_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_delete_key_multiple() {
     ddi_dev_test(
         common_setup,
@@ -190,7 +175,7 @@ fn test_delete_key_multiple() {
             let resp = helper_delete_key(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_to_delete,
             );
             assert!(resp.is_ok(), "resp {:?}", resp);
@@ -198,7 +183,7 @@ fn test_delete_key_multiple() {
             let resp = helper_delete_key(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_to_delete,
             );
             assert!(resp.is_err(), "resp {:?}", resp);
@@ -211,7 +196,7 @@ fn test_delete_key_multiple() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_import_delete_aesbulk256_key() {
     ddi_dev_test(
         common_setup,
@@ -223,7 +208,7 @@ fn test_import_delete_aesbulk256_key() {
                 let resp = rsa_secure_import_key(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     &TEST_RSA_2K_PRIVATE_KEY,
                     DdiKeyClass::Rsa,
                     DdiKeyUsage::EncryptDecrypt,
@@ -232,20 +217,12 @@ fn test_import_delete_aesbulk256_key() {
                 key_ids.push(resp.unwrap().data.key_id);
             }
             for key_id in key_ids {
-                let resp = helper_delete_key(
-                    dev,
-                    Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                    key_id,
-                );
+                let resp =
+                    helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id);
                 assert!(resp.is_ok(), "resp {:?}", resp);
 
-                let resp = helper_delete_key(
-                    dev,
-                    Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                    key_id,
-                );
+                let resp =
+                    helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id);
                 assert!(resp.is_err(), "resp {:?}", resp);
             }
         },

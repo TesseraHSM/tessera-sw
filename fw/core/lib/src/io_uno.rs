@@ -703,6 +703,8 @@ fn classify_session_state(session_ctrl: HsmSessCtrl, state: HsmSessionState) -> 
 
 #[cfg(test)]
 mod session_gate_tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]

@@ -3,7 +3,7 @@
 
 //! Exercise certificate-chain metadata across partition lifecycle states.
 //!
-//! Slot 0 is stable and agrees with MBOR. Slot 2 generates a fresh PID leaf
+//! Slot 0 is stable and agrees with MBOR on Uno. Slot 2 generates a fresh PID leaf
 //! only after finalization, so its thumbprint is not compared across reads.
 //! Malformed bodies retain a valid envelope to reach firmware schema checks.
 
@@ -101,22 +101,24 @@ fn prepare_partition(ctx: &TestCtx, selector: u8) -> Lifecycle {
     state
 }
 
-/// Read stable slot-0 metadata and cross-check it against the MBOR path.
+/// Read stable slot-0 metadata and cross-check it against MBOR on Uno.
 fn read_slot_zero(ctx: &TestCtx) -> TborGetCertChainInfoResp {
     let response = ctx
         .tbor(&TborGetCertChainInfoReq::new(0))
         .expect("sessionless slot-0 metadata must be available");
     validate_metadata(&response);
-    let mbor = ctx.cert_chain_info().expect("MBOR slot-0 metadata");
-    assert_eq!(
-        response.num_certs, mbor.data.num_certs,
-        "TBOR and MBOR certificate counts disagree",
-    );
-    assert_eq!(
-        response.thumbprint.as_slice(),
-        mbor.data.thumbprint.as_slice(),
-        "TBOR and MBOR chain thumbprints disagree",
-    );
+    if !ctx.is_duo() {
+        let mbor = ctx.cert_chain_info().expect("MBOR slot-0 metadata");
+        assert_eq!(
+            response.num_certs, mbor.data.num_certs,
+            "TBOR and MBOR certificate counts disagree",
+        );
+        assert_eq!(
+            response.thumbprint.as_slice(),
+            mbor.data.thumbprint.as_slice(),
+            "TBOR and MBOR chain thumbprints disagree",
+        );
+    }
     response
 }
 

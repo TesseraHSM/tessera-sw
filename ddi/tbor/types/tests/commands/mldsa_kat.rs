@@ -21,6 +21,7 @@
 //!   `tsra_crypto`, an independent implementation, then that host side
 //!   generates and signs while the device verifies.
 
+use test_with_tracing::test;
 use tsra_crypto::testvectors::mldsa::MLDSA_SIGVER_SHORT_MSG_TEST_VECTORS;
 use tsra_crypto::testvectors::mldsa::MLDSA_SIGVER_TEST_VECTORS;
 use tsra_crypto::ExportableKey;
@@ -110,7 +111,7 @@ fn host_sign_case(
 /// (1) Replay NIST's vectors, then (2) flip a signature bit on the ones
 /// that should pass and replay again — a device that accepted everything
 /// would otherwise sail through (1).
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_nist_acvp_vectors() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -237,32 +238,32 @@ fn dsa_host_to_device(p: &MlDsaParams, rounds: usize) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_interop_device_to_host_44() {
     dsa_device_to_host(&ML_DSA_44, 3);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_interop_device_to_host_65() {
     dsa_device_to_host(&ML_DSA_65, 3);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_interop_device_to_host_87() {
     dsa_device_to_host(&ML_DSA_87, 3);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_interop_host_to_device_44() {
     dsa_host_to_device(&ML_DSA_44, 3);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_interop_host_to_device_65() {
     dsa_host_to_device(&ML_DSA_65, 3);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_interop_host_to_device_87() {
     dsa_host_to_device(&ML_DSA_87, 3);
 }
@@ -324,19 +325,19 @@ fn dsa_message_context_binding(p: &MlDsaParams) {
 }
 
 /// Check message and context binding for ML-DSA-44.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_message_context_binding_44() {
     dsa_message_context_binding(&ML_DSA_44);
 }
 
 /// Check message and context binding for ML-DSA-65.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_message_context_binding_65() {
     dsa_message_context_binding(&ML_DSA_65);
 }
 
 /// Check message and context binding for ML-DSA-87.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_message_context_binding_87() {
     dsa_message_context_binding(&ML_DSA_87);
 }
@@ -395,19 +396,19 @@ fn dsa_wrong_public_key(p: &MlDsaParams) {
 }
 
 /// Reject public-key substitution for ML-DSA-44.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_wrong_public_key_44() {
     dsa_wrong_public_key(&ML_DSA_44);
 }
 
 /// Reject public-key substitution for ML-DSA-65.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_wrong_public_key_65() {
     dsa_wrong_public_key(&ML_DSA_65);
 }
 
 /// Reject public-key substitution for ML-DSA-87.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_wrong_public_key_87() {
     dsa_wrong_public_key(&ML_DSA_87);
 }
@@ -445,19 +446,19 @@ fn dsa_message_lengths(p: &MlDsaParams) {
 }
 
 /// Exercise empty and boundary-length messages for ML-DSA-44.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_message_lengths_44() {
     dsa_message_lengths(&ML_DSA_44);
 }
 
 /// Exercise empty and boundary-length messages for ML-DSA-65.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_message_lengths_65() {
     dsa_message_lengths(&ML_DSA_65);
 }
 
 /// Exercise empty and boundary-length messages for ML-DSA-87.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_message_lengths_87() {
     dsa_message_lengths(&ML_DSA_87);
 }
@@ -496,19 +497,19 @@ fn dsa_repeated_verification(p: &MlDsaParams) {
 }
 
 /// Verify repeated requests and rejection recovery for ML-DSA-44.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_repeated_verification_44() {
     dsa_repeated_verification(&ML_DSA_44);
 }
 
 /// Verify repeated requests and rejection recovery for ML-DSA-65.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_repeated_verification_65() {
     dsa_repeated_verification(&ML_DSA_65);
 }
 
 /// Verify repeated requests and rejection recovery for ML-DSA-87.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mldsa_repeated_verification_87() {
     dsa_repeated_verification(&ML_DSA_87);
 }

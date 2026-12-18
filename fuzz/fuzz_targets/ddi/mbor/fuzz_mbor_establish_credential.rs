@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 #![no_main]
+#![allow(clippy::unwrap_used)]
 
 #[path = "../../common.rs"]
 mod common;
@@ -56,7 +57,7 @@ pub fn fuzz_ddi_establish_credential(input: FuzzInput) {
     // Note: This test case to fuzz "EstablishCredential" does not need prior credential
 
     let mut cmdreq_data = input.cmdreq_data;
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    let rev = Some(fuzz_api_rev());
 
     let (encrypted_credential, pub_key) =
         encrypt_userid_pin_for_establish_cred(&dev, TEST_CRED_ID, TEST_CRED_PIN);
@@ -84,10 +85,12 @@ pub fn fuzz_ddi_establish_credential(input: FuzzInput) {
 
     if input.use_valid_pota_sig {
         let get_cert_chain_info =
-            tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(&dev).unwrap();
+            tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(&dev, Some(fuzz_api_rev()))
+                .unwrap();
         // Get last cert
         let cert_resp = tsra_ddi_mbor_test_helpers::helper_get_certificate(
             &dev,
+            Some(fuzz_api_rev()),
             get_cert_chain_info.data.num_certs - 1,
         )
         .unwrap();
