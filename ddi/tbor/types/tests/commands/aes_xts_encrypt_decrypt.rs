@@ -21,6 +21,7 @@
 //!   OOB, a non-XTS key, a tampered key and an invalid session are
 //!   rejected.
 
+use test_with_tracing::test;
 use tsra_crypto::Rng;
 use tsra_ddi_interface::TborOobItem;
 use tsra_ddi_tbor_test_harness::TestCtx;
@@ -108,7 +109,7 @@ fn random_tweak() -> u64 {
 
 /// Round trips across data-unit lengths, single and multiple units per
 /// submission up to [`XTS_DATA_MAX_LEN`], with Session and Local keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_roundtrip_data_unit_lengths() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -137,7 +138,7 @@ fn aes_xts_roundtrip_data_unit_lengths() {
 
 /// A multi-unit submission equals per-unit submissions with the tweak
 /// incremented per data unit, in both directions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_multi_unit_matches_per_unit() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -165,7 +166,7 @@ fn aes_xts_multi_unit_matches_per_unit() {
 
 /// Different tweaks, and different keys, produce different ciphertexts;
 /// decrypting under the wrong tweak does not recover the plaintext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_tweak_and_key_change_ciphertext() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -185,7 +186,7 @@ fn aes_xts_tweak_and_key_change_ciphertext() {
 
 /// The tweak after the last data unit must fit in 64 bits: a run ending
 /// just below `u64::MAX` works, one reaching it is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_tweak_overflow() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -205,7 +206,7 @@ fn aes_xts_tweak_overflow() {
 }
 
 /// Invalid data-unit / data lengths are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_rejects_invalid_unit_lengths() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -226,7 +227,7 @@ fn aes_xts_rejects_invalid_unit_lengths() {
 }
 
 /// Oversize data and missing OOB blocks are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_rejects_oversize_and_missing_oob() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -241,7 +242,7 @@ fn aes_xts_rejects_oversize_and_missing_oob() {
 }
 
 /// A same-sized masked key that is not AES-XTS is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_rejects_non_xts_key() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -251,7 +252,7 @@ fn aes_xts_rejects_non_xts_key() {
 }
 
 /// A masked key whose authentication tag was altered is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_rejects_tampered_key() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -262,7 +263,7 @@ fn aes_xts_rejects_tampered_key() {
 }
 
 /// A request bound to an unknown session id is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_rejects_invalid_session() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -285,7 +286,7 @@ fn aes_xts_rejects_invalid_session() {
 /// Data-unit lengths cover single-chunk units and units spanning several
 /// device streaming chunks (2048 bytes), including a partial final chunk,
 /// where the per-chunk tweak hand-off must continue the unit's tweak.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_unwrapped_key_matches_host() {
     use tsra_crypto::AesXtsAlgo;
     use tsra_crypto::AesXtsKey;
@@ -334,7 +335,7 @@ fn aes_xts_unwrapped_key_matches_host() {
 /// Rejects a misaligned masked key and one without its padding entry.
 ///
 /// The decoder rejects the layout before any OOB block is consumed.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -344,7 +345,7 @@ fn aes_xts_rejects_bad_masked_key_layout() {
 
 /// Verify the smallest supported XTS data unit and several
 /// small multi-unit submissions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_minimum_data_unit_roundtrip() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -364,7 +365,7 @@ fn aes_xts_minimum_data_unit_roundtrip() {
 
 /// Verify that changing one plaintext data unit does not
 /// change ciphertext belonging to other data units.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_data_units_are_independent() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -391,7 +392,7 @@ fn aes_xts_data_units_are_independent() {
 
 /// Identical plaintext data units at different tweak positions
 /// should produce different ciphertext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_identical_units_use_distinct_tweaks() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -416,7 +417,7 @@ fn aes_xts_identical_units_use_distinct_tweaks() {
 
 /// Decrypting with another valid XTS key must not recover
 /// the original plaintext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_wrong_key_does_not_recover_plaintext() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -438,7 +439,7 @@ fn aes_xts_wrong_key_does_not_recover_plaintext() {
 
 /// Test structured plaintext patterns, including zero and
 /// repeated-byte inputs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_roundtrip_plaintext_patterns() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -464,7 +465,7 @@ fn aes_xts_roundtrip_plaintext_patterns() {
 
 /// The same ciphertext must be produced by repeated
 /// encryption with the same key, tweak and plaintext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_repeated_encryption_is_deterministic() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -486,7 +487,7 @@ fn aes_xts_repeated_encryption_is_deterministic() {
 
 /// A one-bit change in the tweak should change the
 /// resulting ciphertext while preserving roundtrip correctness.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_tweak_bit_changes_ciphertext() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -510,7 +511,7 @@ fn aes_xts_tweak_bit_changes_ciphertext() {
 
 /// A valid masked XTS key with an altered authentication
 /// tag must be rejected for decryption as well as encryption.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_decrypt_rejects_tampered_key() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -524,7 +525,7 @@ fn aes_xts_decrypt_rejects_tampered_key() {
 }
 
 /// Reject a non-XTS key for decryption.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_decrypt_rejects_wrong_key_class() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -538,7 +539,7 @@ fn aes_xts_decrypt_rejects_wrong_key_class() {
 
 /// Invalid data-unit lengths must also be rejected for
 /// decrypt requests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_xts_decrypt_rejects_invalid_unit_lengths() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;

@@ -31,7 +31,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_aes_key_smoke() {
     ddi_dev_test(
         common_setup,
@@ -46,7 +46,7 @@ fn test_rsa_unwrap_aes_key_smoke() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::from_slice(&wrapped).expect("failed to create byte array"),
                 DdiKeyClass::Aes,
@@ -86,7 +86,7 @@ fn test_rsa_unwrap_aes_key_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_tampered_blob_smoke() {
     ddi_dev_test(
         common_setup,
@@ -103,7 +103,7 @@ fn test_rsa_unwrap_tampered_blob_smoke() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::from_slice(&wrapped).expect("failed to create byte array"),
                 DdiKeyClass::Aes,
@@ -128,7 +128,7 @@ fn test_rsa_unwrap_tampered_blob_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_ecc_key_smoke() {
     ddi_dev_test(
         common_setup,
@@ -162,7 +162,7 @@ fn test_rsa_unwrap_ecc_key_smoke() {
                 let resp = helper_rsa_unwrap(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     unwrap_key_id,
                     MborByteArray::from_slice(&wrapped).expect("failed to create byte array"),
                     DdiKeyClass::Ecc,
@@ -214,7 +214,7 @@ fn test_rsa_unwrap_ecc_key_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_rsa_key_smoke() {
     ddi_dev_test(
         common_setup,
@@ -269,7 +269,7 @@ fn test_rsa_unwrap_rsa_key_smoke() {
                 let resp = helper_rsa_unwrap(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     unwrap_key_id,
                     MborByteArray::from_slice(&wrapped).expect("failed to create byte array"),
                     *key_class,
@@ -334,7 +334,7 @@ fn test_rsa_unwrap_rsa_key_smoke() {
 /// An oversized OAEP-recovered KEK (a "KEK" longer than any valid AES key)
 /// must be rejected rather than used.  The PAL's oversized-plaintext error is
 /// remapped to the command-specific `RsaUnwrapInvalidKek`.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_oversized_kek_smoke() {
     ddi_dev_test(
         common_setup,
@@ -347,7 +347,7 @@ fn test_rsa_unwrap_oversized_kek_smoke() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::from_slice(&wrapped).expect("failed to create byte array"),
                 DdiKeyClass::Aes,

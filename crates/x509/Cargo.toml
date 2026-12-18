@@ -29,7 +29,5 @@ tsra_crypto.workspace = true
 [features]
 default = []
 
-# The Windows implementation of this crate inovkes unsafe functions from Windows
-# API, and thus requires unsafe code.
-[lints.rust]
-unsafe_code = { level = "allow" }
+[lints]
+workspace = true

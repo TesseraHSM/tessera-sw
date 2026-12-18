@@ -256,6 +256,7 @@ TEST_F(smoke_login, every_advertised_mechanism_has_an_init_path)
         SCOPED_TRACE(::testing::Message() << "mechanism 0x" << std::hex << m);
         CK_MECHANISM_INFO info{};
         ASSERT_CKR_OK(p11()->C_GetMechanismInfo(kSlot, m, &info));
+        EXPECT_LE(info.ulMinKeySize, info.ulMaxKeySize) << "the key size range is not empty";
         // The EC capability flags describe a mechanism and name no entry point.
         EXPECT_EQ(0u, info.flags & ~(driven | EC_MECH_FLAGS))
             << "an entry point this test does not drive";

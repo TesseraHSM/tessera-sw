@@ -22,6 +22,7 @@
 //! * One-shot — restore onto an already-initialized SD → `SdAlreadyInitialized`.
 //! * Restore before finalize → `InvalidArg`.
 
+use test_with_tracing::test;
 use tsra_crypto::EccCurve;
 use tsra_crypto::EccPublicKey;
 use tsra_crypto::ExportableKey;
@@ -194,7 +195,7 @@ fn restore_remote_req(session_id: u16, backup: &RemoteBackup) -> TborSdRestoreRe
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_roundtrip() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -240,7 +241,7 @@ fn sd_restore_remote_backup_roundtrip() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_chosen_bks3_with_genuine_sdmk_backup() {
     use tsra_crypto::EccKeyOp;
     use tsra_crypto::EccPrivateKey;
@@ -309,7 +310,7 @@ fn sd_restore_remote_backup_rejects_chosen_bks3_with_genuine_sdmk_backup() {
     assert_part_state(&ctx, PART_STATE_INITIALIZED, true);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_trusted_sa_roundtrip() {
     let sata = CaKey::generate();
     let sapota = CaKey::generate();
@@ -350,7 +351,7 @@ fn sd_restore_remote_backup_trusted_sa_roundtrip() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_is_one_shot() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -399,7 +400,7 @@ fn sd_restore_remote_backup_is_one_shot() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_before_finalize() {
     // A partition that has not been finalized is rejected at the lifecycle
     // gate before any evidence or crypto work.
@@ -421,7 +422,7 @@ fn sd_restore_remote_backup_rejects_before_finalize() {
 
 /// Rejects a misaligned masked sealing key and one without its padding
 /// entry; the decoder rejects before the OOB evidence is read.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_bad_masked_key_layout() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -487,7 +488,7 @@ fn assert_remote_restore_rejected(
     assert_part_state(ctx, PART_STATE_INITIALIZED, false);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_accepts_zero_session_id() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -512,7 +513,7 @@ fn sd_restore_remote_backup_accepts_zero_session_id() {
     assert!(resp.sd_mk_backup.iter().any(|&b| b != 0));
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_max_session_id() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -533,7 +534,7 @@ fn sd_restore_remote_backup_rejects_max_session_id() {
     assert_part_state(&ctx, PART_STATE_INITIALIZED, false);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_zeroed_masked_sealing_key() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -548,7 +549,7 @@ fn sd_restore_remote_backup_rejects_zeroed_masked_sealing_key() {
     assert_remote_restore_rejected(&ctx, &req, &backup, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_corrupted_masked_sealing_key() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -563,7 +564,7 @@ fn sd_restore_remote_backup_rejects_corrupted_masked_sealing_key() {
     assert_remote_restore_rejected(&ctx, &req, &backup, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_zeroed_remote_backup() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -578,7 +579,7 @@ fn sd_restore_remote_backup_rejects_zeroed_remote_backup() {
     assert_remote_restore_rejected(&ctx, &req, &backup, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_corrupted_remote_backup() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -593,7 +594,7 @@ fn sd_restore_remote_backup_rejects_corrupted_remote_backup() {
     assert_remote_restore_rejected(&ctx, &req, &backup, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_corrupted_remote_backup_tail() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -609,7 +610,7 @@ fn sd_restore_remote_backup_rejects_corrupted_remote_backup_tail() {
     assert_remote_restore_rejected(&ctx, &req, &backup, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_zeroed_prev_sd_mk_backup() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -624,7 +625,7 @@ fn sd_restore_remote_backup_rejects_zeroed_prev_sd_mk_backup() {
     assert_remote_restore_rejected(&ctx, &req, &backup, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_corrupted_prev_sd_mk_backup() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -639,7 +640,7 @@ fn sd_restore_remote_backup_rejects_corrupted_prev_sd_mk_backup() {
     assert_remote_restore_rejected(&ctx, &req, &backup, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_corrupted_prev_sd_mk_backup_tail() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -660,7 +661,7 @@ fn sd_restore_remote_backup_rejects_corrupted_prev_sd_mk_backup_tail() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_missing_sender_pid_key() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -675,7 +676,7 @@ fn sd_restore_remote_backup_rejects_missing_sender_pid_key() {
     assert_remote_restore_rejected(&ctx, &req, &backup, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_missing_sender_mfgr_chain_trusted() {
     let sata = CaKey::generate();
     let sapota = CaKey::generate();
@@ -692,7 +693,7 @@ fn sd_restore_remote_backup_rejects_missing_sender_mfgr_chain_trusted() {
     assert_remote_restore_rejected(&ctx, &req, &backup, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_rejects_missing_sender_part_owner_chain_trusted() {
     let sata = CaKey::generate();
     let sapota = CaKey::generate();
@@ -709,7 +710,7 @@ fn sd_restore_remote_backup_rejects_missing_sender_part_owner_chain_trusted() {
     assert_remote_restore_rejected(&ctx, &req, &backup, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_signature_only_requires_bound_operation_report_and_allows_retry() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -774,7 +775,7 @@ fn sd_restore_remote_backup_signature_only_requires_bound_operation_report_and_a
     assert_part_state(&ctx, PART_STATE_INITIALIZED, true);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_remote_backup_trusted_sa_requires_authorized_pid_and_allows_retry() {
     let sata = CaKey::generate();
     let sapota = CaKey::generate();

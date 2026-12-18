@@ -3,6 +3,7 @@
 
 //! DARC Base-mode export, PID authorization, and unchanged command gates.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_chain;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_pta_chain;
 use tsra_ddi_tbor_test_harness::x509_fixture::pta_pub_from_csr;
@@ -162,7 +163,7 @@ pub(crate) fn reimport(
         .masked_tmk
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_lifecycle() {
     let ready = sd_initialized_session_with_data();
     let receiver = mint_kex(&ready);
@@ -192,7 +193,7 @@ fn darc_tmk_export_lifecycle() {
     assert!(imported.masked_tmk.iter().any(|b| *b != 0));
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_yields_fresh_seal() {
     let ready = sd_initialized_session_with_data();
     let receiver = mint_kex(&ready);
@@ -213,7 +214,7 @@ fn darc_tmk_export_yields_fresh_seal() {
     assert_ne!(first.sealed_tmk, second.sealed_tmk);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_report_does_not_authenticate_a_sender_kex_identity() {
     let ready = sd_initialized_session_with_data();
     let receiver = mint_kex(&ready);
@@ -241,7 +242,7 @@ fn darc_tmk_export_report_does_not_authenticate_a_sender_kex_identity() {
         .expect_fw_reject_oob(&import, &wrong_chain.der_items(), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_policy_hash_mismatch() {
     let ready = sd_initialized_session_with_data();
     let receiver = mint_kex(&ready);
@@ -260,7 +261,7 @@ fn darc_tmk_export_rejects_policy_hash_mismatch() {
         .expect_fw_reject_oob(&req, &chain.der_items(), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_unanchored_cert_chain() {
     let ready = sd_initialized_session_with_data();
     let receiver = mint_kex(&ready);
@@ -287,21 +288,21 @@ fn dummy_req(session_id: u16) -> TborDarcTmkExportReq {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_before_sd_init() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
     ctx.expect_fw_reject(&dummy_req(session.session_id), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_before_finalize() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
     ctx.expect_fw_reject(&dummy_req(session.session_id), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejected_on_cu_session() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -311,7 +312,7 @@ fn darc_tmk_export_rejected_on_cu_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejected_on_default_psk() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -322,7 +323,7 @@ fn darc_tmk_export_rejected_on_default_psk() {
     ctx.expect_fw_reject(&req, TborStatus::DefaultPskMustRotate);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_bad_masked_key_layout() {
     let ready = sd_initialized_session_with_data();
     let receiver = mint_kex(&ready);

@@ -33,7 +33,7 @@ const UNCLAIMED_OP: DdiOp = DdiOp(0x7fff_0001);
 
 /// An opcode neither the core nor the platform implements is reported to
 /// the host as `UnsupportedCmd`.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn unclaimed_mbor_opcode_reports_unsupported() {
     ddi_dev_test(
         common_setup,
@@ -44,7 +44,7 @@ fn unclaimed_mbor_opcode_reports_unsupported() {
             // opcode routing, not the payload.
             let req = DdiGetApiRevCmdReq {
                 hdr: DdiReqHdr {
-                    rev: Some(DdiApiRev { major: 1, minor: 0 }),
+                    rev: Some(selected_api_rev()),
                     op: UNCLAIMED_OP,
                     sess_id: Some(session_id),
                 },

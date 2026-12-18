@@ -28,9 +28,6 @@
 #define RSA_PRIMES 2
 #define RSA_CRT_VALUES 3
 
-/* The firmware's longest public exponent (key_assurance.rs check_rsa_components). */
-#define RSA_MAX_EXPONENT_BYTES 4
-
 /* The unused-bits byte at the start of a BIT STRING's content. */
 #define DER_BIT_STRING_UNUSED 1
 
