@@ -225,6 +225,7 @@ impl From<DdiError> for HsmError {
             // `InvalidArgument` the host guards return, so callers see a
             // consistent argument-rejection error across transports.
             DdiError::TborStatus(TborStatus::InvalidArg) => HsmError::InvalidArgument,
+            DdiError::TborStatus(TborStatus::InvalidKeyLength) => HsmError::InvalidKeySize,
             DdiError::TborStatus(TborStatus::AesGcmDecryptTagDoesNotMatch) => {
                 HsmError::MaskedKeyAuthenticationFailed
             }
@@ -602,6 +603,10 @@ mod tests {
         assert_eq!(
             HsmError::from(DdiError::TborStatus(TborStatus::InvalidArg)),
             HsmError::InvalidArgument
+        );
+        assert_eq!(
+            HsmError::from(DdiError::TborStatus(TborStatus::InvalidKeyLength)),
+            HsmError::InvalidKeySize
         );
 
         // Any status outside the mapped set collapses into the generic
