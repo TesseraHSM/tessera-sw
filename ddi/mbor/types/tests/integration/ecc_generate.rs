@@ -10,7 +10,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_generate_malformed_ddi() {
     ddi_dev_test(
         common_setup,
@@ -22,7 +22,7 @@ fn test_ecc_generate_malformed_ddi() {
                     dev,
                     DdiOp::EccGenerateKeyPair,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                 );
 
                 assert!(resp.is_err(), "resp {:?}", resp);
@@ -37,7 +37,7 @@ fn test_ecc_generate_malformed_ddi() {
                     dev,
                     DdiOp::EccGenerateKeyPair,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     0x1,
                     MborByteArray::new([1u8; 512], 32).expect("failed to create byte array"),
                     DdiRsaOpType::Sign,
@@ -53,7 +53,7 @@ fn test_ecc_generate_malformed_ddi() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_generate_no_session() {
     ddi_dev_test(
         common_setup,
@@ -65,7 +65,7 @@ fn test_ecc_generate_no_session() {
             let resp = helper_ecc_generate_key_pair(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
                 key_props,
             );
@@ -79,7 +79,7 @@ fn test_ecc_generate_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_generate_invalid_session() {
     ddi_dev_test(
         common_setup,
@@ -91,7 +91,7 @@ fn test_ecc_generate_invalid_session() {
             let resp = helper_ecc_generate_key_pair(
                 dev,
                 Some(20),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
                 key_props,
             );
@@ -105,7 +105,7 @@ fn test_ecc_generate_invalid_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_generate_invalid_key_usage() {
     ddi_dev_test(
         common_setup,
@@ -117,7 +117,7 @@ fn test_ecc_generate_invalid_key_usage() {
             let resp = helper_ecc_generate_key_pair(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
                 key_props,
             );
@@ -131,7 +131,7 @@ fn test_ecc_generate_invalid_key_usage() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_generate_session_only_key() {
     ddi_dev_test(
         common_setup,
@@ -149,7 +149,7 @@ fn test_ecc_generate_session_only_key() {
             let resp = helper_open_session(
                 &session_only_key_dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -165,7 +165,7 @@ fn test_ecc_generate_session_only_key() {
             let resp = helper_ecc_generate_key_pair(
                 &session_only_key_dev,
                 session_only_key_session,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
                 key_props,
             );
@@ -175,7 +175,7 @@ fn test_ecc_generate_session_only_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_generate() {
     ddi_dev_test(
         common_setup,
@@ -188,7 +188,7 @@ fn test_ecc_generate() {
                 let resp = helper_ecc_generate_key_pair(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                     key_props,
                 );
@@ -203,7 +203,7 @@ fn test_ecc_generate() {
                 let resp = helper_ecc_generate_key_pair(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P384,
                     key_props,
                 );
@@ -218,7 +218,7 @@ fn test_ecc_generate() {
                 let resp = helper_ecc_generate_key_pair(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P521,
                     key_props,
                 );
@@ -230,7 +230,7 @@ fn test_ecc_generate() {
 }
 
 // Unmask the key in DdiEccGenerateKeyPairResp
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_generate_and_unmask() {
     ddi_dev_test(
         common_setup,
@@ -247,7 +247,7 @@ fn test_ecc_generate_and_unmask() {
             let resp = helper_ecc_generate_key_pair(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
                 key_props,
             );
@@ -271,12 +271,8 @@ fn test_ecc_generate_and_unmask() {
             ));
 
             // Import/unmask the key
-            let resp = helper_unmask_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp =
+                helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
             assert!(resp.is_ok(), "resp {:?}", resp);
             let data = resp.unwrap().data;
             let unmasked_key_id = data.key_id;
@@ -290,7 +286,7 @@ fn test_ecc_generate_and_unmask() {
                 let resp = helper_ecc_sign(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     original_key_id,
                     MborByteArray::new(digest, digest_len).expect("failed to create byte array"),
                     DdiHashAlgorithm::Sha256,
@@ -305,7 +301,7 @@ fn test_ecc_generate_and_unmask() {
                 let resp = helper_ecc_sign(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     unmasked_key_id,
                     MborByteArray::new(digest, digest_len).expect("failed to create byte array"),
                     DdiHashAlgorithm::Sha256,

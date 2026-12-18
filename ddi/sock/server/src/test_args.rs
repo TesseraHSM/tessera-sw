@@ -9,7 +9,7 @@
 //! | Key              | Value                                                  |
 //! |------------------|--------------------------------------------------------|
 //! | `transport`      | DDI transport: `sock` or `ioctl`                        |
-//! | `api_rev`        | API revision used by `tsra_api_tests` and to select the sock server's device, as `MAJOR_MINOR` |
+//! | `api_rev`        | API revision the tests run at, as `MAJOR_MINOR`: selects the sock server's device and gates tests (see [`api_rev_gate`]) |
 //! | `sock`           | Socket server endpoint for the sock transport           |
 //! | `resource_count` | Partition resources of the sock server, `1..=65`        |
 //! | `server_bin`     | Path to a standalone `ddi_sock_server` binary           |
@@ -26,6 +26,10 @@ use std::sync::OnceLock;
 /// Environment variable holding the test configuration.
 pub const TEST_ARGS_ENV: &str = "TSRA_TEST_ARGS";
 
+/// API revision, as `(major, minor)`, that tests run at when `api_rev` is
+/// not set.
+pub const DEFAULT_TEST_API_REV: (u32, u32) = (1, 1);
+
 /// Process-local configuration set by [`TestArgs::set_process`].
 static PROCESS_ARGS: OnceLock<TestArgs> = OnceLock::new();
 
@@ -34,8 +38,8 @@ static PROCESS_ARGS: OnceLock<TestArgs> = OnceLock::new();
 pub struct TestArgs {
     /// DDI transport name (see [`tsra_ddi::DdiTransport::parse`]).
     pub transport: Option<String>,
-    /// API revision used by `tsra_api_tests`, as `MAJOR_MINOR` (e.g. `1_1`).
-    /// See [`TestArgs::api_rev_parts`].
+    /// API revision the tests run at, as `MAJOR_MINOR` (e.g. `1_1`). See
+    /// [`TestArgs::api_rev_parts`] and [`TestArgs::api_rev_or_default`].
     pub api_rev: Option<String>,
     /// Socket server endpoint for the sock transport.
     pub sock: Option<String>,
@@ -125,6 +129,25 @@ impl TestArgs {
         self.api_rev.as_deref().and_then(parse_api_rev)
     }
 
+    /// The API revision the tests run at, as `(major, minor)`: the `api_rev`
+    /// setting, or [`DEFAULT_TEST_API_REV`] if unset.
+    ///
+    /// This is the selected revision, not one the device reports. On
+    /// hardware, where `api_rev` is usually unset, it is the default.
+    pub fn api_rev_or_default(&self) -> (u32, u32) {
+        self.api_rev_parts().unwrap_or(DEFAULT_TEST_API_REV)
+    }
+
+    /// Whether the tests run at API revision `major.minor` or later.
+    pub fn api_rev_at_least(&self, major: u32, minor: u32) -> bool {
+        self.api_rev_or_default() >= (major, minor)
+    }
+
+    /// Whether the tests run at API revision `major.minor` or earlier.
+    pub fn api_rev_at_most(&self, major: u32, minor: u32) -> bool {
+        self.api_rev_or_default() <= (major, minor)
+    }
+
     /// Sets the configuration [`TestArgs::from_env`] returns in this process
     /// (with the `test-args` feature), in place of [`TEST_ARGS_ENV`], without
     /// changing the environment that child processes inherit. Can be set
@@ -132,6 +155,54 @@ impl TestArgs {
     pub fn set_process(args: TestArgs) -> Result<(), TestArgs> {
         PROCESS_ARGS.set(args)
     }
+}
+
+/// A bound on the API revision a test runs at (see [`api_rev_gate`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApiRevBound {
+    /// Revision `major.minor` or later.
+    AtLeast(u32, u32),
+    /// Revision `major.minor` or earlier.
+    AtMost(u32, u32),
+}
+
+impl ApiRevBound {
+    /// Whether the tests' API revision in `args` meets this bound.
+    pub fn allows(self, args: &TestArgs) -> bool {
+        match self {
+            Self::AtLeast(major, minor) => args.api_rev_at_least(major, minor),
+            Self::AtMost(major, minor) => args.api_rev_at_most(major, minor),
+        }
+    }
+}
+
+impl fmt::Display for ApiRevBound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::AtLeast(major, minor) => write!(f, "{major}.{minor} or later"),
+            Self::AtMost(major, minor) => write!(f, "{major}.{minor} or earlier"),
+        }
+    }
+}
+
+/// Whether test `test` runs at the API revision selected in
+/// [`TEST_ARGS_ENV`]: true if the revision meets every bound in `bounds`.
+/// Otherwise prints why the test is skipped and returns false.
+///
+/// The `api_rev_at_least(MAJOR, MINOR)` and `api_rev_at_most(MAJOR, MINOR)`
+/// arguments of the test attribute macros expand to a call to this.
+///
+/// # Panics
+///
+/// Panics if [`TEST_ARGS_ENV`] is set but invalid.
+pub fn api_rev_gate(test: &str, bounds: &[ApiRevBound]) -> bool {
+    let args = TestArgs::from_env();
+    let Some(bound) = bounds.iter().find(|bound| !bound.allows(&args)) else {
+        return true;
+    };
+    let (major, minor) = args.api_rev_or_default();
+    println!("{test}: skipped, needs API revision {bound}; tests run at {major}.{minor}");
+    false
 }
 
 /// Parses an API revision written as `MAJOR_MINOR`, e.g. `1_1`.
@@ -190,6 +261,24 @@ mod tests {
         let args = TestArgs::parse("api_rev=2_10").expect("valid api_rev");
         assert_eq!(args.api_rev_parts(), Some((2, 10)));
         assert_eq!(TestArgs::default().api_rev_parts(), None);
+    }
+
+    #[test]
+    fn api_rev_bounds() {
+        let default = TestArgs::default();
+        assert_eq!(default.api_rev_or_default(), DEFAULT_TEST_API_REV);
+        let rev_1_0 = TestArgs::parse("api_rev=1_0").expect("valid api_rev");
+        let rev_2_0 = TestArgs::parse("api_rev=2_0").expect("valid api_rev");
+        for (args, at_least_1_1, at_most_1_1) in [
+            (&default, true, true),
+            (&rev_1_0, false, true),
+            (&rev_2_0, true, false),
+        ] {
+            assert_eq!(args.api_rev_at_least(1, 1), at_least_1_1, "{args}");
+            assert_eq!(args.api_rev_at_most(1, 1), at_most_1_1, "{args}");
+            assert_eq!(ApiRevBound::AtLeast(1, 1).allows(args), at_least_1_1);
+            assert_eq!(ApiRevBound::AtMost(1, 1).allows(args), at_most_1_1);
+        }
     }
 
     #[test]

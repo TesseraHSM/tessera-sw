@@ -18,6 +18,7 @@
 //! a property of the HSM AES engine; the emulator's software AES has no
 //! such limit, so running this there would prove nothing.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_types::TborHmacGenerateKeyReq;
 use tsra_ddi_tbor_types::HMAC_HASH_SHA256;
@@ -31,7 +32,7 @@ const AES_BLOCK_SIZE: u8 = 16;
 /// Valid `key_length` range for HMAC-SHA-256.
 const SHA256_KEY_LEN_RANGE: core::ops::RangeInclusive<u8> = 32..=64;
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn masking_accepts_partial_blocks() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -80,7 +81,7 @@ fn assert_masking_succeeds(ctx: &TestCtx, session_id: u16, key_length: u8, key_l
 ///
 /// The existing exhaustive test covers these indirectly.
 /// This test makes the alignment requirement explicit.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn masking_accepts_every_aes_block_remainder() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -94,7 +95,7 @@ fn masking_accepts_every_aes_block_remainder() {
 
 /// Verify lengths immediately before, at, and after
 /// AES block boundaries.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn masking_accepts_aes_block_boundaries() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -106,7 +107,7 @@ fn masking_accepts_aes_block_boundaries() {
 
 /// Verify that repeated non-aligned masking operations
 /// do not corrupt the session or AES engine state.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn masking_accepts_repeated_partial_blocks() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -122,7 +123,7 @@ fn masking_accepts_repeated_partial_blocks() {
 ///
 /// This checks that processing a partial block does not
 /// interfere with a subsequent aligned operation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn masking_accepts_alternating_aligned_lengths() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -134,7 +135,7 @@ fn masking_accepts_alternating_aligned_lengths() {
 
 /// Verify that different key label lengths do not
 /// interfere with masking non-aligned keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn masking_accepts_partial_blocks_with_labels() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -150,7 +151,7 @@ fn masking_accepts_partial_blocks_with_labels() {
 
 /// Verify that partial-block masking works across
 /// independently initialized finalized sessions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn masking_accepts_partial_blocks_across_sessions() {
     for key_length in [33u8, 47, 49, 63] {
         let ctx = TestCtx::new();
@@ -162,7 +163,7 @@ fn masking_accepts_partial_blocks_across_sessions() {
 
 /// Verify that masking still succeeds after processing
 /// several different non-aligned payload lengths.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn masking_accepts_mixed_partial_block_lengths() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -174,7 +175,7 @@ fn masking_accepts_mixed_partial_block_lengths() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn masking_sock_diagnostic() {
     let ctx = TestCtx::new();
 

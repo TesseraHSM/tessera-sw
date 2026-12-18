@@ -503,6 +503,8 @@ impl HsmRsa for StdHsmPal {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use tokio::runtime::Handle;
     use tsra_crypto::DecryptOp;
     use tsra_crypto::EncryptOp;

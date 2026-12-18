@@ -23,6 +23,7 @@
 //! * Tampered `src_remote_backup` → the open's AEAD auth fails → reject.
 //! * Missing OOB evidence → `InvalidArg`.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_chain;
 use tsra_ddi_tbor_test_harness::x509_fixture::CaKey;
 use tsra_ddi_tbor_test_harness::x509_fixture::GeneratedChain;
@@ -223,7 +224,7 @@ fn valid_reseal_fixture() -> (TestCtx, TborSdResealRemoteBackupReq, ResealEviden
 }
 
 /// Verify that a valid source backup can be successfully resealed.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_roundtrip() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -271,7 +272,7 @@ fn sd_reseal_remote_backup_roundtrip() {
 }
 
 /// Verify that repeated reseals produce different HPKE ciphertexts.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_rerandomizes() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -307,7 +308,7 @@ fn sd_reseal_remote_backup_rerandomizes() {
 }
 
 /// Reject a source backup with corrupted ciphertext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_rejects_tampered_src() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -340,7 +341,7 @@ fn sd_reseal_remote_backup_rejects_tampered_src() {
 }
 
 /// Reject a reseal request when the required OOB evidence is missing.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_rejects_missing_oob() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -370,7 +371,7 @@ fn sd_reseal_remote_backup_rejects_missing_oob() {
 }
 
 /// Reject a reseal request referencing an unknown session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_invalid_session_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -381,7 +382,7 @@ fn sd_reseal_remote_backup_invalid_session_rejected() {
 }
 
 /// Reject a masked receiver key that does not match the source backup.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_wrong_receiver_key_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -397,7 +398,7 @@ fn sd_reseal_remote_backup_wrong_receiver_key_rejected() {
 }
 
 /// Reject a source remote backup containing only zeros.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_empty_source_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -408,7 +409,7 @@ fn sd_reseal_remote_backup_empty_source_rejected() {
 }
 
 /// Reject a source backup with a corrupted HPKE encapsulation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_tampered_encapsulation_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -419,7 +420,7 @@ fn sd_reseal_remote_backup_tampered_encapsulation_rejected() {
 }
 
 /// Reject source evidence without its manufacturer certificate chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_missing_src_mfgr_chain_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -430,7 +431,7 @@ fn sd_reseal_remote_backup_missing_src_mfgr_chain_rejected() {
 }
 
 /// Reject destination evidence without its manufacturer certificate chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_missing_dest_mfgr_chain_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -441,7 +442,7 @@ fn sd_reseal_remote_backup_missing_dest_mfgr_chain_rejected() {
 }
 
 /// Reject a source identity chain referencing a nonexistent OOB item.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_invalid_src_certificate_index_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -452,7 +453,7 @@ fn sd_reseal_remote_backup_invalid_src_certificate_index_rejected() {
 }
 
 /// Reject source evidence that authenticates a different sender.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_wrong_sender_evidence_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -499,20 +500,20 @@ fn expect_reseal_rejects_sata_anchor(src_sata: bool, dest_sata: bool) {
 
 /// Reject source evidence rooted at SATA even when the destination
 /// evidence is correctly rooted at POTA.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_rejects_sata_anchored_src_evidence() {
     expect_reseal_rejects_sata_anchor(true, false);
 }
 
 /// Reject destination evidence rooted at SATA even when the source
 /// evidence is correctly rooted at POTA.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_rejects_sata_anchored_dest_evidence() {
     expect_reseal_rejects_sata_anchor(false, true);
 }
 
 /// Reject a masked receiver key that has been corrupted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_tampered_masked_key_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -529,7 +530,7 @@ fn sd_reseal_remote_backup_tampered_masked_key_rejected() {
 }
 
 /// Reject an attestation report that references a nonexistent OOB item.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_invalid_dest_report_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -540,7 +541,7 @@ fn sd_reseal_remote_backup_invalid_dest_report_rejected() {
 }
 
 /// Reject a source envelope whose signature bytes have been corrupted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_corrupted_src_signature_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
     req.src_remote_backup[POK_REMOTE_BACKUP_LEN - 1] ^= 0xFF;
@@ -550,7 +551,7 @@ fn sd_reseal_remote_backup_corrupted_src_signature_rejected() {
 }
 
 /// Reject a destination report whose attestation bytes have been corrupted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_corrupted_dest_report_rejected() {
     let (ctx, req, mut evidence) = valid_reseal_fixture();
 
@@ -565,7 +566,7 @@ fn sd_reseal_remote_backup_corrupted_dest_report_rejected() {
 }
 
 /// Reject source evidence without its partition-owner certificate chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_missing_src_part_owner_chain_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -576,7 +577,7 @@ fn sd_reseal_remote_backup_missing_src_part_owner_chain_rejected() {
 }
 
 /// Reject destination evidence without its partition-owner certificate chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_missing_dest_part_owner_chain_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -587,7 +588,7 @@ fn sd_reseal_remote_backup_missing_dest_part_owner_chain_rejected() {
 }
 
 /// Reject source evidence with an invalid certificate length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_invalid_src_certificate_length_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -598,7 +599,7 @@ fn sd_reseal_remote_backup_invalid_src_certificate_length_rejected() {
 }
 
 /// Reject destination evidence with an invalid attestation report length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_invalid_dest_report_length_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -609,7 +610,7 @@ fn sd_reseal_remote_backup_invalid_dest_report_length_rejected() {
 }
 
 /// Verify that resealing succeeds without a source owner certificate chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_empty_src_owner_chain_succeeds() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -624,7 +625,7 @@ fn sd_reseal_remote_backup_empty_src_owner_chain_succeeds() {
 }
 
 /// Verify that resealing succeeds without a destination owner certificate chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_empty_dest_owner_chain_succeeds() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -639,7 +640,7 @@ fn sd_reseal_remote_backup_empty_dest_owner_chain_succeeds() {
 }
 
 /// Verify that resealing succeeds with session ID zero.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_zero_session_succeeds() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -658,7 +659,7 @@ fn sd_reseal_remote_backup_zero_session_succeeds() {
 }
 
 /// Reject an invalid source manufacturer certificate index.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_invalid_src_mfgr_cert_index_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -669,7 +670,7 @@ fn sd_reseal_remote_backup_invalid_src_mfgr_cert_index_rejected() {
 }
 
 /// Reject an invalid destination manufacturer certificate index.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_invalid_dest_mfgr_cert_index_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -680,7 +681,7 @@ fn sd_reseal_remote_backup_invalid_dest_mfgr_cert_index_rejected() {
 }
 
 /// Reject an invalid source partition-owner certificate index.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_invalid_src_part_owner_cert_index_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -691,7 +692,7 @@ fn sd_reseal_remote_backup_invalid_src_part_owner_cert_index_rejected() {
 }
 
 /// Reject an invalid destination partition-owner certificate index.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_invalid_dest_part_owner_cert_index_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -702,7 +703,7 @@ fn sd_reseal_remote_backup_invalid_dest_part_owner_cert_index_rejected() {
 }
 
 /// Reject a source certificate descriptor with a positive mismatched length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_src_cert_length_mismatch_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -717,7 +718,7 @@ fn sd_reseal_remote_backup_src_cert_length_mismatch_rejected() {
 }
 
 /// Reject a destination certificate descriptor with a positive mismatched length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_dest_cert_length_mismatch_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -732,7 +733,7 @@ fn sd_reseal_remote_backup_dest_cert_length_mismatch_rejected() {
 }
 
 /// Reject an all-zero masked receiver sealing key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_zeroed_masked_key_rejected() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -743,7 +744,7 @@ fn sd_reseal_remote_backup_zeroed_masked_key_rejected() {
 }
 
 /// Verify that both optional owner certificate chains can be omitted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_both_owner_chains_empty_succeeds() {
     let (ctx, mut req, evidence) = valid_reseal_fixture();
 
@@ -763,7 +764,7 @@ fn sd_reseal_remote_backup_both_owner_chains_empty_succeeds() {
 }
 
 /// Reject malformed source owner certificate evidence.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_malformed_src_owner_chain_rejected() {
     let (ctx, req, mut evidence) = valid_reseal_fixture();
 
@@ -782,7 +783,7 @@ fn sd_reseal_remote_backup_malformed_src_owner_chain_rejected() {
 }
 
 /// Reject malformed destination owner certificate evidence.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_malformed_dest_owner_chain_rejected() {
     let (ctx, req, mut evidence) = valid_reseal_fixture();
 
@@ -802,7 +803,7 @@ fn sd_reseal_remote_backup_malformed_dest_owner_chain_rejected() {
 
 /// Rejects a misaligned masked sealing key and one without its padding
 /// entry; the decoder rejects before the OOB evidence is read.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_reseal_remote_backup_rejects_bad_masked_key_layout() {
     let (ctx, req, _evidence) = valid_reseal_fixture();
     assert_masked_key_layout_rejected(&ctx, &req);

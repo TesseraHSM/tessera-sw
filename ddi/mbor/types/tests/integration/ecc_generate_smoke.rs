@@ -19,7 +19,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_generate_smoke() {
     ddi_dev_test(
         common_setup,
@@ -33,7 +33,7 @@ fn test_ecc_generate_smoke() {
                 let resp = helper_ecc_generate_key_pair(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     curve,
                     key_props,
                 )
@@ -73,7 +73,7 @@ fn test_ecc_generate_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_generate_no_session_smoke() {
     ddi_dev_test(
         common_setup,
@@ -83,7 +83,7 @@ fn test_ecc_generate_no_session_smoke() {
             let err = helper_ecc_generate_key_pair(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
                 key_props,
             )

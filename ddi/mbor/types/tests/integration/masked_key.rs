@@ -9,7 +9,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_malformed_ddi() {
     ddi_dev_test(
         common_setup,
@@ -19,7 +19,7 @@ fn test_masked_key_malformed_ddi() {
                 dev,
                 DdiOp::UnmaskKey,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
             );
 
             assert!(resp.is_err(), "resp {:?}", resp);
@@ -31,7 +31,7 @@ fn test_masked_key_malformed_ddi() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_no_session() {
     ddi_dev_test(
         common_setup,
@@ -43,7 +43,7 @@ fn test_masked_key_no_session() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -62,12 +62,7 @@ fn test_masked_key_no_session() {
                     | MaskedKeyAttributes::LOCAL
             ));
 
-            let resp = helper_unmask_key(
-                dev,
-                None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp = helper_unmask_key(dev, None, Some(selected_api_rev()), masked_key);
 
             assert!(resp.is_err(), "resp {:?}", resp);
             assert!(matches!(
@@ -78,7 +73,7 @@ fn test_masked_key_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_malformed_mask_key() {
     ddi_dev_test(
         common_setup,
@@ -101,7 +96,7 @@ fn test_masked_key_malformed_mask_key() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -170,7 +165,7 @@ fn test_masked_key_malformed_mask_key() {
                 let resp = helper_unmask_key(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     malformed_masked_key,
                 );
 
@@ -188,7 +183,7 @@ fn test_masked_key_malformed_mask_key() {
                 let resp = helper_unmask_key(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     malformed_masked_key,
                 );
 
@@ -207,7 +202,7 @@ fn test_masked_key_malformed_mask_key() {
                 let resp = helper_unmask_key(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     malformed_masked_key,
                 );
 
@@ -228,7 +223,7 @@ fn test_masked_key_malformed_mask_key() {
                 let resp = helper_unmask_key(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     malformed_masked_key,
                 );
 
@@ -250,7 +245,7 @@ fn test_masked_key_malformed_mask_key() {
                 let resp = helper_unmask_key(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     malformed_masked_key,
                 );
 
@@ -275,7 +270,7 @@ fn test_masked_key_malformed_mask_key() {
                 let resp = helper_unmask_key(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     malformed_masked_key,
                 );
 

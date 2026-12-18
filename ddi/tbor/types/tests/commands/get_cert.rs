@@ -11,6 +11,7 @@
 //! each against the MBOR path (same underlying cert store), and confirm
 //! that an out-of-range index or slot is rejected.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::CO_PSK_ID as CO;
@@ -29,7 +30,7 @@ fn num_certs(ctx: &TestCtx) -> u8 {
         .num_certs
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn all_indices_round_trip() {
     let ctx = TestCtx::new();
     let count = num_certs(&ctx);
@@ -59,7 +60,7 @@ fn all_indices_round_trip() {
 
 /// The TBOR certificate bytes must be identical to the MBOR path for
 /// every index — both read the same underlying cert store.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn matches_mbor_path() {
     let ctx = TestCtx::new();
     if ctx.is_duo() {
@@ -84,7 +85,7 @@ fn matches_mbor_path() {
 }
 
 /// Repeated reads of every advertised certificate return identical bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn repeated_reads_are_stable() {
     let ctx = TestCtx::new();
 
@@ -105,7 +106,7 @@ fn repeated_reads_are_stable() {
 
 /// Distinct indices in a multi-certificate chain must not alias the same
 /// certificate bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn certificate_indices_do_not_alias() {
     let ctx = TestCtx::new();
     let mut certificates = Vec::new();
@@ -128,7 +129,7 @@ fn certificate_indices_do_not_alias() {
 
 /// The first index beyond the chain and the largest representable index are
 /// rejected with `InvalidArg`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn invalid_indices_rejected() {
     let ctx = TestCtx::new();
     let count = num_certs(&ctx);
@@ -140,7 +141,7 @@ fn invalid_indices_rejected() {
 
 /// The std/emu PAL only provisions chain slot 0; any other slot is
 /// rejected with `InvalidArg`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn invalid_slots_rejected() {
     let ctx = TestCtx::new();
 
@@ -151,7 +152,7 @@ fn invalid_slots_rejected() {
 
 /// Rejected requests must not disturb a certificate that can be read from the
 /// valid chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rejected_requests_do_not_affect_valid_certificate() {
     let ctx = TestCtx::new();
     let request = TborGetCertReq::new(0, 0);
@@ -171,7 +172,7 @@ fn rejected_requests_do_not_affect_valid_certificate() {
 
 /// `GetCertificate` is out-of-session and remains callable while an unrelated
 /// authenticated session is active.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn callable_while_session_active() {
     let ctx = TestCtx::new();
     let request = TborGetCertReq::new(0, 0);
@@ -193,7 +194,7 @@ fn callable_while_session_active() {
 
 /// Every certificate index advertised by `GetCertChainInfo` is readable, and
 /// the first index beyond the advertised chain is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn chain_info_count_matches_get_certificate_boundary() {
     let ctx = TestCtx::new();
     let count = num_certs(&ctx);
@@ -215,7 +216,7 @@ fn chain_info_count_matches_get_certificate_boundary() {
 
 /// Reading other certificates in the chain must not affect a previously read
 /// certificate.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn interleaved_reads_are_stable() {
     let ctx = TestCtx::new();
     let count = num_certs(&ctx);
@@ -241,7 +242,7 @@ fn interleaved_reads_are_stable() {
 
 /// Opening and closing an authenticated session must not affect subsequent
 /// out-of-session certificate reads.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn stable_across_session_lifecycle() {
     let ctx = TestCtx::new();
     let request = TborGetCertReq::new(0, 0);
@@ -276,7 +277,7 @@ fn stable_across_session_lifecycle() {
 
 /// A failed certificate lookup must not affect later reads of any valid
 /// certificate in the chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rejected_request_does_not_affect_entire_chain() {
     let ctx = TestCtx::new();
     let count = num_certs(&ctx);
@@ -309,7 +310,7 @@ fn rejected_request_does_not_affect_entire_chain() {
 
 /// Reading certificates must not change the metadata reported by
 /// `GetCertChainInfo`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn certificate_reads_do_not_change_chain_info() {
     let ctx = TestCtx::new();
 
@@ -334,7 +335,7 @@ fn certificate_reads_do_not_change_chain_info() {
 
 /// Certificates may be fetched in arbitrary order; reads do not depend on
 /// sequential traversal of the chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn certificates_can_be_read_in_reverse_order() {
     let ctx = TestCtx::new();
     let count = num_certs(&ctx);
@@ -352,7 +353,7 @@ fn certificates_can_be_read_in_reverse_order() {
 }
 
 /// Both ends of the advertised certificate-index range are readable.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn first_and_last_valid_indices_succeed() {
     let ctx = TestCtx::new();
     let count = num_certs(&ctx);
@@ -368,7 +369,7 @@ fn first_and_last_valid_indices_succeed() {
 
 /// Interleaving MBOR and TBOR certificate reads must not alter the
 /// certificate returned by either interface.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mbor_tbor_interleaved_reads_remain_identical() {
     let ctx = TestCtx::new();
     if ctx.is_duo() {
@@ -404,7 +405,7 @@ fn mbor_tbor_interleaved_reads_remain_identical() {
 
 /// Invalid slot and invalid certificate-index failures must not affect any
 /// certificate in the valid chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn all_reject_classes_preserve_entire_chain() {
     let ctx = TestCtx::new();
     let count = num_certs(&ctx);
@@ -436,7 +437,7 @@ fn all_reject_classes_preserve_entire_chain() {
 /// CU PlainText session is active. This complements the CO-session case
 /// and verifies that partition-user session identity does not affect the
 /// certificate store lookup.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn callable_while_cu_session_active() {
     let ctx = TestCtx::new();
     let request = TborGetCertReq::new(0, 0);
@@ -460,7 +461,7 @@ fn callable_while_cu_session_active() {
 
 /// `GetCert` remains stable for the entire certificate chain across both
 /// supported CO and CU session lifecycles.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn entire_chain_stable_across_co_and_cu_session_lifecycles() {
     let ctx = TestCtx::new();
 

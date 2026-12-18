@@ -4,6 +4,7 @@
 //! Shared types and helpers for TBOR fuzz targets.
 
 #![allow(dead_code)]
+#![allow(clippy::unwrap_used)]
 
 // Starts a private in-process DDI sock server before the fuzzer's `main`;
 // libFuzzer `-jobs`/`-fork` workers each get their own.
@@ -99,6 +100,14 @@ pub type DdiTest = TsraDdi;
 
 pub const COORD_LEN: usize = RAW_PUB_LEN / 2;
 
+/// The API revision MBOR requests carry: `api_rev` from `TSRA_TEST_ARGS`, or
+/// 1.1 if unset, as in the DDI tests.
+#[allow(dead_code)]
+pub fn fuzz_api_rev() -> DdiApiRev {
+    let (major, minor) = ddi_sock_server::TestArgs::from_env().api_rev_or_default();
+    DdiApiRev { major, minor }
+}
+
 /// Generate and import a host RSA private key as a caller-held masked key.
 pub fn import_rsa_private_key(
     ctx: &TestCtx,
@@ -117,8 +126,8 @@ pub fn import_rsa_private_key(
         .pub_key;
     assert_eq!(unwrapping_key.len(), 260);
     let mut public_key_be = Vec::with_capacity(unwrapping_key.len());
-    public_key_be.extend(unwrapping_key[..256].iter().rev());
-    public_key_be.extend(unwrapping_key[256..].iter().rev());
+    public_key_be.extend(dev_rev(&unwrapping_key[..256]));
+    public_key_be.extend(dev_rev(&unwrapping_key[256..]));
     let public_key =
         RsaPublicKey::from_hsm_bytes(&public_key_be).expect("parse unwrapping public key");
 
@@ -129,7 +138,7 @@ pub fn import_rsa_private_key(
         &kek,
     )
     .expect("RSA-OAEP wrap AES key");
-    encrypted_kek.reverse();
+    dev_rev_in_place(&mut encrypted_kek);
     let kek = AesKey::from_bytes(&kek).expect("construct AES key-encryption key");
     let encrypted_private_key =
         Encrypter::encrypt_vec(&mut AesKeyWrapPadAlgo::default(), &kek, &private_der)
@@ -404,7 +413,7 @@ pub const FUZZ_REQ_BUF_SIZE: usize =
 pub const FUZZ_RESP_BUF_SIZE: usize =
     RESP_HEADER_LEN + MAX_TOC_ENTRIES * TOC_ENTRY_LEN + MAX_DATA_SIZE;
 
-static mut DEVICE_DISPLAY: bool = false;
+static DEVICE_DISPLAY: std::sync::Once = std::sync::Once::new();
 
 pub fn common_fuzz_test(test: &dyn Fn(&TestCtx, &str)) {
     let ddi = DdiTest::default();
@@ -415,20 +424,21 @@ pub fn common_fuzz_test(test: &dyn Fn(&TestCtx, &str)) {
 
     let path = match std::env::var("FUZZ_DEVICE") {
         Ok(path) => path,
-        Err(_) => dev_infos.first().unwrap().path.clone(),
+        Err(_) => dev_infos
+            .first()
+            .expect("first entry should be present")
+            .path
+            .clone(),
     };
 
     // Display all device paths and the selected device path if it hasn't been
     // displayed yet.
-    unsafe {
-        if !DEVICE_DISPLAY {
-            for dev_info in &dev_infos {
-                println!("Found device: {}", dev_info.path);
-            }
-            println!("Selected device: {}", path);
-            DEVICE_DISPLAY = true;
+    DEVICE_DISPLAY.call_once(|| {
+        for dev_info in &dev_infos {
+            println!("Found device: {}", dev_info.path);
         }
-    }
+        println!("Selected device: {}", path);
+    });
 
     let ctx = TestCtx::new_primary_with_path(&path);
 
@@ -1121,7 +1131,7 @@ pub fn helper_init_bk3(
         hdr: DdiReqHdr {
             op: DdiOp::InitBk3,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev: Some(fuzz_api_rev()),
         },
         data: DdiInitBk3Req {
             bk3: MborByteArray::from_slice(&bk3).expect("failed to create byte array"),
@@ -1140,7 +1150,7 @@ pub fn helper_common_get_establish_cred_encryption_key_no_unwrap(
         hdr: DdiReqHdr {
             op: DdiOp::GetEstablishCredEncryptionKey,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev: Some(fuzz_api_rev()),
         },
         data: DdiGetEstablishCredEncryptionKeyReq {},
         ext: None,
@@ -1180,10 +1190,12 @@ pub fn helper_common_establish_credential_no_unwrap(
 
     let masked_bk3 = helper_get_or_init_bk3(dev);
 
-    let get_cert_chain_info = tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(dev)?;
+    let get_cert_chain_info =
+        tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(dev, Some(fuzz_api_rev()))?;
     // Get last cert
     let cert_resp = tsra_ddi_mbor_test_helpers::helper_get_certificate(
         dev,
+        Some(fuzz_api_rev()),
         get_cert_chain_info.data.num_certs - 1,
     )
     .unwrap();
@@ -1208,7 +1220,7 @@ pub fn helper_common_establish_credential_no_unwrap(
         hdr: DdiReqHdr {
             op: DdiOp::EstablishCredential,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev: Some(fuzz_api_rev()),
         },
         data: DdiEstablishCredentialReq {
             encrypted_credential: ddi_encrypted_credential,
@@ -1255,10 +1267,12 @@ pub fn helper_common_establish_credential(
     tsra_crypto::Rng::rand_bytes(&mut bk3).unwrap();
     let masked_bk3 = helper_get_or_init_bk3(dev);
 
-    let get_cert_chain_info = tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(dev).unwrap();
+    let get_cert_chain_info =
+        tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(dev, Some(fuzz_api_rev())).unwrap();
     // Get last cert
     let cert_resp = tsra_ddi_mbor_test_helpers::helper_get_certificate(
         dev,
+        Some(fuzz_api_rev()),
         get_cert_chain_info.data.num_certs - 1,
     )
     .unwrap();
@@ -1286,7 +1300,7 @@ pub fn helper_common_establish_credential(
         hdr: DdiReqHdr {
             op: DdiOp::EstablishCredential,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev: Some(fuzz_api_rev()),
         },
         data: DdiEstablishCredentialReq {
             encrypted_credential: ddi_encrypted_credential,
@@ -1320,7 +1334,7 @@ pub fn encrypt_userid_pin_for_establish_cred(
         hdr: DdiReqHdr {
             op: DdiOp::GetEstablishCredEncryptionKey,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev: Some(fuzz_api_rev()),
         },
         data: DdiGetEstablishCredEncryptionKeyReq {},
         ext: None,
@@ -1351,7 +1365,7 @@ pub fn encrypt_userid_pin_for_open_session(
         hdr: DdiReqHdr {
             op: DdiOp::GetSessionEncryptionKey,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev: Some(fuzz_api_rev()),
         },
         data: DdiGetSessionEncryptionKeyReq {},
         ext: None,
@@ -1388,7 +1402,7 @@ pub fn cleanup_with_session(cleanup_dev: &<DdiTest as Ddi>::Dev, session_id: Opt
             hdr: DdiReqHdr {
                 op: DdiOp::CloseSession,
                 sess_id: Some(sess_id),
-                rev: Some(DdiApiRev { major: 1, minor: 0 }),
+                rev: Some(fuzz_api_rev()),
             },
             data: DdiCloseSessionReq {},
             ext: None,
@@ -1666,7 +1680,7 @@ pub fn fuzz_app_ops(ops: Vec<TestAppOps>) {
         hdr: DdiReqHdr {
             op: DdiOp::OpenSession,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev: Some(fuzz_api_rev()),
         },
         data: DdiOpenSessionReq {
             encrypted_credential,
@@ -1690,7 +1704,7 @@ pub fn fuzz_app_ops(ops: Vec<TestAppOps>) {
                     hdr: DdiReqHdr {
                         op: DdiOp::OpenSession,
                         sess_id: None,
-                        rev: Some(DdiApiRev { major: 1, minor: 0 }),
+                        rev: Some(fuzz_api_rev()),
                     },
                     data: DdiOpenSessionReq {
                         encrypted_credential,
@@ -1723,7 +1737,7 @@ pub fn fuzz_app_ops(ops: Vec<TestAppOps>) {
                         hdr: DdiReqHdr {
                             op: DdiOp::CloseSession,
                             sess_id: Some(sess_id),
-                            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+                            rev: Some(fuzz_api_rev()),
                         },
                         data: DdiCloseSessionReq {},
                         ext: None,
@@ -1767,7 +1781,7 @@ pub fn helper_common_open_session(dev: &mut <DdiTest as Ddi>::Dev) -> Result<u16
         hdr: DdiReqHdr {
             op: DdiOp::OpenSession,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev: Some(fuzz_api_rev()),
         },
         data: DdiOpenSessionReq {
             encrypted_credential,
@@ -1819,7 +1833,7 @@ pub fn fuzz_cmd_reqs(
     let mut header = DdiReqHdr {
         op: DdiOp::GetApiRev,
         sess_id: Some(sess_id),
-        rev: Some(DdiApiRev { major: 1, minor: 0 }),
+        rev: Some(fuzz_api_rev()),
     };
     // create a RNG object to assist with generating command requests filled
     // with random bytes
@@ -2330,7 +2344,7 @@ pub(crate) fn helper_get_sealed_bk3(
         hdr: DdiReqHdr {
             op: DdiOp::GetSealedBk3,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev: Some(fuzz_api_rev()),
         },
         data: DdiGetSealedBk3Req {},
         ext: None,
@@ -2348,7 +2362,7 @@ pub(crate) fn helper_set_sealed_bk3(
         hdr: DdiReqHdr {
             op: DdiOp::SetSealedBk3,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev: Some(fuzz_api_rev()),
         },
         data: DdiSetSealedBk3Req {
             sealed_bk3: MborByteArray::from_slice(&sealed_bk3)
@@ -2502,7 +2516,7 @@ pub fn create_secret_key(
     let resp = helper_ecdh_key_exchange(
         dev,
         Some(sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(fuzz_api_rev()),
         priv_key_id1,
         MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
         secret_key_type,

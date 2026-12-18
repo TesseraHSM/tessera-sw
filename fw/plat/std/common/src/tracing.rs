@@ -14,6 +14,8 @@
 //! - `TARGET` — module name (left-padded to 8 chars)
 //! - `TASKID` — active Embassy task pointer (hex), or `--------` if idle
 
+// Linker symbols are required by the core tracing facade and Embassy executor.
+
 use std::cell::Cell;
 use std::fmt;
 use std::fmt::Write;
@@ -38,6 +40,7 @@ fn elapsed_us() -> u64 {
 ///
 /// This function is resolved at link time by the core tracing facade's
 /// `extern "Rust" { fn __hsm_trace_emit(...); }` declaration.
+#[allow(unsafe_code)]
 #[no_mangle]
 fn __hsm_trace_emit(level: u8, target: &str, args: fmt::Arguments<'_>) {
     let us = elapsed_us();
@@ -56,34 +59,41 @@ fn __hsm_trace_emit(level: u8, target: &str, args: fmt::Arguments<'_>) {
 // ── Embassy executor trace hooks ────────────────────────────────────
 
 /// Called by the Embassy executor when a task begins polling.
+#[allow(unsafe_code)]
 #[no_mangle]
 fn _embassy_trace_task_exec_begin(_executor_id: u32, task_id: u32) {
     TASK_ID.set(task_id);
 }
 
 /// Called by the Embassy executor when a task finishes polling.
+#[allow(unsafe_code)]
 #[no_mangle]
 fn _embassy_trace_task_exec_end(_executor_id: u32, _task_id: u32) {
     TASK_ID.set(0);
 }
 
 /// Called when a new task is spawned.
+#[allow(unsafe_code)]
 #[no_mangle]
 fn _embassy_trace_task_new(_executor_id: u32, _task_id: u32) {}
 
 /// Called when a task is dropped.
+#[allow(unsafe_code)]
 #[no_mangle]
 fn _embassy_trace_task_end(_executor_id: u32, _task_id: u32) {}
 
 /// Called when a task becomes ready.
+#[allow(unsafe_code)]
 #[no_mangle]
 fn _embassy_trace_task_ready_begin(_executor_id: u32, _task_id: u32) {}
 
 /// Called when the executor starts a poll cycle.
+#[allow(unsafe_code)]
 #[no_mangle]
 fn _embassy_trace_poll_start(_executor_id: u32) {}
 
 /// Called when the executor is idle (no tasks to poll).
+#[allow(unsafe_code)]
 #[no_mangle]
 fn _embassy_trace_executor_idle(_executor_id: u32) {
     TASK_ID.set(0);

@@ -10,3 +10,6 @@ version = "0.1.0"
 anyhow = { workspace = true }
 same-file = { workspace = true }
 winnow = { workspace = true }
+
+[lints]
+workspace = true

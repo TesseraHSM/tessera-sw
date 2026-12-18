@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+#![allow(clippy::unwrap_used)]
+
 //! Host regression tests for the persistent session lifecycle.
 
 // Compile the real storage drivers together so both use part_store's existing

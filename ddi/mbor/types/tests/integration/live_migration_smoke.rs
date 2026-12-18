@@ -24,7 +24,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_live_migration_renegotiation_smoke() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -39,7 +39,7 @@ fn test_live_migration_renegotiation_smoke() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes256,
                 key_props,
             );
@@ -62,7 +62,7 @@ fn test_live_migration_renegotiation_smoke() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -96,7 +96,7 @@ fn test_live_migration_renegotiation_smoke() {
             let reopen_resp = helper_reopen_session(
                 dev,
                 session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -111,7 +111,7 @@ fn test_live_migration_renegotiation_smoke() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes192,
                 key_props,
             );
@@ -137,13 +137,13 @@ fn test_live_migration_renegotiation_smoke() {
 /// Each session is held on its own device handle so the partition holds
 /// `MAX_SESSIONS` sessions open at once (a handle rejects a second
 /// `OpenSession` while it already owns a session).
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_live_migration_full_table_reopen_smoke() {
     ddi_dev_test(
         |_, _, _| 0,
         common_cleanup,
         |dev, ddi, path, _| {
-            let rev = Some(DdiApiRev { major: 1, minor: 0 });
+            let rev = Some(selected_api_rev());
 
             // Session 0 (on `dev`), plus the partition credential / BK3 /
             // BMK needed to re-establish after the migration.

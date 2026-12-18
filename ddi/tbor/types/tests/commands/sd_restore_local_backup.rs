@@ -29,6 +29,7 @@
 //! * A tampered `pok_local_backup` is rejected (AEAD tag mismatch).
 //! * A tampered `sd_mk_backup` is rejected without publishing SDMK.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_pta_chain;
 use tsra_ddi_tbor_test_harness::x509_fixture::pta_pub_from_csr;
@@ -209,7 +210,7 @@ fn assert_sd_scoped_sealing_key_is_operational(ctx: &TestCtx, session_id: u16) {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_roundtrip() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -246,7 +247,7 @@ fn sd_restore_local_backup_roundtrip() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_after_explicit_partition_reset() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -333,7 +334,7 @@ fn sd_restore_local_backup_after_explicit_partition_reset() {
     assert_sd_scoped_sealing_key_is_operational(&refreshed_ctx, refreshed_session.session_id);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_is_one_shot() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -375,7 +376,7 @@ fn sd_restore_local_backup_is_one_shot() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_rejects_before_finalize() {
     // A partition that has not been finalized has no PartLocalMK, so the
     // command is rejected at the lifecycle gate before any unmask.
@@ -391,7 +392,7 @@ fn sd_restore_local_backup_rejects_before_finalize() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_rejects_tampered_pok() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -429,7 +430,7 @@ fn sd_restore_local_backup_rejects_tampered_pok() {
     assert_part_state(&ctx, PART_STATE_INITIALIZED, true);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_rejects_tampered_sd_mk_without_partial_publication() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -463,7 +464,7 @@ fn sd_restore_local_backup_rejects_tampered_sd_mk_without_partial_publication() 
 }
 
 /// Verify that restoring an already-restored security domain is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_rejects_second_restore() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -486,7 +487,7 @@ fn sd_restore_local_backup_rejects_second_restore() {
 }
 
 /// Verify that corruption at the beginning of the POK backup is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_rejects_tampered_pok_first_byte() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -511,7 +512,7 @@ fn sd_restore_local_backup_rejects_tampered_pok_first_byte() {
 }
 
 /// Verify that corruption in the middle of the POK backup is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_rejects_tampered_pok_middle() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -537,7 +538,7 @@ fn sd_restore_local_backup_rejects_tampered_pok_middle() {
 }
 
 /// Verify that a failed restore does not prevent a later valid restore.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_succeeds_after_failed_restore() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -574,7 +575,7 @@ fn sd_restore_local_backup_succeeds_after_failed_restore() {
 }
 
 /// Verify that corruption of the SD masking-key backup is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_rejects_tampered_sd_mk() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -600,7 +601,7 @@ fn sd_restore_local_backup_rejects_tampered_sd_mk() {
 }
 
 /// Verify that a zero session ID is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_rejects_zero_session_id() {
     let ctx = TestCtx::new();
 
@@ -615,7 +616,7 @@ fn sd_restore_local_backup_rejects_zero_session_id() {
 }
 
 /// Verify that an all-zero POK backup is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_rejects_zeroed_pok_backup() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -637,7 +638,7 @@ fn sd_restore_local_backup_rejects_zeroed_pok_backup() {
 }
 
 /// Verify that an all-zero SD masking-key backup is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_rejects_zeroed_sd_mk_backup() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -660,7 +661,7 @@ fn sd_restore_local_backup_rejects_zeroed_sd_mk_backup() {
 }
 
 /// Verify that refreshed local backups can restore another fresh device.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_refreshed_backups_roundtrip() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -743,7 +744,7 @@ fn sd_restore_local_backup_refreshed_backups_roundtrip() {
 
 /// Verify that the maximum session ID is rejected by firmware or
 /// the socket backend's session ownership gate.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_rejects_max_session_id() {
     let ctx = TestCtx::new();
 
@@ -758,7 +759,7 @@ fn sd_restore_local_backup_rejects_max_session_id() {
 }
 
 /// Verify that corruption in the SDMK backup ciphertext is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_rejects_tampered_sd_mk_middle() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -784,7 +785,7 @@ fn sd_restore_local_backup_rejects_tampered_sd_mk_middle() {
 }
 
 /// Verify that two all-zero local backups cannot restore an SD.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_local_backup_rejects_both_backups_zeroed() {
     let seed = mach_seed();
     let sata = CaKey::generate();

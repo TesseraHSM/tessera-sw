@@ -32,9 +32,15 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 #[cfg(feature = "test-args")]
+pub use test_args::ApiRevBound;
+#[cfg(feature = "test-args")]
+pub use test_args::DEFAULT_TEST_API_REV;
+#[cfg(feature = "test-args")]
 pub use test_args::TEST_ARGS_ENV;
 #[cfg(feature = "test-args")]
 pub use test_args::TestArgs;
+#[cfg(feature = "test-args")]
+pub use test_args::api_rev_gate;
 use tokio::io::AsyncRead;
 use tokio::io::AsyncReadExt;
 use tsra_ddi_mbor_types::DdiDecoder;
