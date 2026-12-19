@@ -132,6 +132,21 @@ impl HsmAesGcmAlgo {
     pub fn aad(&self) -> Option<&[u8]> {
         self.aad.as_deref()
     }
+
+    /// Returns the longest plaintext or ciphertext, in bytes, that one
+    /// AES-GCM operation on an extended session (`open_session_ex`) accepts
+    /// next to `aad_len` bytes of AAD, or `None` if that AAD alone does not
+    /// fit.
+    ///
+    /// An extended session sends the AAD, padded to whole 32-byte units, and
+    /// the text to the device in one request of at most 16 KiB; longer input
+    /// fails with [`HsmError::InvalidArgument`]. The limit holds for
+    /// single-shot and streaming operations alike (a stream is sent when it
+    /// finishes). Sessions opened with `open_session` do not use this
+    /// request.
+    pub fn ex_max_text_len(aad_len: usize) -> Option<usize> {
+        ddi::gcm_tbor_max_text_len(aad_len)
+    }
 }
 
 impl HsmEncryptOp for HsmAesGcmAlgo {
@@ -208,6 +223,13 @@ impl HsmDecryptOp for HsmAesGcmAlgo {
     /// * `Err(HsmError::InvalidKey)` - If the key cannot be used for decryption
     /// * `Err(HsmError::InvalidArgument)` - If the tag was not provided
     /// * `Err(HsmError::BufferTooSmall)` - If the provided plaintext buffer is too small
+    /// * `Err(HsmError::AesGcmTagMismatch)` - On a legacy session, if the tag
+    ///   does not authenticate the ciphertext, AAD and IV
+    /// * `Err(HsmError::MaskedKeyAuthenticationFailed)` - On an extended
+    ///   session, if the tag does not authenticate them, or if the masked key
+    ///   itself fails authentication: TBOR `AesGcmEncryptDecrypt` reports
+    ///   both with the same status (`AesGcmDecryptTagDoesNotMatch`), so the
+    ///   reply cannot tell them apart
     fn decrypt(
         &mut self,
         key: &Self::Key,
@@ -531,7 +553,9 @@ impl HsmDecryptContext for HsmAesGcmDecryptContext {
     /// # Returns
     ///
     /// * `Ok(usize)` - Number of bytes written
-    /// * `Err(HsmError)` - If authentication fails or decryption fails
+    /// * `Err(HsmError)` - If authentication fails or decryption fails; a
+    ///   rejected tag is reported as by [`HsmAesGcmAlgo`]'s single-shot
+    ///   `decrypt`
     fn finish(
         &mut self,
         plaintext: Option<&mut [u8]>,

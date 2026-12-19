@@ -127,6 +127,10 @@ enum tsra_status
      This session already committed its one permitted PSK change.
      */
     TSRA_STATUS_PSK_CHANGE_ALREADY_USED = -81,
+    /*
+     AES-GCM decryption rejected the authentication tag.
+     */
+    TSRA_STATUS_AES_GCM_TAG_MISMATCH = -82,
     TSRA_STATUS_PANIC = INT32_MIN,
 };
 #ifndef __cplusplus

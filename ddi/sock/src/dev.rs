@@ -939,7 +939,9 @@ impl DdiSockDev {
     /// The SQE's buffer addresses are client-local; the server re-homes
     /// them. A failed CQE maps like the driver's ioctl output: a non-zero
     /// status code to [`DdiError::FpError`], otherwise a non-zero error
-    /// code to [`DdiError::FpCmdSpecificError`].
+    /// code to [`DdiError::FpCmdSpecificError`]; a rejected AES-GCM tag to
+    /// `DdiStatus::AesGcmDecryptTagDoesNotMatch`, as
+    /// [`DdiError::from_fp_status`] maps it.
     fn bulk_submit(
         &self,
         sqe: &BulkSqe,
@@ -963,6 +965,11 @@ impl DdiSockDev {
         let cqe = BulkCqe::decode(&raw);
         if !cqe.is_success() {
             tracing::warn!(sts = cqe.sts, err = cqe.err, "DdiSock bulk IO failed");
+        }
+        if let Some(err @ DdiError::DdiStatus(DdiStatus::AesGcmDecryptTagDoesNotMatch)) =
+            DdiError::from_fp_status(u32::from(cqe.sts), u32::from(cqe.err))
+        {
+            return Err(err);
         }
         if cqe.sts != 0 {
             Err(DdiError::FpError(u32::from(cqe.sts)))?;

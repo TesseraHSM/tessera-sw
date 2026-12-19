@@ -965,6 +965,13 @@ struct tsra_algo algo = {
 };
 ```
 
+A decryption whose tag does not authenticate the ciphertext, AAD and IV
+fails with `TSRA_STATUS_AES_GCM_TAG_MISMATCH` on a session opened with
+`tsra_sess_open`. On an extended session (`tsra_sess_ex_open`) it fails
+with `TSRA_STATUS_MASKED_KEY_AUTHENTICATION_FAILED`: the device reports a
+rejected tag and a masked key that fails authentication with the same
+status, so the two cannot be told apart.
+
 ## AES ECB Encrypt & Decrypt
 
 AES-ECB is an algorithm for symmetric block encryption as defined by

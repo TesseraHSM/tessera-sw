@@ -246,7 +246,7 @@ pub(crate) fn unmask_key_tbor(
 }
 
 /// Authenticates a TBOR masked key on the device with `VerifyKey`.
-fn verify_key_tbor(session: &HsmSession, masked_key: &[u8]) -> HsmResult<()> {
+pub(crate) fn verify_key_tbor(session: &HsmSession, masked_key: &[u8]) -> HsmResult<()> {
     let req = TborVerifyKeyReq {
         session_id: session.ex_session_id()?,
         masked_key: masked_key.to_vec(),
