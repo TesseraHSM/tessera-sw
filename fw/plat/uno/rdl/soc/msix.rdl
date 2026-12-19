@@ -1,0 +1,192 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+//
+// MSI-X controller
+//
+// Marvell MSI-X state machine: per-function pending/status shadows and the
+// table interface select, plus the common state-machine controls and the
+// MSI-X-enable rising-edge registers. Firmware never programs MSI-X table
+// entries or the PBA (the host does, through BAR4 -> iATU); the CQ vector
+// binding lives in the UCD OQ INTR_CFG2 register.
+//
+// Base address: 0xA180_0000 (Admin-only bus fence)
+//
+// Internal layout:
+//   FN[65]               @ 0x00000  stride 0x80   per-function registers
+//   SMC0 / SMC1          @ 0x18070 / 0x18074      VF message enables
+//   SMC16                @ 0x180B0                PF enable + SM control
+//   RISING_EDGE_VF0/VF1  @ 0x18250 / 0x18254
+//   RISING_EDGE_PF       @ 0x18290
+//
+// FN index = PCIe function value: VF n -> n (0..63), PF -> 64
+// (PF block at 0xA180_2000).
+//
+// Firmware flow:
+//   POR:               SMC16.MSIX_SM_EN = 1
+//   enable_fn(PF):     SMC16: MSIX_RST = 1, MSIX_SM_EN = 1, PF_MSG_EN = 1
+//                      RISING_EDGE_PF = 1
+//                      FN[64].TABLE_IFC_SELECT = 4
+//   enable_fn(VF n):   SMC16: MSIX_RST = 1, MSIX_SM_EN = 1
+//                      SMC0/SMC1 |= 1 << (n % 32)
+//                      RISING_EDGE_VF0/VF1 |= 1 << (n % 32)
+//                      FN[n].TABLE_IFC_SELECT.TBL_IFC_SLCT = 0x20 + n
+
+
+// ── Per-function registers (stride 0x80) ──
+
+reg msix_pba_t {
+    sw = r;
+    desc = "Pending bit array shadow (read-only).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg msix_set_pba_t {
+    desc = "Set PBA. Not used by firmware; the register specification marks
+            it read-only.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg msix_reset_pba_t {
+    desc = "Reset PBA. Not used by firmware; the register specification marks
+            it read-only.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg msix_psa_t {
+    sw = r;
+    desc = "Pending status array (read-only).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg msix_set_psa_t {
+    desc = "Set PSA. Not used by firmware; the register specification marks
+            it read-only.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg msix_reset_psa_t {
+    desc = "Reset PSA. Not used by firmware; the register specification marks
+            it read-only.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg msix_mask_bit_shadow_t {
+    sw = r;
+    desc = "MSI-X vector mask bit shadow (read-only, reset 0xFFFF_FFFF).";
+
+    field {} VALUE[31:0] = 0xFFFFFFFF;
+};
+
+reg msix_msgdata_updated_t {
+    sw = r;
+    desc = "MSI-X table VF/PF message data updated (read-only).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg msix_table_ifc_select_t {
+    desc = "MSI-X table interface select (reset 0x08). Per the register
+            specification 0x10 = PF, 0x20 + n = VF n; the reference firmware
+            programs 4 for the PF.";
+
+    field {
+        desc = "Table AXI interface select.";
+    } TBL_IFC_SLCT[7:0] = 0x8;
+};
+
+regfile msix_fn_t {
+    desc = "Per-function MSI-X registers (0x80 stride, 0x2C used).";
+
+    msix_pba_t               PBA               @ 0x00;
+    msix_set_pba_t           SET_PBA           @ 0x04;
+    msix_reset_pba_t         RESET_PBA         @ 0x08;
+    msix_psa_t               PSA               @ 0x0C;
+    msix_set_psa_t           SET_PSA           @ 0x10;
+    msix_reset_psa_t         RESET_PSA         @ 0x14;
+    msix_mask_bit_shadow_t   MASK_BIT_SHADOW   @ 0x18;
+    msix_msgdata_updated_t   MSGDATA_UPDATED   @ 0x1C;
+    msix_table_ifc_select_t  TABLE_IFC_SELECT  @ 0x28;
+};
+
+
+// ── Common registers ──
+
+reg msix_smc0_t {
+    desc = "State machine control 0: MSI-X message enable, VF0-31.";
+
+    field {
+        desc = "Bit n = message enable for VF n.";
+    } VF_MSG_EN[31:0] = 0x0;
+};
+
+reg msix_smc1_t {
+    desc = "State machine control 1: MSI-X message enable, VF32-63.";
+
+    field {
+        desc = "Bit n = message enable for VF n + 32.";
+    } VF_MSG_EN[31:0] = 0x0;
+};
+
+reg msix_smc16_t {
+    desc = "State machine control 16 (reset 0x8000_0000).";
+
+    field {
+        desc = "PF message enable.";
+    } PF_MSG_EN[0:0] = 0x0;
+
+    field {
+        desc = "MSI-X state machine enable.";
+    } MSIX_SM_EN[30:30] = 0x0;
+
+    field {
+        desc = "MSI-X logic reset (reset 1; the table SRAM is unaffected).
+                The reference firmware writes 1 on every function enable.";
+    } MSIX_RST[31:31] = 0x1;
+};
+
+reg msix_rising_edge_vf0_t {
+    desc = "MSI-X enable rising edge, VF0-31 (bit n = VF n).";
+
+    field {} BITS[31:0] = 0x0;
+};
+
+reg msix_rising_edge_vf1_t {
+    desc = "MSI-X enable rising edge, VF32-63 (bit n = VF n + 32).";
+
+    field {} BITS[31:0] = 0x0;
+};
+
+reg msix_rising_edge_pf_t {
+    desc = "MSI-X enable rising edge, PF.";
+
+    field {} BIT[0:0] = 0x0;
+};
+
+
+// ── Top-level Address Map ──
+
+addrmap msix {
+    name = "MSI-X Controller";
+    desc = "MSI-X controller: per-function registers FN[i] (i = VF number,
+            PF = 64) and the common state-machine controls. Admin core only.
+
+            Base address: 0xA180_0000.";
+
+    default hw = na;
+    default sw = rw;
+
+    msix_fn_t               FN[65]           @ 0x00000 += 0x80;
+
+    msix_smc0_t             SMC0             @ 0x18070;
+    msix_smc1_t             SMC1             @ 0x18074;
+    msix_smc16_t            SMC16            @ 0x180B0;
+    msix_rising_edge_vf0_t  RISING_EDGE_VF0  @ 0x18250;
+    msix_rising_edge_vf1_t  RISING_EDGE_VF1  @ 0x18254;
+    msix_rising_edge_pf_t   RISING_EDGE_PF   @ 0x18290;
+};

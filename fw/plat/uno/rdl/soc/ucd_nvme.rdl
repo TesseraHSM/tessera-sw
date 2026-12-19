@@ -1,0 +1,304 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+//
+// UCD NVMe controller registers — CPU (firmware) view
+//
+// The UCD (Universal Command Delivery, a.k.a. NQM) emulates one NVMe
+// controller register set per PCIe function (PF + 64 VFs). Each set is
+// visible through two windows:
+//   - host (BAR0) view: PF 0xA130_0000, VF n 0xA140_0000 + 0x4000·n
+//     (PCIe initiator only; CAP, VS and CSTS are read-only to the host)
+//   - CPU view (this block): PF 0xA110_0000, VF n 0xA110_8000 + 0x400·n
+//     (Admin core only; every field is writable, INTMC and NSSR are W1C)
+// The Admin publishes CAP, CSTS and FWCAP here and reads what the host
+// wrote to CC, AQA, ASQ and ACQ. Doorbells are not part of this register
+// set (they are decoded by the doorbell manager and the gen_cmn lg2phys
+// maps).
+//
+// Base address: 0xA110_0000 (Admin-only bus fence)
+//
+// Internal layout:
+//   PF[1]     @ 0x0000             PF register set (0x40 used)
+//   VF[64]    @ 0x8000  stride 0x400
+//
+// PF is modeled as a one-entry array with the VF stride (0x400) because the
+// generator lays out every instance of a regfile type with the stride of its
+// first instance; the PF window (0x0000 - 0x0400) holds nothing else.
+//
+// Register set (nvme_ctrl_regs_t, 0x40 bytes, identical for PF and VFs):
+//   CAP_LO  @ 0x00   CAP_HI @ 0x04   VS     @ 0x08   INTMS  @ 0x0C
+//   INTMC   @ 0x10   CC     @ 0x14   FWCAP  @ 0x18   CSTS   @ 0x1C
+//   NSSR    @ 0x20   AQA    @ 0x24   ASQ_LO @ 0x28   ASQ_HI @ 0x2C
+//   ACQ_LO  @ 0x30   ACQ_HI @ 0x34   CMBLOC @ 0x38   CMBSZ  @ 0x3C
+//
+// Firmware flow (per function):
+//   POR:      CAP_LO = 0x140303FF (MQES=1023, CQR=1, AMS=1, TO=20)
+//             CAP_HI.NSSRS = 1 ; CSTS.RDY = 0
+//   Boot:     FWCAP = 0x3 (lm_support | svn_support)
+//   Enable:   read AQA / ASQ / ACQ, create the admin queues,
+//             CSTS: RDY = 1, CFS = 0
+//   Disable:  CSTS: RDY = 0, CFS = 0
+//   Warm rst: CSTS.CFS = 1 (host recovery request)
+
+
+// ── CAP — Controller Capabilities ──
+
+reg nvme_cap_lo_t {
+    desc = "Controller Capabilities, low word (CPU view: RW).";
+
+    field {
+        desc = "Maximum Queue Entries Supported (0-based).";
+    } MQES[15:0] = 0x0;
+
+    field {
+        desc = "Contiguous Queues Required.";
+    } CQR[16:16] = 0x1;
+
+    field {
+        desc = "Arbitration Mechanism Supported (bit 0 = WRR with urgent).";
+    } AMS[18:17] = 0x1;
+
+    field {
+        desc = "Timeout in 500 ms units (worst-case CSTS.RDY transition).";
+    } TO[31:24] = 0x0;
+};
+
+reg nvme_cap_hi_t {
+    desc = "Controller Capabilities, high word (CPU view: RW).";
+
+    field {
+        desc = "Doorbell stride (2 ^ (2 + DSTRD) bytes).";
+    } DSTRD[3:0] = 0x0;
+
+    field {
+        desc = "NVM Subsystem Reset Supported.";
+    } NSSRS[4:4] = 0x0;
+
+    field {
+        desc = "Command Sets Supported (bit 0 = NVM command set).";
+    } CSS[12:5] = 0x1;
+
+    field {
+        desc = "Memory Page Size Minimum (2 ^ (12 + MPSMIN)).";
+    } MPSMIN[19:16] = 0x0;
+
+    field {
+        desc = "Memory Page Size Maximum (2 ^ (12 + MPSMAX)).";
+    } MPSMAX[23:20] = 0x0;
+};
+
+// ── VS / INTMS / INTMC ──
+
+reg nvme_vs_t {
+    desc = "Version (CPU view: RW). Reset 1.4.0.";
+
+    field {
+        desc = "Tertiary version (reserved RW in this controller).";
+    } TER[7:0] = 0x0;
+
+    field {
+        desc = "Minor version.";
+    } MNR[15:8] = 0x4;
+
+    field {
+        desc = "Major version.";
+    } MJR[31:16] = 0x1;
+};
+
+reg nvme_intms_t {
+    desc = "Interrupt Mask Set.";
+
+    field {
+        desc = "Interrupt vector mask set.";
+    } IVMS[3:0] = 0x0;
+};
+
+reg nvme_intmc_t {
+    desc = "Interrupt Mask Clear. IVMC is write-1-to-clear.";
+
+    field {
+        desc = "Interrupt vector mask clear (W1C).";
+    } IVMC[3:0] = 0x0;
+};
+
+// ── CC — Controller Configuration (host-written) ──
+
+reg nvme_cc_t {
+    desc = "Controller Configuration. Written by the host; firmware reads
+            EN and only writes EN itself (FW-initiated disable on VF save /
+            resource change, re-enable on VF restore). Bits [31:24] are
+            reserved RW (the host driver stores its fast-path entry sizes
+            there).";
+
+    field {
+        desc = "Enable.";
+    } EN[0:0] = 0x0;
+
+    field {
+        desc = "I/O Command Set Selected.";
+    } CSS[6:4] = 0x0;
+
+    field {
+        desc = "Memory Page Size (2 ^ (12 + MPS)).";
+    } MPS[10:7] = 0x0;
+
+    field {
+        desc = "Arbitration Mechanism Selected.";
+    } AMS[13:11] = 0x0;
+
+    field {
+        desc = "Shutdown Notification.";
+    } SHN[15:14] = 0x0;
+
+    field {
+        desc = "I/O Submission Queue Entry Size (2 ^ n bytes).";
+    } IOSQES[19:16] = 0x0;
+
+    field {
+        desc = "I/O Completion Queue Entry Size (2 ^ n bytes).";
+    } IOCQES[23:20] = 0x0;
+};
+
+// ── FWCAP (reserved_1) ──
+
+reg nvme_fwcap_t {
+    desc = "NVMe reserved register 0x18, used as the firmware capabilities
+            word. Firmware writes 0x3 on every boot: bit 0 = live-migration
+            support, bit 1 = SVN support. The host driver does not read it
+            (it uses Get Features 0xC2 instead).";
+
+    field {
+        desc = "Firmware capabilities bitmap.";
+    } VALUE[31:0] = 0x0;
+};
+
+// ── CSTS — Controller Status (firmware-written) ──
+
+reg nvme_csts_t {
+    desc = "Controller Status. Firmware owns RDY and CFS (always RMW);
+            SHST and NSSRO are never written by firmware.";
+
+    field {
+        desc = "Ready.";
+    } RDY[0:0] = 0x0;
+
+    field {
+        desc = "Controller Fatal Status (set on warm reset to request host
+                recovery).";
+    } CFS[1:1] = 0x0;
+
+    field {
+        desc = "Shutdown Status.";
+    } SHST[3:2] = 0x0;
+
+    field {
+        desc = "NVM Subsystem Reset Occurred.";
+    } NSSRO[4:4] = 0x0;
+};
+
+reg nvme_nssr_t {
+    desc = "NVM Subsystem Reset. The host writes 0x4E564D65 ('NVMe'); the
+            UCD then raises NSSR_RCVD in gen_cmn. W1C in the CPU view.";
+
+    field {
+        desc = "NVM Subsystem Reset Control (W1C).";
+    } NSSRC[31:0] = 0x0;
+};
+
+// ── Admin queue attributes / bases (host-written) ──
+
+reg nvme_aqa_t {
+    desc = "Admin Queue Attributes (0-based sizes). Read at controller
+            enable.";
+
+    field {
+        desc = "Admin Submission Queue Size (0-based).";
+    } ASQS[11:0] = 0x0;
+
+    field {
+        desc = "Admin Completion Queue Size (0-based).";
+    } ACQS[27:16] = 0x0;
+};
+
+reg nvme_asq_lo_t {
+    desc = "Admin Submission Queue Base Address, low word. ASQB in [31:12]
+            ([11:6] reserved RW, [5:0] reserved RO). Read raw at enable.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg nvme_asq_hi_t {
+    desc = "Admin Submission Queue Base Address, high word.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg nvme_acq_lo_t {
+    desc = "Admin Completion Queue Base Address, low word. ACQB in [31:12]
+            ([11:6] reserved RW, [5:0] reserved RO). Read raw at enable.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg nvme_acq_hi_t {
+    desc = "Admin Completion Queue Base Address, high word.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+// ── Controller Memory Buffer (live-migration save/restore only) ──
+
+reg nvme_cmbloc_t {
+    desc = "Controller Memory Buffer Location: BIR[2:0], OFST[31:12].";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg nvme_cmbsz_t {
+    desc = "Controller Memory Buffer Size: SQS[0], CQS[1], LISTS[2],
+            RDS[3], WDS[4], SZU[11:8], SZ[31:12].";
+
+    field {} VALUE[31:0] = 0x0000411F;
+};
+
+
+// ── One controller register set ──
+
+regfile nvme_ctrl_regs_t {
+    desc = "One NVMe controller register set, CPU view (0x40 bytes used;
+            instantiated with a 0x400 stride).";
+
+    nvme_cap_lo_t  CAP_LO  @ 0x00;
+    nvme_cap_hi_t  CAP_HI  @ 0x04;
+    nvme_vs_t      VS      @ 0x08;
+    nvme_intms_t   INTMS   @ 0x0C;
+    nvme_intmc_t   INTMC   @ 0x10;
+    nvme_cc_t      CC      @ 0x14;
+    nvme_fwcap_t   FWCAP   @ 0x18;
+    nvme_csts_t    CSTS    @ 0x1C;
+    nvme_nssr_t    NSSR    @ 0x20;
+    nvme_aqa_t     AQA     @ 0x24;
+    nvme_asq_lo_t  ASQ_LO  @ 0x28;
+    nvme_asq_hi_t  ASQ_HI  @ 0x2C;
+    nvme_acq_lo_t  ACQ_LO  @ 0x30;
+    nvme_acq_hi_t  ACQ_HI  @ 0x34;
+    nvme_cmbloc_t  CMBLOC  @ 0x38;
+    nvme_cmbsz_t   CMBSZ   @ 0x3C;
+};
+
+
+// ── Top-level Address Map ──
+
+addrmap ucd_nvme {
+    name = "UCD NVMe Controller Registers (CPU view)";
+    desc = "CPU view of the UCD NVMe controller register sets: PF at
+            +0x0000, VF n at +0x8000 + 0x400 * n. Admin core only.
+
+            Base address: 0xA110_0000.";
+
+    default hw = na;
+    default sw = rw;
+
+    nvme_ctrl_regs_t  PF[1]   @ 0x0000 += 0x400;
+    nvme_ctrl_regs_t  VF[64]  @ 0x8000 += 0x400;
+};

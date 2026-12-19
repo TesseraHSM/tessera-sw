@@ -28,17 +28,28 @@ mod access {
 }
 
 pub use access::*;
+pub mod admin_dtcm;
 pub mod aes;
 pub mod bcp;
+pub mod comphy;
 pub mod dual_cp_m7;
 pub mod gdma;
+pub mod gsram_ecc;
 pub mod hsm_dtcm;
 pub mod iic;
 pub mod intc;
 pub mod io_gsram;
 pub mod key_vault_table_t;
+pub mod msix;
 pub mod oic;
 pub mod part_store_t;
+pub mod pcie_assist;
+pub mod pcie_dbi;
+pub mod pcie_doe;
+pub mod pcie_ide;
+pub mod pcie_tdisp;
+pub mod pcie_top;
+pub mod por;
 pub mod psram;
 pub mod rng;
 pub mod sha;
@@ -46,5 +57,9 @@ pub mod sys_mbx;
 pub mod tcon;
 pub mod trace_mailbox;
 pub mod uart;
+pub mod ucd_gen_cmn;
+pub mod ucd_ib;
+pub mod ucd_nvme;
+pub mod ucd_ob;
 pub mod upka;
 pub mod zero;

@@ -1,13 +1,32 @@
 // Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
 //
 // DualCpM7 — dual Cortex-M7 control block
 //
 // Base address: 0xB020_0000
 //
-// Only the CP_ID register is modeled here. It is the first register the
-// dual-core boot trampoline reads to discover which core it is running on.
-// The hardware returns a value that depends on the initiator of the read:
-// HSP = 1, CP0 (Admin) = 2, CP1 (HSM) = 3.
+// CP_ID is the first register the dual-core boot trampoline reads to
+// discover which core it is running on. The hardware returns a value that
+// depends on the initiator of the read: HSP = 1, Admin = 2, HSM = 3.
+//
+// The TCM ECC controls are modeled for the Admin, which arms the ITCM
+// (shared, and controlled only by the Admin core's CP0_* registers) and
+// the HSM's D1TCM double-bit error interrupts. The Admin core's registers
+// live at 0x1xx, the HSM's (CP1_*) at 0x2xx with the same layout.
+//
+// Internal layout:
+//   CP_ID                 @ 0x000
+//   CP0_CTL_ECC           @ 0x120
+//   CP0_STS_TCM_ERR       @ 0x124
+//   CP0_CTL_ITCM_UNCORR   @ 0x12C
+//   CP1_CTL_ECC           @ 0x220
+//   CP1_STS_TCM_ERR       @ 0x224
+//
+// *_ERR_EN nibble semantics: [0] 1-bit threshold IRQ, [1] 2-bit IRQ,
+// [2] 1-bit corrected write-back, [3] 1-bit every-time IRQ.
+// CTL_ECC is written as a whole word, which clobbers the other TCMs'
+// enables in the same register; e.g. CP0_CTL_ECC = 0x2 (ITCM 2-bit IRQ),
+// CP1_CTL_ECC = 0x0002_0000 (HSM D1TCM 2-bit IRQ).
 
 reg cp_id_t {
     name = "CP Identification Register";
@@ -20,13 +39,64 @@ reg cp_id_t {
     } INITIATOR_ID[5:0] = 0x0;
 };
 
+reg cp_ctl_ecc_t {
+    desc = "TCM ECC interrupt/correction enables. Each field is a 4-bit
+            enable nibble: [0] 1-bit threshold IRQ, [1] 2-bit IRQ,
+            [2] 1-bit corrected write-back, [3] 1-bit every-time IRQ.";
+
+    field {
+        desc = "ITCM ECC enables (CP0 register only; the ITCM is shared).";
+    } ITCM_ERR_EN[3:0] = 0x0;
+
+    field {
+        desc = "D0TCM ECC enables.";
+    } D0TCM_ERR_EN[11:8] = 0x0;
+
+    field {
+        desc = "D1TCM ECC enables.";
+    } D1TCM_ERR_EN[19:16] = 0x0;
+};
+
+reg cp_sts_tcm_err_t {
+    desc = "TCM ECC error status ([low] = 1-bit, [high] = 2-bit error);
+            write 1 to clear.";
+
+    field {
+        desc = "ITCM error status (W1C).";
+    } ITCM_ERR[1:0] = 0x0;
+
+    field {
+        desc = "D0TCM error status (W1C).";
+    } D0TCM_ERR[9:8] = 0x0;
+
+    field {
+        desc = "D1TCM error status (W1C).";
+    } D1TCM_ERR[17:16] = 0x0;
+};
+
+reg cp_ctl_itcm_uncorr_t {
+    desc = "ITCM uncorrectable (2-bit) error counter. Must be cleared by
+            writing 0 after TCM init.";
+
+    field {
+        desc = "Uncorrectable error count.";
+    } COUNT[15:0] = 0x0;
+};
+
 addrmap dual_cp_m7 {
     name = "DualCpM7";
     desc = "Dual Cortex-M7 control block. Exposes CP_ID for boot-time
-             core identification by the dual-core trampoline.";
+             core identification by the dual-core trampoline, and the TCM
+             ECC controls used by the Admin core.";
 
     default hw = na;
     default sw = rw;
 
     cp_id_t CP_ID @ 0x00;
+
+    cp_ctl_ecc_t          CP0_CTL_ECC          @ 0x120;
+    cp_sts_tcm_err_t      CP0_STS_TCM_ERR      @ 0x124;
+    cp_ctl_itcm_uncorr_t  CP0_CTL_ITCM_UNCORR  @ 0x12C;
+    cp_ctl_ecc_t          CP1_CTL_ECC          @ 0x220;
+    cp_sts_tcm_err_t      CP1_STS_TCM_ERR      @ 0x224;
 };

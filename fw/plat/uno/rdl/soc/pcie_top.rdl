@@ -1,0 +1,190 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+//
+// PCIE_TOP — PCIe subsystem top-level control
+//
+// PHY reference-clock / mode selection, PERST# handling, the PCIe x4
+// controller resets, PERST# edge interrupts and the FLR active-latch clears
+// used by the AXI remap fabric.
+//
+// Base address: 0xB016_0000
+//
+// Internal layout:
+//   CTRL0_P0              @ 0x00   PHY0 control
+//   MISC_CTRL1            @ 0x40
+//   RESET_CONTROL         @ 0x54   (PCIe_Reset_Control)
+//   CTRL0_P1              @ 0x60   PHY1 control (same fields as CTRL0_P0)
+//   INT_EN / INT_STS      @ 0x80 / 0x84
+//   MISC_CTRL2            @ 0xA0
+//   FLR_VF_ACTIVE_CLR_LO  @ 0xC8   FLR_VF_ACTIVE_CLR_HI @ 0xCC
+//   FLR_PF_ACTIVE_CLR     @ 0xD8
+//
+// Firmware flow (POR only):
+//   MISC_CTRL2 = 0x0000_0001  (AXI_REMAP_DIS)
+//   MISC_CTRL1 = 0x0100_0000  (PERST_N_DIS: firmware handles PERST#)
+//   INT_EN     = 0x0005_0000  (PERST# rising + falling edge, NVIC 166/165)
+//   CTRL0_Px: PHY_MODE = 3, REFCLK_SEL = 1, REF_FREF_SEL = 5 (100 MHz)
+//   RESET_CONTROL: pulse COLD_RST
+// PERST# edges: W1C the single INT_STS edge bit, then pulse BUTTON_RST.
+
+
+// ── PHY control ──
+
+reg pcie_top_ctrl0_t {
+    desc = "PHY control (reset 0x1000_0300; [31:24] reserved RW, reset
+            0x10). Bits [18:17] are the SRIS enables (not modeled).";
+
+    field {
+        desc = "Reference clock frequency select (5 = 100 MHz).";
+    } REF_FREF_SEL[4:0] = 0x0;
+
+    field {
+        desc = "PHY mode (3 = PCIe).";
+    } PHY_MODE[10:8] = 0x3;
+
+    field {
+        desc = "Reference clock select (1 = second reference-clock group).";
+    } REFCLK_SEL[16:16] = 0x0;
+};
+
+// ── Misc control ──
+
+reg pcie_top_misc_ctrl1_t {
+    desc = "Misc control 1 (reset 0x0800_0000). Firmware writes the whole
+            word 0x0100_0000 at POR.";
+
+    field {
+        desc = "CK_RX_RDY filter enable.";
+    } CK_RX_RDY_FILTER_EN[16:16] = 0x0;
+
+    field {
+        desc = "Burn-in test, PHY1.";
+    } BURN_IN_TEST_P1[17:17] = 0x0;
+
+    field {
+        desc = "Force PREADY on DBI accesses.";
+    } FORCE_PREADY_DBI_EN[18:18] = 0x0;
+
+    field {
+        desc = "Block PERST# to the controller (firmware handles PERST#).";
+    } PERST_N_DIS[24:24] = 0x0;
+
+    field {
+        desc = "Firmware-driven PERST#.";
+    } PERST_N_FW[25:25] = 0x0;
+
+    field {
+        desc = "DOE reset disable.";
+    } DOE_RST_DIS[26:26] = 0x0;
+
+    field {
+        desc = "Firmware DOE reset (active low, reset 1).";
+    } DOE_RST_N_FW[27:27] = 0x1;
+};
+
+reg pcie_top_reset_control_t {
+    desc = "PCIe x4 controller resets (PCIe_Reset_Control). Firmware pulses
+            each bit (RMW 1, delay, RMW 0).";
+
+    field {
+        desc = "PCIe x4 button (warm) reset.";
+    } BUTTON_RST[0:0] = 0x0;
+
+    field {
+        desc = "PCIe x4 cold reset.";
+    } COLD_RST[1:1] = 0x0;
+};
+
+// ── Interrupts ──
+
+reg pcie_top_int_en_t {
+    desc = "Interrupt enable. Only the PERST# edge enables are modeled (PHY
+            ECC/WDT/edge, PERST# level and CK_RX_RDY enables are unused).";
+
+    field {
+        desc = "PERST# rising-edge (deassert) interrupt enable (NVIC 166).";
+    } PERST_N_RDET_AON_EN[16:16] = 0x0;
+
+    field {
+        desc = "PERST# falling-edge (assert) interrupt enable (NVIC 165).";
+    } PERST_N_FDET_AON_EN[18:18] = 0x0;
+};
+
+reg pcie_top_int_sts_t {
+    desc = "Interrupt status. Edge bits are W1C: write only the single bit
+            being acknowledged (a RMW would clear every pending W1C bit).
+            Unmodeled W1C bits: [6:0] PHY0 ECC/WDT/edge, [14:13] CK_RX_RDY
+            edges, [30:24] PHY1 ECC/WDT/edge; [15] is RO.";
+
+    field {
+        desc = "PERST# rising edge detected (W1C).";
+    } PERST_N_RDET_AON_STS[16:16] = 0x0;
+
+    field {
+        desc = "PERST# falling edge detected (W1C).";
+    } PERST_N_FDET_AON_STS[18:18] = 0x0;
+
+    field {
+        sw = r;
+        desc = "Live PERST# level (1 = high = deasserted).";
+    } PERST_N_RAW_STS[20:20] = 0x0;
+};
+
+reg pcie_top_misc_ctrl2_t {
+    desc = "Misc control 2. Also [2] AXI_REMAP_CLR, [3] FLR_VF_ACTIVE_SEL,
+            [4] FLR_PF_ACTIVE_SEL, [5] DL_ACTIVE_EXIT_LINK_INSECURE.
+            Firmware writes the whole word 0x1 at POR.";
+
+    field {
+        desc = "Disable the AXI DECERR remap during PERST# / hot reset /
+                FLR.";
+    } AXI_REMAP_DIS[0:0] = 0x0;
+};
+
+// ── FLR active latch clears ──
+
+reg pcie_top_flr_vf_active_clr_lo_t {
+    desc = "Clear FLR_VF_ACTIVE_LATCH_LO (VF0-31; bit n = VF n). Firmware
+            pulses the VF's bit 0, 1, 0 after FLR completion.";
+
+    field {} BITS[31:0] = 0x0;
+};
+
+reg pcie_top_flr_vf_active_clr_hi_t {
+    desc = "Clear FLR_VF_ACTIVE_LATCH_HI (VF32-63; bit n = VF n + 32).";
+
+    field {} BITS[31:0] = 0x0;
+};
+
+reg pcie_top_flr_pf_active_clr_t {
+    desc = "Clear FLR_PF_ACTIVE_LATCH. Firmware pulses it 0, 1, 0 after PF
+            FLR completion.";
+
+    field {} BIT[0:0] = 0x0;
+};
+
+
+// ── Top-level Address Map ──
+
+addrmap pcie_top {
+    name = "PCIe Top Registers";
+    desc = "PCIe subsystem top-level control: PHY mode/clock selection,
+            PERST# handling and edge interrupts, controller resets and FLR
+            active-latch clears.
+
+            Base address: 0xB016_0000.";
+
+    default hw = na;
+    default sw = rw;
+
+    pcie_top_ctrl0_t                 CTRL0_P0              @ 0x00;
+    pcie_top_misc_ctrl1_t            MISC_CTRL1            @ 0x40;
+    pcie_top_reset_control_t         RESET_CONTROL         @ 0x54;
+    pcie_top_ctrl0_t                 CTRL0_P1              @ 0x60;
+    pcie_top_int_en_t                INT_EN                @ 0x80;
+    pcie_top_int_sts_t               INT_STS               @ 0x84;
+    pcie_top_misc_ctrl2_t            MISC_CTRL2            @ 0xA0;
+    pcie_top_flr_vf_active_clr_lo_t  FLR_VF_ACTIVE_CLR_LO  @ 0xC8;
+    pcie_top_flr_vf_active_clr_hi_t  FLR_VF_ACTIVE_CLR_HI  @ 0xCC;
+    pcie_top_flr_pf_active_clr_t     FLR_PF_ACTIVE_CLR     @ 0xD8;
+};

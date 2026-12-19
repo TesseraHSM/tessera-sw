@@ -1,0 +1,18 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+[package]
+edition = "2024"
+name = "tsra_fw_admin_core"
+version = "0.1.0"
+
+[lib]
+bench = false
+doctest = false
+
+[dependencies]
+embassy-futures.workspace = true
+embassy-sync.workspace = true
+tsra_fw_admin_pal_traits.workspace = true
+
+[lints]
+workspace = true

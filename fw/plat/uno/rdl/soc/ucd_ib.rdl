@@ -1,0 +1,512 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+//
+// UCD inbound (IB) engine — Admin view of IO core 0
+//
+// The IB engine fetches SQEs from host submission queues (IQs) and delivers
+// each into a firmware buffer popped from a destination free list (DFL),
+// then reports it on an inbound completion queue (IBCQ) channel. This block
+// is the same hardware as iic.rdl (IIC @ 0xA128_0000), which is the HSM's
+// curated channel-only view; ucd_ib adds the engine-common registers and the
+// full IQ register set the Admin needs.
+//
+// Base address: 0xA128_0000 (IO core 0). IO core 1 has the identical layout
+//               at +0x4000 (0xA128_4000), its IQ array at 0xA128_5000.
+//
+// Internal layout:
+//   CFG / CONTROL / STATUS        @ 0x000 / 0x004 / 0x008
+//   INT_CAUSE                     @ 0x00C
+//   INT0_EN_SET / INT0_EN_CLR     @ 0x010 / 0x014   (W1S / W1C enables)
+//   INT1_EN_SET / INT1_EN_CLR     @ 0x018 / 0x01C
+//   SRAM_PERR_CAUSE / _EN         @ 0x030 / 0x034
+//   DP_ERR_CTRL                   @ 0x038
+//   ARB                           @ 0x050
+//   DFL[6]                        @ 0x060   stride 0x20
+//   IBCQ[5]                       @ 0x120   stride 0x30
+//   MISC                          @ 0x300
+//   IQ[132]                       @ 0x1000  stride 0x40
+//
+// Channel naming: 0 = FP1, 1 = FP2, 2 = RR1 (Admin), 3 = RR2 (HSM),
+// 4 = RR3. INT_CAUSE / INT0 bit n = IBCQ channel n (NVIC 100 + n).
+//
+// Ring size code (DFL/IBCQ SIZE) = log2(entries) - 5.
+//
+// Firmware flow (engine init, both cores, not on FW-update boot):
+//   CFG.UCD_RST = 1
+//   SRAM_PERR_EN = 1
+//   CONTROL = ENBL
+//   MISC.DSBL_AXI_ERR_PROPAGATION = 1
+
+
+// ── Engine common ──
+
+reg ucd_ib_cfg_t {
+    desc = "Inbound UCD configuration.";
+
+    field {
+        desc = "Write 1 to reset the inbound engine (self-clearing; XML
+                RW/oneToClear).";
+    } UCD_RST[31:31] = 0x0;
+};
+
+reg ucd_ib_control_t {
+    desc = "Inbound UCD control.";
+
+    field {
+        desc = "Enable the inbound engine.";
+    } ENBL[0:0] = 0x0;
+
+    field {
+        desc = "Pause SQE fetching (already fetched SQEs still complete).";
+    } PAUSE[1:1] = 0x0;
+};
+
+reg ucd_ib_status_t {
+    sw = r;
+    desc = "Inbound UCD status (read-only). Also [8] paused_rsn_txn_sm
+            (reset 1), [9] paused_rsn_cq_full.";
+
+    field {
+        desc = "Engine enabled.";
+    } ENBLD[0:0] = 0x0;
+
+    field {
+        desc = "Engine paused.";
+    } PAUSED[1:1] = 0x1;
+
+    field {
+        desc = "Engine halted.";
+    } HLTD[2:2] = 0x0;
+
+    field {
+        desc = "Engine busy.";
+    } BUSY[12:12] = 0x0;
+};
+
+reg ucd_ib_int_cause_t {
+    desc = "Inbound UCD interrupt cause. W1C: [4:0] IBCQ channel n
+            completion IRQ. RO: [7] internal HW error, [12:8] IBCQ channel n
+            full, [13] IQ soft error, [22:17] DFL n empty (reset 1),
+            [28:23] DFL n overflow, [29] control-path error, [30] internal
+            memory parity error, [31] data-path error.";
+
+    field {} VALUE[31:0] = 0x007E0000;
+};
+
+reg ucd_ib_int0_en_set_t {
+    desc = "Interrupt 0 enable, write-1-to-set. Bit n routes INT_CAUSE bit n
+            to its per-channel line (IBCQ channel n -> NVIC 100 + n).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg ucd_ib_int0_en_clr_t {
+    desc = "Interrupt 0 enable, write-1-to-clear.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg ucd_ib_int1_en_set_t {
+    desc = "Interrupt 1 (error, NVIC 99) enable, write-1-to-set.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg ucd_ib_int1_en_clr_t {
+    desc = "Interrupt 1 (error, NVIC 99) enable, write-1-to-clear.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg ucd_ib_sram_perr_cause_t {
+    desc = "Inbound SRAM parity error cause.";
+
+    field {
+        desc = "SRAM parity error (W1C).";
+    } VALUE[0:0] = 0x0;
+};
+
+reg ucd_ib_sram_perr_en_t {
+    desc = "Inbound SRAM parity error enable.";
+
+    field {
+        desc = "Enable SRAM parity error detection.";
+    } EN[0:0] = 0x0;
+};
+
+reg ucd_ib_dp_err_ctrl_t {
+    desc = "Inbound data-path error control: [0] dp_par (reset 1),
+            [1] dp_perr_en, [2] dp_ferr_en, [5:3] rd_txn_err_dsbl,
+            [7:6] wr_txn_err_dsbl, [14] force parity error (continuous),
+            [15] force parity error (once), [31:16] parity mask.";
+
+    field {} VALUE[31:0] = 0x1;
+};
+
+reg ucd_ib_arb_t {
+    desc = "Inbound queue arbitration: [2:0] arb_burst, [15:8] rr_3_weight,
+            [23:16] rr_2_weight, [31:24] rr_1_weight. Left at reset.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg ucd_ib_misc_t {
+    desc = "Inbound miscellaneous control (reset 0x5). Only the fields below
+            are modeled; all other bits are RW and must be preserved
+            (always RMW): [1:0]/[3:2] data FIFO RAM timing (reset 1),
+            [6:4] dfl_not_empty_wait_tmr_sel, [9:7] cq_not_full_wait_tmr_sel,
+            [10] enbl_dfl_empty_pause, [11] enbl_cq_full_pause,
+            [12] dsbl_cq_clr_cq_updt, [13] enbl_cq_clr_cq_empty,
+            [21] dp_diag_halt, [22] enbl_fsc_sm_sync,
+            [23] enbl_q_acc_while_dsbld_err, [31] misc_error_status_clr
+            (W1C).";
+
+    field {
+        desc = "Disable AXI error propagation (set at init to avoid AXI
+                errors during FLR).";
+    } DSBL_AXI_ERR_PROPAGATION[20:20] = 0x0;
+
+    field {
+        desc = "Disable doorbell compliance-check errors (7 while restoring
+                IQ PI/CI during live-migration restore).";
+    } DSBL_DBELL_COMPLIANCE_CHK_ERR[26:24] = 0x0;
+};
+
+
+// ── DFL — destination free list channel (stride 0x20) ──
+
+reg ucd_ib_dfl_cfg0_t {
+    desc = "DFL configuration 0.";
+
+    field {
+        desc = "Enable the free list.";
+    } EN[0:0] = 0x0;
+
+    field {
+        desc = "Ring size code: log2(entries) - 5.";
+    } SIZE[11:8] = 0x4;
+
+    field {
+        desc = "Buffer length in 16-byte units.";
+    } BFFR_LNGTH[27:16] = 0x4;
+};
+
+reg ucd_ib_dfl_cfg1_t {
+    desc = "DFL configuration 1 (AXI interface selects, 0 = SoC memory).";
+
+    field {
+        desc = "AXI interface of the buffers.";
+    } BFFR_IFC_SLCT[7:0] = 0x0;
+
+    field {
+        desc = "AXI interface of the free-list ring.";
+    } LIST_IFC_SLCT[15:8] = 0x0;
+};
+
+reg ucd_ib_dfl_base_lo_t {
+    desc = "DFL ring base address, low word ([31:3], 8-byte aligned).";
+
+    field {} ADDR[31:0] = 0x0;
+};
+
+reg ucd_ib_dfl_base_hi_t {
+    desc = "DFL ring base address, high word.";
+
+    field {} ADDR[31:0] = 0x0;
+};
+
+reg ucd_ib_dfl_pi_t {
+    desc = "DFL producer index (firmware returns free buffers).";
+
+    field {} PI[15:0] = 0x0;
+};
+
+reg ucd_ib_dfl_ci_t {
+    desc = "DFL consumer index (hardware pops buffers).";
+
+    field {} CI[15:0] = 0x0;
+};
+
+reg ucd_ib_dfl_status_t {
+    desc = "DFL status. Reset 0x301 ([8] mem_empty, [9] fifo_empty, both
+            RO).";
+
+    field {
+        desc = "Free list empty (W1C, reset 1).";
+    } EMPTY[0:0] = 0x1;
+
+    field {
+        sw = r;
+        desc = "Free list full.";
+    } FULL[1:1] = 0x0;
+
+    field {
+        desc = "Free list overflow (W1C).";
+    } OVRFLW[2:2] = 0x0;
+};
+
+regfile ib_dfl_t {
+    desc = "Inbound destination free list channel (0x20 stride, 0x1C used).";
+
+    ucd_ib_dfl_cfg0_t     CFG0     @ 0x00;
+    ucd_ib_dfl_cfg1_t     CFG1     @ 0x04;
+    ucd_ib_dfl_base_lo_t  BASE_LO  @ 0x08;
+    ucd_ib_dfl_base_hi_t  BASE_HI  @ 0x0C;
+    ucd_ib_dfl_pi_t       PI       @ 0x10;
+    ucd_ib_dfl_ci_t       CI       @ 0x14;
+    ucd_ib_dfl_status_t   STATUS   @ 0x18;
+};
+
+
+// ── IBCQ — inbound completion queue channel (stride 0x30) ──
+
+reg ucd_ib_cq_cfg_t {
+    desc = "IBCQ configuration/control.";
+
+    field {
+        desc = "Enable the completion queue.";
+    } EN[0:0] = 0x0;
+
+    field {
+        desc = "Enable the PI shadow write to PI_SHDW_LO/HI.";
+    } SHDW_EN[1:1] = 0x0;
+
+    field {
+        desc = "Ring size code: log2(entries) - 5.";
+    } SIZE[11:8] = 0x4;
+
+    field {
+        desc = "AXI interface of the ring and PI shadow (0 = SoC memory).";
+    } IFC_SLCT[23:16] = 0x0;
+};
+
+reg ucd_ib_cq_pi_shdw_lo_t {
+    desc = "PI shadow address, low word ([31:2], 4-byte aligned).";
+
+    field {} ADDR[31:0] = 0x0;
+};
+
+reg ucd_ib_cq_pi_shdw_hi_t {
+    desc = "PI shadow address, high word.";
+
+    field {} ADDR[31:0] = 0x0;
+};
+
+reg ucd_ib_cq_base_lo_t {
+    desc = "IBCQ ring base address, low word ([31:4], 16-byte aligned).";
+
+    field {} ADDR[31:0] = 0x0;
+};
+
+reg ucd_ib_cq_base_hi_t {
+    desc = "IBCQ ring base address, high word.";
+
+    field {} ADDR[31:0] = 0x0;
+};
+
+reg ucd_ib_cq_pi_t {
+    desc = "IBCQ producer index (hardware).";
+
+    field {} PI[15:0] = 0x0;
+};
+
+reg ucd_ib_cq_ci_t {
+    desc = "IBCQ consumer index (firmware).";
+
+    field {
+        desc = "Consumer index.";
+    } CI[15:0] = 0x0;
+
+    field {
+        desc = "Interrupt clear (W1C).";
+    } INTRPT_CLR[30:30] = 0x0;
+};
+
+reg ucd_ib_cq_status_t {
+    desc = "IBCQ status. Reset 0x101 ([8] lookahead empty, RO).";
+
+    field {
+        sw = r;
+        desc = "Completion queue empty.";
+    } EMPTY[0:0] = 0x1;
+
+    field {
+        desc = "Completion queue full (W1C).";
+    } FULL[1:1] = 0x0;
+};
+
+regfile ib_cq_t {
+    desc = "Inbound completion queue channel (0x30 stride, 0x2C used;
+            interrupt coalescing at 0x08/0x0C not modeled).";
+
+    ucd_ib_cq_cfg_t         CFG         @ 0x00;
+    ucd_ib_cq_pi_shdw_lo_t  PI_SHDW_LO  @ 0x10;
+    ucd_ib_cq_pi_shdw_hi_t  PI_SHDW_HI  @ 0x14;
+    ucd_ib_cq_base_lo_t     BASE_LO     @ 0x18;
+    ucd_ib_cq_base_hi_t     BASE_HI     @ 0x1C;
+    ucd_ib_cq_pi_t          PI          @ 0x20;
+    ucd_ib_cq_ci_t          CI          @ 0x24;
+    ucd_ib_cq_status_t      STATUS      @ 0x28;
+};
+
+
+// ── IQ — inbound queue (device-side mirror of a host SQ, stride 0x40) ──
+
+reg ucd_iq_cfg0_t {
+    desc = "IQ configuration 0 (reset 0x0001_0000).";
+
+    field {
+        desc = "Enable SQE fetching.";
+    } EN[0:0] = 0x0;
+
+    field {
+        desc = "Write 1 to reset the IQ; hardware clears it when done.";
+    } RST[3:3] = 0x0;
+
+    field {
+        desc = "Arbitration priority (programmed with the channel number).";
+    } PRIORITY[6:4] = 0x0;
+
+    field {
+        desc = "Pass-through mode enable.";
+    } PASS_THRU[7:7] = 0x0;
+
+    field {
+        desc = "Destination free list / channel select.";
+    } FREE_LIST_SLCT[10:8] = 0x0;
+
+    field {
+        desc = "Internal memory buffer enable.";
+    } INTRNL_MEM_BFR_EN[11:11] = 0x0;
+
+    field {
+        desc = "Credit policy (1 = queue-based credits).";
+    } CREDIT_POLICY_EN[15:14] = 0x0;
+
+    field {
+        desc = "Number of elements (0-based queue size).";
+    } NM_ELMNTS[31:16] = 0x1;
+};
+
+reg ucd_iq_cfg1_t {
+    desc = "IQ configuration 1.";
+
+    field {
+        desc = "Host-function credit counter select.";
+    } HF_CREDIT_CNTR_SLCT[5:0] = 0x0;
+
+    field {
+        desc = "AXI interface of the host function (0x10 = PF,
+                0x20 + n = VF n).";
+    } IFC_SLCT[15:8] = 0x0;
+
+    field {
+        desc = "Host SQ id (inserted into posted CQEs).";
+    } HOST_LOGICAL_ID[31:16] = 0x0;
+};
+
+reg ucd_iq_credit_t {
+    desc = "IQ credit count: SQEs the engine may still deliver. Firmware
+            returns one credit per consumed SQE (RMW +1).";
+
+    field {} COUNT[7:0] = 0x1;
+};
+
+reg ucd_iq_base_lo_t {
+    desc = "IQ (host SQ) base address, low word ([31:2]).";
+
+    field {} ADDR[31:0] = 0x0;
+};
+
+reg ucd_iq_base_hi_t {
+    desc = "IQ (host SQ) base address, high word.";
+
+    field {} ADDR[31:0] = 0x0;
+};
+
+reg ucd_iq_pi_t {
+    desc = "IQ producer index (written by the SQ tail doorbell; firmware
+            writes it only on live-migration restore).";
+
+    field {} PI[15:0] = 0x0;
+};
+
+reg ucd_iq_ci_t {
+    desc = "IQ consumer index.";
+
+    field {} CI[15:0] = 0x0;
+};
+
+reg ucd_iq_status_t {
+    desc = "IQ status (reset 0x401). Also W1C doorbell errors [5] out of
+            range, [6] same value, [7] add command to full SQ; RO [10]/[11]
+            lookahead empty/full, [31:16] lookahead consumer index.";
+
+    field {
+        sw = r;
+        desc = "IQ empty.";
+    } EMPTY[0:0] = 0x1;
+
+    field {
+        sw = r;
+        desc = "IQ full.";
+    } FULL[1:1] = 0x0;
+
+    field {
+        desc = "IQ overflow (W1C).";
+    } OVRFLW[2:2] = 0x0;
+
+    field {
+        sw = r;
+        desc = "IQ busy.";
+    } BUSY[12:12] = 0x0;
+};
+
+regfile iq_t {
+    desc = "Inbound queue (device-side host SQ mirror; 0x40 stride, 0x2C
+            used; CI shadow at 0x10/0x14 not modeled).";
+
+    ucd_iq_cfg0_t     CFG0     @ 0x00;
+    ucd_iq_cfg1_t     CFG1     @ 0x04;
+    ucd_iq_credit_t   CREDIT   @ 0x08;
+    ucd_iq_base_lo_t  BASE_LO  @ 0x18;
+    ucd_iq_base_hi_t  BASE_HI  @ 0x1C;
+    ucd_iq_pi_t       PI       @ 0x20;
+    ucd_iq_ci_t       CI       @ 0x24;
+    ucd_iq_status_t   STATUS   @ 0x28;
+};
+
+
+// ── Top-level Address Map ──
+
+addrmap ucd_ib {
+    name = "UCD Inbound Engine";
+    desc = "UCD inbound engine, IO core 0: engine-common registers, DFL and
+            IBCQ channels and the IQ array (132 device queues). IO core 1
+            is the identical layout at +0x4000.
+
+            Base address: 0xA128_0000.";
+
+    default hw = na;
+    default sw = rw;
+
+    ucd_ib_cfg_t              CFG              @ 0x000;
+    ucd_ib_control_t          CONTROL          @ 0x004;
+    ucd_ib_status_t           STATUS           @ 0x008;
+    ucd_ib_int_cause_t        INT_CAUSE        @ 0x00C;
+    ucd_ib_int0_en_set_t      INT0_EN_SET      @ 0x010;
+    ucd_ib_int0_en_clr_t      INT0_EN_CLR      @ 0x014;
+    ucd_ib_int1_en_set_t      INT1_EN_SET      @ 0x018;
+    ucd_ib_int1_en_clr_t      INT1_EN_CLR      @ 0x01C;
+    ucd_ib_sram_perr_cause_t  SRAM_PERR_CAUSE  @ 0x030;
+    ucd_ib_sram_perr_en_t     SRAM_PERR_EN     @ 0x034;
+    ucd_ib_dp_err_ctrl_t      DP_ERR_CTRL      @ 0x038;
+    ucd_ib_arb_t              ARB              @ 0x050;
+
+    ib_dfl_t                  DFL[6]           @ 0x060 += 0x20;
+    ib_cq_t                   IBCQ[5]          @ 0x120 += 0x30;
+
+    ucd_ib_misc_t             MISC             @ 0x300;
+
+    iq_t                      IQ[132]          @ 0x1000 += 0x40;
+};
