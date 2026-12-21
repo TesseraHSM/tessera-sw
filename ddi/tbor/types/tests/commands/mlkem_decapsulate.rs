@@ -207,16 +207,19 @@ fn decapsulate_case(p: &MlKemParams, key_scope: u8, scope: u8) {
     assert_decapsulated(&ctx, &req, p.name);
 }
 
+/// Checks that a Local ML-KEM-512 key yields a Local, DERIVE-only masked secret.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_smoke_512() {
     decapsulate_case(&ML_KEM_512, SCOPE_LOCAL, SCOPE_LOCAL);
 }
 
+/// Checks that a Local ML-KEM-768 key yields a Local, DERIVE-only masked secret.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_smoke_768() {
     decapsulate_case(&ML_KEM_768, SCOPE_LOCAL, SCOPE_LOCAL);
 }
 
+/// Checks that a Local ML-KEM-1024 key yields a Local, DERIVE-only masked secret.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_smoke_1024() {
     decapsulate_case(&ML_KEM_1024, SCOPE_LOCAL, SCOPE_LOCAL);
@@ -309,26 +312,25 @@ fn masking_case(p: &MlKemParams) {
     assert_decapsulated(&ctx, &req, p.name);
 }
 
+/// ML-KEM-512 returns a masked secret for altered ciphertext and rejects a bad key tag.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_rejects_a_tampered_masked_key_512() {
     masking_case(&ML_KEM_512);
 }
 
+/// ML-KEM-768 returns a masked secret for altered ciphertext and rejects a bad key tag.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_rejects_a_tampered_masked_key_768() {
     masking_case(&ML_KEM_768);
 }
 
+/// ML-KEM-1024 returns a masked secret for altered ciphertext and rejects a bad key tag.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_rejects_a_tampered_masked_key_1024() {
     masking_case(&ML_KEM_1024);
 }
 
-/// Rejects a valid masked key of another type with `InvalidKeyType`.
-///
-/// The key is an ML-DSA key, which may not derive either, so this also
-/// checks that the key type is checked before the key's permissions, as
-/// `EcdhDerive` does.
+/// Checks that an ML-DSA key triggers `InvalidKeyType` before any permission error.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_wrong_key_class_rejected() {
     let ctx = TestCtx::new();
@@ -385,16 +387,19 @@ fn decapsulate_invalid_ciphertext_length_case(p: &MlKemParams) {
     assert_decapsulated(&ctx, &req, p.name);
 }
 
+/// Rejects ML-KEM-512 ciphertexts shorter or longer than the required length.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_512_rejects_invalid_ciphertext_lengths() {
     decapsulate_invalid_ciphertext_length_case(&ML_KEM_512);
 }
 
+/// Rejects ML-KEM-768 ciphertexts shorter or longer than the required length.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_768_rejects_invalid_ciphertext_lengths() {
     decapsulate_invalid_ciphertext_length_case(&ML_KEM_768);
 }
 
+/// Rejects ML-KEM-1024 ciphertexts shorter or longer than the required length.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_1024_rejects_invalid_ciphertext_lengths() {
     decapsulate_invalid_ciphertext_length_case(&ML_KEM_1024);
@@ -446,16 +451,19 @@ fn invalid_masked_key_lengths_case(p: &MlKemParams) {
     assert_decapsulated(&ctx, &req, p.name);
 }
 
+/// Rejects empty and truncated ML-KEM-512 masked keys.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_rejects_invalid_masked_key_lengths() {
     invalid_masked_key_lengths_case(&ML_KEM_512);
 }
 
+/// Rejects empty and truncated ML-KEM-768 masked keys.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_768_rejects_invalid_masked_key_lengths() {
     invalid_masked_key_lengths_case(&ML_KEM_768);
 }
 
+/// Rejects empty and truncated ML-KEM-1024 masked keys.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_1024_rejects_invalid_masked_key_lengths() {
     invalid_masked_key_lengths_case(&ML_KEM_1024);
@@ -482,16 +490,19 @@ fn corrupted_masked_key_case(p: &MlKemParams) {
     assert_decapsulated(&ctx, &req, p.name);
 }
 
+/// Rejects changes to the header or body of an ML-KEM-512 masked key.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_rejects_corrupted_masked_key_bytes() {
     corrupted_masked_key_case(&ML_KEM_512);
 }
 
+/// Rejects changes to the header or body of an ML-KEM-768 masked key.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_768_rejects_corrupted_masked_key_bytes() {
     corrupted_masked_key_case(&ML_KEM_768);
 }
 
+/// Rejects changes to the header or body of an ML-KEM-1024 masked key.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_1024_rejects_corrupted_masked_key_bytes() {
     corrupted_masked_key_case(&ML_KEM_1024);
@@ -520,16 +531,19 @@ fn extended_masked_key_case(p: &MlKemParams) {
     assert_decapsulated(&ctx, &req, p.name);
 }
 
+/// Rejects ML-KEM-512 masked keys with extra bytes at the end.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_512_rejects_extended_masked_key() {
     extended_masked_key_case(&ML_KEM_512);
 }
 
+/// Rejects ML-KEM-768 masked keys with extra bytes at the end.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_768_rejects_extended_masked_key() {
     extended_masked_key_case(&ML_KEM_768);
 }
 
+/// Rejects ML-KEM-1024 masked keys with extra bytes at the end.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_1024_rejects_extended_masked_key() {
     extended_masked_key_case(&ML_KEM_1024);
@@ -556,23 +570,25 @@ fn fabricated_masked_key_case(p: &MlKemParams) {
     assert_decapsulated(&ctx, &req, p.name);
 }
 
+/// Rejects fabricated ML-KEM-512 masked keys with or without the AEAD format tag.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_512_rejects_fabricated_masked_keys() {
     fabricated_masked_key_case(&ML_KEM_512);
 }
 
+/// Rejects fabricated ML-KEM-768 masked keys with or without the AEAD format tag.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_768_rejects_fabricated_masked_keys() {
     fabricated_masked_key_case(&ML_KEM_768);
 }
 
+/// Rejects fabricated ML-KEM-1024 masked keys with or without the AEAD format tag.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_1024_rejects_fabricated_masked_keys() {
     fabricated_masked_key_case(&ML_KEM_1024);
 }
 
-/// Rejects decapsulation using the deliberately invalid session ID.
-/// Do not assume that session ID zero is invalid on every transport.
+/// Tests session ID rejection with `u16::MAX` since zero can be valid on some transports.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_rejects_invalid_session_id() {
     let ctx = TestCtx::new();
@@ -634,16 +650,19 @@ fn decapsulate_implicit_rejection_case(p: &MlKemParams) {
     assert_decapsulated(&ctx, &req, p.name);
 }
 
+/// Checks that altered ML-KEM-512 ciphertexts of the expected length yield masked secrets.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_512_implicit_rejection() {
     decapsulate_implicit_rejection_case(&ML_KEM_512);
 }
 
+/// Checks that altered ML-KEM-768 ciphertexts of the expected length yield masked secrets.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_768_implicit_rejection() {
     decapsulate_implicit_rejection_case(&ML_KEM_768);
 }
 
+/// Checks that altered ML-KEM-1024 ciphertexts of the expected length yield masked secrets.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_1024_implicit_rejection() {
     decapsulate_implicit_rejection_case(&ML_KEM_1024);
@@ -711,16 +730,19 @@ fn decapsulate_wrong_private_key_case(p: &MlKemParams) {
     assert_decapsulated(&ctx, &b, "matching key B and ciphertext B");
 }
 
+/// Checks that each ML-KEM-512 key yields a masked secret for the other key's ciphertext.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_512_wrong_private_key() {
     decapsulate_wrong_private_key_case(&ML_KEM_512);
 }
 
+/// Checks that each ML-KEM-768 key yields a masked secret for the other key's ciphertext.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_768_wrong_private_key() {
     decapsulate_wrong_private_key_case(&ML_KEM_768);
 }
 
+/// Checks that each ML-KEM-1024 key yields a masked secret for the other key's ciphertext.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_1024_wrong_private_key() {
     decapsulate_wrong_private_key_case(&ML_KEM_1024);
@@ -740,16 +762,19 @@ fn repeated_decapsulation_case(p: &MlKemParams) {
     }
 }
 
+/// Decapsulates the same ML-KEM-512 ciphertext three times with the same key.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_accepts_repeated_requests() {
     repeated_decapsulation_case(&ML_KEM_512);
 }
 
+/// Decapsulates the same ML-KEM-768 ciphertext three times with the same key.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_768_accepts_repeated_requests() {
     repeated_decapsulation_case(&ML_KEM_768);
 }
 
+/// Decapsulates the same ML-KEM-1024 ciphertext three times with the same key.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_1024_accepts_repeated_requests() {
     repeated_decapsulation_case(&ML_KEM_1024);
@@ -774,16 +799,19 @@ fn interleaved_keys_case(p: &MlKemParams) {
     assert_decapsulated(&ctx, &b, "interleaved key B again");
 }
 
+/// Checks that both ML-KEM-512 keys still work after a tampered copy is rejected.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_512_interleaved_keys() {
     interleaved_keys_case(&ML_KEM_512);
 }
 
+/// Checks that both ML-KEM-768 keys still work after a tampered copy is rejected.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_768_interleaved_keys() {
     interleaved_keys_case(&ML_KEM_768);
 }
 
+/// Checks that both ML-KEM-1024 keys still work after a tampered copy is rejected.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_1024_interleaved_keys() {
     interleaved_keys_case(&ML_KEM_1024);
@@ -816,16 +844,19 @@ fn recovery_after_masked_key_rejection_case(p: &MlKemParams) {
     assert_decapsulated(&ctx, &req, "valid request after masked-key rejection");
 }
 
+/// Verifies that a valid ML-KEM-512 request succeeds after a masked key tag mismatch.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_accepts_valid_request_after_rejection() {
     recovery_after_masked_key_rejection_case(&ML_KEM_512);
 }
 
+/// Verifies that a valid ML-KEM-768 request succeeds after a masked key tag mismatch.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_768_accepts_valid_request_after_rejection() {
     recovery_after_masked_key_rejection_case(&ML_KEM_768);
 }
 
+/// Verifies that a valid ML-KEM-1024 request succeeds after a masked key tag mismatch.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_1024_accepts_valid_request_after_rejection() {
     recovery_after_masked_key_rejection_case(&ML_KEM_1024);
@@ -844,16 +875,19 @@ fn recovery_after_invalid_ciphertext_length_case(p: &MlKemParams) {
     assert_decapsulated(&ctx, &req, "valid request after length rejection");
 }
 
+/// Verifies that ML-KEM-512 still succeeds after rejecting a truncated ciphertext.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_512_recovery_after_invalid_ciphertext_length() {
     recovery_after_invalid_ciphertext_length_case(&ML_KEM_512);
 }
 
+/// Verifies that ML-KEM-768 still succeeds after rejecting a truncated ciphertext.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_768_recovery_after_invalid_ciphertext_length() {
     recovery_after_invalid_ciphertext_length_case(&ML_KEM_768);
 }
 
+/// Verifies that ML-KEM-1024 still succeeds after rejecting a truncated ciphertext.
 #[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_1024_recovery_after_invalid_ciphertext_length() {
     recovery_after_invalid_ciphertext_length_case(&ML_KEM_1024);
