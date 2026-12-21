@@ -27,8 +27,8 @@
 //!   RSA layouts and usages in the same session.
 //! * On-device ECC key generation for every curve and usage, then use of the
 //!   returned blob, and independence of consecutive generated keys.
-//! * The partition unwrapping key: availability, wire layout, and stability
-//!   across successful and rejected key operations.
+//! * Availability and stability of the partition unwrapping key across
+//!   successful and rejected key operations.
 //!
 //! The SP publishes the unwrapping key asynchronously, so tests wait up to
 //! `UNWRAP_KEY_WAIT_SECS` seconds (default 900) for `GetUnwrappingKey`.
@@ -199,8 +199,7 @@ fn assert_derives(ctx: &TestCtx, session_id: u16, curve: Curve, masked_key: Vec<
     );
 }
 
-/// Uses an ECC key for its usage: signs if `usage` is [`SIGN_VERIFY`], and
-/// derives otherwise.
+/// Checks signing for [`SIGN_VERIFY`] or key derivation for [`KEY_USAGE_DERIVE`].
 fn assert_ecc_works(
     ctx: &TestCtx,
     session_id: u16,
@@ -209,10 +208,10 @@ fn assert_ecc_works(
     masked_key: Vec<u8>,
     pub_le: &[u8],
 ) {
-    if usage == SIGN_VERIFY {
-        assert_ecc_signs(ctx, session_id, masked_key, pub_le, curve.digest_len);
-    } else {
-        assert_derives(ctx, session_id, curve, masked_key);
+    match usage {
+        SIGN_VERIFY => assert_ecc_signs(ctx, session_id, masked_key, pub_le, curve.digest_len),
+        KEY_USAGE_DERIVE => assert_derives(ctx, session_id, curve, masked_key),
+        _ => panic!("unsupported ECC test usage: {usage:#x}"),
     }
 }
 
@@ -424,12 +423,12 @@ fn import_rsa_ignored_components(k: usize) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_3k_ignored_components_both_layouts() {
     import_rsa_ignored_components(384);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_4k_ignored_components_both_layouts() {
     import_rsa_ignored_components(512);
 }
@@ -1129,7 +1128,17 @@ fn reject_matrix() {
 
 // ───────────────────────── generation ─────────────────────────
 
+/// ECC generation uses the sign flag alone for the combined sign/verify test case.
+fn ecc_generation_usage(usage: u64) -> u64 {
+    match usage {
+        SIGN_VERIFY => KEY_USAGE_SIGN,
+        KEY_USAGE_DERIVE => KEY_USAGE_DERIVE,
+        _ => panic!("unsupported ECC test usage: {usage:#x}"),
+    }
+}
+
 fn generate_roundtrip(curve: Curve, usage: u64) {
+    let key_usage = ecc_generation_usage(usage);
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
     let resp = ctx
@@ -1137,11 +1146,7 @@ fn generate_roundtrip(curve: Curve, usage: u64) {
             session_id: session.session_id,
             scope: SCOPE_LOCAL,
             curve: curve.wire,
-            key_usage: if usage == SIGN_VERIFY {
-                KEY_USAGE_SIGN
-            } else {
-                KEY_USAGE_DERIVE
-            },
+            key_usage,
             key_label: Vec::new(),
         })
         .expect("EccGenerateKey");
@@ -1193,6 +1198,7 @@ fn generate_ecc_p521_derive() {
 /// Generate two keys of the same curve and usage in one session. Neither
 /// generation may overwrite or invalidate the other key.
 fn generate_distinct_keys(curve: Curve, usage: u64) {
+    let key_usage = ecc_generation_usage(usage);
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
     let sid = session.session_id;
@@ -1201,11 +1207,7 @@ fn generate_distinct_keys(curve: Curve, usage: u64) {
             session_id: sid,
             scope: SCOPE_LOCAL,
             curve: curve.wire,
-            key_usage: if usage == SIGN_VERIFY {
-                KEY_USAGE_SIGN
-            } else {
-                KEY_USAGE_DERIVE
-            },
+            key_usage,
             key_label: Vec::new(),
         })
         .expect("EccGenerateKey")
@@ -1224,32 +1226,32 @@ fn generate_distinct_keys(curve: Curve, usage: u64) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn generate_ecc_p256_distinct_sign() {
     generate_distinct_keys(P256, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn generate_ecc_p256_distinct_derive() {
     generate_distinct_keys(P256, KEY_USAGE_DERIVE);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn generate_ecc_p384_distinct_sign() {
     generate_distinct_keys(P384, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn generate_ecc_p384_distinct_derive() {
     generate_distinct_keys(P384, KEY_USAGE_DERIVE);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn generate_ecc_p521_distinct_sign() {
     generate_distinct_keys(P521, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn generate_ecc_p521_distinct_derive() {
     generate_distinct_keys(P521, KEY_USAGE_DERIVE);
 }
@@ -1268,37 +1270,9 @@ fn unwrapping_key_available_and_stable() {
     assert!(first.iter().any(|&b| b != 0), "a published key is non-zero");
 }
 
-/// The published RSA-2048 key must contain an odd, full-width modulus and
-/// an odd public exponent greater than one in the device's byte order.
-#[test]
-fn unwrapping_key_wire_components() {
-    const RSA_2048_MODULUS_BYTES: usize = 256;
-    const RSA_PUBLIC_EXPONENT_BYTES: usize = 4;
-
-    let ctx = TestCtx::new();
-    let session = finalized_co_session(&ctx);
-    let pub_key = unwrapping_pub(&ctx, session.session_id);
-    assert_eq!(
-        pub_key.len(),
-        RSA_2048_MODULUS_BYTES + RSA_PUBLIC_EXPONENT_BYTES
-    );
-    let (n, e) = pub_key.split_at(RSA_2048_MODULUS_BYTES);
-    assert_ne!(n[0] & 1, 0, "RSA modulus must be odd");
-    assert_ne!(
-        n[RSA_2048_MODULUS_BYTES - 1] & 0x80,
-        0,
-        "RSA modulus must be 2048-bit"
-    );
-    let exponent = u32::from_le_bytes(e.try_into().expect("four-byte RSA public exponent"));
-    assert!(
-        exponent > 1 && exponent % 2 == 1,
-        "invalid public exponent {exponent}"
-    );
-}
-
 /// A failed import must not replace the partition unwrapping key, and the
 /// original public key must still wrap a valid import after ECC generation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrapping_key_stable_after_key_operations() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

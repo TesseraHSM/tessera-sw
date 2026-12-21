@@ -103,6 +103,19 @@ fn packed_input(curve: u8, digest: &[u8], signature: &[u8]) -> Vec<u8> {
     input
 }
 
+fn sha2_algo_for_digest_len(digest_len: usize) -> u8 {
+    const SHA256_DIGEST_BYTES: usize = 32;
+    const SHA384_DIGEST_BYTES: usize = 48;
+    const SHA512_DIGEST_BYTES: usize = 64;
+
+    match digest_len {
+        SHA256_DIGEST_BYTES => HASH_ALGO_SHA256,
+        SHA384_DIGEST_BYTES => HASH_ALGO_SHA384,
+        SHA512_DIGEST_BYTES => HASH_ALGO_SHA512,
+        _ => panic!("unsupported SHA-2 digest length: {digest_len} bytes"),
+    }
+}
+
 fn sign_digest(
     ctx: &TestCtx,
     session_id: u16,
@@ -113,12 +126,7 @@ fn sign_digest(
     ctx.tbor(&TborEccSignReq {
         session_id,
         masked_key,
-        hash_algo: match digest.len() {
-            32 => HASH_ALGO_SHA256,
-            48 => HASH_ALGO_SHA384,
-            64 => HASH_ALGO_SHA512,
-            _ => unreachable!("test uses SHA-2 digests"),
-        },
+        hash_algo: sha2_algo_for_digest_len(digest.len()),
         input: ecc_sign_input(
             wire_coord_len(raw_coord_len(curve)),
             if device_is_little_endian() { 4 } else { 8 },
@@ -139,6 +147,14 @@ fn generated_verify_req(
     hash_algo: u8,
     digest: &[u8],
 ) -> TborEccVerifyReq {
+    // Padding can give different digest lengths the same wire size.
+    assert_eq!(
+        hash_algo,
+        sha2_algo_for_digest_len(digest.len()),
+        "EccVerify hash algorithm does not match the {}-byte digest",
+        digest.len(),
+    );
+
     let generated = ctx
         .tbor(&TborEccGenerateKeyReq {
             session_id,
@@ -189,12 +205,7 @@ fn ecc_verify_known_answer_vectors() {
             lane.resize(wire_coord_len(component.len()), 0);
             signature_wire.extend(lane);
         }
-        let hash_algo = match vector.digest.len() {
-            32 => HASH_ALGO_SHA256,
-            48 => HASH_ALGO_SHA384,
-            64 => HASH_ALGO_SHA512,
-            _ => panic!("selected NIST vector must use SHA-2"),
-        };
+        let hash_algo = sha2_algo_for_digest_len(vector.digest.len());
         let mut digest_wire = dev_rev(vector.digest);
         ctx.tbor(&verify_req(
             session.session_id,
