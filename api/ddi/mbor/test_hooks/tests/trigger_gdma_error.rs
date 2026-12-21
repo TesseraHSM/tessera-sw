@@ -41,7 +41,7 @@ use tsra_ddi_mbor_test_hooks::TEST_CAP_TSRA_TEST_HOOKS;
 const DMA_TXN_ERROR: u32 = 0x0C6;
 
 /// Data-structure error (length mismatch); non-fatal.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_gdma_data_structure_error() {
     ddi_dev_test(
         common_setup,
@@ -61,7 +61,7 @@ fn test_trigger_gdma_data_structure_error() {
 }
 
 /// Data-access error (AXI write slave error); the device is recovered.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_gdma_data_access_error() {
     ddi_dev_test(
         common_setup,
@@ -81,7 +81,7 @@ fn test_trigger_gdma_data_access_error() {
 }
 
 /// Delivery Queue error (AXI read slave error); the device is recovered.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_gdma_delivery_queue_error() {
     ddi_dev_test(
         common_setup,
@@ -101,7 +101,7 @@ fn test_trigger_gdma_delivery_queue_error() {
 }
 
 /// Completion Queue error (write parity error); the device is recovered.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_gdma_completion_queue_error() {
     ddi_dev_test(
         common_setup,
@@ -137,6 +137,7 @@ fn trigger_gdma_error(
     let resp = helper_test_action_cmd(
         dev,
         session_id,
+        Some(selected_api_rev()),
         TestActionRequest::TriggerGdmaError(gdma_error_type),
     );
 

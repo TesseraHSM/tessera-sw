@@ -354,13 +354,12 @@ pub fn wait_and_verify_recovery(
     session_id: u16,
     expect_reset: Option<bool>,
 ) {
-    const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
     let start = Instant::now();
     thread::sleep(RECOVERY_SETTLE);
     loop {
-        let session_key = helper_get_session_encryption_key(dev, None, Some(REV));
+        let session_key = helper_get_session_encryption_key(dev, None, Some(selected_api_rev()));
         if session_key.is_ok()
-            || helper_get_establish_cred_encryption_key(dev, None, Some(REV)).is_ok()
+            || helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev())).is_ok()
         {
             break;
         }
@@ -382,7 +381,7 @@ pub fn wait_and_verify_recovery(
     }
 
     // Closing the faulted session should still succeed (same as LM).
-    let resp = helper_close_session(dev, Some(session_id), Some(REV));
+    let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
     assert!(
         resp.is_ok(),
         "after recovery: close session failed: {resp:?}"
@@ -398,7 +397,13 @@ pub fn wait_and_verify_recovery(
     }
     let (encrypted_credential, pub_key) =
         encrypt_userid_pin_for_open_session(dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
-    let resp = helper_open_session(dev, None, Some(REV), encrypted_credential, pub_key);
+    let resp = helper_open_session(
+        dev,
+        None,
+        Some(selected_api_rev()),
+        encrypted_credential,
+        pub_key,
+    );
     assert!(
         resp.is_ok(),
         "after recovery: open session failed: {resp:?}"
@@ -423,8 +428,7 @@ pub fn wait_and_verify_recovery(
 /// exists. A device reset erases the credential and the key is offered again,
 /// so a test can tell whether an injected fault really reset the device.
 pub fn credential_established(dev: &<DdiTest as Ddi>::Dev) -> bool {
-    let resp =
-        helper_get_establish_cred_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+    let resp = helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev()));
     match resp {
         Ok(_) => false,
         Err(DdiError::DdiStatus(DdiStatus::KeyNotFound)) => true,

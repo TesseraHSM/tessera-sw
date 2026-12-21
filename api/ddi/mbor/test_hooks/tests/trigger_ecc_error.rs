@@ -42,7 +42,7 @@ const UNKNOWN_ECC_ERROR_TYPE: u32 = 0x0102_0304;
 /// unknown type, or a DTCM error on a core without one, returns `InvalidArg`.
 /// Nothing is injected, so the device is not reset and the credential stays
 /// in place.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_ecc_error_rejected_types() {
     ddi_dev_test(
         common_setup,
@@ -83,6 +83,7 @@ fn test_trigger_ecc_error_rejected_types() {
                 let resp = helper_test_action_cmd(
                     dev,
                     session_id,
+                    Some(selected_api_rev()),
                     TestActionRequest::TriggerEccError(DdiTestActionEccErrorInfo {
                         ecc_error_type,
                         cpu_id,
@@ -103,7 +104,7 @@ fn test_trigger_ecc_error_rejected_types() {
 }
 
 /// Inject a double-bit ECC error into the Admin (CP0) DTCM; CP1 handles it.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_dtcm_ecc_error_admin() {
     ddi_dev_test(
         common_setup,
@@ -124,7 +125,7 @@ fn test_trigger_dtcm_ecc_error_admin() {
 }
 
 /// Inject a double-bit ECC error into the HSM (CP1) DTCM; Admin handles it.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_dtcm_ecc_error_hsm() {
     ddi_dev_test(
         common_setup,
@@ -147,7 +148,7 @@ fn test_trigger_dtcm_ecc_error_hsm() {
 /// Inject a double-bit ECC error into the shared ITCM; CP1 handles it.
 ///
 /// The target core is ignored: only CP0 has an ITCM injection control.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_itcm_ecc_error() {
     ddi_dev_test(
         common_setup,
@@ -187,6 +188,7 @@ fn trigger_ecc_error(
     let resp = helper_test_action_cmd(
         dev,
         session_id,
+        Some(selected_api_rev()),
         TestActionRequest::TriggerEccError(DdiTestActionEccErrorInfo {
             ecc_error_type,
             cpu_id,
