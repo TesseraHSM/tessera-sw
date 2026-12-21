@@ -8,6 +8,8 @@
 
 use tsra_ddi_mbor_codec::MborEncode;
 use tsra_ddi_mbor_codec::MborEncodeError;
+use tsra_ddi_mbor_types::DdiApiRev;
+use tsra_ddi_mbor_types::MborError;
 
 use crate::common::*;
 
@@ -168,6 +170,7 @@ impl TryFrom<TestActionRequest> for DdiTestActionReq {
 pub fn helper_test_action_cmd(
     dev: &<tsra_ddi::TsraDdi as tsra_ddi::Ddi>::Dev,
     session_id: u16,
+    rev: Option<DdiApiRev>,
     request: TestActionRequest,
 ) -> tsra_ddi::DdiResult<DdiTestActionCmdResp> {
     use tsra_ddi::DdiDev;
@@ -175,11 +178,35 @@ pub fn helper_test_action_cmd(
 
     let data = DdiTestActionReq::try_from(request).map_err(|_| DdiError::InvalidParameter)?;
     let req = DdiTestActionCmdReq {
-        hdr: test_action_header(Some(session_id)),
+        hdr: test_action_header(Some(session_id), rev),
         data,
         ext: None,
     };
     dev.exec_op_mbor(&req, &mut None)
+}
+
+/// Firmware built with Tessera test hooks (`tsra_test_hooks`): `TestAction`
+/// crash, ECC, GDMA and credential actions.
+pub const TEST_CAP_TSRA_TEST_HOOKS: u32 = 1 << 0;
+
+/// Firmware built with FIPS validation hooks (`fips_validation_hooks`):
+/// `GetPrivKey`, `RawKeyImport`, `GetRng` and `ForcePkaInstance`.
+pub const TEST_CAP_FIPS_VALIDATION_HOOKS: u32 = 1 << 1;
+
+/// Query the test capabilities of the firmware on `dev`, on the open session
+/// `session_id`, with the [`DdiTestAction::TestCapabilities`] action. Returns
+/// the `TEST_CAP_*` bitmap that firmware built with either hook feature
+/// answers; a production image has no `TestAction` and answers
+/// `UnsupportedCmd`.
+pub fn helper_test_capabilities(
+    dev: &<tsra_ddi::TsraDdi as tsra_ddi::Ddi>::Dev,
+    session_id: u16,
+    rev: Option<DdiApiRev>,
+) -> tsra_ddi::DdiResult<u32> {
+    let resp = helper_test_action_cmd(dev, session_id, rev, TestActionRequest::TestCapabilities)?;
+    resp.data
+        .result
+        .ok_or(tsra_ddi::DdiError::MborError(MborError::DecodeError))
 }
 
 #[cfg(test)]

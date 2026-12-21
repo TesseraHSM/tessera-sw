@@ -11,7 +11,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_hkdf() {
     ddi_dev_test(
         common_setup,
@@ -37,7 +37,7 @@ fn test_masked_key_secret_hkdf() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_hkdf_sha1() {
     ddi_dev_test(
         common_setup,
@@ -63,7 +63,7 @@ fn test_masked_key_secret_hkdf_sha1() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_hkdf_no_salt() {
     ddi_dev_test(
         common_setup,
@@ -89,7 +89,7 @@ fn test_masked_key_secret_hkdf_no_salt() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_hkdf_no_info() {
     ddi_dev_test(
         common_setup,
@@ -115,7 +115,7 @@ fn test_masked_key_secret_hkdf_no_info() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_hkdf_aes128() {
     ddi_dev_test(
         common_setup,
@@ -141,7 +141,7 @@ fn test_masked_key_secret_hkdf_aes128() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_hkdf_aes192() {
     ddi_dev_test(
         common_setup,
@@ -167,7 +167,7 @@ fn test_masked_key_secret_hkdf_aes192() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_hkdf_aes_gcm_secret256() {
     ddi_dev_test(
         common_setup,
@@ -202,7 +202,7 @@ fn test_masked_key_secret_hkdf_aes_gcm_secret256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_hkdf_aes_gcm_secret384() {
     ddi_dev_test(
         common_setup,
@@ -237,7 +237,7 @@ fn test_masked_key_secret_hkdf_aes_gcm_secret384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_hkdf_aes_gcm_secret521() {
     ddi_dev_test(
         common_setup,
@@ -272,7 +272,7 @@ fn test_masked_key_secret_hkdf_aes_gcm_secret521() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_hmac_sha256() {
     ddi_dev_test(
         common_setup,
@@ -296,29 +296,20 @@ fn test_masked_key_hmac_sha256() {
             ));
 
             // Delete that key
-            let resp = helper_delete_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                key_id,
-            );
+            let resp = helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id);
 
             assert!(resp.is_ok(), "resp {:?}", resp);
 
             // Import that key with masked key (Unmask this key)
-            let resp = helper_unmask_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp =
+                helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
 
             assert!(resp.is_ok(), "resp {:?}", resp);
         },
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_hmac_sha384() {
     ddi_dev_test(
         common_setup,
@@ -341,29 +332,20 @@ fn test_masked_key_hmac_sha384() {
                     | MaskedKeyAttributes::SESSION
             ));
             // Delete that key
-            let resp = helper_delete_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                key_id,
-            );
+            let resp = helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id);
 
             assert!(resp.is_ok(), "resp {:?}", resp);
 
             // Import that key with masked key (Unmask this key)
-            let resp = helper_unmask_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp =
+                helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
 
             assert!(resp.is_ok(), "resp {:?}", resp);
         },
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_hmac_sha512() {
     ddi_dev_test(
         common_setup,
@@ -386,29 +368,20 @@ fn test_masked_key_hmac_sha512() {
                     | MaskedKeyAttributes::SESSION
             ));
             // Delete that key
-            let resp = helper_delete_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                key_id,
-            );
+            let resp = helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id);
 
             assert!(resp.is_ok(), "resp {:?}", resp);
 
             // Import that key with masked key (Unmask this key)
-            let resp = helper_unmask_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp =
+                helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
 
             assert!(resp.is_ok(), "resp {:?}", resp);
         },
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_var_hmac_sha256() {
     ddi_dev_test(
         common_setup,
@@ -435,22 +408,13 @@ fn test_masked_key_var_hmac_sha256() {
                     | MaskedKeyAttributes::SESSION
             ));
             // Delete that key
-            let resp = helper_delete_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                key_id,
-            );
+            let resp = helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id);
 
             assert!(resp.is_ok(), "resp {:?}", resp);
 
             // Import that key with masked key (Unmask this key)
-            let resp = helper_unmask_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp =
+                helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
 
             assert!(resp.is_ok(), "resp {:?}", resp);
 
@@ -461,7 +425,7 @@ fn test_masked_key_var_hmac_sha256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_var_hmac_sha384() {
     ddi_dev_test(
         common_setup,
@@ -488,22 +452,13 @@ fn test_masked_key_var_hmac_sha384() {
                     | MaskedKeyAttributes::SESSION
             ));
             // Delete that key
-            let resp = helper_delete_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                key_id,
-            );
+            let resp = helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id);
 
             assert!(resp.is_ok(), "resp {:?}", resp);
 
             // Import that key with masked key (Unmask this key)
-            let resp = helper_unmask_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp =
+                helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
 
             assert!(resp.is_ok(), "resp {:?}", resp);
 
@@ -514,7 +469,7 @@ fn test_masked_key_var_hmac_sha384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_var_hmac_sha512() {
     ddi_dev_test(
         common_setup,
@@ -542,22 +497,13 @@ fn test_masked_key_var_hmac_sha512() {
             ));
 
             // Delete that key
-            let resp = helper_delete_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                key_id,
-            );
+            let resp = helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id);
 
             assert!(resp.is_ok(), "resp {:?}", resp);
 
             // Import that key with masked key (Unmask this key)
-            let resp = helper_unmask_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp =
+                helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
 
             assert!(resp.is_ok(), "resp {:?}", resp);
 
@@ -615,7 +561,7 @@ fn test_secret_hkdf_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id1,
         hash_algorithm,
         salt,
@@ -640,7 +586,7 @@ fn test_secret_hkdf_helper(
     let resp = helper_get_new_key_id_from_unmask(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         derived_key_id1,
         masked_key,
     );
@@ -652,7 +598,7 @@ fn test_secret_hkdf_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id2,
         hash_algorithm,
         salt,
@@ -674,7 +620,7 @@ fn test_secret_hkdf_helper(
     let resp = helper_aes_encrypt_decrypt(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         new_derived_key_id1,
         DdiAesOp::Encrypt,
         MborByteArray::new(msg, msg_len).expect("failed to create byte array"),
@@ -689,7 +635,7 @@ fn test_secret_hkdf_helper(
     let resp = helper_aes_encrypt_decrypt(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         derived_key_id2,
         DdiAesOp::Decrypt,
         resp.data.msg,
@@ -732,7 +678,7 @@ fn test_secret_hkdf_aes_gcm_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id1,
         hash_algorithm,
         salt,
@@ -757,7 +703,7 @@ fn test_secret_hkdf_aes_gcm_helper(
     let resp = helper_get_new_key_id_from_unmask(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         derived_key_id1,
         masked_key,
     );
@@ -770,7 +716,7 @@ fn test_secret_hkdf_aes_gcm_helper(
     let resp = helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id2,
         hash_algorithm,
         salt,

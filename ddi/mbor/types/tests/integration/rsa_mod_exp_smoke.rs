@@ -88,7 +88,7 @@ fn decrypt_roundtrip(
     let resp = helper_rsa_mod_exp(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         key_id,
         MborByteArray::from_slice(&ciphertext).expect("ciphertext fits"),
         DdiRsaOpType::Decrypt,
@@ -130,7 +130,7 @@ fn sign_roundtrip(
     let resp = helper_rsa_mod_exp(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         key_id,
         MborByteArray::from_slice(&msg).expect("message fits"),
         DdiRsaOpType::Sign,
@@ -154,7 +154,7 @@ fn sign_roundtrip(
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_mod_exp_decrypt_roundtrip_2k_smoke() {
     ddi_dev_test(
         common_setup,
@@ -172,7 +172,7 @@ fn test_rsa_mod_exp_decrypt_roundtrip_2k_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_mod_exp_decrypt_roundtrip_3k_smoke() {
     ddi_dev_test(
         common_setup,
@@ -190,7 +190,7 @@ fn test_rsa_mod_exp_decrypt_roundtrip_3k_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_mod_exp_decrypt_roundtrip_4k_smoke() {
     ddi_dev_test(
         common_setup,
@@ -208,7 +208,7 @@ fn test_rsa_mod_exp_decrypt_roundtrip_4k_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_mod_exp_decrypt_roundtrip_2k_crt_smoke() {
     ddi_dev_test(
         common_setup,
@@ -226,7 +226,7 @@ fn test_rsa_mod_exp_decrypt_roundtrip_2k_crt_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_mod_exp_decrypt_roundtrip_3k_crt_smoke() {
     ddi_dev_test(
         common_setup,
@@ -244,7 +244,7 @@ fn test_rsa_mod_exp_decrypt_roundtrip_3k_crt_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_mod_exp_decrypt_roundtrip_4k_crt_smoke() {
     ddi_dev_test(
         common_setup,
@@ -262,7 +262,7 @@ fn test_rsa_mod_exp_decrypt_roundtrip_4k_crt_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_mod_exp_sign_roundtrip_2k_smoke() {
     ddi_dev_test(
         common_setup,
@@ -280,7 +280,7 @@ fn test_rsa_mod_exp_sign_roundtrip_2k_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_mod_exp_sign_roundtrip_3k_smoke() {
     ddi_dev_test(
         common_setup,
@@ -298,7 +298,7 @@ fn test_rsa_mod_exp_sign_roundtrip_3k_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_mod_exp_sign_roundtrip_4k_smoke() {
     ddi_dev_test(
         common_setup,
@@ -316,7 +316,7 @@ fn test_rsa_mod_exp_sign_roundtrip_4k_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_mod_exp_sign_roundtrip_2k_crt_smoke() {
     ddi_dev_test(
         common_setup,
@@ -334,7 +334,7 @@ fn test_rsa_mod_exp_sign_roundtrip_2k_crt_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_mod_exp_sign_roundtrip_3k_crt_smoke() {
     ddi_dev_test(
         common_setup,
@@ -352,7 +352,7 @@ fn test_rsa_mod_exp_sign_roundtrip_3k_crt_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_mod_exp_sign_roundtrip_4k_crt_smoke() {
     ddi_dev_test(
         common_setup,
@@ -370,7 +370,7 @@ fn test_rsa_mod_exp_sign_roundtrip_4k_crt_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_mod_exp_wrong_permission_smoke() {
     ddi_dev_test(
         common_setup,
@@ -383,7 +383,7 @@ fn test_rsa_mod_exp_wrong_permission_smoke() {
             let err = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id,
                 MborByteArray::new([0x01u8; 512], 256).expect("input fits"),
                 DdiRsaOpType::Decrypt,

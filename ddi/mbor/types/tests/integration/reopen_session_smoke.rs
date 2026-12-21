@@ -22,7 +22,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_smoke() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -60,7 +60,7 @@ fn test_reopen_session_smoke() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -81,7 +81,7 @@ fn test_reopen_session_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_incorrect_pin_smoke() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -117,7 +117,7 @@ fn test_reopen_session_incorrect_pin_smoke() {
             let resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,

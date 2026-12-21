@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::testvectors::mlkem::MLKEM_DECAP_TEST_VECTORS;
+use crate::testvectors::mlkem::MLKEM_ENCAP_KEYCHECK_TEST_VECTORS;
 use crate::testvectors::mlkem::MLKEM_ENCAP_TEST_VECTORS;
 use crate::testvectors::mlkem::MLKEM_KEYCHECK_TEST_VECTORS;
 use crate::testvectors::mlkem::MLKEM_KEYGEN_TEST_VECTORS;
@@ -92,6 +93,9 @@ fn decapsulation_matches_nist_vectors() {
 /// length check alone and the structural check happens at expansion; deriving
 /// the public half is the cheapest way to force that here, and mirrors what
 /// any real use of the key would do.
+///
+/// The legacy invalid encapsulation keys are also oversized. The fixed-length
+/// cases in `encapsulation_key_modulus_matches_nist_vectors` isolate the modulus check.
 #[test]
 fn key_validation_matches_nist_vectors() {
     for v in MLKEM_KEYCHECK_TEST_VECTORS {
@@ -109,6 +113,29 @@ fn key_validation_matches_nist_vectors() {
             v.param_set,
             if v.is_encapsulation_key { "ek" } else { "dk" },
             v.reason
+        );
+    }
+}
+
+/// Correctly sized keys must reach the modulus check instead of failing a length check.
+#[test]
+fn encapsulation_key_modulus_matches_nist_vectors() {
+    for v in MLKEM_ENCAP_KEYCHECK_TEST_VECTORS {
+        assert_eq!(
+            v.key.len(),
+            variant_of(v.param_set).pub_key_len(),
+            "{}",
+            v.reason
+        );
+        let accepted = match MlKemPublicKey::from_bytes(v.key) {
+            Ok(_) => true,
+            Err(CryptoError::MlKemKeyImportError) => false,
+            Err(err) => panic!("ML-KEM-{} {}: {err:?}", v.param_set, v.reason),
+        };
+        assert_eq!(
+            accepted, v.expected_valid,
+            "ML-KEM-{}: {}",
+            v.param_set, v.reason
         );
     }
 }

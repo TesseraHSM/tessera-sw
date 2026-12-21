@@ -33,7 +33,6 @@ use tsra_ddi_mbor_test_hooks::DdiTestActionReq;
 use tsra_ddi_mbor_test_hooks::TestActionRequest;
 use tsra_ddi_mbor_test_hooks::DDI_OP_TEST_ACTION;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_FIPS_VALIDATION_HOOKS;
-use tsra_ddi_mbor_types::DdiApiRev;
 use tsra_ddi_mbor_types::DdiEccCurve;
 use tsra_ddi_mbor_types::DdiHashAlgorithm;
 use tsra_ddi_mbor_types::DdiKeyAvailability;
@@ -48,19 +47,28 @@ const TEST_DIGEST: [u8; 32] = [
     0x02, 0x13, 0x24, 0x35, 0x46, 0x57, 0x68, 0x79, 0x8A, 0x9B, 0xAC, 0xBD, 0xCE, 0xDF, 0xE0, 0xF1,
 ];
 
-const API_REV: Option<DdiApiRev> = Some(DdiApiRev { major: 1, minor: 0 });
-
 type Dev = <DdiTest as Ddi>::Dev;
 
 fn force_pka_instance(dev: &mut Dev, session_id: u16, engine: Option<u8>) -> Result<(), DdiError> {
-    helper_test_action_cmd(dev, session_id, TestActionRequest::ForcePkaInstance(engine)).map(|_| ())
+    helper_test_action_cmd(
+        dev,
+        session_id,
+        Some(selected_api_rev()),
+        TestActionRequest::ForcePkaInstance(engine),
+    )
+    .map(|_| ())
 }
 
 /// Number of UPKA engines, as reported by the firmware in the
 /// `ForcePkaInstance` response. Sends a release, which leaves the device
 /// unpinned.
 fn pka_engine_count(dev: &mut Dev, session_id: u16) -> u8 {
-    let resp = helper_test_action_cmd(dev, session_id, TestActionRequest::ForcePkaInstance(None));
+    let resp = helper_test_action_cmd(
+        dev,
+        session_id,
+        Some(selected_api_rev()),
+        TestActionRequest::ForcePkaInstance(None),
+    );
     assert!(resp.is_ok(), "ForcePkaInstance release failed: {resp:?}");
     let count = resp.unwrap().data.result;
     assert!(
@@ -98,7 +106,13 @@ fn with_forced_pka_instance(
 /// and delete it.
 fn ecc_keygen_sign(dev: &Dev, session_id: u16, curve: DdiEccCurve) {
     let key_props = helper_key_properties(DdiKeyUsage::SignVerify, DdiKeyAvailability::App);
-    let key = helper_ecc_generate_key_pair(dev, Some(session_id), API_REV, curve, key_props);
+    let key = helper_ecc_generate_key_pair(
+        dev,
+        Some(session_id),
+        Some(selected_api_rev()),
+        curve,
+        key_props,
+    );
     assert!(key.is_ok(), "{curve:?} key generation failed: {key:?}");
     let key_id = key.unwrap().data.private_key_id;
 
@@ -106,18 +120,18 @@ fn ecc_keygen_sign(dev: &Dev, session_id: u16, curve: DdiEccCurve) {
     let sign = helper_ecc_sign(
         dev,
         Some(session_id),
-        API_REV,
+        Some(selected_api_rev()),
         key_id,
         digest,
         DdiHashAlgorithm::Sha256,
     );
-    let delete = helper_delete_key(dev, Some(session_id), API_REV, key_id);
+    let delete = helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id);
     assert!(sign.is_ok(), "{curve:?} sign failed: {sign:?}");
     assert!(delete.is_ok(), "delete key failed: {delete:?}");
 }
 
 /// Pin engine 0, generate P-256/P-384/P-521 key pairs, then release the pin.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_generate_with_fixed_engine_instance() {
     ddi_dev_test(
         common_setup,
@@ -134,7 +148,7 @@ fn test_ecc_generate_with_fixed_engine_instance() {
                     let resp = helper_ecc_generate_key_pair(
                         dev,
                         Some(session_id),
-                        API_REV,
+                        Some(selected_api_rev()),
                         curve,
                         key_props,
                     );
@@ -145,7 +159,7 @@ fn test_ecc_generate_with_fixed_engine_instance() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_force_pka_instance_each_engine() {
     ddi_dev_test(
         common_setup,
@@ -164,7 +178,7 @@ fn test_force_pka_instance_each_engine() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_force_pka_instance_ecc_curves() {
     ddi_dev_test(
         common_setup,
@@ -183,7 +197,7 @@ fn test_force_pka_instance_ecc_curves() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_force_pka_instance_sequential_ops() {
     ddi_dev_test(
         common_setup,
@@ -202,7 +216,7 @@ fn test_force_pka_instance_sequential_ops() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_force_pka_instance_repin_and_release() {
     ddi_dev_test(
         common_setup,
@@ -229,7 +243,7 @@ fn test_force_pka_instance_repin_and_release() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_force_pka_instance_out_of_range() {
     ddi_dev_test(
         common_setup,
@@ -255,7 +269,7 @@ fn test_force_pka_instance_out_of_range() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_force_pka_instance_malformed_payload() {
     ddi_dev_test(
         common_setup,
@@ -270,7 +284,7 @@ fn test_force_pka_instance_malformed_payload() {
                 hdr: DdiReqHdr {
                     op: DDI_OP_TEST_ACTION,
                     sess_id: Some(session_id),
-                    rev: API_REV,
+                    rev: Some(selected_api_rev()),
                 },
                 data: DdiTestActionReq {
                     action: DdiTestAction::ForcePkaInstance,
@@ -287,7 +301,7 @@ fn test_force_pka_instance_malformed_payload() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_force_pka_instance_invalid_session() {
     ddi_dev_test(
         common_setup,
