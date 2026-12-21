@@ -32,15 +32,6 @@
 #include <openssl/provider.h>
 #include <openssl/x509.h>
 
-/* tsra_status values the login sequence decides on. Spelled out here (rather
- * than via the enum) to keep the mapping table in tsra_pkcs11_status.c the
- * single documented list. */
-#define TSRA_OK 0
-#define TSRA_BUFFER_TOO_SMALL (-4)
-#define TSRA_CREDENTIALS_NOT_ESTABLISHED (-23)
-#define TSRA_PARTITION_NOT_PROVISIONED (-25)
-#define TSRA_BK3_ALREADY_INITIALIZED (-41)
-
 /* The endorsement the device checks: ECDSA-SHA384 under a P-384 key over the
  * PID public key's uncompressed point, as raw r||s. */
 #define P384_COORD_LEN 48
@@ -72,7 +63,7 @@ int32_t tsra_pkcs11_hsm_enumerate_slots(void)
 {
     tsra_handle list = 0;
     tsra_status st = tsra_part_get_list(&list);
-    if (st != TSRA_OK)
+    if (st != TSRA_STATUS_SUCCESS)
     {
         TSRA_PKCS11_LOG("part_get_list failed: %d", (int)st);
         return -1;
@@ -80,7 +71,7 @@ int32_t tsra_pkcs11_hsm_enumerate_slots(void)
 
     uint32_t count = 0;
     st = tsra_part_get_count(list, &count);
-    if (st != TSRA_OK)
+    if (st != TSRA_STATUS_SUCCESS)
     {
         TSRA_PKCS11_LOG("part_get_count failed: %d", (int)st);
         tsra_part_free_list(list);
@@ -100,7 +91,7 @@ int32_t tsra_pkcs11_hsm_enumerate_slots(void)
         info.path.str = NULL; /* sizing pass: BUFFER_TOO_SMALL fills path.len */
         info.path.len = 0;
         st = tsra_part_get_info(list, i, &info);
-        if (st != TSRA_OK && st != TSRA_BUFFER_TOO_SMALL)
+        if (st != TSRA_STATUS_SUCCESS && st != TSRA_STATUS_BUFFER_TOO_SMALL)
         {
             TSRA_PKCS11_LOG("part_get_info(%u) sizing failed: %d", i, (int)st);
             continue;
@@ -114,7 +105,7 @@ int32_t tsra_pkcs11_hsm_enumerate_slots(void)
         info.path.str = buf;
         info.path.len = path_elems;
         st = tsra_part_get_info(list, i, &info);
-        if (st != TSRA_OK)
+        if (st != TSRA_STATUS_SUCCESS)
         {
             TSRA_PKCS11_LOG("part_get_info(%u) fill failed: %d", i, (int)st);
             free(buf);
@@ -210,7 +201,7 @@ static CK_RV part_prop(tsra_handle dev, tsra_part_prop_id id, unsigned char **ou
 {
     struct tsra_part_prop prop = { id, NULL, 0 };
     tsra_status st = tsra_part_get_prop(dev, &prop);
-    if ((st != TSRA_OK) && (st != TSRA_BUFFER_TOO_SMALL))
+    if ((st != TSRA_STATUS_SUCCESS) && (st != TSRA_STATUS_BUFFER_TOO_SMALL))
     {
         TSRA_PKCS11_LOG("part_get_prop(%u) sizing failed: %d", (unsigned)id, (int)st);
         return login_ckr(st);
@@ -223,12 +214,12 @@ static CK_RV part_prop(tsra_handle dev, tsra_part_prop_id id, unsigned char **ou
     }
     prop.val = buf;
     st = tsra_part_get_prop(dev, &prop);
-    if ((st != TSRA_OK) || (prop.len != cap))
+    if ((st != TSRA_STATUS_SUCCESS) || (prop.len != cap))
     {
         TSRA_PKCS11_LOG("part_get_prop(%u) failed: %d", (unsigned)id, (int)st);
         tsra_pkcs11_wipe(buf, cap);
         free(buf);
-        return (st != TSRA_OK) ? login_ckr(st) : CKR_DEVICE_ERROR;
+        return (st != TSRA_STATUS_SUCCESS) ? login_ckr(st) : CKR_DEVICE_ERROR;
     }
     *out = buf;
     *len = cap;
@@ -556,7 +547,7 @@ static CK_RV init_partition(
         struct tsra_resiliency_config res;
         tsra_pkcs11_res_config(r, &POTA_OPS, &res);
         *st = tsra_part_init(dev, creds, NULL, NULL, &obk_cfg, &pota, &res);
-        if (*st == TSRA_OK)
+        if (*st == TSRA_STATUS_SUCCESS)
         {
             r->registered = true; /* see res_read in tsra_pkcs11_resiliency.c */
         }
@@ -594,10 +585,10 @@ static CK_RV provision_and_register(
     size_t mobk_len
 )
 {
-    tsra_status st = TSRA_OK;
+    tsra_status st = TSRA_STATUS_SUCCESS;
     tsra_handle probe = 0;
     tsra_status open_st = tsra_sess_open(dev, creds, NULL, &probe);
-    if (open_st == TSRA_OK)
+    if (open_st == TSRA_STATUS_SUCCESS)
     {
         /* Provisioned, and the PIN is right. tsra_part_init on a provisioned
          * partition succeeds with any credential and keeps the one it is
@@ -618,15 +609,15 @@ static CK_RV provision_and_register(
             return CKR_FUNCTION_FAILED;
         }
         CK_RV rv = init_partition(dev, creds, r, NULL, mobk, mobk_len, NULL, &st);
-        if ((rv == CKR_OK) && (st != TSRA_OK))
+        if ((rv == CKR_OK) && (st != TSRA_STATUS_SUCCESS))
         {
             TSRA_PKCS11_LOG("part_init (registering recovery) failed: %d", (int)st);
             rv = login_ckr(st);
         }
         return rv;
     }
-    if ((open_st != TSRA_CREDENTIALS_NOT_ESTABLISHED) &&
-        (open_st != TSRA_PARTITION_NOT_PROVISIONED))
+    if ((open_st != TSRA_STATUS_CREDENTIALS_NOT_ESTABLISHED) &&
+        (open_st != TSRA_STATUS_PARTITION_NOT_PROVISIONED))
     {
         TSRA_PKCS11_LOG("sess_open failed: %d", (int)open_st);
         return login_ckr(open_st); /* a wrong PIN among them */
@@ -644,7 +635,7 @@ static CK_RV provision_and_register(
      * key that provisioned the partition must be there. */
     bool made = false;
     CK_RV rv = init_partition(dev, creds, r, obk, NULL, 0, (mobk == NULL) ? &made : NULL, &st);
-    if ((rv == CKR_OK) && (st == TSRA_OK))
+    if ((rv == CKR_OK) && (st == TSRA_STATUS_SUCCESS))
     {
         /* Power-on: the device masked the owner backup key. Every restore and
          * every later process needs it. A new pair stays even when storing
@@ -667,7 +658,7 @@ static CK_RV provision_and_register(
         free(fresh);
         goto cleanup;
     }
-    if ((rv != CKR_OK) || (st != TSRA_BK3_ALREADY_INITIALIZED))
+    if ((rv != CKR_OK) || (st != TSRA_STATUS_BK3_ALREADY_INITIALIZED))
     {
         TSRA_PKCS11_LOG("part_init failed: %d", (int)st);
         rv = (rv != CKR_OK) ? rv : login_ckr(st);
@@ -689,7 +680,7 @@ static CK_RV provision_and_register(
         goto cleanup;
     }
     rv = init_partition(dev, creds, r, NULL, mobk, mobk_len, NULL, &st);
-    if ((rv == CKR_OK) && (st != TSRA_OK))
+    if ((rv == CKR_OK) && (st != TSRA_STATUS_SUCCESS))
     {
         TSRA_PKCS11_LOG("part_init (restore) failed: %d", (int)st);
         rv = login_ckr(st);
@@ -726,7 +717,7 @@ CK_RV tsra_pkcs11_hsm_login(CK_SLOT_ID slot, const CK_BYTE *pin, uint32_t *out_s
         struct tsra_str spath = { (tsra_char *)path, (uint32_t)(strlen(path) + 1) };
         tsra_handle dev = 0;
         tsra_status st = tsra_part_open(&spath, &dev, API_REV);
-        if (st != TSRA_OK)
+        if (st != TSRA_STATUS_SUCCESS)
         {
             TSRA_PKCS11_LOG("part_open failed: %d", (int)st);
             return login_ckr(st);
@@ -798,7 +789,7 @@ CK_RV tsra_pkcs11_hsm_login(CK_SLOT_ID slot, const CK_BYTE *pin, uint32_t *out_s
      * session must not run beside this one. */
     tsra_handle sess = 0;
     tsra_status st = tsra_sess_open(sl->hsm_dev, &creds, NULL, &sess);
-    if (st != TSRA_OK)
+    if (st != TSRA_STATUS_SUCCESS)
     {
         TSRA_PKCS11_LOG("sess_open failed: %d", (int)st);
         rv = login_ckr(st);
