@@ -12,6 +12,7 @@
 //! path (same underlying cert store), and confirm an invalid slot is
 //! rejected.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::CO_PSK_ID as CO;
@@ -31,7 +32,7 @@ use tsra_ddi_tbor_types::CERT_THUMBPRINT_LEN;
 const VALID_SLOT: u8 = 0;
 
 /// The provisioned chain slot returns valid certificate-chain metadata.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn round_trip() {
     let ctx = TestCtx::new();
     let resp = ctx
@@ -55,7 +56,7 @@ fn round_trip() {
 
 /// `GetCertChainInfo` is a pure read — repeated calls on a quiescent
 /// partition return a byte-identical response.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn repeated_stable() {
     let ctx = TestCtx::new();
     let first = ctx
@@ -73,7 +74,7 @@ fn repeated_stable() {
 /// The TBOR result must agree with the MBOR `GetCertChainInfo` path —
 /// both read the same underlying cert store, so `num_certs` and the
 /// `thumbprint` must be identical.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn matches_mbor_path() {
     let ctx = TestCtx::new();
     if ctx.is_duo() {
@@ -99,7 +100,7 @@ fn matches_mbor_path() {
 /// The reported count defines the complete set of valid certificate
 /// indices for the same slot: every advertised index is readable and the
 /// first index beyond the count is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reported_count_defines_certificate_bounds() {
     let ctx = TestCtx::new();
     let info = ctx
@@ -127,7 +128,7 @@ fn reported_count_defines_certificate_bounds() {
 
 /// Reading certificates from the chain must not mutate the information
 /// subsequently returned by `GetCertChainInfo`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn certificate_reads_do_not_change_chain_info() {
     let ctx = TestCtx::new();
 
@@ -151,7 +152,7 @@ fn certificate_reads_do_not_change_chain_info() {
 }
 
 /// Every advertised certificate is stable across repeated reads.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn certificates_are_stable_across_reads() {
     let ctx = TestCtx::new();
     let info = ctx
@@ -178,7 +179,7 @@ fn certificates_are_stable_across_reads() {
 
 /// Distinct indices in a multi-certificate chain must not alias the same
 /// certificate bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn certificate_indices_do_not_alias() {
     let ctx = TestCtx::new();
     let info = ctx
@@ -210,7 +211,7 @@ fn certificate_indices_do_not_alias() {
 
 /// A rejected request for another slot must not disturb the valid
 /// provisioned chain in slot 0.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn invalid_slot_does_not_affect_valid_slot() {
     let ctx = TestCtx::new();
 
@@ -235,7 +236,7 @@ fn invalid_slot_does_not_affect_valid_slot() {
 
 /// `GetCertChainInfo` remains stable across unrelated Crypto-Officer
 /// session activity.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn stable_across_co_session_activity() {
     let ctx = TestCtx::new();
 
@@ -261,7 +262,7 @@ fn stable_across_co_session_activity() {
 
 /// `GetCertChainInfo` remains callable while a Crypto-Officer session is
 /// active.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn callable_while_co_session_active() {
     let ctx = TestCtx::new();
 
@@ -286,7 +287,7 @@ fn callable_while_co_session_active() {
 }
 
 /// Representative unsupported slot IDs are rejected with `InvalidArg`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unsupported_slot_boundaries_rejected() {
     let ctx = TestCtx::new();
 
@@ -388,7 +389,7 @@ fn wrong_thumbprint_type_rejected() {
 
 /// `GetCertChainInfo` remains stable across unrelated Crypto-User
 /// session activity.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn stable_across_cu_session_activity() {
     let ctx = TestCtx::new();
 
@@ -416,7 +417,7 @@ fn stable_across_cu_session_activity() {
 
 /// `GetCertChainInfo` remains callable while a Crypto-User session is
 /// active.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn callable_while_cu_session_active() {
     let ctx = TestCtx::new();
 
@@ -502,7 +503,7 @@ fn default_request_targets_slot_zero() {
 
 /// The default request must behave identically to an explicitly
 /// constructed request for slot 0.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_request_matches_explicit_slot_zero() {
     let ctx = TestCtx::new();
 
@@ -522,7 +523,7 @@ fn default_request_matches_explicit_slot_zero() {
 
 /// Exercise several consecutive calls to catch accidental mutable command
 /// state that may not be visible with only two requests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn repeated_calls_remain_stable() {
     let ctx = TestCtx::new();
 
@@ -544,7 +545,7 @@ fn repeated_calls_remain_stable() {
 
 /// Explicitly exercise the immediate boundary after the only supported
 /// slot.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn first_unsupported_slot_rejected() {
     let ctx = TestCtx::new();
 
@@ -556,7 +557,7 @@ fn first_unsupported_slot_rejected() {
 
 /// Explicitly exercise the maximum value representable by the request
 /// parameter.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn maximum_slot_id_rejected() {
     let ctx = TestCtx::new();
 
@@ -568,7 +569,7 @@ fn maximum_slot_id_rejected() {
 
 /// Several rejected requests must not accumulate state or otherwise alter
 /// the valid chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn repeated_invalid_slots_do_not_affect_valid_slot() {
     let ctx = TestCtx::new();
 
@@ -595,7 +596,7 @@ fn repeated_invalid_slots_do_not_affect_valid_slot() {
 
 /// The maximum certificate index must always be rejected because valid
 /// certificate indices are `0..num_certs`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn maximum_certificate_index_rejected() {
     let ctx = TestCtx::new();
 

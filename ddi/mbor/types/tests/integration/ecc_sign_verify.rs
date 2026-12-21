@@ -10,7 +10,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_sign_no_session() {
     ddi_dev_test(
         common_setup,
@@ -29,7 +29,7 @@ fn test_ecc_sign_no_session() {
             let resp = helper_ecc_sign(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id,
                 MborByteArray::new(digest, digest_len).expect("failed to create byte array"),
                 DdiHashAlgorithm::Sha256,
@@ -44,7 +44,7 @@ fn test_ecc_sign_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_sign_incorrect_session_id() {
     ddi_dev_test(
         common_setup,
@@ -63,7 +63,7 @@ fn test_ecc_sign_incorrect_session_id() {
             let resp = helper_ecc_sign(
                 dev,
                 Some(20),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id,
                 MborByteArray::new(digest, digest_len).expect("failed to create byte array"),
                 DdiHashAlgorithm::Sha256,
@@ -79,7 +79,7 @@ fn test_ecc_sign_incorrect_session_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_sign_incorrect_key_type() {
     ddi_dev_test(
         common_setup,
@@ -91,7 +91,7 @@ fn test_ecc_sign_incorrect_key_type() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -106,7 +106,7 @@ fn test_ecc_sign_incorrect_key_type() {
             let resp = helper_ecc_sign(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 resp.data.key_id,
                 MborByteArray::new(digest, digest_len).expect("failed to create byte array"),
                 DdiHashAlgorithm::Sha256,
@@ -117,7 +117,7 @@ fn test_ecc_sign_incorrect_key_type() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_sign_incorrect_usage() {
     ddi_dev_test(
         common_setup,
@@ -136,7 +136,7 @@ fn test_ecc_sign_incorrect_usage() {
             let resp = helper_ecc_sign(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id,
                 MborByteArray::new(digest, digest_len).expect("failed to create byte array"),
                 DdiHashAlgorithm::Sha256,
@@ -147,7 +147,7 @@ fn test_ecc_sign_incorrect_usage() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_sign_verify() {
     ddi_dev_test(
         common_setup,
@@ -166,7 +166,7 @@ fn test_ecc_sign_verify() {
             let resp = helper_ecc_sign(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id,
                 MborByteArray::new(digest, digest_len).expect("failed to create byte array"),
                 DdiHashAlgorithm::Sha256,

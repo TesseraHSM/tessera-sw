@@ -30,7 +30,7 @@ pub fn setup(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str) -> u16 
     0
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_close_session_smoke() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
@@ -45,7 +45,7 @@ fn test_close_session_smoke() {
         let sess_id = helper_open_session(
             dev,
             None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             encrypted_credential,
             pub_key,
         )
@@ -53,8 +53,7 @@ fn test_close_session_smoke() {
         .data
         .sess_id;
 
-        let resp = helper_close_session(dev, Some(sess_id), Some(DdiApiRev { major: 1, minor: 0 }))
-            .unwrap();
+        let resp = helper_close_session(dev, Some(sess_id), Some(selected_api_rev())).unwrap();
 
         assert_eq!(resp.hdr.op, DdiOp::CloseSession);
         assert_eq!(resp.hdr.status, DdiStatus::Success);
@@ -66,7 +65,7 @@ fn test_close_session_smoke() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_close_session_twice_smoke() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
@@ -81,7 +80,7 @@ fn test_close_session_twice_smoke() {
         let sess_id = helper_open_session(
             dev,
             None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             encrypted_credential,
             pub_key,
         )
@@ -89,10 +88,10 @@ fn test_close_session_twice_smoke() {
         .data
         .sess_id;
 
-        helper_close_session(dev, Some(sess_id), Some(DdiApiRev { major: 1, minor: 0 }))
+        helper_close_session(dev, Some(sess_id), Some(selected_api_rev()))
             .expect("first CloseSession must succeed");
 
-        let err = helper_close_session(dev, Some(sess_id), Some(DdiApiRev { major: 1, minor: 0 }))
+        let err = helper_close_session(dev, Some(sess_id), Some(selected_api_rev()))
             .expect_err("second CloseSession against the same id must be rejected");
 
         let expected = if tsra_ddi::sock_selected() {

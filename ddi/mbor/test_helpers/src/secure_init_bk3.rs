@@ -5,6 +5,7 @@ use super::*;
 
 pub fn helper_set_init_bk3_pin(
     dev: &<TsraDdi as Ddi>::Dev,
+    rev: Option<DdiApiRev>,
     encrypted_credential: DdiEncryptedEstablishCredential,
     pub_key: DdiDerPublicKey,
 ) -> Result<DdiSetInitBk3PinCmdResp, DdiError> {
@@ -12,7 +13,7 @@ pub fn helper_set_init_bk3_pin(
         hdr: DdiReqHdr {
             op: DdiOp::SetInitBk3Pin,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev,
         },
         data: DdiSetInitBk3PinReq {
             encrypted_credential,
@@ -26,6 +27,7 @@ pub fn helper_set_init_bk3_pin(
 
 pub fn helper_secure_init_bk3(
     dev: &<TsraDdi as Ddi>::Dev,
+    rev: Option<DdiApiRev>,
     encrypted_bk3: DdiEncryptedBk3,
     pub_key: DdiDerPublicKey,
 ) -> Result<DdiSecureInitBk3CmdResp, DdiError> {
@@ -33,7 +35,7 @@ pub fn helper_secure_init_bk3(
         hdr: DdiReqHdr {
             op: DdiOp::SecureInitBk3,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev,
         },
         data: DdiSecureInitBk3Req {
             encrypted_bk3,

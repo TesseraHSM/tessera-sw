@@ -17,12 +17,15 @@
 
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_types::TborAesXtsGenerateKeyReq;
+use tsra_ddi_tbor_types::KEY_KIND_AES_XTS512;
 use tsra_ddi_tbor_types::KEY_USAGE_DECRYPT;
 use tsra_ddi_tbor_types::KEY_USAGE_DERIVE;
 use tsra_ddi_tbor_types::KEY_USAGE_ENCRYPT;
 use tsra_ddi_tbor_types::KEY_USAGE_SIGN;
 use tsra_ddi_tbor_types::KEY_USAGE_VERIFY;
 use tsra_ddi_tbor_types::MASKED_AES_XTS_KEY_LEN;
+
+use crate::commands::aes_generate_key::assert_generated_aes_key;
 
 /// Builds an `AesXtsGenerateKey` request with encrypt + decrypt usage.
 pub(crate) fn generate_xts_key_req(session_id: u16, scope: u8) -> TborAesXtsGenerateKeyReq {
@@ -36,9 +39,10 @@ pub(crate) fn generate_xts_key_req(session_id: u16, scope: u8) -> TborAesXtsGene
 
 /// Generates a masked AES-XTS key of `scope` on `session_id`.
 pub(crate) fn generate_xts_key(ctx: &TestCtx, session_id: u16, scope: u8) -> Vec<u8> {
-    ctx.tbor(&generate_xts_key_req(session_id, scope))
-        .expect("AesXtsGenerateKey")
-        .masked_key
+    let req = generate_xts_key_req(session_id, scope);
+    let masked_key = ctx.tbor(&req).expect("AesXtsGenerateKey").masked_key;
+    assert_generated_aes_key(&masked_key, scope, KEY_KIND_AES_XTS512, &req.key_label);
+    masked_key
 }
 
 /// Happy path: expected length, non-zero, and a fresh blob per call.
@@ -57,6 +61,7 @@ fn roundtrip(ctx: &TestCtx, session_id: u16, scope: u8) {
 }
 
 mod tests {
+    use test_with_tracing::test;
     use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
     use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
     use tsra_ddi_tbor_types::TborStatus;
@@ -68,7 +73,7 @@ mod tests {
     use crate::commands::sd_sealing_key_gen::finalized_co_session;
 
     /// Generates an XTS key under each masking scope after `PartFinal`.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_roundtrip_all_scopes_after_part_final() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -78,7 +83,7 @@ mod tests {
     }
 
     /// Session scope works before `PartFinal`.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_session_scope_before_finalize() {
         let ctx = TestCtx::new();
         let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -86,7 +91,7 @@ mod tests {
     }
 
     /// Ephemeral and Local scopes are rejected before `PartFinal`.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_rejects_non_session_scope_before_finalize() {
         let ctx = TestCtx::new();
         let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -97,7 +102,7 @@ mod tests {
     }
 
     /// Any usage other than exactly encrypt + decrypt is rejected.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_rejects_invalid_usage() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -111,7 +116,7 @@ mod tests {
     }
 
     /// A request bound to an unknown session id is rejected.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_rejects_invalid_session() {
         let ctx = TestCtx::new();
         let _session = finalized_co_session(&ctx);
@@ -121,7 +126,7 @@ mod tests {
 
     /// A zero session id is accepted after PartFinal and
     /// generates a valid masked AES-XTS key.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_accepts_zero_session_id() {
         let ctx = TestCtx::new();
         let _session = finalized_co_session(&ctx);
@@ -142,7 +147,7 @@ mod tests {
 
     /// Additional usage bits must be rejected even when both
     /// required encrypt and decrypt permissions are present.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_rejects_extra_usage_bits() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -160,7 +165,7 @@ mod tests {
     }
 
     /// Repeated generation must produce distinct masked blobs.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_multiple_generations_are_unique() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -188,7 +193,7 @@ mod tests {
 
     /// Generating keys across different scopes must succeed
     /// without interfering with subsequent generation.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_interleaved_scopes() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -223,7 +228,7 @@ mod tests {
     }
 
     /// Key generation must accept different non-empty labels.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_accepts_different_labels() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -253,7 +258,7 @@ mod tests {
 
     /// An invalid usage request must not prevent subsequent
     /// valid AES-XTS key generation.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_recovers_after_invalid_usage() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -279,7 +284,7 @@ mod tests {
     }
 
     /// Generation should accept an empty key label if supported.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_empty_label() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -295,7 +300,7 @@ mod tests {
     }
 
     /// Generation should support labels containing arbitrary bytes.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_binary_label() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -312,7 +317,7 @@ mod tests {
 
     /// Repeated generation with the same label should produce
     /// distinct masked key blobs.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_same_label_produces_distinct_blobs() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -334,7 +339,7 @@ mod tests {
 
     /// An invalid scope should not prevent a subsequent
     /// valid key generation.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_recovers_after_invalid_scope() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);
@@ -352,7 +357,7 @@ mod tests {
 
     /// Generating keys with different labels should succeed
     /// independently within the same session.
-    #[test]
+    #[test(api_rev_at_least(1, 1))]
     fn aes_xts_generate_key_multiple_labels_same_session() {
         let ctx = TestCtx::new();
         let session = finalized_co_session(&ctx);

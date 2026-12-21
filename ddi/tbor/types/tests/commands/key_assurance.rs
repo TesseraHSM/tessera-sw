@@ -32,6 +32,7 @@
 use std::time::Duration;
 use std::time::Instant;
 
+use test_with_tracing::test;
 use tsra_crypto::Key;
 use tsra_crypto::KeyGenerationOp;
 use tsra_crypto::PrivateKey;
@@ -258,32 +259,32 @@ fn import_ecc_roundtrip(curve: Curve, usage: u64) {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_ecc_p256_sign() {
     import_ecc_roundtrip(P256, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_ecc_p256_derive() {
     import_ecc_roundtrip(P256, KEY_USAGE_DERIVE);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_ecc_p384_sign() {
     import_ecc_roundtrip(P384, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_ecc_p384_derive() {
     import_ecc_roundtrip(P384, KEY_USAGE_DERIVE);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_ecc_p521_sign() {
     import_ecc_roundtrip(P521, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_ecc_p521_derive() {
     import_ecc_roundtrip(P521, KEY_USAGE_DERIVE);
 }
@@ -322,62 +323,62 @@ fn import_rsa_altered(k: usize, crt: bool, usage: u64, alter: impl Fn(&mut RsaPa
     assert_rsa_works(&ctx, session.session_id, &key, resp.masked_key, usage);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_2k_plain_sign() {
     import_rsa_roundtrip(256, false, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_2k_plain_decrypt() {
     import_rsa_roundtrip(256, false, RSA_DECRYPT);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_2k_crt_sign() {
     import_rsa_roundtrip(256, true, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_2k_crt_decrypt() {
     import_rsa_roundtrip(256, true, RSA_DECRYPT);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_3k_plain_sign() {
     import_rsa_roundtrip(384, false, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_3k_plain_decrypt() {
     import_rsa_roundtrip(384, false, RSA_DECRYPT);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_3k_crt_sign() {
     import_rsa_roundtrip(384, true, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_3k_crt_decrypt() {
     import_rsa_roundtrip(384, true, RSA_DECRYPT);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_4k_plain_sign() {
     import_rsa_roundtrip(512, false, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_4k_plain_decrypt() {
     import_rsa_roundtrip(512, false, RSA_DECRYPT);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_4k_crt_sign() {
     import_rsa_roundtrip(512, true, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_4k_crt_decrypt() {
     import_rsa_roundtrip(512, true, RSA_DECRYPT);
 }
@@ -445,115 +446,115 @@ fn order_d(key: &HostEcc) -> Vec<u8> {
     )
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_off_curve_q_p256_sign() {
     reject_ecc(P256, SIGN_VERIFY, BAD_STRUCTURE, off_curve_q);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_off_curve_q_p521_derive() {
     reject_ecc(P521, KEY_USAGE_DERIVE, BAD_STRUCTURE, off_curve_q);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_mismatched_q_p256_sign() {
     reject_ecc(P256, SIGN_VERIFY, BAD_STRUCTURE, mismatched_q);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_mismatched_q_p384_derive() {
     reject_ecc(P384, KEY_USAGE_DERIVE, BAD_STRUCTURE, mismatched_q);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_mismatched_q_p521_sign() {
     reject_ecc(P521, SIGN_VERIFY, BAD_STRUCTURE, mismatched_q);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_missing_q_p256_derive() {
     reject_ecc(P256, KEY_USAGE_DERIVE, BAD_DECODE, missing_q);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_missing_q_p384_sign() {
     reject_ecc(P384, SIGN_VERIFY, BAD_DECODE, missing_q);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_missing_q_p521_derive() {
     reject_ecc(P521, KEY_USAGE_DERIVE, BAD_DECODE, missing_q);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_compressed_q_02_p256() {
     reject_ecc(P256, SIGN_VERIFY, BAD_STRUCTURE, |k| {
         ecc_pkcs8(k.curve.oid, &k.d, false, Some(&k.compressed(0x02)))
     });
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_compressed_q_03_p384() {
     reject_ecc(P384, SIGN_VERIFY, BAD_STRUCTURE, |k| {
         ecc_pkcs8(k.curve.oid, &k.d, false, Some(&k.compressed(0x03)))
     });
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_hybrid_q_06_p256() {
     reject_ecc(P256, SIGN_VERIFY, BAD_STRUCTURE, |k| {
         ecc_pkcs8(k.curve.oid, &k.d, false, Some(&k.point(0x06)))
     });
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_hybrid_q_07_p521() {
     reject_ecc(P521, KEY_USAGE_DERIVE, BAD_STRUCTURE, |k| {
         ecc_pkcs8(k.curve.oid, &k.d, false, Some(&k.point(0x07)))
     });
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_params_p256_sign() {
     reject_ecc(P256, SIGN_VERIFY, BAD_DECODE, params_then_q);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_params_p384_derive() {
     reject_ecc(P384, KEY_USAGE_DERIVE, BAD_DECODE, params_then_q);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_params_p521_sign() {
     reject_ecc(P521, SIGN_VERIFY, BAD_DECODE, params_then_q);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_d_zero_p256_sign() {
     reject_ecc(P256, SIGN_VERIFY, BAD_SCALAR, zero_d);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_d_zero_p384_derive() {
     reject_ecc(P384, KEY_USAGE_DERIVE, BAD_SCALAR, zero_d);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_d_zero_p521_sign() {
     reject_ecc(P521, SIGN_VERIFY, BAD_SCALAR, zero_d);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_d_order_p256_derive() {
     reject_ecc(P256, KEY_USAGE_DERIVE, BAD_SCALAR, order_d);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_d_order_p384_sign() {
     reject_ecc(P384, SIGN_VERIFY, BAD_SCALAR, order_d);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_ecc_d_order_p521_derive() {
     reject_ecc(P521, KEY_USAGE_DERIVE, BAD_SCALAR, order_d);
 }
@@ -590,17 +591,17 @@ fn reject_rsa_with(
     reject_then_recover(class, usage, &bad.pkcs8(), &parts.pkcs8(), status);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_2k_plain_d_sign() {
     reject_rsa(256, false, SIGN_VERIFY, |p| p.d = plus_two(&p.d));
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_2k_plain_d_decrypt() {
     reject_rsa(256, false, RSA_DECRYPT, |p| p.d = plus_two(&p.d));
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_4k_plain_d_sign() {
     reject_rsa(512, false, SIGN_VERIFY, |p| p.d = plus_two(&p.d));
 }
@@ -612,35 +613,35 @@ fn oversized_d(p: &mut RsaParts) {
     p.d = d;
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_2k_plain_oversized_d_sign() {
     reject_rsa_with(256, false, SIGN_VERIFY, oversized_d, TborStatus::InvalidArg);
 }
 
 // Like Uno, a CRT key ignores `d` and a non-CRT key ignores `dp`, `dq` and
 // `qInv`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_2k_crt_ignores_d_sign() {
     import_rsa_altered(256, true, SIGN_VERIFY, |p| p.d = plus_two(&p.d));
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_2k_crt_ignores_d_decrypt() {
     import_rsa_altered(256, true, RSA_DECRYPT, |p| p.d = plus_two(&p.d));
 }
 
 // A short ignored `d` makes the DER smaller than the CRT vault layout.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_2k_crt_ignores_zero_d_sign() {
     import_rsa_altered(256, true, SIGN_VERIFY, |p| p.d = vec![0]);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_4k_crt_ignores_zero_d_decrypt() {
     import_rsa_altered(512, true, RSA_DECRYPT, |p| p.d = vec![0]);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_2k_plain_ignores_crt_exponents_sign() {
     import_rsa_altered(256, false, SIGN_VERIFY, |p| {
         p.dp = plus_two(&p.dp);
@@ -649,7 +650,7 @@ fn import_rsa_2k_plain_ignores_crt_exponents_sign() {
     });
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn import_rsa_2k_plain_ignores_crt_exponents_decrypt() {
     import_rsa_altered(256, false, RSA_DECRYPT, |p| {
         p.dp = plus_two(&p.dp);
@@ -658,22 +659,22 @@ fn import_rsa_2k_plain_ignores_crt_exponents_decrypt() {
     });
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_2k_crt_dp_sign() {
     reject_rsa(256, true, SIGN_VERIFY, |p| p.dp = plus_two(&p.dp));
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_2k_crt_dq_decrypt() {
     reject_rsa(256, true, RSA_DECRYPT, |p| p.dq = plus_two(&p.dq));
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_3k_crt_dp_decrypt() {
     reject_rsa(384, true, RSA_DECRYPT, |p| p.dp = plus_two(&p.dp));
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_4k_crt_dq_sign() {
     reject_rsa(512, true, SIGN_VERIFY, |p| p.dq = plus_two(&p.dq));
 }
@@ -691,12 +692,12 @@ fn swap_prime(k: usize, crt_p: bool) -> impl Fn(&mut RsaParts) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_2k_crt_p_sign() {
     reject_rsa(256, true, SIGN_VERIFY, swap_prime(256, true));
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_2k_crt_q_decrypt() {
     reject_rsa(256, true, RSA_DECRYPT, swap_prime(256, false));
 }
@@ -709,12 +710,12 @@ fn identity_exponents(p: &mut RsaParts) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_2k_plain_identity_sign() {
     reject_rsa(256, false, SIGN_VERIFY, identity_exponents);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_2k_crt_identity_decrypt() {
     reject_rsa(256, true, RSA_DECRYPT, identity_exponents);
 }
@@ -725,7 +726,7 @@ fn zero_public_exponent(p: &mut RsaParts) {
     p.e = vec![0];
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_2k_plain_zero_e_decrypt() {
     reject_rsa_with(
         256,
@@ -736,7 +737,7 @@ fn reject_rsa_2k_plain_zero_e_decrypt() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_rsa_2k_crt_zero_e_decrypt() {
     reject_rsa_with(
         256,
@@ -750,7 +751,7 @@ fn reject_rsa_2k_crt_zero_e_decrypt() {
 /// A wrong CRT coefficient. Uno derives its CRT operand from `p` and `q`, so
 /// the result shows whether `qInv` reaches the key at all: either the PCT
 /// rejects the key or the imported key is consistent and works.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_2k_crt_qinv_corrupted() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -803,7 +804,7 @@ fn reject_rsa_4k_repeatedly(
 /// most about 325 of them. This rejects 330 inconsistent RSA-4096 CRT keys in
 /// a row, then imports the valid key: if each rejection had stored its key,
 /// the vault would have run out of space first.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_repeated_then_valid() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -824,7 +825,7 @@ fn reject_repeated_then_valid() {
 
 /// Like [`reject_repeated_then_valid`], but proves recovery with P-256
 /// imports, whose masked blobs are a whole number of AES blocks.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_repeated_then_ecc_valid() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -855,7 +856,7 @@ fn reject_repeated_then_ecc_valid() {
 /// ECC 3 curves × 2 usages × 9 variants, and RSA 3 sizes × 2 usages × 6
 /// component errors. Each must be rejected with its check's exact status.
 /// Valid P-256 imports must still work afterwards.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn reject_matrix() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1011,32 +1012,32 @@ fn generate_roundtrip(curve: Curve, usage: u64) {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn generate_ecc_p256_sign() {
     generate_roundtrip(P256, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn generate_ecc_p256_derive() {
     generate_roundtrip(P256, KEY_USAGE_DERIVE);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn generate_ecc_p384_sign() {
     generate_roundtrip(P384, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn generate_ecc_p384_derive() {
     generate_roundtrip(P384, KEY_USAGE_DERIVE);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn generate_ecc_p521_sign() {
     generate_roundtrip(P521, SIGN_VERIFY);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn generate_ecc_p521_derive() {
     generate_roundtrip(P521, KEY_USAGE_DERIVE);
 }
@@ -1044,7 +1045,7 @@ fn generate_ecc_p521_derive() {
 // ───────────────────────── unwrapping key ─────────────────────────
 
 /// The unwrapping key becomes available and stays the same across calls.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn unwrapping_key_available_and_stable() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

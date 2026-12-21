@@ -6,11 +6,10 @@
 use test_with_tracing::test;
 use tsra_ddi::*;
 use tsra_ddi_mbor_codec::MborByteArray;
-use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_get_unwrapping_without_lm() {
     ddi_dev_test(
         common_setup,
@@ -32,7 +31,7 @@ fn test_masked_key_get_unwrapping_without_lm() {
             let resp = helper_unmask_key(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 converted_masked_key,
             );
             // Host is not allowed to unmask the masked unwrapping key
@@ -45,7 +44,7 @@ fn test_masked_key_get_unwrapping_without_lm() {
     )
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_get_unwrapping_with_lm() {
     ddi_dev_test(
         |_, _, _| 0,
@@ -88,7 +87,7 @@ fn test_masked_key_get_unwrapping_with_lm() {
             let reopen_resp = helper_reopen_session(
                 dev,
                 setup_res.session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 setup_res.session_bmk,
@@ -112,7 +111,7 @@ fn test_masked_key_get_unwrapping_with_lm() {
             let resp = helper_unmask_key(
                 dev,
                 Some(setup_res.session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 converted_masked_key,
             );
             // Host is not allowed to unmask the masked unwrapping key
@@ -129,7 +128,7 @@ fn test_masked_key_get_unwrapping_with_lm() {
     )
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_get_unwrapping_lm_tampered_key_rejected() {
     ddi_dev_test(
         |_, _, _| 0,

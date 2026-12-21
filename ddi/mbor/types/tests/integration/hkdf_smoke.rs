@@ -27,14 +27,14 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hkdf_aes_derive_smoke() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
             let (secret1, secret2) = create_ecdh_secrets(session_id, dev, DdiKeyType::Secret256);
-            let rev = Some(DdiApiRev { major: 1, minor: 0 });
+            let rev = Some(selected_api_rev());
             let salt = Some(MborByteArray::from_slice("salt".as_bytes()).unwrap());
             let info = Some(MborByteArray::from_slice("info".as_bytes()).unwrap());
             let key_props =
@@ -126,7 +126,7 @@ fn hkdf_hmac_derive(
     helper_hkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id,
         DdiHashAlgorithm::Sha256,
         Some(MborByteArray::from_slice("salt".as_bytes()).unwrap()),
@@ -137,7 +137,7 @@ fn hkdf_hmac_derive(
     )
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hkdf_hmac_derive_smoke() {
     ddi_dev_test(
         common_setup,
@@ -178,7 +178,7 @@ fn test_hkdf_hmac_derive_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hkdf_var_hmac_derive_smoke() {
     ddi_dev_test(
         common_setup,
@@ -223,7 +223,7 @@ fn test_hkdf_var_hmac_derive_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hkdf_var_hmac_missing_length_smoke() {
     ddi_dev_test(
         common_setup,
@@ -240,7 +240,7 @@ fn test_hkdf_var_hmac_missing_length_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hkdf_var_hmac_out_of_range_length_smoke() {
     ddi_dev_test(
         common_setup,
