@@ -58,8 +58,6 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-const API_REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
-
 /// SHA-256-sized digest signed by the tests.
 const DIGEST: [u8; 32] = [
     0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
@@ -97,7 +95,7 @@ fn sign(dev: &<DdiTest as Ddi>::Dev, session_id: u16, key_id: u16) -> DdiResult<
     helper_ecc_sign(
         dev,
         Some(session_id),
-        Some(API_REV),
+        Some(selected_api_rev()),
         key_id,
         MborByteArray::from_slice(&DIGEST).unwrap(),
         DdiHashAlgorithm::Sha256,
@@ -113,7 +111,7 @@ fn assert_session_needs_renegotiation(
     session_id: u16,
     reset_name: &str,
 ) {
-    let resp = helper_get_unwrapping_key(dev, Some(session_id), Some(API_REV));
+    let resp = helper_get_unwrapping_key(dev, Some(session_id), Some(selected_api_rev()));
     assert!(
         matches!(
             &resp,
@@ -143,7 +141,13 @@ fn open_session_after_reset(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path
         TEST_CRED_PIN,
         TEST_SESSION_SEED,
     );
-    let resp = helper_open_session(dev, None, Some(API_REV), encrypted_credential, pub_key);
+    let resp = helper_open_session(
+        dev,
+        None,
+        Some(selected_api_rev()),
+        encrypted_credential,
+        pub_key,
+    );
     assert!(
         resp.is_ok(),
         "opening a session after the reset failed: {resp:?}"
@@ -168,7 +172,7 @@ fn reestablish_and_reopen(dev: &mut <DdiTest as Ddi>::Dev, setup: &LMSetupResult
     let resp = helper_reopen_session(
         dev,
         setup.session_id,
-        Some(API_REV),
+        Some(selected_api_rev()),
         encrypted_credential,
         pub_key,
         setup.session_bmk,
@@ -239,7 +243,7 @@ fn assert_reset_releases_app_keys(
         // The reset keeps the session reserved for renegotiation; release
         // it and authenticate afresh, as the host does after a reset.
         assert_session_needs_renegotiation(dev, session_id, reset_name);
-        let resp = helper_close_session(dev, Some(session_id), Some(API_REV));
+        let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
         assert!(
             resp.is_ok(),
             "closing the session after {reset_name} {cycle}/{cycles} failed: {resp:?}"
@@ -263,7 +267,7 @@ fn assert_reset_releases_app_keys(
 
         // A leak that filled the vault leaves no room to re-import the
         // unwrapping key; report that as the leak it is.
-        let resp = helper_get_unwrapping_key(dev, Some(session_id), Some(API_REV));
+        let resp = helper_get_unwrapping_key(dev, Some(session_id), Some(selected_api_rev()));
         assert!(
             !matches!(&resp, Err(DdiError::DdiStatus(DdiStatus::NotEnoughSpace))),
             "{reset_name} {cycle}/{cycles} leaked vault space: no room left to \
@@ -281,7 +285,7 @@ fn assert_reset_releases_app_keys(
     }
 
     delete_keys(dev, session_id, &keys);
-    let resp = helper_close_session(dev, Some(session_id), Some(API_REV));
+    let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
     assert!(resp.is_ok(), "closing the last session failed: {resp:?}");
     println!(
         "{cycles} {reset_name}(s) released all {capacity} {}s each time",
@@ -298,7 +302,7 @@ fn assert_reset_releases_app_keys(
 /// controller reset 1/1".
 ///
 /// Skipped when `TSRA_USE_TPM` is set (see [`controller_reset`]).
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ctrl_reset_releases_app_keys() {
     if skip_controller_reset_with_tpm() {
         return;
@@ -328,7 +332,7 @@ fn test_ctrl_reset_releases_app_keys() {
 /// vault. Running the same scenario confirms the check itself, so a failure
 /// of the controller-reset test points at the Disable/Enable path rather
 /// than at the test.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_nssr_releases_app_keys() {
     ddi_dev_test(
         common_setup,
@@ -361,7 +365,7 @@ fn test_nssr_releases_app_keys() {
 /// firmware does not support.
 ///
 /// Skipped when `TSRA_USE_TPM` is set (see [`controller_reset`]).
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ctrl_reset_releases_bulk_keys() {
     if skip_controller_reset_with_tpm() {
         return;
@@ -394,7 +398,7 @@ fn test_ctrl_reset_releases_bulk_keys() {
 /// Three cycles with a full vault make such a slow leak visible.
 ///
 /// Skipped when `TSRA_USE_TPM` is set (see [`controller_reset`]).
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_repeated_ctrl_resets_release_app_keys() {
     if skip_controller_reset_with_tpm() {
         return;
@@ -428,7 +432,7 @@ fn test_repeated_ctrl_resets_release_app_keys() {
 /// key and produce signatures that verify under it.
 ///
 /// Skipped when `TSRA_USE_TPM` is set (see [`controller_reset`]).
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ctrl_reset_restores_app_key_from_masked_key() {
     if skip_controller_reset_with_tpm() {
         return;
@@ -442,7 +446,7 @@ fn test_ctrl_reset_restores_app_key_from_masked_key() {
             let resp = helper_ecc_generate_key_pair(
                 dev,
                 Some(setup.session_id),
-                Some(API_REV),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
                 helper_key_properties(DdiKeyUsage::SignVerify, DdiKeyAvailability::App),
             );
@@ -465,7 +469,7 @@ fn test_ctrl_reset_restores_app_key_from_masked_key() {
             let resp = helper_unmask_key(
                 dev,
                 Some(setup.session_id),
-                Some(API_REV),
+                Some(selected_api_rev()),
                 generated.masked_key,
             );
             assert!(resp.is_ok(), "unmasking the App key failed: {resp:?}");
@@ -497,10 +501,14 @@ fn test_ctrl_reset_restores_app_key_from_masked_key() {
                 "the restored key's signature must verify under the original public key"
             );
 
-            let resp =
-                helper_delete_key(dev, Some(setup.session_id), Some(API_REV), restored.key_id);
+            let resp = helper_delete_key(
+                dev,
+                Some(setup.session_id),
+                Some(selected_api_rev()),
+                restored.key_id,
+            );
             assert!(resp.is_ok(), "deleting the restored key failed: {resp:?}");
-            let resp = helper_close_session(dev, Some(setup.session_id), Some(API_REV));
+            let resp = helper_close_session(dev, Some(setup.session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "closing the session failed: {resp:?}");
         },
     );

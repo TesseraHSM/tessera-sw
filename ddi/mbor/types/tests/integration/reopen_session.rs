@@ -1880,7 +1880,7 @@ fn test_reopen_session_multi_threaded_single_winner() {
 ///    created and signs.
 ///
 /// Skipped when `TSRA_USE_TPM` is set (see [`controller_reset`]).
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_after_ctrl_reset() {
     if skip_controller_reset_with_tpm() {
         return;
@@ -1889,7 +1889,7 @@ fn test_reopen_session_after_ctrl_reset() {
         |_, _, _| 0,
         common_cleanup,
         |dev, ddi, path, _session_id| {
-            let rev = Some(DdiApiRev { major: 1, minor: 0 });
+            let rev = Some(selected_api_rev());
             let setup = common_setup_for_lm(dev, ddi, path);
 
             let resp = controller_reset(dev);
