@@ -49,7 +49,7 @@ use crate::commands::sd_sealing_key_gen::finalized_co_session;
 const UNO_PQC_INVALID_BUFFER_SIZE: TborStatus = TborStatus(0x08F0_D005);
 
 /// Host-only: opcode, in-session control and TOC arity.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_request_wire_shape() {
     let req = TborMlKemDecapsulateReq {
         session_id: 0,
@@ -73,7 +73,7 @@ fn mlkem_decapsulate_request_wire_shape() {
 }
 
 /// Host-only: the largest supported request fits in the wire format.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_request_wire_maximum_lengths() {
     let req = TborMlKemDecapsulateReq {
         session_id: 7,

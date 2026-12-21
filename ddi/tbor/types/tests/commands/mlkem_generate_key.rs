@@ -37,7 +37,7 @@ const POLY_COEFFICIENT_COUNT: usize = 256;
 const ENCODED_POLY_LEN: usize = POLY_COEFFICIENT_COUNT * 12 / 8;
 
 /// Host-only: opcode, in-session control and TOC arity.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_request_wire_shape() {
     let req = TborMlKemGenerateKeyReq {
         session_id: 0,
@@ -115,7 +115,7 @@ fn mlkem_generate_key_smoke_1024() {
 }
 
 /// Checks the request wire shape for every supported ML-KEM parameter set.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_wire_shape_all_parameter_sets() {
     for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
         let req = TborMlKemGenerateKeyReq {
@@ -139,7 +139,7 @@ fn mlkem_generate_key_wire_shape_all_parameter_sets() {
 }
 
 /// Verifies that a nonzero session ID is preserved by the request.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_wire_nonzero_session_id() {
     let req = TborMlKemGenerateKeyReq {
         session_id: 42,
@@ -162,7 +162,7 @@ fn mlkem_generate_key_wire_nonzero_session_id() {
 }
 
 /// Rejects request encoding into an insufficient buffer.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_wire_rejects_short_buffer() {
     let req = TborMlKemGenerateKeyReq {
         session_id: 0,
@@ -182,7 +182,7 @@ fn mlkem_generate_key_wire_rejects_short_buffer() {
 }
 
 /// Rejects an invalid ML-KEM key kind.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_rejects_invalid_key_kind() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -198,7 +198,7 @@ fn mlkem_generate_key_rejects_invalid_key_kind() {
 }
 
 /// Rejects all key kinds outside the supported ML-KEM parameter sets.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_rejects_unsupported_key_kinds() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -226,7 +226,7 @@ fn mlkem_generate_key_rejects_unsupported_key_kinds() {
 }
 
 /// Rejects an invalid scope for every supported parameter set.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_rejects_invalid_scope() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -244,7 +244,7 @@ fn mlkem_generate_key_rejects_invalid_scope() {
 }
 
 /// Rejects the zero scope discriminant if it is reserved.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_rejects_zero_scope() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -260,7 +260,7 @@ fn mlkem_generate_key_rejects_zero_scope() {
 }
 
 /// Rejects a scope outside the three-bit scope range.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_rejects_out_of_range_scope() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -276,7 +276,7 @@ fn mlkem_generate_key_rejects_out_of_range_scope() {
 }
 
 /// Rejects an invalid session ID for every supported parameter set.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_rejects_invalid_session_id() {
     let ctx = TestCtx::new();
     let _session = finalized_co_session(&ctx);
@@ -326,25 +326,25 @@ fn generate_key_uniqueness_case(p: &MlKemParams) {
 }
 
 /// Verifies that ML-KEM-512 generation produces distinct keypairs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_unique_512() {
     generate_key_uniqueness_case(&ML_KEM_512);
 }
 
 /// Verifies that ML-KEM-768 generation produces distinct keypairs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_unique_768() {
     generate_key_uniqueness_case(&ML_KEM_768);
 }
 
 /// Verifies that ML-KEM-1024 generation produces distinct keypairs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_unique_1024() {
     generate_key_uniqueness_case(&ML_KEM_1024);
 }
 
 /// Generates multiple distinct keypairs within a single session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_repeated_same_session() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -389,7 +389,7 @@ fn mlkem_generate_key_repeated_same_session() {
 }
 
 /// Switches between ML-KEM parameter sets within a single session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_switch_parameter_sets() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -422,7 +422,7 @@ fn mlkem_generate_key_switch_parameter_sets() {
 }
 
 /// Verifies that an invalid key kind does not corrupt the session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_recovers_after_invalid_key_kind() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -446,7 +446,7 @@ fn mlkem_generate_key_recovers_after_invalid_key_kind() {
 }
 
 /// Verifies that an invalid scope does not corrupt the session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_recovers_after_invalid_scope() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -470,7 +470,7 @@ fn mlkem_generate_key_recovers_after_invalid_scope() {
 }
 
 /// Verifies that an invalid session request does not affect the valid session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_recovers_after_invalid_session() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -494,7 +494,7 @@ fn mlkem_generate_key_recovers_after_invalid_session() {
 }
 
 /// Verifies that generated public keys contain canonical FIPS 203 coefficients.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_public_key_canonical_encoding() {
     const Q: u16 = 3329;
 
@@ -544,7 +544,7 @@ fn mlkem_generate_key_public_key_canonical_encoding() {
 }
 
 /// Verifies that independent sessions generate distinct public keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_unique_across_sessions() {
     let first_public_key = {
         let ctx = TestCtx::new();
@@ -587,7 +587,7 @@ fn mlkem_generate_key_unique_across_sessions() {
 }
 
 /// Verifies that an exactly sized output buffer is sufficient for encoding.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_wire_exact_size_all_parameter_sets() {
     for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
         let req = TborMlKemGenerateKeyReq {
@@ -614,7 +614,7 @@ fn mlkem_generate_key_wire_exact_size_all_parameter_sets() {
 }
 
 /// Verifies that a buffer one byte below the encoded size is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_wire_one_byte_short_all_parameter_sets() {
     for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
         let req = TborMlKemGenerateKeyReq {
@@ -643,7 +643,7 @@ fn mlkem_generate_key_wire_one_byte_short_all_parameter_sets() {
 }
 
 /// Changing only the session ID must change the encoded request.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_wire_session_field_changes() {
     let mut req = TborMlKemGenerateKeyReq {
         session_id: 0x0102,
@@ -667,7 +667,7 @@ fn mlkem_generate_key_wire_session_field_changes() {
 }
 
 /// Each parameter set must have a distinct wire representation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_wire_key_kind_field_changes() {
     let mut requests = Vec::new();
     for p in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
@@ -692,7 +692,7 @@ fn mlkem_generate_key_wire_key_kind_field_changes() {
 }
 
 /// Encoding into a reused buffer must not retain the previous request fields.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_wire_reused_buffer() {
     let mut reused = [0u8; 256];
     let mut req = TborMlKemGenerateKeyReq {
@@ -756,18 +756,18 @@ fn generate_key_extended_repeated_case(p: &MlKemParams) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_repeated_same_session_512() {
     generate_key_extended_repeated_case(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_repeated_same_session_1024() {
     generate_key_extended_repeated_case(&ML_KEM_1024);
 }
 
 /// Checks that interleaved generation does not reuse the public matrix seed rho.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_interleaved_public_seed_uniqueness() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -819,18 +819,18 @@ fn generate_key_extended_across_sessions_case(p: &MlKemParams) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_unique_across_sessions_512() {
     generate_key_extended_across_sessions_case(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_unique_across_sessions_1024() {
     generate_key_extended_across_sessions_case(&ML_KEM_1024);
 }
 
 /// Rejects scopes that would become Local if invalid high bits were ignored.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_rejects_local_scope_with_high_bits() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -851,7 +851,7 @@ fn mlkem_generate_key_rejects_local_scope_with_high_bits() {
 }
 
 /// Valid generation must continue after mixed invalid requests in one session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_recovers_after_mixed_invalid_requests() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -920,7 +920,7 @@ fn mlkem_generate_key_recovers_after_mixed_invalid_requests() {
 }
 
 /// Independently checks the FIPS 203 public key layout: 384*k + 32 bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_public_key_fips203_layout() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

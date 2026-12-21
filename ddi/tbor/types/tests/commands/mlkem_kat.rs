@@ -320,17 +320,17 @@ fn kem_repeated_decaps(p: &MlKemParams) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_repeated_decaps_512() {
     kem_repeated_decaps(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_repeated_decaps_768() {
     kem_repeated_decaps(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_repeated_decaps_1024() {
     kem_repeated_decaps(&ML_KEM_1024);
 }
@@ -379,17 +379,17 @@ fn kem_multiple_encaps_same_key(p: &MlKemParams) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_multiple_encaps_same_key_512() {
     kem_multiple_encaps_same_key(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_multiple_encaps_same_key_768() {
     kem_multiple_encaps_same_key(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_multiple_encaps_same_key_1024() {
     kem_multiple_encaps_same_key(&ML_KEM_1024);
 }
@@ -449,17 +449,17 @@ fn kem_implicit_rejection_positions(p: &MlKemParams) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_implicit_rejection_positions_512() {
     kem_implicit_rejection_positions(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_implicit_rejection_positions_768() {
     kem_implicit_rejection_positions(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_implicit_rejection_positions_1024() {
     kem_implicit_rejection_positions(&ML_KEM_1024);
 }
@@ -496,17 +496,17 @@ fn kem_implicit_rejection_uniform_ct(p: &MlKemParams) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_implicit_rejection_uniform_ct_512() {
     kem_implicit_rejection_uniform_ct(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_implicit_rejection_uniform_ct_768() {
     kem_implicit_rejection_uniform_ct(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_implicit_rejection_uniform_ct_1024() {
     kem_implicit_rejection_uniform_ct(&ML_KEM_1024);
 }
@@ -566,17 +566,17 @@ fn kem_cross_key_decaps(p: &MlKemParams) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_cross_key_decaps_512() {
     kem_cross_key_decaps(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_cross_key_decaps_768() {
     kem_cross_key_decaps(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_cross_key_decaps_1024() {
     kem_cross_key_decaps(&ML_KEM_1024);
 }
@@ -641,17 +641,17 @@ fn kem_rejects_invalid_ct_lengths(p: &MlKemParams) {
     assert_kem_masked_secret(&rsp.masked_shared_secret, SCOPE_LOCAL, p.name);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_rejects_invalid_ct_lengths_512() {
     kem_rejects_invalid_ct_lengths(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_rejects_invalid_ct_lengths_768() {
     kem_rejects_invalid_ct_lengths(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_rejects_invalid_ct_lengths_1024() {
     kem_rejects_invalid_ct_lengths(&ML_KEM_1024);
 }
@@ -700,17 +700,17 @@ fn kem_session_scope_interop(p: &MlKemParams) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_session_scope_interop_512() {
     kem_session_scope_interop(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_session_scope_interop_768() {
     kem_session_scope_interop(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_session_scope_interop_1024() {
     kem_session_scope_interop(&ML_KEM_1024);
 }
@@ -790,17 +790,17 @@ fn kem_rejects_corrupted_masked_key(p: &MlKemParams) {
     assert_kem_masked_secret(&rsp.masked_shared_secret, SCOPE_LOCAL, p.name);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_rejects_corrupted_masked_key_512() {
     kem_rejects_corrupted_masked_key(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_rejects_corrupted_masked_key_768() {
     kem_rejects_corrupted_masked_key(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_rejects_corrupted_masked_key_1024() {
     kem_rejects_corrupted_masked_key(&ML_KEM_1024);
 }
@@ -813,7 +813,7 @@ fn mlkem_rejects_corrupted_masked_key_1024() {
 ///
 /// Public keys are compared directly. Masked private-key blobs are
 /// not used as evidence of underlying key uniqueness.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generated_keys_are_distinct() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -863,7 +863,7 @@ fn mlkem_generated_keys_are_distinct() {
 // -----------------------------------------------------------------------------
 
 /// Malformed requests must not poison a finalized CO session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decaps_recovers_after_invalid_request() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -910,7 +910,7 @@ fn mlkem_decaps_recovers_after_invalid_request() {
 
 /// Ciphertext lengths must be validated against the parameter set
 /// encoded in the authenticated private key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_rejects_cross_parameter_ciphertexts() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1085,17 +1085,17 @@ fn kem_session_key_rejects_other_session(p: &MlKemParams) {
         .expect("close session B");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_session_key_rejects_other_session() {
     kem_session_key_rejects_other_session(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_session_key_rejects_other_session_768() {
     kem_session_key_rejects_other_session(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_session_key_rejects_other_session_1024() {
     kem_session_key_rejects_other_session(&ML_KEM_1024);
 }
@@ -1143,17 +1143,17 @@ fn kem_cross_scope_interop(p: &MlKemParams) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_cross_scope_interop_512() {
     kem_cross_scope_interop(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_cross_scope_interop_768() {
     kem_cross_scope_interop(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_cross_scope_interop_1024() {
     kem_cross_scope_interop(&ML_KEM_1024);
 }
@@ -1230,17 +1230,17 @@ fn kem_rejects_wrong_masked_object(p: &MlKemParams) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_rejects_wrong_masked_object_512() {
     kem_rejects_wrong_masked_object(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_rejects_wrong_masked_object_768() {
     kem_rejects_wrong_masked_object(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_rejects_wrong_masked_object_1024() {
     kem_rejects_wrong_masked_object(&ML_KEM_1024);
 }
@@ -1310,17 +1310,17 @@ fn kem_rejects_extended_masked_key(p: &MlKemParams) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_rejects_extended_masked_key_512() {
     kem_rejects_extended_masked_key(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_rejects_extended_masked_key_768() {
     kem_rejects_extended_masked_key(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_rejects_extended_masked_key_1024() {
     kem_rejects_extended_masked_key(&ML_KEM_1024);
 }
@@ -1391,12 +1391,12 @@ fn kem_mixed_parameter_interleaving(scope: u8) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_mixed_parameter_interleaving_local() {
     kem_mixed_parameter_interleaving(SCOPE_LOCAL);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_mixed_parameter_interleaving_session() {
     kem_mixed_parameter_interleaving(SCOPE_SESSION);
 }

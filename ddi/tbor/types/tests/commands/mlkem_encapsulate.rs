@@ -39,7 +39,7 @@ use crate::commands::common::SCOPE_SESSION;
 use crate::commands::sd_sealing_key_gen::finalized_co_session;
 
 /// Host-only: opcode, in-session control and TOC arity.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_request_wire_shape() {
     let req = TborMlKemEncapsulateReq {
         session_id: 0,
@@ -284,7 +284,7 @@ fn generate_encapsulation_public_key(ctx: &TestCtx, session_id: u16, p: &MlKemPa
 }
 
 /// Rejects an empty ML-KEM public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_empty_public_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -300,7 +300,7 @@ fn mlkem_encapsulate_rejects_empty_public_key() {
 }
 
 /// Rejects a one-byte ML-KEM public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_one_byte_public_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -339,19 +339,19 @@ fn reject_truncated_public_key_case(p: &MlKemParams) {
 }
 
 /// Rejects a truncated ML-KEM-512 public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_truncated_public_key_512() {
     reject_truncated_public_key_case(&ML_KEM_512);
 }
 
 /// Rejects a truncated ML-KEM-768 public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_truncated_public_key_768() {
     reject_truncated_public_key_case(&ML_KEM_768);
 }
 
 /// Rejects a truncated ML-KEM-1024 public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_truncated_public_key_1024() {
     reject_truncated_public_key_case(&ML_KEM_1024);
 }
@@ -383,19 +383,19 @@ fn reject_oversized_public_key_case(p: &MlKemParams) {
 }
 
 /// Rejects an oversized ML-KEM-512 public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_oversized_public_key_512() {
     reject_oversized_public_key_case(&ML_KEM_512);
 }
 
 /// Rejects an oversized ML-KEM-768 public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_oversized_public_key_768() {
     reject_oversized_public_key_case(&ML_KEM_768);
 }
 
 /// Rejects an oversized ML-KEM-1024 public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_oversized_public_key_1024() {
     reject_oversized_public_key_case(&ML_KEM_1024);
 }
@@ -416,25 +416,25 @@ fn reject_noncanonical_public_key_case(p: &MlKemParams) {
 }
 
 /// Rejects an ML-KEM-512 public key with noncanonical coefficients.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_noncanonical_public_key_512() {
     reject_noncanonical_public_key_case(&ML_KEM_512);
 }
 
 /// Rejects an ML-KEM-768 public key with noncanonical coefficients.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_noncanonical_public_key_768() {
     reject_noncanonical_public_key_case(&ML_KEM_768);
 }
 
 /// Rejects an ML-KEM-1024 public key with noncanonical coefficients.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_noncanonical_public_key_1024() {
     reject_noncanonical_public_key_case(&ML_KEM_1024);
 }
 
 /// Rejects encapsulation using an invalid session ID.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_invalid_session_id() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -452,7 +452,7 @@ fn mlkem_encapsulate_rejects_invalid_session_id() {
 }
 
 /// Rejects encapsulation using an invalid key scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_invalid_scope() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -536,19 +536,19 @@ fn repeated_encapsulation_case(p: &MlKemParams) {
 }
 
 /// Verifies fresh ciphertext generation for repeated ML-KEM-512 encapsulation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_repeated_encapsulation_512() {
     repeated_encapsulation_case(&ML_KEM_512);
 }
 
 /// Verifies fresh ciphertext generation for repeated ML-KEM-768 encapsulation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_repeated_encapsulation_768() {
     repeated_encapsulation_case(&ML_KEM_768);
 }
 
 /// Verifies fresh ciphertext generation for repeated ML-KEM-1024 encapsulation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_repeated_encapsulation_1024() {
     repeated_encapsulation_case(&ML_KEM_1024);
 }
@@ -631,17 +631,17 @@ fn accept_coefficient_boundaries_case(p: &MlKemParams) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_accepts_coefficient_boundaries_512() {
     accept_coefficient_boundaries_case(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_accepts_coefficient_boundaries_768() {
     accept_coefficient_boundaries_case(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_accepts_coefficient_boundaries_1024() {
     accept_coefficient_boundaries_case(&ML_KEM_1024);
 }
@@ -671,17 +671,17 @@ fn reject_coefficient_boundaries_case(p: &MlKemParams) {
     let _ = checked_encapsulation(&ctx, &req, p);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_coefficient_boundaries_512() {
     reject_coefficient_boundaries_case(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_coefficient_boundaries_768() {
     reject_coefficient_boundaries_case(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_coefficient_boundaries_1024() {
     reject_coefficient_boundaries_case(&ML_KEM_1024);
 }
@@ -705,17 +705,17 @@ fn accept_public_seed_boundaries_case(p: &MlKemParams) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_accepts_public_seed_boundaries_512() {
     accept_public_seed_boundaries_case(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_accepts_public_seed_boundaries_768() {
     accept_public_seed_boundaries_case(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_accepts_public_seed_boundaries_1024() {
     accept_public_seed_boundaries_case(&ML_KEM_1024);
 }
@@ -759,17 +759,17 @@ fn reject_additional_public_key_lengths_case(p: &MlKemParams) {
     let _ = checked_encapsulation(&ctx, &req, p);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_additional_public_key_lengths_512() {
     reject_additional_public_key_lengths_case(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_additional_public_key_lengths_768() {
     reject_additional_public_key_lengths_case(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_additional_public_key_lengths_1024() {
     reject_additional_public_key_lengths_case(&ML_KEM_1024);
 }
@@ -791,19 +791,19 @@ fn reject_additional_encapsulation_payload_gap_case(p: &MlKemParams) {
     let _ = checked_encapsulation(&ctx, &req, p);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_payload_gap_768() {
     reject_additional_encapsulation_payload_gap_case(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_rejects_payload_gap_1024() {
     reject_additional_encapsulation_payload_gap_case(&ML_KEM_1024);
 }
 
 /// Interleaving parameter sets and switching output scopes in one session
 /// must preserve response sizes, output metadata and ciphertext freshness.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_interleaved_parameter_sets_and_scopes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -836,7 +836,7 @@ fn mlkem_encapsulate_interleaved_parameter_sets_and_scopes() {
 
 /// Host-only: verifies request encoding at all supported public-key lengths
 /// and with a nonzero session ID.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_encapsulate_request_wire_shape_all_parameter_sets() {
     for public_key_len in [
         ML_KEM_512.pub_key_len,
