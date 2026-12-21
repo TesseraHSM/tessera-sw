@@ -9,8 +9,11 @@
 /// CKR_CRYPTOKI_NOT_INITIALIZED, and the parent keeps encrypting. The child's
 /// own C_Initialize and C_Login open a partition handle and a device session
 /// of its own, and on the file store the child finds and uses the parent's
-/// token key. A fork after the module is unloaded runs no handler of it. A
-/// child forked while the module's first C_Initialize registers the fork
+/// token key. The child's C_Initialize wipes and frees the module state it
+/// inherited without a device call: with a large session object of the
+/// parent's and an operation of each kind in progress, the child's heap
+/// shrinks by the object, and the parent's operations go on. A fork after the module is unloaded
+/// runs no handler of it. A child forked while the module's first C_Initialize registers the fork
 /// handlers does not register them twice, so its own fork does not hang; the
 /// case forks from inside that registration through glibc's
 /// __register_atfork, as no other thread can be made to fork there.
@@ -24,6 +27,7 @@
 #include <atomic>
 #include <dlfcn.h>
 #include <gtest/gtest.h>
+#include <malloc.h>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -31,6 +35,7 @@
 
 #include "utils/aes_helpers.hpp"
 #include "utils/deadline.hpp"
+#include "utils/ec_helpers.hpp"
 #include "utils/module.hpp"
 #include "utils/store_dir.hpp"
 #include "utils/subprocess.hpp"
@@ -208,6 +213,116 @@ TEST_F(fork, child_starts_uninitialized)
     EXPECT_EQ("", bad)
         << "only C_Initialize and the function-list queries work before C_Initialize";
     expect_parent_encrypts("after a child that only asked");
+}
+
+namespace
+{
+
+/// A session object this large stands out of what a C_Initialize allocates.
+constexpr size_t kBigObject = 768 * 1024;
+
+/// The bytes the process has allocated and not freed: under ASan its count,
+/// since glibc does not see ASan's allocator, else glibc's, mmapped chunks
+/// included.
+size_t heap_in_use()
+{
+    using count_fn = size_t (*)();
+    auto asan =
+        reinterpret_cast<count_fn>(dlsym(RTLD_DEFAULT, "__sanitizer_get_current_allocated_bytes"));
+    if (asan != nullptr)
+    {
+        return asan();
+    }
+    struct mallinfo2 m = mallinfo2();
+    return m.uordblks + m.hblkhd;
+}
+
+} // namespace
+
+TEST_F(fork, child_initialize_frees_what_the_parent_left)
+{
+    CK_OBJECT_HANDLE big = CK_INVALID_HANDLE;
+    ASSERT_CKR_OK(create_data(s_, CK_FALSE, CK_TRUE, "fork-big", &big, std::string(kBigObject, 'x'))
+    );
+    // An operation of each kind in progress, so the child releases each.
+    std::vector<CK_SESSION_HANDLE> op(4, CK_INVALID_HANDLE);
+    for (CK_SESSION_HANDLE &s : op)
+    {
+        ASSERT_CKR_OK(
+            p11()->C_OpenSession(kSlot, CKF_SERIAL_SESSION | CKF_RW_SESSION, nullptr, nullptr, &s)
+        );
+    }
+    std::vector<CK_BYTE> part = pattern(4096);
+    std::vector<CK_BYTE> out(part.size() + kAesBlock);
+    CK_ULONG out_len = static_cast<CK_ULONG>(out.size());
+
+    CK_OBJECT_HANDLE gcm = CK_INVALID_HANDLE;
+    ASSERT_CKR_OK(gen_gcm_key(op[0], "fork-gcm", &gcm));
+    CK_BYTE gcm_iv[12] = {};
+    CK_GCM_PARAMS gcm_params = {};
+    gcm_params.pIv = gcm_iv;
+    gcm_params.ulIvLen = sizeof(gcm_iv);
+    gcm_params.ulIvBits = 8 * sizeof(gcm_iv);
+    gcm_params.ulTagBits = 128;
+    CK_MECHANISM gcm_mech = { CKM_AES_GCM, &gcm_params, sizeof(gcm_params) };
+    ASSERT_CKR_OK(p11()->C_EncryptInit(op[0], &gcm_mech, gcm));
+    ASSERT_CKR_OK(p11()->C_EncryptUpdate(op[0], part.data(), part.size(), out.data(), &out_len))
+        << "GCM buffers the part";
+
+    CK_BYTE cbc_iv[kAesBlock] = {};
+    CK_MECHANISM cbc = { CKM_AES_CBC, cbc_iv, sizeof(cbc_iv) };
+    ASSERT_CKR_OK(p11()->C_EncryptInit(op[1], &cbc, key_));
+    out_len = static_cast<CK_ULONG>(out.size());
+    ASSERT_CKR_OK(p11()->C_EncryptUpdate(op[1], part.data(), part.size(), out.data(), &out_len))
+        << "CBC opens the SDK's stream";
+
+    CK_MECHANISM sha = { CKM_SHA256, nullptr, 0 };
+    ASSERT_CKR_OK(p11()->C_DigestInit(op[2], &sha));
+    ASSERT_CKR_OK(p11()->C_DigestUpdate(op[2], part.data(), part.size()));
+
+    CK_OBJECT_HANDLE pub = CK_INVALID_HANDLE;
+    CK_OBJECT_HANDLE prv = CK_INVALID_HANDLE;
+    ASSERT_CKR_OK(gen_p256(op[3], &pub, &prv));
+    CK_MECHANISM ecdsa = { CKM_ECDSA_SHA256, nullptr, 0 };
+    ASSERT_CKR_OK(p11()->C_SignInit(op[3], &ecdsa, prv));
+    ASSERT_CKR_OK(p11()->C_SignUpdate(op[3], part.data(), part.size()));
+
+    ASSERT_CKR_OK(p11()->C_FindObjectsInit(s_, nullptr, 0));
+
+    std::string bad = run_in_child([] {
+        long long before = static_cast<long long>(heap_in_use());
+        std::string b = check("C_Initialize", CKR_OK, p11()->C_Initialize(nullptr));
+        long long freed = before - static_cast<long long>(heap_in_use());
+        if (b.empty() && (freed < static_cast<long long>(kBigObject) / 2))
+        {
+            b = "C_Initialize freed " + std::to_string(freed) + " bytes, not the parent's " +
+                std::to_string(kBigObject) + "-byte object";
+        }
+        if (b.empty())
+        {
+            b = check("C_Finalize", CKR_OK, p11()->C_Finalize(nullptr));
+        }
+        return b;
+    });
+    EXPECT_EQ("", bad) << "the child's C_Initialize wipes and frees what it inherited";
+
+    out_len = static_cast<CK_ULONG>(out.size());
+    EXPECT_CKR_OK(p11()->C_EncryptFinal(op[0], out.data(), &out_len))
+        << "the parent's GCM operation goes on";
+    EXPECT_EQ(part.size() + 16, out_len) << "the whole ciphertext and the tag";
+    std::vector<CK_BYTE> digest(32);
+    CK_ULONG digest_len = static_cast<CK_ULONG>(digest.size());
+    EXPECT_CKR_OK(p11()->C_DigestFinal(op[2], digest.data(), &digest_len));
+    std::vector<CK_BYTE> sig(64);
+    CK_ULONG sig_len = static_cast<CK_ULONG>(sig.size());
+    EXPECT_CKR_OK(p11()->C_SignFinal(op[3], sig.data(), &sig_len))
+        << "the parent's signing stream goes on";
+    EXPECT_CKR_OK(p11()->C_FindObjectsFinal(s_));
+    for (CK_SESSION_HANDLE s : op)
+    {
+        EXPECT_CKR_OK(p11()->C_CloseSession(s));
+    }
+    expect_parent_encrypts("after a child that released what it inherited");
 }
 
 TEST_F(fork, children_forked_beside_a_busy_thread_start_fresh)

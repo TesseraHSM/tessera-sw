@@ -182,22 +182,18 @@ static const tsra_pkcs11_store_cipher STORE_CIPHER = {
  * operations, which share the parent's connection to the device, and the
  * session table and object store that refer to them. Releasing any of them in
  * the child would close or delete the parent's on the device, so the child
- * handler makes no SDK call and frees nothing. It only marks the module
- * uninitialised: the child's C_Initialize starts over the inherited tables
- * and leaks what they held, by design, and its C_Login opens a partition
- * handle and a device session of its own. That is less than
- * CKF_INTERFACE_FORK_SAFE promises (inherited sessions usable in the child),
- * so no interface sets it.
+ * makes no SDK call for them. The child handler only marks the module
+ * uninitialised and notes that the child holds the parent's state. The
+ * child's C_Initialize then wipes and frees what the module allocated on the
+ * host (the object store, the operations' state and buffers, find cursors and
+ * owned lists) and drops the SDK handles; its C_Login opens a partition handle
+ * and a device session of its own. That is less than CKF_INTERFACE_FORK_SAFE
+ * promises (inherited sessions usable in the child), so no interface sets it.
  *
- * Nor does the child handler wipe the inherited state, so the child holds a
- * copy of the parent's until it execs or exits: input that multi-part
- * operations buffer (AES-GCM and AES-XTS input, a GCM AAD or an OAEP label, a
- * CBC final block not yet collected), the state of running digests, the
- * attribute values of objects kept in memory, and what the SDK keeps in its
- * handles and streams.
- * The session table holds operation state only as opaque pointers, and the
- * SDK's memory is out of the module's reach, so a wipe here would be partial;
- * the parent holds the same bytes in any case.
+ * Until that C_Initialize the child holds a copy of the parent's state. What
+ * the SDK keeps for the dropped handles (its sessions, keys and streams, and
+ * the CBC stream parameters its context points into) stays in the child's
+ * memory until it execs or exits: the SDK frees it only through device calls.
  *
  * The prepare handler takes the module lock, so fork() waits until no thread
  * is inside a module call and no SDK or store call is cut in half; the
@@ -215,6 +211,9 @@ static const tsra_pkcs11_store_cipher STORE_CIPHER = {
 static pthread_once_t atfork_once = PTHREAD_ONCE_INIT;
 static int atfork_rc = 0; /* set once by register_atfork; pthread_once orders the read */
 static bool atfork_inherited = false; /* set by the child handler */
+/* The child holds the parent's module state, which its C_Initialize releases.
+ * A grandchild forked before that C_Initialize holds it too. */
+static bool fork_state_inherited = false;
 
 static void atfork_prepare(void)
 {
@@ -229,8 +228,28 @@ static void atfork_parent(void)
 static void atfork_child(void)
 {
     atfork_inherited = true;
+    fork_state_inherited = fork_state_inherited || g_tsra_pkcs11.initialized;
     g_tsra_pkcs11.initialized = false;
     tsra_pkcs11_unlock();
+}
+
+/* In a forked child: wipe and free the module state the parent left on the
+ * host, without an SDK call (see above). The sessions go first: their find
+ * cursors belong to the store. */
+static void release_inherited_state(void)
+{
+    for (size_t i = 0; i < TSRA_PKCS11_MAX_SESSIONS; i++)
+    {
+        if (g_tsra_pkcs11.sessions[i].in_use)
+        {
+            tsra_pkcs11_session_forget(&g_tsra_pkcs11.sessions[i]);
+        }
+    }
+    if (g_tsra_pkcs11.store.ctx != NULL)
+    {
+        g_tsra_pkcs11.store.ops->teardown(g_tsra_pkcs11.store.ctx);
+        g_tsra_pkcs11.store.ctx = NULL;
+    }
 }
 
 static void register_atfork(void)
@@ -293,6 +312,11 @@ CK_RV C_Initialize(CK_VOID_PTR pInitArgs)
         return CKR_CRYPTOKI_ALREADY_INITIALIZED;
     }
 
+    if (fork_state_inherited)
+    {
+        release_inherited_state();
+        fork_state_inherited = false;
+    }
     memset(g_tsra_pkcs11.slots, 0, sizeof(g_tsra_pkcs11.slots));
     memset(g_tsra_pkcs11.sessions, 0, sizeof(g_tsra_pkcs11.sessions));
     g_tsra_pkcs11.slot_count = 0;

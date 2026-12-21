@@ -497,14 +497,15 @@ the spec requires). Implemented so far:
   parent's session and object handles are unusable in the child, and no
   interface sets `CKF_INTERFACE_FORK_SAFE`: the inherited device sessions
   share the parent's connection to the device, and releasing them in the
-  child would end the parent's. The module leaves what the child inherits in
-  place, neither freed nor wiped, so the child keeps a copy of it in memory
-  until it execs or exits: the input buffered by multi-part
-  operations, running digests, the attribute values of objects kept in
-  memory, and the SDK's handles and streams. `fork()` waits while another
-  thread is inside a module call. The first `C_Initialize` registers the fork
-  handlers, so a fork while another thread is inside a call made before it
-  can leave the child's `C_Initialize` waiting forever. The module locks with
+  child would end the parent's. Until its `C_Initialize` the child holds a
+  copy of the parent's module state: the input buffered by multi-part
+  operations, running digests and the attribute values of objects kept in
+  memory. That call wipes and frees it; what the SDK holds for the inherited
+  handles stays in the child's memory until it execs or exits. `fork()`
+  waits while another thread is inside a module call. The first
+  `C_Initialize` registers the fork handlers, so a fork while another thread
+  is inside a call made before it can leave the child's `C_Initialize`
+  waiting forever. The module locks with
   its own mutex only: `C_Initialize` with application mutex callbacks needs
   `CKF_OS_LOCKING_OK` and returns `CKR_CANT_LOCK` without it. PKCS#11 lets a
   fork-safe library keep inherited sessions usable, and a library lock with

@@ -16,6 +16,7 @@
 #include "tsra_pkcs11_internal.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 /* ========================================================================= */
 /* Operation state                                                           */
@@ -44,6 +45,28 @@ CK_RV tsra_pkcs11_session_reset_op(tsra_pkcs11_session_t *s)
     s->op = P11_OP_NONE;
     s->op_mode = P11_OP_MODE_UNSET;
     return CKR_OK;
+}
+
+void tsra_pkcs11_session_forget(tsra_pkcs11_session_t *s)
+{
+    if (s->op == P11_OP_DIGEST)
+    {
+        tsra_pkcs11_digest_op_free(s->op_ctx); /* host state only */
+    }
+    if ((s->op == P11_OP_ENCRYPT) || (s->op == P11_OP_DECRYPT))
+    {
+        tsra_pkcs11_cipher_op_forget(s->op_ctx);
+    }
+    if ((s->op == P11_OP_SIGN) || (s->op == P11_OP_VERIFY))
+    {
+        tsra_pkcs11_sign_op_forget(s->op_ctx);
+    }
+    if ((s->op == P11_OP_FIND) && (s->find_cursor != NULL))
+    {
+        g_tsra_pkcs11.store.ops->find_final(g_tsra_pkcs11.store.ctx, s->find_cursor);
+    }
+    free(s->owned);
+    memset(s, 0, sizeof(*s));
 }
 
 void tsra_pkcs11_session_cancel_op(tsra_pkcs11_session_t *s, tsra_pkcs11_op_type_t op)

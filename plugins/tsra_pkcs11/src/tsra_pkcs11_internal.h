@@ -216,15 +216,28 @@ void tsra_pkcs11_session_disown_object(CK_SLOT_ID slot, CK_OBJECT_HANDLE h);
  * every path that ends the session (close, close-all, finalize). */
 void tsra_pkcs11_session_destroy_owned(tsra_pkcs11_session_t *s);
 
+/* Release what a session a forked child inherited holds on the host, wiped:
+ * its operation state, find cursor and owned list, with no SDK call (see the
+ * fork handling in tsra_pkcs11_module.c). The objects stay in the store. */
+void tsra_pkcs11_session_forget(tsra_pkcs11_session_t *s);
+
 /* Free a cipher operation context (releases its SDK stream and unmasked device
  * key first). NULL-safe no-op. Defined in tsra_pkcs11_crypt.c, which owns the
  * type. */
 void tsra_pkcs11_cipher_op_free(void *op_ctx);
 
+/* Free a cipher operation context a forked child inherited, wiped, without an
+ * SDK call: its device key and stream belong to the parent. NULL-safe. */
+void tsra_pkcs11_cipher_op_forget(void *op_ctx);
+
 /* Free a sign or verify operation context (releases its SDK stream and
  * unmasked device keys first). NULL-safe no-op. Defined in
  * tsra_pkcs11_sign.c, which owns the type. */
 void tsra_pkcs11_sign_op_free(void *op_ctx);
+
+/* Free a sign or verify operation context a forked child inherited, without
+ * an SDK call: its device keys and stream belong to the parent. NULL-safe. */
+void tsra_pkcs11_sign_op_forget(void *op_ctx);
 
 /*
  * Store one key object the device has just made: the object from `full` and,
