@@ -530,9 +530,9 @@ pub(crate) fn close_session_ex(
     } else {
         result
     };
-    if dev.remove_session_transport(session_id) && result.is_err() {
-        // Release the slot of an encrypted session the close left open.
-        let _ = dev.flush_session(session_id);
+    if result.is_ok() {
+        dev.remove_session_transport(session_id);
+        dev.flush_session(session_id).map_err(HsmError::from)?;
     }
     result
 }
