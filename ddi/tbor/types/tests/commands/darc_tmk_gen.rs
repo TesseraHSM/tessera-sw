@@ -21,6 +21,7 @@
 //! * Before finalize (partition not `Initialized`) → `InvalidArg`.
 //! * Default-PSK gate → `DefaultPskMustRotate` (dispatcher, pre-handler).
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
@@ -66,7 +67,7 @@ fn import_tmk(ready: &SdReady) -> Vec<u8> {
     resp.masked_tmk
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_roundtrip() {
     let ready = sd_initialized_session();
 
@@ -89,7 +90,7 @@ fn darc_tmk_gen_roundtrip() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_envelope_matches_import() {
     let ready = sd_initialized_session();
 
@@ -106,7 +107,7 @@ fn darc_tmk_gen_envelope_matches_import() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_rejects_before_sd_init() {
     // The partition is finalized (`Initialized`) but its security domain
     // is not set up, so the SDMK the output would be masked under does
@@ -119,7 +120,7 @@ fn darc_tmk_gen_rejects_before_sd_init() {
     ctx.expect_fw_reject(&req, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_rejected_on_cu_session() {
     // DarcTmkGen is Crypto-Officer-only: a CU session is rejected at
     // the role gate before any crypto work.
@@ -131,7 +132,7 @@ fn darc_tmk_gen_rejected_on_cu_session() {
     ctx.expect_fw_reject(&req, TborStatus::InvalidPermissions);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_rejects_before_finalize() {
     // A rotated CO session but no PartInit/PartFinal → the partition is
     // not `Initialized`, so the command is rejected at the lifecycle gate.
@@ -143,7 +144,7 @@ fn darc_tmk_gen_rejects_before_finalize() {
     ctx.expect_fw_reject(&req, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_rejected_on_default_psk() {
     // A CO session on the still-default PSK is rejected by the
     // dispatcher's default-PSK gate before the handler runs.

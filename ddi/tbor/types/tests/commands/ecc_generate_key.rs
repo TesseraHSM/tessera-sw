@@ -13,6 +13,7 @@
 //! [`ecc_sign`](super::ecc_sign) and [`ecdh_derive`](super::ecdh_derive)
 //! tests, which build on this command.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::wire_coord_len;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
@@ -101,7 +102,7 @@ fn generate(ctx: &TestCtx, session_id: u16, scope: u8, curve: u8) -> (Vec<u8>, V
 }
 
 /// Generates fresh, correctly sized keypairs on every supported NIST curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_all_curves() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -122,7 +123,7 @@ fn ecc_generate_key_all_curves() {
 }
 
 /// Allows Session-scoped generation before partition finalization on every supported curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_session_scope_before_finalize() {
     // Session-scoped keys only require the per-session masking key; the
     // partition's Ephemeral and Local masking keys need not exist yet.
@@ -135,7 +136,7 @@ fn ecc_generate_key_session_scope_before_finalize() {
 }
 
 /// Allows ECC key generation from an authenticated Crypto-User session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_allowed_on_crypto_user_session() {
     // Rotate away from the default CU PSK so the dispatcher's default-PSK
     // gate does not obscure the command's role authorization.
@@ -165,7 +166,7 @@ fn ecc_generate_key_allowed_on_crypto_user_session() {
 }
 
 /// Rejects SecurityDomain scope when its masking key is not provisioned.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_security_domain_scope_rejected() {
     // The SecurityDomain masking key is unavailable until CreateSD.
     let ctx = TestCtx::new();
@@ -184,7 +185,7 @@ fn ecc_generate_key_security_domain_scope_rejected() {
 }
 
 /// Rejects Ephemeral scope before partition finalization provisions its key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_ephemeral_scope_before_finalize_rejected() {
     // PartFinal provisions the Ephemeral and Local masking keys; until then,
     // ECC generation reports that the requested scope is unsupported.
@@ -204,7 +205,7 @@ fn ecc_generate_key_ephemeral_scope_before_finalize_rejected() {
 }
 
 /// Generates a well-formed keypair on every supported curve under every provisioned scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_scopes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -219,7 +220,7 @@ fn ecc_generate_key_scopes() {
 }
 
 /// Rejects curve discriminants outside the supported range.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_unknown_curve_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -241,7 +242,7 @@ fn ecc_generate_key_unknown_curve_rejected() {
 }
 
 /// Rejects an unknown masking-scope discriminant.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_unknown_scope_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -259,7 +260,7 @@ fn ecc_generate_key_unknown_scope_rejected() {
 }
 
 /// Rejects a mismatched `session_id` on every supported ECC curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_mismatched_session_id_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -285,7 +286,7 @@ fn ecc_generate_key_mismatched_session_id_rejected() {
 }
 
 /// Allows generation of a derive-capable ECC key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_derive_usage() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -305,7 +306,7 @@ fn ecc_generate_key_derive_usage() {
 }
 
 /// Allows a non-empty key label on every supported ECC curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_non_empty_label_all_curves() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -329,7 +330,7 @@ fn ecc_generate_key_non_empty_label_all_curves() {
 }
 
 /// Allows the maximum supported TBOR key-label length on every ECC curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_max_label_length_all_curves() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -353,7 +354,7 @@ fn ecc_generate_key_max_label_length_all_curves() {
 }
 
 /// Rejects ECC generation while the CO PSK is still the default.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_rejects_default_co_psk() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -373,7 +374,7 @@ fn ecc_generate_key_rejects_default_co_psk() {
 }
 
 /// Rejects Local scope before partition finalization provisions its key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_local_scope_before_finalize_rejected() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -391,7 +392,7 @@ fn ecc_generate_key_local_scope_before_finalize_rejected() {
 }
 
 /// Rejects combined SIGN and DERIVE usage.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_sign_and_derive_usage_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -409,7 +410,7 @@ fn ecc_generate_key_sign_and_derive_usage_rejected() {
 }
 
 /// Allows derive-capable generation on every supported ECC curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_derive_usage_all_curves() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -431,7 +432,7 @@ fn ecc_generate_key_derive_usage_all_curves() {
 }
 
 /// Allows the smallest non-empty key label.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_one_byte_label() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -452,7 +453,7 @@ fn ecc_generate_key_one_byte_label() {
 }
 
 /// Allows Session-scoped generation after closing and reopening the CO session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_session_scope_after_reopen() {
     let ctx = TestCtx::new();
     let session_a = finalized_co_session(&ctx);
@@ -474,7 +475,7 @@ fn ecc_generate_key_session_scope_after_reopen() {
 }
 
 /// Rejects ECC key generation on every supported curve after the session closes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_closed_session_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -498,7 +499,7 @@ fn ecc_generate_key_closed_session_rejected() {
 }
 
 /// Rejects a key label longer than the TBOR maximum.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_label_too_long_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -516,7 +517,7 @@ fn ecc_generate_key_label_too_long_rejected() {
 }
 
 /// Rejects an empty key-usage bitfield.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_zero_usage_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -534,7 +535,7 @@ fn ecc_generate_key_zero_usage_rejected() {
 }
 
 /// Rejects unsupported key-usage bits.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_unknown_usage_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -552,7 +553,7 @@ fn ecc_generate_key_unknown_usage_rejected() {
 }
 
 /// Rejects defined key usages that are not valid for ECC key generation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_known_invalid_usages_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -581,7 +582,7 @@ fn ecc_generate_key_known_invalid_usages_rejected() {
 }
 
 /// Allows DERIVE usage with non-empty and maximum-length labels on every curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_derive_usage_with_labels_all_curves() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -608,7 +609,7 @@ fn ecc_generate_key_derive_usage_with_labels_all_curves() {
 }
 
 /// Allows an arbitrary byte sequence as the key label.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_binary_label() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

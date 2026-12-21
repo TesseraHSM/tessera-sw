@@ -22,12 +22,19 @@ pub(super) fn import_and_verify(
     usage: DdiKeyUsage,
 ) {
     let properties = helper_key_properties(usage, DdiKeyAvailability::App);
-    let resp = helper_raw_key_import(dev, Some(session_id), raw_key, key_type, properties);
+    let resp = helper_raw_key_import(
+        dev,
+        Some(session_id),
+        Some(selected_api_rev()),
+        raw_key,
+        key_type,
+        properties,
+    );
 
     let resp = resp.unwrap().data;
     assert_ne!(resp.key_id, 0);
     assert!(!resp.masked_key.is_empty());
-    let stored = helper_get_priv_key(dev, Some(session_id), resp.key_id)
+    let stored = helper_get_priv_key(dev, Some(session_id), Some(selected_api_rev()), resp.key_id)
         .unwrap()
         .data;
     assert_eq!(stored.key_kind, normalized_key_type(key_type));
@@ -66,7 +73,14 @@ pub(super) fn expect_import_error(
 ) {
     let key = [0x5au8; 32];
     let properties = helper_key_properties(usage, availability);
-    let resp = helper_raw_key_import(dev, Some(session_id), &key, key_type, properties);
+    let resp = helper_raw_key_import(
+        dev,
+        Some(session_id),
+        Some(selected_api_rev()),
+        &key,
+        key_type,
+        properties,
+    );
     assert!(matches!(resp, Err(DdiError::DdiStatus(status)) if status == expected));
 }
 
@@ -81,6 +95,7 @@ pub(super) fn expect_rsa2k_import_error(
     let resp = helper_raw_key_import(
         dev,
         Some(session_id),
+        Some(selected_api_rev()),
         &key,
         DdiKeyType::Rsa2kPrivate,
         properties,

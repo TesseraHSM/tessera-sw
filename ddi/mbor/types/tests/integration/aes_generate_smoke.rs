@@ -18,7 +18,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_generate_smoke() {
     ddi_dev_test(
         common_setup,
@@ -36,7 +36,7 @@ fn test_aes_generate_smoke() {
                 let resp = helper_aes_generate(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_size,
                     key_props,
                 )
@@ -73,7 +73,7 @@ fn test_aes_generate_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_generate_no_session_smoke() {
     ddi_dev_test(
         common_setup,
@@ -84,7 +84,7 @@ fn test_aes_generate_no_session_smoke() {
             let err = helper_aes_generate(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             )

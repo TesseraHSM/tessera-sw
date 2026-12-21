@@ -10,7 +10,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_kbkdf() {
     ddi_dev_test(
         common_setup,
@@ -36,7 +36,7 @@ fn test_masked_key_secret_kbkdf() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_kbkdf_sha1() {
     ddi_dev_test(
         common_setup,
@@ -62,7 +62,7 @@ fn test_masked_key_secret_kbkdf_sha1() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_kbkdf_no_label() {
     ddi_dev_test(
         common_setup,
@@ -88,7 +88,7 @@ fn test_masked_key_secret_kbkdf_no_label() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_kbkdf_no_context() {
     ddi_dev_test(
         common_setup,
@@ -114,7 +114,7 @@ fn test_masked_key_secret_kbkdf_no_context() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_kbkdf_aes128() {
     ddi_dev_test(
         common_setup,
@@ -140,7 +140,7 @@ fn test_masked_key_secret_kbkdf_aes128() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_kbkdf_aes192() {
     ddi_dev_test(
         common_setup,
@@ -166,7 +166,7 @@ fn test_masked_key_secret_kbkdf_aes192() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_kbkdf_aes_gcm_secret256() {
     ddi_dev_test(
         common_setup,
@@ -201,7 +201,7 @@ fn test_masked_key_secret_kbkdf_aes_gcm_secret256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_kbkdf_aes_gcm_secret384() {
     ddi_dev_test(
         common_setup,
@@ -236,7 +236,7 @@ fn test_masked_key_secret_kbkdf_aes_gcm_secret384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_secret_kbkdf_aes_gcm_secret521() {
     ddi_dev_test(
         common_setup,
@@ -318,7 +318,7 @@ fn test_secret_kbkdf_helper(
     let resp = helper_kbkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id1,
         hash_algorithm,
         label,
@@ -343,7 +343,7 @@ fn test_secret_kbkdf_helper(
     let resp = helper_get_new_key_id_from_unmask(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         derived_key_id1,
         masked_key,
     );
@@ -355,7 +355,7 @@ fn test_secret_kbkdf_helper(
     let resp = helper_kbkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id2,
         hash_algorithm,
         label,
@@ -378,7 +378,7 @@ fn test_secret_kbkdf_helper(
     let resp = helper_aes_encrypt_decrypt(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         new_derived_key_id1,
         DdiAesOp::Encrypt,
         MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -392,7 +392,7 @@ fn test_secret_kbkdf_helper(
     let resp = helper_aes_encrypt_decrypt(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         derived_key_id2,
         DdiAesOp::Decrypt,
         resp.data.msg,
@@ -439,7 +439,7 @@ fn test_secret_kbkdf_aes_gcm_helper(
     let resp = helper_kbkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id1,
         hash_algorithm,
         label,
@@ -464,7 +464,7 @@ fn test_secret_kbkdf_aes_gcm_helper(
     let resp = helper_get_new_key_id_from_unmask(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         derived_key_id1,
         masked_key,
     );
@@ -477,7 +477,7 @@ fn test_secret_kbkdf_aes_gcm_helper(
     let resp = helper_kbkdf_derive(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         secret_key_id2,
         hash_algorithm,
         label,
