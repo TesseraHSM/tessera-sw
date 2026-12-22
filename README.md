@@ -120,6 +120,28 @@ persistence, and resiliency workflows remain legacy-only.
 **EX algorithm fixtures reset and finalize every discovered partition, including
 hardware partitions. Use only dedicated test partitions.**
 
+The MBOR and TBOR DDI tests read the same key. With an in-process socket
+server it also picks the simulated device: unset, `1_0` or `1_1` starts Uno,
+and `2_0` starts Duo. MBOR requests carry the selected revision, or 1.1 if
+unset; TBOR requests carry the device's own revision, 1.1 on Uno or 2.0 on
+Duo. Each DDI device test declares the revisions it runs at with the
+`test_with_tracing` test attribute, and at any other revision it prints why
+and is skipped (reported as passed):
+
+```rust
+#[test(api_rev_at_most(1, 1))] // every MBOR device test
+#[test(api_rev_at_least(1, 1))] // every TBOR device test
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))] // an MBOR test that needs 1.1
+```
+
+A skipped `#[should_panic]` test panics instead, so it still passes; it can't
+give `expected`. The MBOR test hooks tests need exactly 1.1. CI runs the
+MBOR tests unpinned (1.1), and the MBOR types tests also pinned to 1.0:
+
+```bash
+cargo xtask nextest --transport sock --api-rev 1_0 --package tsra_ddi_mbor_types
+```
+
 ## Linting and Formatting
 
 Before running any commands below, ensure you have finished the initial setup steps.

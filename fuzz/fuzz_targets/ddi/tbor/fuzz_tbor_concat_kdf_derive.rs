@@ -21,7 +21,6 @@ mod common;
 use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_fw_core_crypto_key_masking::aead;
@@ -346,15 +345,6 @@ fn expected_outcome(
     Ok(len)
 }
 
-/// Accept the predicted FW status, its numeric backend equivalent, or the
-/// socket ownership gate's session rejection. Other errors always panic.
-fn assert_rejection(err: &DdiError, expected: TborStatus) {
-    match err {
-        DdiError::DdiError(code) => assert_eq!(*code, expected.0, "wrong backend status"),
-        _ => assertions::assert_session_rejects(err, expected),
-    }
-}
-
 /// Run one bounded scenario with known fixture state and authenticated inputs.
 fn run(input: &FuzzInput<'_>, ctx: &TestCtx) {
     let scenario = Scenario::from_byte(input.scenario);
@@ -543,7 +533,9 @@ fn run(input: &FuzzInput<'_>, ctx: &TestCtx) {
             );
             assert!(resp.masked_key.len() <= CONCAT_MASKED_KEY_MAX_LEN);
         }
-        (Err(err), Err(status)) => assert_rejection(&err, status),
+        (Err(err), Err(status)) => {
+            assertions::assert_fw_rejects(&err, ctx.device_status(&req, status));
+        }
         (Ok(_), Err(_status)) => {
             panic!("invalid request succeeded unexpectedly")
         }

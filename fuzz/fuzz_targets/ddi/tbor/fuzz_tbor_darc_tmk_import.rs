@@ -417,7 +417,7 @@ fn mutate(
             let report = ctx
                 .key_report(&TborKeyReportReq {
                     session_id: req.session_id,
-                    masked_key: key.masked_key.to_vec(),
+                    masked_key: key.masked_key.clone(),
                     report_data: [0; KEY_REPORT_DATA_LEN],
                     auth_envelope: Vec::new(),
                 })
@@ -736,7 +736,7 @@ fn check(
         Expected::Reject(status) => {
             let err = result.expect_err("invalid import must fail");
             let status = ctx.device_status(&import.req, status);
-            assert_session_rejects(&err, status);
+            assert_fw_rejects(&err, status);
         }
         Expected::EncodeError => {
             assert!(

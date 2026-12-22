@@ -23,6 +23,15 @@ clients' concurrent sessions are unaffected. An operation against a session
 owned by a different connection fails with `TRANSPORT_SESSION_NOT_OWNED`
 rather than succeeding or corrupting that session.
 
+For TBOR, a session command on a connection with no sessions reports
+`TRANSPORT_SESSION_NOT_FOUND`; a mismatched allocation reports
+`TRANSPORT_SESSION_NOT_OWNED`. The client maps these to
+`DdiError::TborStatus(SessionNotFound)` and
+`DdiError::TborStatus(FileHandleSessionIdDoesNotMatch)`, matching the
+hardware TBOR backend. Duo secure/flush ownership rejections also use the
+typed TBOR error. Firmware authentication failures remain transport errors,
+not session-ownership errors. MBOR and bulk error mappings are unchanged.
+
 When a connection disconnects, only *its own* sessions are cleaned up (each is
 flush-closed), not the whole partition. An in-band `RequestFrame::Reset`
 (sent by `tsra_ddi_sock`'s client before each test, and available to any

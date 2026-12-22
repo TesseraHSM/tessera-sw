@@ -179,7 +179,7 @@ fn with_extra_extensions(cert: &[u8], signer: &TestKeyPair, extra: &[u8]) -> Vec
                     prefix.extend_from_slice(fields.tlv_bytes()?);
                 }
                 let extensions =
-                    ContextSpecific::<AnyRef>::decode_explicit(fields, TagNumber::N3)?.unwrap();
+                    ContextSpecific::<AnyRef<'_>>::decode_explicit(fields, TagNumber::N3)?.unwrap();
                 let mut extensions = extensions.value.value().to_vec();
                 extensions.extend_from_slice(extra);
                 let extensions = wrap(Tag::Sequence, &extensions);

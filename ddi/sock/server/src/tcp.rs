@@ -436,8 +436,8 @@ mod tests {
     fn assert_not_owned<R: TborOpReq>(device: &DdiSockDev, request: &R) {
         assert!(matches!(
             device.exec_op_tbor(revision(device), request, None, &mut None),
-            Err(DdiError::DdiStatus(
-                DdiStatus::FileHandleSessionIdDoesNotMatch
+            Err(DdiError::TborStatus(
+                TborStatus::FileHandleSessionIdDoesNotMatch
             ))
         ));
     }
@@ -885,6 +885,21 @@ mod tests {
             let foreign = DdiSock::default()
                 .open_dev(&endpoint)
                 .expect("foreign socket");
+            assert!(matches!(
+                foreign.exec_op_tbor(revision(&foreign), &pending.finish, None, &mut None),
+                Err(DdiError::TborStatus(TborStatus::SessionNotFound))
+            ));
+            let mut output = [0; 16];
+            assert!(matches!(
+                foreign.exec_op_tbor_oob(
+                    revision(&foreign),
+                    &pending.finish,
+                    &mut [TborOobItem::Out(&mut output)],
+                    &mut None,
+                ),
+                Err(DdiError::TborStatus(TborStatus::SessionNotFound))
+            ));
+            let foreign_session = open_init(&foreign, 1);
             assert_not_owned(&foreign, &pending.finish);
             pending.finish(&owner);
             assert_not_owned(
@@ -930,6 +945,7 @@ mod tests {
                     DdiStatus::FileHandleSessionIdDoesNotMatch
                 ))
             ));
+            foreign_session.close(&foreign);
             pending.close(&owner);
         });
     }
@@ -1439,8 +1455,8 @@ mod tests {
             device.flush_session(cu).expect("flush");
             assert!(matches!(
                 secure(&device, &cu_keys, cu, &close(cu), &mut []),
-                Err(DdiError::DdiStatus(
-                    DdiStatus::FileHandleSessionIdDoesNotMatch
+                Err(DdiError::TborStatus(
+                    TborStatus::FileHandleSessionIdDoesNotMatch
                 ))
             ));
 

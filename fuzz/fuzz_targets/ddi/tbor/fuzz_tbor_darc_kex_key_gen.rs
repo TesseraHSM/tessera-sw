@@ -262,8 +262,8 @@ fn assert_success(kem: u8, resp: &TborDarcKexKeyGenResp) {
     let curve = EccCurve::P384;
     let mut point = resp.pub_key.clone();
     let (x, y) = point.split_at_mut(curve.point_size());
-    x.reverse();
-    y.reverse();
+    dev_rev_in_place(x);
+    dev_rev_in_place(y);
     assert!(
         curve.coordinate_in_range(x) && curve.coordinate_in_range(y),
         "DarcKex public coordinates must be in the P-384 field"
@@ -274,7 +274,7 @@ fn assert_success(kem: u8, resp: &TborDarcKexKeyGenResp) {
     );
 }
 
-fuzz_target!(|input: FuzzInput| {
+fn run(input: FuzzInput) {
     common::common_fuzz_test(&|ctx: &TestCtx, _path: &str| {
         let (session, mut state) = prepare_fixture(ctx, &input);
         let (session_id, close_session) = input.request_session(state.session_id);
@@ -319,7 +319,7 @@ fuzz_target!(|input: FuzzInput| {
                 panic!("expected DarcKexKeyGen rejection {status:?}; {req:?}; {input:?}");
             }
             (Expected::Reject(status), Err(err)) => {
-                assert_session_rejects(&err, status);
+                assert_fw_rejects(&err, ctx.device_status(&req, status));
             }
         }
 
@@ -327,4 +327,8 @@ fuzz_target!(|input: FuzzInput| {
             session.close().expect("close DarcKexKeyGen session");
         }
     });
+}
+
+fuzz_target!(|input: FuzzInput| {
+    run(input);
 });

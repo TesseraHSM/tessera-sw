@@ -32,9 +32,15 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 #[cfg(feature = "test-args")]
+pub use test_args::ApiRevBound;
+#[cfg(feature = "test-args")]
+pub use test_args::DEFAULT_TEST_API_REV;
+#[cfg(feature = "test-args")]
 pub use test_args::TEST_ARGS_ENV;
 #[cfg(feature = "test-args")]
 pub use test_args::TestArgs;
+#[cfg(feature = "test-args")]
+pub use test_args::api_rev_gate;
 use tokio::io::AsyncRead;
 use tokio::io::AsyncReadExt;
 use tsra_ddi_mbor_types::DdiDecoder;
@@ -53,6 +59,7 @@ use tsra_ddi_sock_proto::RequestFrame;
 use tsra_ddi_sock_proto::Response;
 use tsra_ddi_sock_proto::ResponseFrame;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NEEDS_RENEGOTIATION;
+use tsra_ddi_sock_proto::TRANSPORT_SESSION_NOT_FOUND;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NOT_OWNED;
 use tsra_ddi_tbor_types::SessionControlKind;
 use tsra_fw_hsm_bulk::BLOCK_LEN;
@@ -272,6 +279,14 @@ impl ConnectionState {
             .iter()
             .any(|session| session.id == id && session.is_current(sessions))
     }
+
+    fn session_rejection(&self, op: u16) -> u32 {
+        if op == OP_TBOR && self.sessions.is_empty() {
+            TRANSPORT_SESSION_NOT_FOUND
+        } else {
+            TRANSPORT_SESSION_NOT_OWNED
+        }
+    }
 }
 
 impl Connection {
@@ -367,7 +382,7 @@ impl Connection {
                 let sessions = server.sessions.read().await;
                 if !state.owns_session(session_id, &sessions) {
                     return Ok(ResponseFrame::Submit(transport_error(
-                        TRANSPORT_SESSION_NOT_OWNED,
+                        state.session_rejection(op),
                     )));
                 }
                 if !(tbor_in_session && is_pending(&sessions, session_id)) {
@@ -386,7 +401,7 @@ impl Connection {
                 || tbor_reopen.is_some_and(|id| !state.owns_session(id, &sessions))
             {
                 return Ok(ResponseFrame::Submit(transport_error(
-                    TRANSPORT_SESSION_NOT_OWNED,
+                    state.session_rejection(op),
                 )));
             }
             let finish = tbor_in_session && is_pending(&sessions, session_id);

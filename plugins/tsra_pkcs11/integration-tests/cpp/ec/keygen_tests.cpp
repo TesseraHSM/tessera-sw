@@ -77,6 +77,8 @@ TEST_F(ec_keygen_public, malformed_request_is_reported_before_login_state)
     CK_OBJECT_HANDLE pub = 0;
     CK_OBJECT_HANDLE priv = 0;
     CK_ATTRIBUTE t[] = { { CKA_SIGN, &g_true, sizeof(g_true) } };
+    EXPECT_CKR(CKR_ARGUMENTS_BAD, p11()->C_GenerateKeyPair(s_, nullptr, t, 1, t, 1, &pub, &priv))
+        << "no mechanism";
     EXPECT_CKR(
         CKR_ARGUMENTS_BAD,
         p11()->C_GenerateKeyPair(s_, &g_ec_keygen, t, 1, t, 1, nullptr, &priv)

@@ -98,7 +98,7 @@ pub(super) async fn execute_submission(
         Ok(DuoOp::Tbor) if plain_close => {
             let mut sessions = server.sessions.write().await;
             if !state.owns_session(session_id, &sessions) {
-                return rejected(TRANSPORT_SESSION_NOT_OWNED);
+                return rejected(state.session_rejection(OP_TBOR));
             }
             let response = execute_frame(Arc::clone(&server), request).await;
             if let ResponseFrame::Submit(response) = &response

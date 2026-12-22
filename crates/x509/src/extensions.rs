@@ -81,8 +81,9 @@ impl X509Certificate {
                 if tbs.is_finished() {
                     return Ok(None);
                 }
-                let extensions = ContextSpecific::<AnyRef>::decode_explicit(tbs, TagNumber::N3)?
-                    .ok_or_else(|| tbs.error(der::ErrorKind::Failed))?;
+                let extensions =
+                    ContextSpecific::<AnyRef<'_>>::decode_explicit(tbs, TagNumber::N3)?
+                        .ok_or_else(|| tbs.error(der::ErrorKind::Failed))?;
                 extensions.value.sequence(|extensions| {
                     let mut seen = Vec::new();
                     let mut found = None;

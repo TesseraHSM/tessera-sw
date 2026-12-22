@@ -38,3 +38,6 @@ hpke = { features = [
 ], workspace = true }
 tokio = { features = ["macros", "rt"], workspace = true }
 tsra_fw_hsm_pal_std_uno.workspace = true
+
+[lints]
+workspace = true

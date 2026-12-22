@@ -11,7 +11,6 @@ use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
-use tsra_ddi_tbor_test_harness::assertions::assert_session_rejects;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -23,7 +22,7 @@ enum TestAppOps {
     CloseSession(u16),
 }
 
-fuzz_target!(|ops: Vec<TestAppOps>| {
+fn run(ops: Vec<TestAppOps>) {
     common::common_fuzz_test(&|ctx: &TestCtx, path: &str| {
         let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
         let mut file_handles = Vec::new();
@@ -88,7 +87,12 @@ fuzz_target!(|ops: Vec<TestAppOps>| {
                         let error = secondary
                             .session_close(pending_session_id)
                             .expect_err("SessionClose on a failed handshake should fail");
-                        assert_session_rejects(&error, TborStatus::SessionNotFound);
+                        let expected = if secondary.is_duo() {
+                            TborStatus::SessionNotFound
+                        } else {
+                            TborStatus::SessionTransportError
+                        };
+                        assert_fw_rejects(&error, expected);
                     }
                 }
                 TestAppOps::CloseSession(session_id) => {
@@ -100,10 +104,7 @@ fuzz_target!(|ops: Vec<TestAppOps>| {
                             let error = result.expect_err(
                                 "SessionClose for a different session ID should be rejected",
                             );
-                            assert_session_rejects(
-                                &error,
-                                TborStatus::FileHandleSessionIdDoesNotMatch,
-                            );
+                            assert_fw_rejects(&error, TborStatus::FileHandleSessionIdDoesNotMatch);
                             file_handle
                                 .session_close(opened_session_id)
                                 .expect("closing the tracked session should succeed");
@@ -122,4 +123,6 @@ fuzz_target!(|ops: Vec<TestAppOps>| {
         ctx.session_close(session.session_id)
             .expect("closing the bootstrap session should succeed");
     });
-});
+}
+
+fuzz_target!(|ops: Vec<TestAppOps>| run(ops));

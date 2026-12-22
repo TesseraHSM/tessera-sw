@@ -42,6 +42,7 @@ mod mldsa;
 
 use std::sync::Barrier;
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
@@ -80,7 +81,7 @@ const PART_STATE_INITIALIZED: u8 = 5;
 /// the deterministic CSR subject. Each read regenerates the leaf (so its
 /// DER / thumbprint change) but the single-cert chain still validates to
 /// the PTA/POTA anchors every time.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn slot2_pid_cert_after_finalization() {
     let ctx = TestCtx::new();
     // Slot 2 is empty until the partition is finalized.
@@ -161,7 +162,7 @@ fn slot2_pid_cert_after_finalization() {
 /// (`serial[0] = (serial[0] & 0x3f) | 0x40`). A real SHA-1 digest is never
 /// zero, so the serial must carry entropy beyond the masked leading byte.
 /// This guards against a degenerate all-zero serial.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn slot2_pid_cert_serial_is_not_all_zeros() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -206,7 +207,7 @@ fn slot2_pid_cert_serial_is_not_all_zeros() {
 /// generated DER and asserts that empty encoding so a future template edit
 /// cannot silently reintroduce the invalid `cA=false` + `pathLenConstraint`
 /// combination.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn slot2_pid_cert_basic_constraints_has_no_path_len() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -399,7 +400,7 @@ fn finalize(
 /// Happy path: `PartInit` then a first-instantiation `PartFinal`
 /// (no prior backup) with a valid POTA-anchored PTA chain returns a
 /// `local_mk_backup` of the pinned length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_smoke_roundtrip() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -425,7 +426,7 @@ fn part_final_smoke_roundtrip() {
 /// accepted on a second device that re-initializes with the same machine
 /// seed/owner.  The PTA key is derived deterministically from the seed +
 /// policy, so the same chain re-validates on the second device.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_restore_prev_backup() {
     let pota = CaKey::generate();
     let policy = part_policy_with_pota(&pota.raw_pub());
@@ -463,7 +464,7 @@ fn part_final_restore_prev_backup() {
 /// A tampered `prev_local_mk_backup` must be rejected: flipping a byte in
 /// the tag-bound metadata makes the re-derived `PartLocalBMK` unmask fail
 /// the AEAD tag check, so restore must error rather than mint blindly.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_reject_tampered_backup() {
     let pota = CaKey::generate();
     let policy = part_policy_with_pota(&pota.raw_pub());
@@ -496,7 +497,7 @@ fn part_final_reject_tampered_backup() {
 /// `PartFinal` before `PartInit` must be rejected: the partition is not
 /// in the `Initializing` lifecycle state.  This gate fires before the
 /// cert-chain walk, so no chain is supplied.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_reject_wrong_state() {
     let ctx = TestCtx::new();
 
@@ -510,7 +511,7 @@ fn part_final_reject_wrong_state() {
 /// `PartFinal` re-supplying a policy that does not match the one bound at
 /// `PartInit` must be rejected (`SHA-384(part_policy) != policy_hash`).
 /// This gate fires before the cert-chain walk, so no chain is supplied.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_reject_policy_mismatch() {
     let ctx = TestCtx::new();
 
@@ -536,7 +537,7 @@ fn part_final_reject_policy_mismatch() {
 /// enable gate includes `Initialized`).  Before that fix any
 /// post-finalize command — here `PartInfo` — was silently dropped as a
 /// "disabled partition".
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_partition_serves_io_when_initialized() {
     use tsra_ddi_tbor_types::TborPartInfoReq;
 
@@ -568,7 +569,7 @@ fn part_final_partition_serves_io_when_initialized() {
 /// different machine seed must return
 /// [`TborStatus::AesGcmDecryptTagDoesNotMatch`], preserve the new
 /// identity in `Initializing`, and still allow a fresh `PartFinal`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_rejects_backup_from_different_mach_seed() {
     let ctx = TestCtx::new();
     let fixture = PotaFixture::generate();
@@ -634,7 +635,7 @@ fn part_final_rejects_backup_from_different_mach_seed() {
 /// [`TborStatus::InvalidPermissions`] without changing the partition
 /// identity or `Initializing` state. A subsequent CO session must be
 /// able to retry the same finalization and reach `Initialized`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_rejects_cu_and_allows_co_retry() {
     let ctx = TestCtx::new();
     let fixture = PotaFixture::generate();
@@ -670,7 +671,7 @@ fn part_final_rejects_cu_and_allows_co_retry() {
 /// the partition is already `Initialized` must return
 /// [`TborStatus::InvalidArg`], preserve the partition identity and
 /// state, and leave the partition usable after reopening a CO session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_rejects_second_finalize() {
     let ctx = TestCtx::new();
     let fixture = PotaFixture::generate();
@@ -712,7 +713,7 @@ fn part_final_rejects_second_finalize() {
 /// claim that motivated removing `PartFinalTransaction`: the command holds no
 /// cross-request state, so the write-once behaviour comes from the partition's
 /// lifecycle byte rather than from any in-FSM flag.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_multi_threaded_single_winner() {
     const THREAD_COUNT: usize = 16;
 
@@ -778,7 +779,7 @@ fn part_final_multi_threaded_single_winner() {
 /// A previous LocalMK backup shorter than the wire-pinned masked-envelope
 /// length must be rejected without advancing the partition out of
 /// `Initializing`. A fresh PartFinal must still succeed afterward.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_rejects_truncated_backup_and_allows_retry() {
     let ctx = TestCtx::new();
     let fixture = PotaFixture::generate();
@@ -819,7 +820,7 @@ fn part_final_rejects_truncated_backup_and_allows_retry() {
 
 /// A previous LocalMK backup longer than the wire-pinned masked-envelope
 /// length must be rejected without mutating PartInit state.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_rejects_oversized_backup_and_allows_retry() {
     let ctx = TestCtx::new();
     let fixture = PotaFixture::generate();
@@ -861,7 +862,7 @@ fn part_final_rejects_oversized_backup_and_allows_retry() {
 /// A failed restore must be atomic: rejecting a corrupted previous backup
 /// must leave the partition in `Initializing`, preserve its identity, and
 /// allow the genuine backup to be retried successfully.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_tampered_backup_failure_allows_valid_backup_retry() {
     let pota = CaKey::generate();
     let policy = part_policy_with_pota(&pota.raw_pub());
@@ -920,7 +921,7 @@ fn part_final_tampered_backup_failure_allows_valid_backup_retry() {
 
 /// Separate fresh PartFinal operations must produce full-sized backup
 /// envelopes and must not deterministically reuse the same masked envelope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_fresh_devices_produce_distinct_backup_envelopes() {
     let fixture = PotaFixture::generate();
     let seed = mach_seed();
@@ -955,7 +956,7 @@ fn part_final_fresh_devices_produce_distinct_backup_envelopes() {
 /// PartInit state is partition-scoped rather than session-scoped. Closing the
 /// CO session that issued PartInit and opening a new CO session must not lose
 /// the pending provisioning state; PartFinal must still succeed.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_succeeds_after_co_session_reopen() {
     let ctx = TestCtx::new();
     let fixture = PotaFixture::generate();
@@ -1000,7 +1001,7 @@ fn part_final_succeeds_after_co_session_reopen() {
 /// Once PartInit has succeeded, PartFinal still requires a usable PTA chain.
 /// Supplying no certificates must fail without consuming the lifecycle
 /// transition, and a subsequent call with the valid chain must succeed.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_rejects_empty_chain_and_allows_retry() {
     let ctx = TestCtx::new();
     let fixture = PotaFixture::generate();
@@ -1038,7 +1039,7 @@ fn part_final_rejects_empty_chain_and_allows_retry() {
 /// Rejecting a mismatched PartPolicy must be side-effect free. The partition
 /// must remain in `Initializing` with the same identity, and retrying
 /// PartFinal with the policy bound by PartInit must succeed.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_policy_mismatch_preserves_state_and_allows_retry() {
     let ctx = TestCtx::new();
     let fixture = PotaFixture::generate();

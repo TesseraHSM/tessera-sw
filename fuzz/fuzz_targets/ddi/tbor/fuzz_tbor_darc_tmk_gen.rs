@@ -11,6 +11,7 @@
 //! sessions. Inconsistent SD provisioning and PAL fault injection are out of scope.
 
 #![no_main]
+#![allow(clippy::unwrap_used)]
 
 #[path = "../../common.rs"]
 mod common;
@@ -310,7 +311,7 @@ fuzz_target!(|input: FuzzInput| {
             }
             (Expected::Reject(status), Err(err)) => {
                 let status = ctx.device_status(&req, status);
-                assert_session_rejects(&err, status);
+                assert_fw_rejects(&err, status);
             }
         }
 

@@ -20,6 +20,8 @@
 //! Cross-test isolation comes from `open_dev`'s NSSR; no
 //! per-test cleanup is required.
 
+use test_with_tracing::test;
+use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::CO_PSK_ID as CO;
@@ -27,7 +29,7 @@ use tsra_ddi_tbor_test_harness::CU_PSK_ID as CU;
 use tsra_ddi_tbor_types::TborSessionClosePlainReq;
 use tsra_ddi_tbor_types::TborStatus;
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_close_plaintext_rejects_active_and_pending() {
     let ctx = TestCtx::new();
     let pending = ctx
@@ -44,7 +46,7 @@ fn session_close_plaintext_rejects_active_and_pending() {
         .expect("protected close");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_close_plaintext_after_migration_cannot_close_reused_active_slot() {
     let ctx = TestCtx::new();
     let pending = ctx
@@ -70,7 +72,7 @@ fn session_close_plaintext_after_migration_cannot_close_reused_active_slot() {
 // Happy paths — close an Active session
 // ---------------------------------------------------------------------------
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_close_cu_plaintext_active() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -79,7 +81,7 @@ fn session_close_cu_plaintext_active() {
     session.close().expect("close active CU session");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_close_co_authenticated_active() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -93,7 +95,7 @@ fn session_close_co_authenticated_active() {
 // of `SessionGuard` because no Finish is ever performed.
 // ---------------------------------------------------------------------------
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_close_pending_slot() {
     let ctx = TestCtx::new();
     let pending = ctx
@@ -108,16 +110,16 @@ fn session_close_pending_slot() {
 // own the close-call shape (no real session vs. intentional double-close).
 // ---------------------------------------------------------------------------
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_close_unknown_id() {
     let ctx = TestCtx::new();
     let err = ctx
         .session_close(0xFFFF)
         .expect_err("close of unknown id must fail");
-    ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+    assert_fw_rejects(&err, TborStatus::SessionNotFound);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_close_double_close() {
     let ctx = TestCtx::new();
     // Take the `SessionHandshake` out of the guard via `.close()` so
@@ -131,14 +133,14 @@ fn session_close_double_close() {
     let err = ctx
         .session_close(session_id)
         .expect_err("second close against the same id must fail");
-    ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+    assert_fw_rejects(&err, TborStatus::SessionNotFound);
 }
 
 // ---------------------------------------------------------------------------
 // Close releases the slot for a subsequent open
 // ---------------------------------------------------------------------------
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn session_close_then_reopen() {
     let ctx = TestCtx::new();
     let first = ctx

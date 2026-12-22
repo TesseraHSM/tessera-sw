@@ -76,6 +76,7 @@ struct FpIdentity {
 /// `#[used]` and `#[no_mangle]` keep it in the binary: nothing references
 /// it at link time, so it would otherwise be dropped, and the patch step
 /// would find no magic.
+#[allow(unsafe_code)]
 #[used]
 #[no_mangle]
 static FP_IDENTITY: FpIdentity = FpIdentity {
@@ -97,6 +98,7 @@ extern "C" {
 /// -- but without a PAC cortex-m-rt reserves all 240 entries, 960 bytes of
 /// a 32 KB iTCM. With its `device` feature it leaves the table to the app,
 /// and its link script insists on at least one entry.
+#[allow(unsafe_code)]
 #[used]
 #[no_mangle]
 #[link_section = ".vector_table.interrupts"]
@@ -104,9 +106,11 @@ static __INTERRUPTS: [unsafe extern "C" fn(); 1] = [DefaultHandler];
 
 /// Read the patched core id, or `None` if the image was never patched or
 /// carries a nonsensical value.
+#[allow(unsafe_code)]
 fn read_core_id() -> Option<u8> {
     // Volatile: `FP_IDENTITY` is an immutable static, so a plain read would
     // be constant-folded to the pre-patch value and the patch ignored.
+    // SAFETY: core_id is an initialized byte in a static patched before firmware execution.
     let id = unsafe { core::ptr::read_volatile(addr_of!(FP_IDENTITY.core_id)) };
     (id < FP_CORES).then_some(id)
 }
@@ -163,6 +167,7 @@ static TICKS: AtomicU32 = AtomicU32::new(0);
 
 /// Cycles since the counter [`mailbox::cyc_init`] started; wraps every
 /// 5.7 s, so only differences of less than that mean anything.
+#[allow(unsafe_code)]
 fn cycles() -> u32 {
     // SAFETY: DWT_CYCCNT, a read-only use of a core peripheral register.
     unsafe { core::ptr::read_volatile(0xE000_1004 as *const u32) }
@@ -181,6 +186,7 @@ fn cycles() -> u32 {
 /// The heartbeat is written between requests, so it tracks the loop's
 /// forward progress rather than any single workload; no request comes
 /// close to the SP's one-second poll.
+#[allow(unsafe_code)]
 fn serve(core_id: u8) -> ! {
     // Publish a marker immediately so a core that never gets here is
     // distinguishable from one that does but sees nothing.
@@ -304,16 +310,16 @@ fn service(lane: u8, req: &mailbox::Request) {
 /// The two 32-byte seed fields carry `d` and `z`. The decapsulation key
 /// travels back to the HSM, which masks it alongside the seeds so
 /// decapsulation never has to re-derive it.
+#[allow(unsafe_code)]
 #[inline(never)]
 fn service_mlkem_keygen(lane: u8, req: &mailbox::Request, variant: pqc_ml::MlKemVariant) {
     let ek_len = variant.pk_size();
     let dk_len = variant.sk_size();
 
     // Both cleared through `fast_zero` rather than the array initialiser.
-    //
-    // SAFETY: written in full by `fast_zero` before any read.
     let mut scratch = core::mem::MaybeUninit::<Align4<KEM_DK_LEN>>::uninit();
     let mut ek = core::mem::MaybeUninit::<Align4<MAX_MLKEM_PK_LEN>>::uninit();
+    // SAFETY: Both word-aligned local buffers are fully zeroed before creating initialized references.
     let (scratch, ek) = unsafe {
         fast_zero(
             scratch.as_mut_ptr().cast(),
@@ -585,6 +591,7 @@ const SHAKE_STACK_SCRUB: usize = 2048;
 /// stack pointer without clearing them, and spilled registers can hold
 /// message-derived values. Called from the frame that called
 /// [`service_shake`], so this frame spans the same stack.
+#[allow(unsafe_code)]
 #[inline(never)]
 fn scrub_shake_stack() {
     let mut scratch = core::mem::MaybeUninit::<[u32; SHAKE_STACK_SCRUB / 4]>::uninit();
@@ -610,6 +617,7 @@ fn scrub_shake_stack() {
 ///
 /// # Safety
 /// `p` must be valid for `n` writes and word aligned.
+#[allow(unsafe_code)]
 unsafe fn fast_zero(p: *mut u8, n: usize) {
     let mut q = p;
     let mut left = n;
@@ -618,24 +626,30 @@ unsafe fn fast_zero(p: *mut u8, n: usize) {
     {
         let bursts = left / 32;
         if bursts != 0 {
-            core::arch::asm!(
-                "2:",
-                "stmia {d}!, {{r0, r1, r2, r3, r4, r5, r8, r9}}",
-                "subs  {n}, {n}, #1",
-                "bne   2b",
-                d = inout(reg) q,
-                n = inout(reg) bursts => _,
-                in("r0") 0, in("r1") 0, in("r2") 0, in("r3") 0,
-                in("r4") 0, in("r5") 0, in("r8") 0, in("r9") 0,
-                options(nostack),
-            );
+            // SAFETY: The caller provides word-aligned writable memory covering all nonzero 32-byte bursts.
+            unsafe {
+                core::arch::asm!(
+                    "2:",
+                    "stmia {d}!, {{r0, r1, r2, r3, r4, r5, r8, r9}}",
+                    "subs  {n}, {n}, #1",
+                    "bne   2b",
+                    d = inout(reg) q,
+                    n = inout(reg) bursts => _,
+                    in("r0") 0, in("r1") 0, in("r2") 0, in("r3") 0,
+                    in("r4") 0, in("r5") 0, in("r8") 0, in("r9") 0,
+                    options(nostack),
+                )
+            };
             left -= bursts * 32;
         }
     }
 
     while left != 0 {
-        core::ptr::write_volatile(q, 0);
-        q = q.add(1);
+        // SAFETY: q stays within the caller's writable n-byte region, advancing at most one byte past its end.
+        unsafe {
+            core::ptr::write_volatile(q, 0);
+            q = q.add(1);
+        }
         left -= 1;
     }
 }
@@ -655,14 +669,15 @@ fn mlkem_variant(key_kind: u32) -> Option<pqc_ml::MlKemVariant> {
 }
 
 /// Derive a key pair from the supplied seed, publishing the public key.
+#[allow(unsafe_code)]
 #[inline(never)]
 fn service_keygen(lane: u8, req: &mailbox::Request, variant: pqc_ml::MlDsaVariant) {
     let params = variant.params();
     let pk_len = params.pk_bytes();
     let sk_len = params.sk_bytes();
 
-    // SAFETY: written in full by `fast_zero` before any read.
     let mut work = core::mem::MaybeUninit::<[[i32; 256]; pqc_ml::DSA_WORK_POLYS_SHORT]>::uninit();
+    // SAFETY: The word-aligned local array is fully zeroed before creating an initialized reference.
     let work = unsafe {
         fast_zero(
             work.as_mut_ptr().cast(),
@@ -687,8 +702,8 @@ fn service_keygen(lane: u8, req: &mailbox::Request, variant: pqc_ml::MlDsaVarian
         return;
     };
 
-    // SAFETY: written in full by `fast_zero` before any read.
     let mut pk_buf = core::mem::MaybeUninit::<Align4<DSA_PK_LEN>>::uninit();
+    // SAFETY: The word-aligned local buffer is fully zeroed before creating an initialized reference.
     let pk_buf = unsafe {
         fast_zero(
             pk_buf.as_mut_ptr().cast(),
@@ -808,6 +823,7 @@ fn wipe_slot(lane: u8, offset: usize, len: usize) {
 /// because signing already needs a buffer of exactly that shape to hold the
 /// mask stream between the commitment and z passes. The key is then read
 /// where it lies, and this core never takes a copy of it to wipe.
+#[allow(unsafe_code)]
 #[inline(never)]
 fn service_sign(lane: u8, req: &mailbox::Request, variant: pqc_ml::MlDsaVariant) {
     let params = variant.params();
@@ -817,10 +833,9 @@ fn service_sign(lane: u8, req: &mailbox::Request, variant: pqc_ml::MlDsaVariant)
     // Cleared through `fast_zero` rather than the array initialiser: the
     // compiler's `memset` costs about 20 K cycles on these 25 KB, ahead of
     // any crypto.
-    //
-    // SAFETY: both are written in full by `fast_zero` before any read.
     let mut work = core::mem::MaybeUninit::<pqc_ml::DsaWorkBuf>::uninit();
     let mut sig_buf = core::mem::MaybeUninit::<Align4<DSA_SIG_LEN>>::uninit();
+    // SAFETY: Both word-aligned local buffers are fully zeroed before creating initialized references.
     let (work, sig_buf) = unsafe {
         fast_zero(
             work.as_mut_ptr().cast(),
@@ -906,6 +921,7 @@ fn dsa_msg(lane: u8, req: &mailbox::Request) -> Option<&'static [u8]> {
 /// turns into `MlDsaVerifyFailed`. It is an ordinary outcome, not a fault:
 /// the distinction matters because a caller who ignored the result must not
 /// be able to treat an invalid signature as valid.
+#[allow(unsafe_code)]
 #[inline(never)]
 fn service_verify(lane: u8, req: &mailbox::Request, variant: pqc_ml::MlDsaVariant) {
     let params = variant.params();
@@ -941,12 +957,9 @@ fn service_verify(lane: u8, req: &mailbox::Request, variant: pqc_ml::MlDsaVarian
     // place. Neither staging buffer is otherwise in use during a verify.
     //
     // Word aligned so `mailbox::stage` can burst rather than fall back.
-    //
-    // SAFETY: as elsewhere, one operation in flight per core.
-    // SAFETY: all three are written in full by `fast_zero` before any read;
-    // see it for why the array initialiser is not used.
     let mut pk_buf = core::mem::MaybeUninit::<Align4<DSA_PK_LEN>>::uninit();
     let mut sig_buf = core::mem::MaybeUninit::<Align4<DSA_SIG_LEN>>::uninit();
+    // SAFETY: Both word-aligned local buffers are fully zeroed before creating initialized references.
     let (sig_buf, pk_buf) = unsafe {
         fast_zero(
             sig_buf.as_mut_ptr().cast(),
@@ -971,10 +984,8 @@ fn service_verify(lane: u8, req: &mailbox::Request, variant: pqc_ml::MlDsaVarian
     let pk = &mut pk_buf[..params.pk_bytes()];
     mailbox::stage(sig, sig_src);
 
-    // SAFETY: see `service_keygen` -- one operation in flight per core, so
-    // the scratch cannot be aliased.
-    // SAFETY: written in full by `fast_zero` before any read.
     let mut work = core::mem::MaybeUninit::<[[i32; 256]; pqc_ml::DSA_WORK_POLYS_SHORT]>::uninit();
+    // SAFETY: The word-aligned local array is fully zeroed before creating an initialized reference.
     let work = unsafe {
         fast_zero(
             work.as_mut_ptr().cast(),
@@ -1072,6 +1083,7 @@ fn mldsa_variant(key_kind: u32) -> Option<pqc_ml::MlDsaVariant> {
     }
 }
 
+#[allow(unsafe_code)]
 #[cortex_m_rt::entry]
 fn main() -> ! {
     // Establish identity before anything else. A core that cannot -- an

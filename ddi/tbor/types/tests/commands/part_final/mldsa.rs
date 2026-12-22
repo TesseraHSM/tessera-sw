@@ -8,6 +8,7 @@
 //! PTA must finalize, and the PartOwner slot (2) then serves the PID leaf
 //! in the PTA's bank only.
 
+use test_with_tracing::test;
 use tsra_crypto::ImportableKey;
 use tsra_crypto::MlDsaAlgo;
 use tsra_crypto::MlDsaPublicKey;
@@ -117,7 +118,7 @@ fn assert_mldsa_pid_leaf(ctx: &TestCtx, chain: &PtaChain, pta_pub: &[u8]) {
 }
 
 /// ML-DSA-87 POTA → ML-DSA-87 PTA finalizes and serves an ML-DSA PID leaf.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_mldsa_pota_mldsa_pta() {
     let ctx = TestCtx::new();
     let pota = AnyPotaFixture::new(AnchorKey::mldsa87(&[7; 32]));
@@ -132,7 +133,7 @@ fn part_final_mldsa_pota_mldsa_pta() {
 
 /// P-384 POTA → ML-DSA-87 PTA: the POTA algorithm is independent of
 /// `pta_alg`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_ecc_pota_mldsa_pta() {
     let ctx = TestCtx::new();
     let pota = AnyPotaFixture::new(AnchorKey::p384());
@@ -146,7 +147,7 @@ fn part_final_ecc_pota_mldsa_pta() {
 }
 
 /// ML-DSA-87 POTA → P-384 PTA finalizes and serves the ECC PID leaf only.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_mldsa_pota_ecc_pta() {
     let ctx = TestCtx::new();
     let pota = AnyPotaFixture::new(AnchorKey::mldsa87(&[7; 32]));
@@ -170,7 +171,7 @@ fn part_final_mldsa_pota_ecc_pta() {
 
 /// An ML-DSA PTA chain certifying a different ML-DSA-87 key than the
 /// partition PTA is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_mldsa_reject_pta_mismatch() {
     let ctx = TestCtx::new();
     let pota = AnyPotaFixture::new(AnchorKey::mldsa87(&[7; 32]));
@@ -186,7 +187,7 @@ fn part_final_mldsa_reject_pta_mismatch() {
 
 /// A chain certifying a PTA key of the other algorithm than the policy
 /// `pta_alg` is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_mldsa_reject_wrong_alg_pta() {
     let ctx = TestCtx::new();
     let pota = AnyPotaFixture::new(AnchorKey::p384());
@@ -201,7 +202,7 @@ fn part_final_mldsa_reject_wrong_alg_pta() {
 }
 
 /// An ML-DSA chain not anchored to the policy POTA is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_mldsa_reject_unanchored_chain() {
     let ctx = TestCtx::new();
     let pota = AnyPotaFixture::new(AnchorKey::mldsa87(&[7; 32]));

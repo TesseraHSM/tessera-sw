@@ -61,7 +61,7 @@ pub fn fuzz_ddi_ecdh_key_exchange(input: FuzzInput) {
     };
 
     let mut cmdreq_data = input.cmdreq_data;
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    let rev = Some(fuzz_api_rev());
     let mut priv_key_id = cmdreq_data.priv_key_id;
 
     let key_props = helper_key_properties(DdiKeyUsage::Derive, input.key_availability);

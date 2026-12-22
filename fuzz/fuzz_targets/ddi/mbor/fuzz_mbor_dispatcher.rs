@@ -28,7 +28,7 @@ fn header(op: DdiOp, sess_id: Option<u16>) -> DdiReqHdr {
     DdiReqHdr {
         op,
         sess_id,
-        rev: Some(DdiApiRev { major: 1, minor: 0 }),
+        rev: Some(common::fuzz_api_rev()),
     }
 }
 

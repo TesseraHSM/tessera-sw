@@ -292,10 +292,10 @@ impl DdiRespSessionId for DdiGetRngCmdResp {
     }
 }
 
-pub(crate) fn test_action_header(session_id: Option<u16>) -> DdiReqHdr {
+pub(crate) fn test_action_header(session_id: Option<u16>, rev: Option<DdiApiRev>) -> DdiReqHdr {
     DdiReqHdr {
         op: DDI_OP_TEST_ACTION,
         sess_id: session_id,
-        rev: Some(DdiApiRev { major: 1, minor: 0 }),
+        rev,
     }
 }

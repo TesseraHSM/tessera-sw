@@ -641,7 +641,9 @@ impl StdHsmPal {
     }
 
     /// Check that partition `pid` has a live identity to certify.
+    #[allow(unsafe_code)]
     fn check_leaf_state(&self, pid: u8) -> HsmResult<()> {
+        // SAFETY: single-threaded Embassy access; this check does not await.
         let table = unsafe { &*self.part_table.get() };
         let entry = table
             .entries
@@ -655,12 +657,14 @@ impl StdHsmPal {
     }
 
     /// Ensure the partition's leaf cert for `bank` is cached and return it.
+    #[allow(unsafe_code)]
     async fn bank_leaf_cert(&self, pid: u8, bank: HsmCertBank) -> HsmResult<&[u8]> {
         if bank == HsmCertBank::MlDsa {
             self.ensure_mldsa_leaf_cert(pid).await?;
         } else {
             self.ensure_leaf_cert(pid).await?;
         }
+        // SAFETY: leaf generation has completed; reading the cache does not await.
         let table = unsafe { &*self.part_table.get() };
         let entry = &table.entries[pid as usize];
         Ok(if bank == HsmCertBank::MlDsa {
@@ -671,9 +675,11 @@ impl StdHsmPal {
     }
 
     /// Ensure the partition's ML-DSA-87 leaf cert is cached.
+    #[allow(unsafe_code)]
     async fn ensure_mldsa_leaf_cert(&self, pid: u8) -> HsmResult<()> {
         self.check_leaf_state(pid)?;
         let seed = {
+            // SAFETY: this table borrow ends before key expansion or signing awaits.
             let table = unsafe { &*self.part_table.get() };
             let entry = &table.entries[pid as usize];
             if !entry.mldsa_leaf_cert.is_empty() {
@@ -708,15 +714,18 @@ impl StdHsmPal {
             .mldsa_certify(&tbs, &kp.pk, &store.mldsa.alias_sk)
             .await?;
 
+        // SAFETY: earlier borrows have ended; this cache update does not await.
         let table = unsafe { &mut *self.part_table.get() };
         table.entries[pid as usize].mldsa_leaf_cert = cert;
         Ok(())
     }
 
     /// Ensure the partition's leaf cert is cached.
+    #[allow(unsafe_code)]
     async fn ensure_leaf_cert(&self, pid: u8) -> HsmResult<()> {
         self.check_leaf_state(pid)?;
         {
+            // SAFETY: single-threaded Embassy access; this borrow ends before any await.
             let table = unsafe { &*self.part_table.get() };
             if table.entries[pid as usize].leaf_cert_len > 0 {
                 return Ok(());
@@ -724,6 +733,8 @@ impl StdHsmPal {
         }
 
         let public_key = {
+            // SAFETY: single-threaded Embassy access; the key is owned and this
+            // table borrow ends before any await.
             let table = unsafe { &*self.part_table.get() };
             let entry = &table.entries[pid as usize];
             let key_id = entry.id_key_id.ok_or(HsmError::PartPropNotFound)?;
@@ -778,6 +789,8 @@ impl StdHsmPal {
             .await?;
 
         // Build final cert and cache.
+        // SAFETY: earlier table borrows have ended, and this single-threaded
+        // cache update does not await or otherwise interleave with table access.
         let table = unsafe { &mut *self.part_table.get() };
         let entry = &mut table.entries[pid as usize];
         let len = cert_builder::build_leaf_cert(&params, &r, &s, &mut entry.leaf_cert)
@@ -787,6 +800,7 @@ impl StdHsmPal {
     }
 
     /// Get mutable reference to cert store (for init).
+    #[allow(unsafe_code)]
     #[allow(clippy::mut_from_ref)]
     fn cert_store_mut(&self) -> &mut SharedCertStore {
         // SAFETY: only called during init, single-threaded.
@@ -794,6 +808,7 @@ impl StdHsmPal {
     }
 
     /// Get immutable reference to cert store.
+    #[allow(unsafe_code)]
     fn cert_store(&self) -> &SharedCertStore {
         // SAFETY: single-threaded Embassy executor.
         unsafe { &*self.cert_store.get() }
@@ -805,6 +820,8 @@ impl StdHsmPal {
 // ---------------------------------------------------------------------------
 
 impl HsmCertStore for StdHsmPal {
+    #[allow(unsafe_code)]
+    #[allow(clippy::unwrap_used)]
     async fn get_cert_chain_info(
         &self,
         io: &StdHsmIo,
@@ -848,6 +865,7 @@ impl HsmCertStore for StdHsmPal {
         })
     }
 
+    #[allow(unsafe_code)]
     async fn get_cert(
         &self,
         io: &StdHsmIo,
@@ -1038,6 +1056,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(unsafe_code)]
     async fn missing_mldsa_identity_rejects_metadata_and_leaf_reads() -> HsmResult<()> {
         let (_, rx) = async_channel::bounded(1);
         let pal = StdHsmPal::new(rx, tokio::runtime::Handle::current());
@@ -1045,6 +1064,7 @@ mod tests {
         let io = StdHsmIo::admin(HsmPartId::from(0u8), 0, tx);
         pal.init_cert_store().await?;
         // Model a retained classical partition with no PQ identity.
+        // SAFETY: this test exclusively owns the PAL; no operation or table borrow is active.
         unsafe { &mut *pal.part_table.get() }.entries[0].state = HsmPartState::Enabled;
         assert_eq!(
             pal.get_cert_chain_info(&io, HsmCertSlot::Mfgr, HsmCertBank::MlDsa)

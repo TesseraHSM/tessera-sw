@@ -29,6 +29,7 @@
 //!   `TborStatus::InvalidArg` (the core `PskChange` handler enforces
 //!   this, so it holds on both emu and hw).
 
+use test_with_tracing::test;
 use tsra_crypto::aead_envelope;
 use tsra_crypto::aead_envelope::AeadAlg;
 use tsra_crypto::AesKey;
@@ -111,17 +112,17 @@ fn run_psk_change_happy(role: u8, sty: SessionSuite) {
         .expect("close resumed");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_happy_cu() {
     run_psk_change_happy(CU, SessionSuite::EcdhP384);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_happy_co() {
     run_psk_change_happy(CO, SessionSuite::EcdhP384);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_seven_cu_bootstrap_sessions_have_one_winner() {
     let ctx = TestCtx::new();
     let contexts: Vec<_> = (0..7).map(|_| TestCtx::new_with_path(ctx.path())).collect();
@@ -202,7 +203,7 @@ fn psk_change_seven_cu_bootstrap_sessions_have_one_winner() {
         .expect("close normal CU");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_non_default_noop_rejected_without_consuming_rotation() {
     for role in [CO, CU] {
         let ctx = TestCtx::new();
@@ -246,7 +247,7 @@ fn psk_change_non_default_noop_rejected_without_consuming_rotation() {
 // ===========================================================================
 
 /// Verifies the original CU PSK cannot authenticate after a successful rotation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_reopen_with_old_psk_fails() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -272,7 +273,7 @@ fn psk_change_reopen_with_old_psk_fails() {
 // ===========================================================================
 
 /// Verifies a second CU PSK change on the same session is denied.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_second_attempt_same_session_fails() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -291,7 +292,7 @@ fn psk_change_second_attempt_same_session_fails() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_exact_envelope_replay_is_rejected_for_both_roles() {
     use tsra_ddi_tbor_test_harness::encrypt_psk_envelope;
     use tsra_ddi_tbor_types::TborPskChangeReq;
@@ -322,7 +323,7 @@ fn psk_change_exact_envelope_replay_is_rejected_for_both_roles() {
 // ===========================================================================
 
 /// Verifies tampering with envelope ciphertext or AAD causes authentication failure.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_envelope_tampered() {
     let ctx = TestCtx::new();
 
@@ -366,7 +367,7 @@ fn psk_change_envelope_tampered() {
 // ===========================================================================
 
 /// Verifies an empty PSK envelope is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_empty_envelope() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -387,7 +388,7 @@ fn psk_change_empty_envelope() {
 // ===========================================================================
 
 /// Verifies AAD bound to a different session ID is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_wrong_session_id_in_aad() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -418,7 +419,7 @@ fn psk_change_wrong_session_id_in_aad() {
 // ===========================================================================
 
 /// Verifies an envelope encrypted with another session key is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_envelope_from_other_session() {
     let ctx_a = TestCtx::new();
     let session_a = ctx_a
@@ -452,7 +453,7 @@ fn psk_change_envelope_from_other_session() {
 // ===========================================================================
 
 /// Verifies PSK plaintext lengths outside the required size are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_wrong_plaintext_length() {
     let ctx = TestCtx::new();
     // PSK_LEN ± 1: shortest excursions either side of the canonical
@@ -487,7 +488,7 @@ fn psk_change_wrong_plaintext_length() {
 // ===========================================================================
 
 /// Verifies an envelope containing incorrectly sized AAD is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_wrong_aad_length() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -531,31 +532,31 @@ fn run_psk_change_to_default_rejected(role: u8, sty: SessionSuite, new_psk: &[u8
 }
 
 /// Verifies CU cannot rotate its PSK to the default CU PSK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_cu_to_default_cu_rejected() {
     run_psk_change_to_default_rejected(CU, SessionSuite::EcdhP384, &DEFAULT_PSK_CU);
 }
 
 /// Verifies CU cannot rotate its PSK to the default CO PSK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_cu_to_default_co_rejected() {
     run_psk_change_to_default_rejected(CU, SessionSuite::EcdhP384, &DEFAULT_PSK_CO);
 }
 
 /// Verifies CO cannot rotate its PSK to the default CO PSK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_co_to_default_co_rejected() {
     run_psk_change_to_default_rejected(CO, SessionSuite::EcdhP384, &DEFAULT_PSK_CO);
 }
 
 /// Verifies CU cannot rotate its PSK to the default CO PSK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_co_to_default_cu_rejected() {
     run_psk_change_to_default_rejected(CO, SessionSuite::EcdhP384, &DEFAULT_PSK_CU);
 }
 
 /// Verifies a modified AES-GCM authentication tag is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_tampered_auth_tag_rejected() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -578,7 +579,7 @@ fn psk_change_tampered_auth_tag_rejected() {
 }
 
 /// Verifies a modified AES-GCM initialization vector is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_tampered_iv_rejected() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -602,7 +603,7 @@ fn psk_change_tampered_iv_rejected() {
 }
 
 /// Verifies truncated PSK envelopes are rejected at multiple length boundaries.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_truncated_envelope_rejected() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -624,7 +625,7 @@ fn psk_change_truncated_envelope_rejected() {
 }
 
 /// Verifies PSK envelopes with extra trailing bytes are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_oversized_envelope_rejected() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -650,7 +651,7 @@ fn psk_change_oversized_envelope_rejected() {
 }
 
 /// Verifies a second CO PSK change on the same session is denied.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_co_second_attempt_same_session_fails() {
     let ctx = TestCtx::new();
 
@@ -672,7 +673,7 @@ fn psk_change_co_second_attempt_same_session_fails() {
 }
 
 /// Verifies the rotated CU PSK authenticates across multiple fresh sessions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_rotated_psk_repeated_reopen() {
     let ctx = TestCtx::new();
 
@@ -704,7 +705,7 @@ fn psk_change_rotated_psk_repeated_reopen() {
 }
 
 /// Verifies authenticated envelopes with modified AAD content are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_invalid_aad_content_rejected() {
     let ctx = TestCtx::new();
 
@@ -735,7 +736,7 @@ fn psk_change_invalid_aad_content_rejected() {
 }
 
 /// Verifies the rotated CO PSK works while the original CO PSK is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_co_reopen_with_old_psk_fails() {
     let ctx = TestCtx::new();
 
@@ -773,7 +774,7 @@ fn psk_change_co_reopen_with_old_psk_fails() {
 }
 
 /// Verifies a CU session rejects another PSK change after an invalid envelope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_failed_envelope_then_valid_rotation() {
     let ctx = TestCtx::new();
 
@@ -812,7 +813,7 @@ fn psk_change_failed_envelope_then_valid_rotation() {
 }
 
 /// Verifies rotating the CU PSK does not alter CO authentication.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_cu_rotation_does_not_affect_co() {
     let ctx = TestCtx::new();
 
@@ -849,7 +850,7 @@ fn psk_change_cu_rotation_does_not_affect_co() {
 }
 
 /// Verifies a PSK change targeting an invalid CU session ID is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_cu_invalid_session_id_rejected() {
     let ctx = TestCtx::new();
 
@@ -877,7 +878,7 @@ fn psk_change_cu_invalid_session_id_rejected() {
 }
 
 /// Verifies a rejected CU PSK change leaves the original PSK usable.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn psk_change_cu_rejected_rotation_preserves_psk() {
     let ctx = TestCtx::new();
 

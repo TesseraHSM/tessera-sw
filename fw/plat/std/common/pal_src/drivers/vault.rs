@@ -448,6 +448,8 @@ fn split_key_id(key_id: HsmKeyId) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
     use crate::session::SESSION_EX_BLOB_SIZE;
 

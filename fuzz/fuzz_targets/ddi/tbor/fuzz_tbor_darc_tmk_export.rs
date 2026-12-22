@@ -388,7 +388,7 @@ fn execute<R: TborOpReq<OpResp = TborDarcTmkExportResp>>(
                     input.scenario, input.controls, input.offset,
                 );
             }
-            assert_session_rejects(&err, status);
+            assert_fw_rejects(&err, status);
             None
         }
         (Expected::Success, Err(err)) => panic!(

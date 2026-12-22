@@ -33,9 +33,11 @@ nonce internally; the request has no nonce field or nonce mode.
 For nonempty input, the host OOB descriptor page supplies the root SGL
 descriptor at `message_index`. A Data Block descriptor length must equal
 `message_len`. On Uno, a Segment or Last Segment descriptor length describes
-the list itself; GDMA gathers exactly `message_len` payload bytes. Uno submits
-the captured root unchanged to GDMA and uses scoped DMA scratch sized to the
-message. std Uno and std Duo stream Data Blocks in 1024-byte chunks.
+the list itself. Firmware validates that the list's Data Blocks total exactly
+`message_len` before reading message data, then submits the captured root
+unchanged to GDMA. Uno uses scoped DMA scratch sized to the message plus a
+16-byte descriptor buffer. std Uno and std Duo stream Data Blocks in
+1024-byte chunks.
 
 Empty input requires `message_index = 0`; the device hashes the empty byte
 string without reading a descriptor. The host must keep the OOB buffers
@@ -55,9 +57,9 @@ curve. The unused bytes at the end of P-521 lanes are zero.
 ## Errors
 
 Malformed fields, unsupported hashes, oversized messages, or invalid
-empty-message indices are rejected as argument/decode errors. Invalid
-descriptors, descriptor length mismatches, hashing failures, and crypto
-failures return their corresponding operational errors. Session,
+empty-message indices are rejected as argument/decode errors. Malformed
+descriptors and payload length mismatches return `InvalidArg`; descriptor-read,
+hashing, DMA, and crypto failures retain their operational errors. Session,
 masked-key authentication, key-kind, and permission failures preserve
 their specific statuses. No signature is returned after a failure.
 
