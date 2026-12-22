@@ -37,14 +37,27 @@ pub(in crate::ddi) type TsraDev = <HsmDdi as Ddi>::Dev;
 /// Lazily initialized singleton providing access to the DDI implementation.
 static DDI: LazyLock<HsmDdi> = LazyLock::new(HsmDdi::default);
 
-/// Raw [`DdiError::DdiError`] status firmware returns when it does not
-/// recognize the SQE opcode used to route TBOR requests (`OP_TBOR`, see
-/// `ddi/nix/src/dev.rs::exec_tbor`). Firmware predating the TBOR
-/// dispatcher rejects the command at the opcode-routing layer with this
-/// generic completion status, rather than decoding the request and
-/// returning a typed `DdiStatus`/`TborStatus::UnsupportedCmd`. Treated the
-/// same as those typed statuses: it means "this device has no TBOR
-/// support," not a command-specific failure.
+/// Raw [`DdiError::DdiError`] status firmware returns for two distinct
+/// "unsupported" conditions that both collapse to the same generic
+/// completion status rather than a typed `DdiStatus`/`TborStatus`:
+///
+/// 1. Firmware predating the TBOR dispatcher does not recognize the SQE
+///    opcode used to route TBOR requests at all (`OP_TBOR`, see
+///    `ddi/nix/src/dev.rs::exec_tbor`) and rejects it at the
+///    opcode-routing layer.
+/// 2. Firmware that *does* implement the TBOR dispatcher but does not
+///    recognize a specific TBOR sub-opcode (e.g. an older TBOR firmware
+///    missing a command added later) falls through to
+///    `HsmSessCtrl::NoSession` in `sess_ctrl_from_tbor_opcode`
+///    (`fw/core/lib/src/op.rs`), surfacing `HsmError::UnsupportedCmd` from
+///    the handler layer with this same raw status.
+///
+/// Firmware does not distinguish these two cases at the status-code level,
+/// so callers can't either. Both are treated identically here because both
+/// mean "this device cannot service this TBOR command," which is exactly
+/// the condition this fallback needs to detect — whether the gap is the
+/// whole TBOR dispatcher or just one command within it does not change the
+/// required MBOR/graceful-fallback behavior.
 const RAW_STATUS_TBOR_OPCODE_UNSUPPORTED: u32 = 1;
 
 /// Retrieves the API revision range supported by the HSM device.
