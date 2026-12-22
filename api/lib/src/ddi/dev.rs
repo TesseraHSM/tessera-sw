@@ -60,6 +60,23 @@ static DDI: LazyLock<HsmDdi> = LazyLock::new(HsmDdi::default);
 /// required MBOR/graceful-fallback behavior.
 const RAW_STATUS_TBOR_OPCODE_UNSUPPORTED: u32 = 1;
 
+/// Returns `true` when `err` indicates that the device cannot service a TBOR
+/// command at all, meaning callers should fall back to MBOR (or, for
+/// [`get_sd_initialized`], treat the security domain as uninitialized)
+/// rather than treating `err` as an operational failure.
+///
+/// See [`RAW_STATUS_TBOR_OPCODE_UNSUPPORTED`] for the firmware conditions
+/// this collapses together.
+fn is_tbor_unsupported(err: &DdiError) -> bool {
+    matches!(
+        err,
+        DdiError::UnsupportedEncoding
+            | DdiError::DdiStatus(DdiStatus::UnsupportedCmd)
+            | DdiError::TborStatus(TborStatus::UnsupportedCmd)
+            | DdiError::DdiError(RAW_STATUS_TBOR_OPCODE_UNSUPPORTED)
+    )
+}
+
 /// Retrieves the API revision range supported by the HSM device.
 ///
 /// Queries the device for its supported API revision range, returning both
@@ -94,12 +111,7 @@ pub(crate) fn get_api_rev(dev: &HsmDev) -> HsmResult<(HsmApiRev, HsmApiRev)> {
                 rev(resp.max_major.get(), resp.max_minor.get()),
             ));
         }
-        Err(
-            DdiError::UnsupportedEncoding
-            | DdiError::DdiStatus(DdiStatus::UnsupportedCmd)
-            | DdiError::TborStatus(TborStatus::UnsupportedCmd)
-            | DdiError::DdiError(RAW_STATUS_TBOR_OPCODE_UNSUPPORTED),
-        ) => {}
+        Err(err) if is_tbor_unsupported(&err) => {}
         Err(err) => return Err(HsmError::from(err)),
     }
 
@@ -122,12 +134,7 @@ pub(crate) fn get_sd_initialized(dev: &HsmDev) -> HsmResult<bool> {
     let rev = tbor_bootstrap_rev(dev)?;
     let resp = match dev.exec_op_tbor(rev, &TborPartInfoReq::new(), None, &mut None) {
         Ok(resp) => resp,
-        Err(
-            DdiError::UnsupportedEncoding
-            | DdiError::DdiStatus(DdiStatus::UnsupportedCmd)
-            | DdiError::TborStatus(TborStatus::UnsupportedCmd)
-            | DdiError::DdiError(RAW_STATUS_TBOR_OPCODE_UNSUPPORTED),
-        ) => {
+        Err(err) if is_tbor_unsupported(&err) => {
             return Ok(false);
         }
         Err(err) => return Err(HsmError::from(err)),
@@ -564,6 +571,52 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    /// All four error shapes that firmware is known to return when it
+    /// cannot service a TBOR command must trigger the MBOR/uninitialized
+    /// fallback.
+    #[test]
+    fn is_tbor_unsupported_matches_all_known_fallback_errors() {
+        assert!(is_tbor_unsupported(&DdiError::UnsupportedEncoding));
+        assert!(is_tbor_unsupported(&DdiError::DdiStatus(
+            DdiStatus::UnsupportedCmd
+        )));
+        assert!(is_tbor_unsupported(&DdiError::TborStatus(
+            TborStatus::UnsupportedCmd
+        )));
+        assert!(is_tbor_unsupported(&DdiError::DdiError(
+            RAW_STATUS_TBOR_OPCODE_UNSUPPORTED
+        )));
+    }
+
+    /// Errors that merely look similar (wrong raw status value, or a
+    /// differently-typed status) must not trigger the fallback, since
+    /// doing so would mask real operational failures as "unsupported."
+    #[test]
+    fn is_tbor_unsupported_rejects_other_errors() {
+        // A raw DDI status that isn't the specific "unsupported" value.
+        assert!(!is_tbor_unsupported(&DdiError::DdiError(0)));
+        assert!(!is_tbor_unsupported(&DdiError::DdiError(
+            RAW_STATUS_TBOR_OPCODE_UNSUPPORTED + 1
+        )));
+
+        // Typed statuses that are not "unsupported."
+        assert!(!is_tbor_unsupported(&DdiError::DdiStatus(
+            DdiStatus::InternalError
+        )));
+        assert!(!is_tbor_unsupported(&DdiError::TborStatus(
+            TborStatus::InternalError
+        )));
+        // Malformed-frame decode failure (see `handle_tbor_op`), which must
+        // propagate as a real error rather than fall back silently.
+        assert!(!is_tbor_unsupported(&DdiError::TborStatus(
+            TborStatus::DdiDecodeFailed
+        )));
+
+        // Unrelated error variants.
+        assert!(!is_tbor_unsupported(&DdiError::InvalidParameter));
+        assert!(!is_tbor_unsupported(&DdiError::DeviceNotReady));
+    }
 
     /// `with_session_cookie` must hold the cookie mutex for the complete
     /// `f()` transaction, not just to snapshot the value at the start:
