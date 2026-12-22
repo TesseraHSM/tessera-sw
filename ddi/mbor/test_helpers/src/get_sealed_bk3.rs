@@ -7,12 +7,13 @@ use super::*;
 
 pub fn helper_get_sealed_bk3(
     dev: &<TsraDdi as Ddi>::Dev,
+    rev: Option<DdiApiRev>,
 ) -> Result<DdiGetSealedBk3CmdResp, DdiError> {
     let req = DdiGetSealedBk3CmdReq {
         hdr: DdiReqHdr {
             op: DdiOp::GetSealedBk3,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev,
         },
         data: DdiGetSealedBk3Req {},
         ext: None,
@@ -33,8 +34,9 @@ pub(crate) struct MobkFromTpmError(pub String);
 /// returning the masked owner backup key (MOBK).
 pub(crate) fn helper_get_mobk_from_tpm(
     dev: &<TsraDdi as Ddi>::Dev,
+    rev: Option<DdiApiRev>,
 ) -> Result<Vec<u8>, MobkFromTpmError> {
-    let resp = helper_get_sealed_bk3(dev)
+    let resp = helper_get_sealed_bk3(dev, rev)
         .map_err(|e| MobkFromTpmError(format!("GetSealedBk3 DDI: {e:?}")))?;
     unseal_tpm_backup_key(resp.data.sealed_bk3.as_slice())
         .map_err(|e| MobkFromTpmError(format!("{e}")))

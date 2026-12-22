@@ -9,7 +9,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_rsa_unwrap_rsa_key() {
     ddi_dev_test(
         common_setup,
@@ -28,7 +28,7 @@ fn test_masked_key_rsa_unwrap_rsa_key() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::Rsa,
@@ -53,7 +53,7 @@ fn test_masked_key_rsa_unwrap_rsa_key() {
             let resp = helper_get_new_key_id_from_unmask(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrapped_key_id,
                 masked_key,
             );
@@ -79,7 +79,7 @@ fn test_masked_key_rsa_unwrap_rsa_key() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_key_id,
                 MborByteArray::new(y, y_len).expect("failed to create byte array"),
                 DdiRsaOpType::Decrypt,
@@ -108,7 +108,7 @@ fn test_masked_key_rsa_unwrap_rsa_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_rsa_unwrap_rsa_crt_key() {
     ddi_dev_test(
         common_setup,
@@ -127,7 +127,7 @@ fn test_masked_key_rsa_unwrap_rsa_crt_key() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::RsaCrt,
@@ -152,7 +152,7 @@ fn test_masked_key_rsa_unwrap_rsa_crt_key() {
             let resp = helper_get_new_key_id_from_unmask(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrapped_key_id,
                 masked_key,
             );
@@ -178,7 +178,7 @@ fn test_masked_key_rsa_unwrap_rsa_crt_key() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 new_key_id,
                 MborByteArray::new(y, y_len).expect("failed to create byte array"),
                 DdiRsaOpType::Decrypt,
@@ -207,7 +207,7 @@ fn test_masked_key_rsa_unwrap_rsa_crt_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_rsa_unwrap_ecc_key() {
     ddi_dev_test(
         common_setup,
@@ -241,7 +241,7 @@ fn test_masked_key_rsa_unwrap_ecc_key() {
                 let resp = helper_rsa_unwrap(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     unwrap_key_id,
                     MborByteArray::new(der, der_len).expect("failed to create byte array"),
                     DdiKeyClass::Ecc,
@@ -268,17 +268,13 @@ fn test_masked_key_rsa_unwrap_ecc_key() {
                 let del = helper_delete_key(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     unwrapped_key_id,
                 );
                 assert!(del.is_ok(), "delete_key {:?}", del);
 
-                let resp = helper_unmask_key(
-                    dev,
-                    Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                    masked_key,
-                );
+                let resp =
+                    helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
                 assert!(resp.is_ok(), "unmask {:?}", resp);
                 assert_eq!(resp.unwrap().data.kind, *expected_key_type);
             }
@@ -286,7 +282,7 @@ fn test_masked_key_rsa_unwrap_ecc_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_rsa_unwrap_aes_key() {
     ddi_dev_test(
         common_setup,
@@ -304,7 +300,7 @@ fn test_masked_key_rsa_unwrap_aes_key() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::Aes,
@@ -330,24 +326,20 @@ fn test_masked_key_rsa_unwrap_aes_key() {
             let del = helper_delete_key(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrapped_key_id,
             );
             assert!(del.is_ok(), "delete_key {:?}", del);
 
-            let resp = helper_unmask_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp =
+                helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
             assert!(resp.is_ok(), "unmask {:?}", resp);
             assert_eq!(resp.unwrap().data.kind, DdiKeyType::Aes256);
         },
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_rsa_unwrap_aes_bulk_key() {
     ddi_dev_test(
         common_setup,
@@ -368,7 +360,7 @@ fn test_masked_key_rsa_unwrap_aes_bulk_key() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::AesGcmBulkUnapproved,
@@ -394,17 +386,13 @@ fn test_masked_key_rsa_unwrap_aes_bulk_key() {
             let resp = helper_delete_key(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrapped_key_id,
             );
             assert!(resp.is_ok(), "resp {:?}", resp);
 
-            let resp = helper_unmask_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp =
+                helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
             assert!(resp.is_ok(), "resp {:?}", resp);
             assert_eq!(resp.unwrap().data.kind, DdiKeyType::AesGcmBulk256Unapproved);
         },

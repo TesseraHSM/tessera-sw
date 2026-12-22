@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(feature = "fuzzing"), no_std)]
 
+#[cfg(not(feature = "array"))]
 extern crate alloc;
 
 mod decode;
@@ -40,14 +41,13 @@ pub struct MborByteArray<const N: usize> {
     len: usize,
 }
 
-/// A custom `Arbitrary` trait implementation that creates an `MborByteArray`
-/// while also checking for errors during creation.
+/// Generates arbitrary bytes with a logical length bounded by the array capacity.
 #[cfg(feature = "array")]
 #[cfg(feature = "fuzzing")]
 impl<'a, const N: usize> arbitrary::Arbitrary<'a> for MborByteArray<N> {
     fn arbitrary(u: &mut arbitrary::Unstructured<'a>) -> arbitrary::Result<Self> {
         let data = <[u8; N]>::arbitrary(u)?;
-        let len = usize::arbitrary(u)?;
+        let len = u.int_in_range(0..=N)?;
         if let Ok(result) = MborByteArray::new(data, len) {
             return Ok(result);
         }
@@ -181,11 +181,18 @@ impl<const N: usize> MborByteArray<N> {
         self.data.borrow_mut().1 = len
     }
 
+    #[allow(unsafe_code)]
     pub fn as_slice(&self) -> &[u8] {
+        // SAFETY: The backing storage owner must keep the stored pointer non-null
+        // and its range initialized, readable, and unmodified for the returned borrow.
         unsafe { core::slice::from_raw_parts(self.data.borrow().0, self.data.borrow().1) }
     }
 
+    #[allow(unsafe_code)]
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
+        // SAFETY: The backing storage owner must keep the stored pointer non-null
+        // and its range initialized and writable, with exclusive access throughout
+        // the returned borrow, including with respect to clones of this array.
         unsafe {
             core::slice::from_raw_parts_mut(self.data.borrow().0 as *mut u8, self.data.borrow().1)
         }
@@ -194,9 +201,13 @@ impl<const N: usize> MborByteArray<N> {
 
 #[cfg(not(feature = "array"))]
 impl<const N: usize> PartialEq for MborByteArray<N> {
+    #[allow(unsafe_code)]
     fn eq(&self, other: &Self) -> bool {
+        // SAFETY: The backing storage owner must keep this pointer non-null and
+        // its range initialized, readable, and unmodified throughout the comparison.
         let this =
             unsafe { core::slice::from_raw_parts(self.data.borrow().0, self.data.borrow().1) };
+        // SAFETY: The same backing storage requirements apply to the other array.
         let that =
             unsafe { core::slice::from_raw_parts(other.data.borrow().0, other.data.borrow().1) };
         this == that && self.data.borrow().1 == other.data.borrow().1

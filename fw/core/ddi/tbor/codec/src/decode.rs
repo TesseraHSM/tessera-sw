@@ -110,7 +110,7 @@ impl<'a> RequestView<'a> {
     pub fn from_head(buf: &'a HsmDmaBuf, head: &RequestHead) -> Result<Self, HsmError> {
         if buf.as_ptr() as usize != head.addr
             || buf.len() != head.len
-            || buf.read_head_words().0 != head.head
+            || !same_words(&buf.read_head_words().0, &head.head)
         {
             return Self::parse(buf);
         }
@@ -366,6 +366,14 @@ impl<'a> ResponseView<'a> {
 }
 
 // ── Shared validation ──────────────────────────────────────────────────
+
+/// Whether `a` and `b` hold the same words, compared a word at a time
+/// without branching: comparing the arrays calls `memcmp`, which compares
+/// them a byte at a time.
+#[inline(always)]
+fn same_words(a: &[u32; HEAD_WORDS], b: &[u32; HEAD_WORDS]) -> bool {
+    a.iter().zip(b).fold(0, |diff, (x, y)| diff | (x ^ y)) == 0
+}
 
 /// Validate TOC entries `entries` for structural correctness.
 ///

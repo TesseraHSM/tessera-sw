@@ -16,7 +16,6 @@
 /// each case proves the wiring of one entry point. The guard-page cases put a
 /// value at the very end of a readable page, so a read past it faults.
 
-#include <cstring>
 #include <gtest/gtest.h>
 #include <iterator>
 #include <sys/mman.h>
@@ -81,11 +80,6 @@ void expect_refused(
     EXPECT_EQ(CK_INVALID_HANDLE, h) << why << ": a refused template hands out no object";
 }
 
-CK_ATTRIBUTE label_attr(const char *label)
-{
-    return { CKA_LABEL, const_cast<char *>(label), static_cast<CK_ULONG>(std::strlen(label)) };
-}
-
 /// The handles of the objects `s` finds by `label`, drained in pages of `page`.
 std::vector<CK_OBJECT_HANDLE> find_by_label(CK_SESSION_HANDLE s, const char *label, CK_ULONG page)
 {
@@ -99,11 +93,14 @@ std::vector<CK_OBJECT_HANDLE> find_by_label(CK_SESSION_HANDLE s, const char *lab
     }
     std::vector<CK_OBJECT_HANDLE> batch(page);
     CK_ULONG n = 0;
-    while ((p11()->C_FindObjects(s, batch.data(), page, &n) == CKR_OK) && (n > 0))
+    rv = p11()->C_FindObjects(s, batch.data(), page, &n);
+    while ((rv == CKR_OK) && (n > 0))
     {
         found.insert(found.end(), batch.begin(), batch.begin() + n);
+        rv = p11()->C_FindObjects(s, batch.data(), page, &n);
     }
-    (void)p11()->C_FindObjectsFinal(s);
+    EXPECT_CKR_OK(rv) << "a failed search finds only part of the objects";
+    EXPECT_CKR_OK(p11()->C_FindObjectsFinal(s)) << "the search ends";
     return found;
 }
 

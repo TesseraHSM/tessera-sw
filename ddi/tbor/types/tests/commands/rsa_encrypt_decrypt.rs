@@ -3,6 +3,7 @@
 
 //! End-to-end tests for padded RSA with caller-held masked private keys.
 
+use test_with_tracing::test;
 use tsra_crypto::DecryptOp;
 use tsra_crypto::EccCurve;
 use tsra_crypto::EccPrivateKey;
@@ -134,7 +135,7 @@ fn host_decrypt(
     message
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_encrypt_decrypt_pkcs1_independent_interop_all_sizes_and_layouts() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -192,7 +193,7 @@ fn rsa_encrypt_decrypt_pkcs1_independent_interop_all_sizes_and_layouts() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_encrypt_decrypt_oaep_independent_interop_all_sizes_and_layouts() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -256,7 +257,7 @@ fn rsa_encrypt_decrypt_oaep_independent_interop_all_sizes_and_layouts() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_encrypt_decrypt_oaep_hashes_labels_and_boundaries() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -367,7 +368,7 @@ fn rsa_encrypt_decrypt_oaep_hashes_labels_and_boundaries() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_encrypt_decrypt_rejects_invalid_parameters_and_padding_then_recovers() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -526,7 +527,7 @@ fn rsa_encrypt_decrypt_rejects_invalid_parameters_and_padding_then_recovers() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_encrypt_decrypt_signing_keys_are_not_encryption_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -563,7 +564,7 @@ fn rsa_encrypt_decrypt_signing_keys_are_not_encryption_keys() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_encrypt_decrypt_rejects_non_rsa_private_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -592,7 +593,7 @@ fn rsa_encrypt_decrypt_rejects_non_rsa_private_keys() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_encrypt_decrypt_default_psk_is_gated() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -613,7 +614,7 @@ fn rsa_encrypt_decrypt_default_psk_is_gated() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_encrypt_decrypt_closed_session_is_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -640,7 +641,7 @@ fn rsa_encrypt_decrypt_closed_session_is_rejected() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_encrypt_decrypt_pkcs1_plaintext_boundaries() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

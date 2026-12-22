@@ -10,7 +10,7 @@ use super::common::*;
 
 const RAW_MSG: [u8; 512] = [1u8; 512];
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_aes_128_gen() {
     ddi_dev_test(
         common_setup,
@@ -21,7 +21,7 @@ fn test_masked_key_aes_128_gen() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_aes_192_gen() {
     ddi_dev_test(
         common_setup,
@@ -32,7 +32,7 @@ fn test_masked_key_aes_192_gen() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_aes_256_gen() {
     ddi_dev_test(
         common_setup,
@@ -54,7 +54,7 @@ fn test_masked_key_aes_gen(
     let resp = helper_aes_generate(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         key_size,
         key_props,
     );
@@ -78,7 +78,7 @@ fn test_masked_key_aes_gen(
     let resp = helper_aes_encrypt_decrypt(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         key_id,
         DdiAesOp::Encrypt,
         MborByteArray::from_slice(&RAW_MSG).expect("failed to create byte array"),
@@ -96,7 +96,7 @@ fn test_masked_key_aes_gen(
     let resp = helper_get_new_key_id_from_unmask(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         key_id,
         masked_key,
     );
@@ -107,7 +107,7 @@ fn test_masked_key_aes_gen(
     let resp = helper_aes_encrypt_decrypt(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         new_key_id,
         DdiAesOp::Decrypt,
         MborByteArray::from_slice(encrypted_msg.as_slice()).expect("failed to create byte array"),
@@ -124,7 +124,7 @@ fn test_masked_key_aes_gen(
 
 // Create session key, delete the key
 // Unmask the key, should still be session key
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_unmask_session_key() {
     ddi_dev_test(
         common_setup,
@@ -137,7 +137,7 @@ fn test_unmask_session_key() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -152,23 +152,15 @@ fn test_unmask_session_key() {
 
             // Delete the original key
             {
-                let resp = helper_delete_key(
-                    dev,
-                    Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                    key_id,
-                );
+                let resp =
+                    helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id);
                 assert!(resp.is_ok(), "resp {:?}", resp);
             }
 
             // Import/unmask the key
             let key_id = {
-                let resp = helper_unmask_key(
-                    dev,
-                    Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                    masked_key,
-                );
+                let resp =
+                    helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
                 assert!(resp.is_ok(), "resp {:?}", resp);
                 let data = resp.unwrap().data;
                 data.key_id
@@ -176,11 +168,7 @@ fn test_unmask_session_key() {
 
             // Close session and reopen
             let session_id = {
-                let resp = helper_close_session(
-                    dev,
-                    Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                );
+                let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
                 assert!(resp.is_ok(), "resp {:?}", resp);
 
                 let (encrypted_credential, pub_key) = encrypt_userid_pin_for_open_session(
@@ -193,7 +181,7 @@ fn test_unmask_session_key() {
                 let resp = helper_open_session(
                     dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential.clone(),
                     pub_key.clone(),
                 );
@@ -220,7 +208,7 @@ fn test_unmask_session_key() {
                 let resp = helper_aes_encrypt_decrypt(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     key_id,
                     DdiAesOp::Encrypt,
                     MborByteArray::new([0x1; 1024], msg_len).expect("failed to create byte array"),
@@ -235,7 +223,7 @@ fn test_unmask_session_key() {
 
 // Create session key
 // Confirm unmasking into different session fails
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_unmask_session_key_different_session() {
     ddi_dev_test(
         common_setup,
@@ -248,7 +236,7 @@ fn test_unmask_session_key_different_session() {
             let resp = helper_aes_generate(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 key_props,
             );
@@ -263,22 +251,14 @@ fn test_unmask_session_key_different_session() {
 
             // Delete the original key
             {
-                let resp = helper_delete_key(
-                    dev,
-                    Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                    key_id,
-                );
+                let resp =
+                    helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id);
                 assert!(resp.is_ok(), "resp {:?}", resp);
             }
 
             // Close session and open session with new seed
             let session_id = {
-                let resp = helper_close_session(
-                    dev,
-                    Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                );
+                let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
                 assert!(resp.is_ok(), "resp {:?}", resp);
 
                 let new_session_seed = [42u8; 48];
@@ -292,7 +272,7 @@ fn test_unmask_session_key_different_session() {
                 let resp = helper_open_session(
                     dev,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential.clone(),
                     pub_key.clone(),
                 );
@@ -309,12 +289,8 @@ fn test_unmask_session_key_different_session() {
             };
 
             // Import/unmask the key; should fail
-            let resp = helper_unmask_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                masked_key,
-            );
+            let resp =
+                helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
             assert!(resp.is_err(), "resp {:?}", resp);
         },
     );
@@ -339,7 +315,7 @@ fn unmask_bulk_key_and_verify_attributes(
     let resp = helper_aes_generate(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         aes_key_size,
         key_props,
     );
@@ -357,19 +333,14 @@ fn unmask_bulk_key_and_verify_attributes(
         .expect("Failed to parse original attributes");
 
     // Delete the original key
-    let resp = helper_delete_key(
-        dev,
-        Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
-        key_id,
-    );
+    let resp = helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id);
     assert!(resp.is_ok(), "Failed to delete key: {:?}", resp);
 
     // Unmask the key
     let resp = helper_unmask_key(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         original_masked_key,
     );
     assert!(resp.is_ok(), "Failed to unmask key: {:?}", resp);
@@ -410,14 +381,14 @@ fn unmask_bulk_key_and_verify_attributes(
     let resp = helper_delete_key(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         unmasked_data.key_id,
     );
     assert!(resp.is_ok(), "Failed to delete unmasked key: {:?}", resp);
 }
 
 // Generate an AES XTS Bulk 256 App key, unmask it, and verify all attributes are preserved.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_unmask_xts_bulk_key_preserves_attributes() {
     ddi_dev_test(
         common_setup,
@@ -435,7 +406,7 @@ fn test_unmask_xts_bulk_key_preserves_attributes() {
 
 // Generate an AES XTS Bulk 256 Session key, unmask it, and verify all attributes
 // (including the SESSION flag) are preserved.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_unmask_xts_bulk_session_key_preserves_attributes() {
     ddi_dev_test(
         common_setup,
@@ -452,7 +423,7 @@ fn test_unmask_xts_bulk_session_key_preserves_attributes() {
 }
 
 // Generate an AES GCM Bulk 256 App key, unmask it, and verify all attributes are preserved.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_unmask_gcm_bulk_key_preserves_attributes() {
     ddi_dev_test(
         common_setup,
@@ -470,7 +441,7 @@ fn test_unmask_gcm_bulk_key_preserves_attributes() {
 
 // Generate an AES GCM Bulk 256 Session key, unmask it, and verify all attributes
 // (including the SESSION flag) are preserved.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_unmask_gcm_bulk_session_key_preserves_attributes() {
     ddi_dev_test(
         common_setup,

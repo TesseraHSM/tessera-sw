@@ -122,6 +122,13 @@ impl TestCtx {
         self.dev.path()
     }
 
+    /// The underlying device handle, for issuing non-TBOR requests (such as
+    /// a test-hook `TestAction`) through the same handle that owns this
+    /// ctx's sessions.
+    pub fn dev(&self) -> &TestDev {
+        &self.dev
+    }
+
     /// The device model this ctx talks to.
     pub fn model(&self) -> tsra_ddi_interface::DdiDeviceModel {
         self.dev.model()
@@ -484,7 +491,7 @@ impl TestCtx {
 
     /// MBOR `GetCertChainInfo(slot_id=0)`.
     pub fn cert_chain_info(&self) -> DdiResult<tsra_ddi_mbor_types::DdiGetCertChainInfoCmdResp> {
-        tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(&self.dev)
+        tsra_ddi_mbor_test_helpers::helper_get_cert_chain_info(&self.dev, self.dev.mbor_api_rev())
     }
 
     /// MBOR `GetCertificate(slot_id=0, cert_id)`.
@@ -492,6 +499,10 @@ impl TestCtx {
         &self,
         cert_id: u8,
     ) -> DdiResult<tsra_ddi_mbor_types::DdiGetCertificateCmdResp> {
-        tsra_ddi_mbor_test_helpers::helper_get_certificate(&self.dev, cert_id)
+        tsra_ddi_mbor_test_helpers::helper_get_certificate(
+            &self.dev,
+            self.dev.mbor_api_rev(),
+            cert_id,
+        )
     }
 }
