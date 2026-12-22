@@ -15,6 +15,8 @@ use tsra_crypto::EccCurve;
 use tsra_crypto::EccPrivateKey;
 use tsra_crypto::ExportableKey;
 use tsra_crypto::Signer;
+use tsra_ddi_interface::DdiError;
+use tsra_ddi_tbor_codec::EncodeError;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::dev_rev;
 use tsra_ddi_tbor_test_harness::device_is_little_endian;
@@ -25,10 +27,12 @@ use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::ROTATED_CU_PSK;
 use tsra_ddi_tbor_types::ecc_sign_input;
+use tsra_ddi_tbor_types::SessionControlKind;
 use tsra_ddi_tbor_types::TborAesGenerateKeyReq;
 use tsra_ddi_tbor_types::TborEccGenerateKeyReq;
 use tsra_ddi_tbor_types::TborEccSignReq;
 use tsra_ddi_tbor_types::TborEccVerifyReq;
+use tsra_ddi_tbor_types::TborOpReq;
 use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::ECC_CURVE_P256;
 use tsra_ddi_tbor_types::ECC_CURVE_P384;
@@ -1025,6 +1029,70 @@ fn ecc_verify_unknown_session_id_rejected() {
     ctx.assert_unknown_session_rejects(&err, TborStatus::FileHandleSessionIdDoesNotMatch);
 
     ctx.tbor(&req).expect("originating session remains usable");
+}
+
+/// Reject an authenticated EccVerify request whose body names the wrong session.
+#[test(api_rev_at_least(1, 1))]
+fn ecc_verify_rejects_authenticated_session_id_mismatch() {
+    const INVALID_SESSION_ID: u16 = u16::MAX;
+
+    // Keep the fixture's session for transport. Only the encoded body uses the invalid ID.
+    struct InvalidBodySession<'a>(&'a TborEccVerifyReq);
+
+    impl TborOpReq for InvalidBodySession<'_> {
+        const OPCODE: u8 = TborEccVerifyReq::OPCODE;
+        type OpResp = <TborEccVerifyReq as TborOpReq>::OpResp;
+
+        fn get_session_id(&self) -> Option<u16> {
+            self.0.get_session_id()
+        }
+
+        fn session_ctrl(&self) -> SessionControlKind {
+            self.0.session_ctrl()
+        }
+
+        fn encode_request<'b>(
+            &self,
+            buf: &'b mut [u8],
+            api_rev: (u16, u16),
+        ) -> Result<&'b [u8], EncodeError> {
+            TborEccVerifyReq {
+                session_id: INVALID_SESSION_ID,
+                ..self.0.clone()
+            }
+            .encode_request(buf, api_rev)
+        }
+    }
+
+    let ctx = TestCtx::new();
+    let session = finalized_co_session(&ctx);
+    assert_ne!(session.session_id, INVALID_SESSION_ID);
+    let req = generated_verify_req(
+        &ctx,
+        session.session_id,
+        SCOPE_SESSION,
+        ECC_CURVE_P256,
+        HASH_ALGO_SHA256,
+        &[0x8E; 32],
+    );
+    ctx.tbor(&req).expect("verify before session ID mismatch");
+
+    let mismatch = InvalidBodySession(&req);
+    assert_eq!(
+        ctx.device_status(&mismatch, TborStatus::InvalidArg),
+        TborStatus::InvalidArg,
+        "the originating session must have transport keys"
+    );
+    // Check the actual TBOR response so an unknown-session transport error cannot pass.
+    let err = ctx
+        .tbor(&mismatch)
+        .expect_err("EccVerify must reject a session ID mismatch");
+    assert!(
+        matches!(err, DdiError::TborStatus(TborStatus::InvalidArg)),
+        "expected InvalidArg for session ID mismatch, got {err:?}"
+    );
+
+    ctx.tbor(&req).expect("verify after session ID mismatch");
 }
 
 /// Session-scoped keys cannot survive session replacement, while local keys can.
