@@ -443,26 +443,22 @@ fn test_ctrl_reset_restores_app_key_from_masked_key() {
         |dev, ddi, path, _session_id| {
             let setup = common_setup_for_lm(dev, ddi, path);
 
-            let resp = helper_ecc_generate_key_pair(
+            let (key_id, pub_key, masked_key) = ecc_gen_key_tsra(
                 dev,
-                Some(setup.session_id),
-                Some(selected_api_rev()),
                 DdiEccCurve::P256,
-                helper_key_properties(DdiKeyUsage::SignVerify, DdiKeyAvailability::App),
+                Some(setup.session_id),
+                DdiKeyUsage::SignVerify,
             );
-            assert!(resp.is_ok(), "generating the App key failed: {resp:?}");
-            let generated = resp.unwrap().data;
 
             let resp = controller_reset(dev);
             assert!(resp.is_ok(), "controller reset failed: {resp:?}");
             reestablish_and_reopen(dev, &setup);
 
             // The vault was wiped, so the old ID must no longer name a key.
-            let resp = sign(dev, setup.session_id, generated.private_key_id);
+            let resp = sign(dev, setup.session_id, key_id);
             assert!(
                 matches!(&resp, Err(DdiError::DdiStatus(DdiStatus::KeyNotFound))),
-                "App key {:#x} must be KeyNotFound after the controller reset, got {:?}",
-                generated.private_key_id,
+                "App key {key_id:#x} must be KeyNotFound after the controller reset, got {:?}",
                 resp.as_ref().map(|_| ())
             );
 
@@ -470,7 +466,7 @@ fn test_ctrl_reset_restores_app_key_from_masked_key() {
                 dev,
                 Some(setup.session_id),
                 Some(selected_api_rev()),
-                generated.masked_key,
+                masked_key,
             );
             assert!(resp.is_ok(), "unmasking the App key failed: {resp:?}");
             let restored = resp.unwrap().data;
@@ -479,7 +475,7 @@ fn test_ctrl_reset_restores_app_key_from_masked_key() {
                 .expect("unmasked ECC key must return its public key");
             assert_eq!(
                 restored_pub_key.der.as_slice(),
-                generated.pub_key.der.as_slice(),
+                pub_key.der.as_slice(),
                 "the restored key must have the original public key"
             );
 
@@ -492,12 +488,7 @@ fn test_ctrl_reset_restores_app_key_from_masked_key() {
             let mut digest = [0u8; 96];
             digest[..DIGEST.len()].copy_from_slice(&DIGEST);
             assert!(
-                ecc_verify_local_openssl(
-                    signature.as_slice(),
-                    &generated.pub_key,
-                    digest,
-                    DIGEST.len()
-                ),
+                ecc_verify_local_openssl(signature.as_slice(), &pub_key, digest, DIGEST.len()),
                 "the restored key's signature must verify under the original public key"
             );
 
