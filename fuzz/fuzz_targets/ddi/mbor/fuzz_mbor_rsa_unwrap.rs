@@ -65,7 +65,7 @@ pub fn fuzz_ddi_rsa_unwrap(input: FuzzInput) {
     };
 
     let mut cmdreq_data = input.cmdreq_data;
-    let rev = Some(DdiApiRev { major: 1, minor: 0 });
+    let rev = Some(fuzz_api_rev());
     let mut key_id = cmdreq_data.key_id;
 
     if input.use_valid_key_id || input.use_valid_wrapped_blob {

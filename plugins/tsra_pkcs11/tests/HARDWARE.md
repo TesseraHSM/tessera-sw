@@ -24,18 +24,18 @@ the environment:
 | `TSRA_PKCS11_ID` | The partition ID, 32 hex characters. A hardware build has no built-in one and does not initialise without it. |
 | `TSRA_PKCS11_OBK_PATH` | The 48-byte owner backup key file (or `obk_path` in the file `TSRA_PKCS11_CONF` names). A hardware build does not initialise without it, and every login reads it. |
 | `TSRA_PKCS11_PERSIST=1`, `TSRA_PKCS11_STORE_DIR` | The file object store, in a directory that does not exist yet. |
+| `TSRA_PKCS11_IMPORT` | The key import tool the interop checks use, when it is not next to the module as the build leaves it. |
 
 ```sh
 export TSRA_PKCS11_HW=1 TSRA_PKCS11_MODULE=/path/to/tsra_pkcs11.so TSRA_PKCS11_TEST_PIN=...
 ctest --test-dir <gtest-build-dir> --output-on-failure --output-junit gtest-mem.xml
 TSRA_PKCS11_PERSIST=1 TSRA_PKCS11_STORE_DIR="$PWD/store" \
     ctest --test-dir <gtest-build-dir> --output-on-failure --output-junit gtest-file.xml
-plugins/tsra_pkcs11/tests/pkcs11test/run.sh "$TSRA_PKCS11_MODULE" "$PWD/pkcs11test"
 plugins/tsra_pkcs11/tests/pkcs11-check/run.sh "$TSRA_PKCS11_MODULE" "$PWD/pkcs11-check"
 ```
 
-The GoogleTest results land in the JUnit files, the pkcs11test log in
-`<work-dir>/run.log`, the pkcs11-check reports in `<work-dir>/run/out`. Any
+The GoogleTest results land in the JUnit files, the pkcs11-check reports in
+`<work-dir>/run/out`. Any
 difference from the emulator result is a finding, not a reason to change an
 include-list.
 
@@ -205,9 +205,16 @@ and the result of the last hardware run.
 
 ### H-m External tools
 
-- Run: pkcs11-check against an externally provisioned token; pkcs11-provider
-  TLS with a token EC key; `p11perftest -n`.
-- Expect: the same verdicts as on the emulator.
+- Run: pkcs11-check against an externally provisioned token; the interop
+  checks of `pkcs11.yml` against the hardware build, in the Ubuntu 26.04
+  image: `tests/pkcs11-provider/run.sh`, `tests/interop/nginx.sh`,
+  `tests/p11test/run.sh` and `tests/interop/consumers.sh gnutls|nss|p11-kit`;
+  `p11perftest -n`.
+- Expect: the same verdicts as on the emulator; the p11test report equals
+  `tests/p11test/golden.json`. nginx forks its workers after the master has
+  logged in, and pkcs11-provider initialises the module again in each worker,
+  so a TLS handshake there also shows the parent and the child sharing one
+  device after a fork (H-j).
 - Result: not run yet.
 
 ### H-n The partition's unwrapping key

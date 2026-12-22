@@ -23,7 +23,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_key_exchange_smoke() {
     ddi_dev_test(
         common_setup,
@@ -36,7 +36,7 @@ fn test_ecdh_key_exchange_smoke() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -44,7 +44,7 @@ fn test_ecdh_key_exchange_smoke() {
             let resp1 = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -82,7 +82,7 @@ fn test_ecdh_key_exchange_smoke() {
             let resp2 = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id2,
                 MborByteArray::new(pub_key1, pub_key1_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -96,7 +96,7 @@ fn test_ecdh_key_exchange_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_key_exchange_unknown_key_smoke() {
     ddi_dev_test(
         common_setup,
@@ -107,7 +107,7 @@ fn test_ecdh_key_exchange_unknown_key_smoke() {
             let (_, _, _, _, pub_key2, pub_key2_len) = helper_create_ecc_key_pairs(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
             );
 
@@ -115,7 +115,7 @@ fn test_ecdh_key_exchange_unknown_key_smoke() {
             let err = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 0xFFFF, /* unknown priv key id */
                 MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -139,7 +139,7 @@ fn test_ecdh_key_exchange_unknown_key_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_key_exchange_curve_mismatch_smoke() {
     ddi_dev_test(
         common_setup,
@@ -152,7 +152,7 @@ fn test_ecdh_key_exchange_curve_mismatch_smoke() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -160,7 +160,7 @@ fn test_ecdh_key_exchange_curve_mismatch_smoke() {
             let err = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
                 DdiKeyType::Secret384, /* mismatched target — priv is P-256 */

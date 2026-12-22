@@ -10,7 +10,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_4k_decrypt_no_session() {
     ddi_dev_test(
         common_setup,
@@ -22,7 +22,7 @@ fn test_rsa_4k_decrypt_no_session() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa4k_priv,
                 MborByteArray::new([0x1; 512], 512).expect("failed to create byte array"),
                 DdiRsaOpType::Decrypt,
@@ -38,7 +38,7 @@ fn test_rsa_4k_decrypt_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_4k_decrypt_incorrect_session_id() {
     ddi_dev_test(
         common_setup,
@@ -51,7 +51,7 @@ fn test_rsa_4k_decrypt_incorrect_session_id() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa4k_priv,
                 MborByteArray::new([0x1; 512], 512).expect("failed to create byte array"),
                 DdiRsaOpType::Decrypt,
@@ -67,7 +67,7 @@ fn test_rsa_4k_decrypt_incorrect_session_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_4k_decrypt_incorrect_key_num_table() {
     ddi_dev_test(
         common_setup,
@@ -76,7 +76,7 @@ fn test_rsa_4k_decrypt_incorrect_key_num_table() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 0x0300,
                 MborByteArray::new([0x1; 512], 512).expect("failed to create byte array"),
                 DdiRsaOpType::Decrypt,
@@ -87,7 +87,7 @@ fn test_rsa_4k_decrypt_incorrect_key_num_table() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_4k_decrypt_incorrect_key_num_entry() {
     ddi_dev_test(
         common_setup,
@@ -96,7 +96,7 @@ fn test_rsa_4k_decrypt_incorrect_key_num_entry() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 0x0020,
                 MborByteArray::new([0x1; 512], 512).expect("failed to create byte array"),
                 DdiRsaOpType::Decrypt,
@@ -111,7 +111,7 @@ fn test_rsa_4k_decrypt_incorrect_key_num_entry() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_4k_decrypt_incorrect_key_type() {
     ddi_dev_test(
         common_setup,
@@ -123,7 +123,7 @@ fn test_rsa_4k_decrypt_incorrect_key_type() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_wrong_type,
                 MborByteArray::new([0x1; 512], 512).expect("failed to create byte array"),
                 DdiRsaOpType::Decrypt,
@@ -138,7 +138,7 @@ fn test_rsa_4k_decrypt_incorrect_key_type() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_4k_decrypt_message_data_below_lower_limit() {
     ddi_dev_test(
         common_setup,
@@ -164,7 +164,7 @@ fn test_rsa_4k_decrypt_message_data_below_lower_limit() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa4k_priv,
                 msg,
                 DdiRsaOpType::Decrypt,
@@ -180,7 +180,7 @@ fn test_rsa_4k_decrypt_message_data_below_lower_limit() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_4k_decrypt_message_data_above_upper_limit() {
     ddi_dev_test(
         common_setup,
@@ -202,7 +202,7 @@ fn test_rsa_4k_decrypt_message_data_above_upper_limit() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa4k_priv,
                 MborByteArray::new([0xff; 512], 512).expect("failed to create byte array"),
                 DdiRsaOpType::Decrypt,
@@ -218,7 +218,7 @@ fn test_rsa_4k_decrypt_message_data_above_upper_limit() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_4k_decrypt() {
     ddi_dev_test(
         common_setup,
@@ -230,7 +230,7 @@ fn test_rsa_4k_decrypt() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa4k_priv,
                 MborByteArray::new([0x1; 512], 512).expect("failed to create byte array"),
                 DdiRsaOpType::Decrypt,
@@ -240,7 +240,7 @@ fn test_rsa_4k_decrypt() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_4k_encrypt_and_decrypt() {
     ddi_dev_test(
         common_setup,
@@ -266,7 +266,7 @@ fn test_rsa_4k_encrypt_and_decrypt() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id_rsa4k_priv,
                 MborByteArray::new(encrypted_data, encrypted_data_len)
                     .expect("failed to create byte array"),

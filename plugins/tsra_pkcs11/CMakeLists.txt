@@ -118,3 +118,25 @@ install(
     TARGETS tsra_pkcs11
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkcs11
 )
+
+# The key import tool (tools/tsra_pkcs11_import.c): it loads a module with
+# dlopen like any PKCS#11 application, so it links only libcrypto, for the
+# wrap, and the loader. It builds with the module's warning flags above
+# (-Werror too with ENABLE_WERROR), and the test scripts use this build.
+add_executable(tsra_pkcs11_import ./tools/tsra_pkcs11_import.c)
+target_include_directories(tsra_pkcs11_import PRIVATE ./include/pkcs11-v3.1 ./src)
+target_include_directories(tsra_pkcs11_import PRIVATE ${OPENSSL_INCLUDE_DIR})
+target_link_libraries(tsra_pkcs11_import PRIVATE ${OPENSSL_CRYPTO_LIBRARY} ${CMAKE_DL_LIBS})
+install(TARGETS tsra_pkcs11_import RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+if (DEFINED TSRA_TARGET_DIR)
+    add_custom_command(
+        TARGET tsra_pkcs11_import
+        POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy
+            "$<TARGET_FILE:tsra_pkcs11_import>"
+            "${TSRA_TARGET_DIR}/tsra_pkcs11_import"
+        COMMENT "Copying tsra_pkcs11_import to ${TSRA_TARGET_DIR}/"
+        VERBATIM
+    )
+endif()

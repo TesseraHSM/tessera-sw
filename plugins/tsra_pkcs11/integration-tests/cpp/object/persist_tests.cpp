@@ -40,35 +40,12 @@ const std::string kPrivateValue = "persist private value";
 constexpr size_t kPrivateValueThatFits = 15 * 1024;
 constexpr size_t kPrivateValueTooLarge = 17 * 1024;
 
-/// Create a token data object with `label` and `value`.
-CK_RV create_data(
-    CK_SESSION_HANDLE s,
-    CK_BBOOL priv,
-    const char *label,
-    const std::string &value,
-    CK_OBJECT_HANDLE *out
-)
-{
-    CK_OBJECT_CLASS cls = CKO_DATA;
-    CK_BBOOL yes = CK_TRUE;
-    CK_ATTRIBUTE tmpl[] = {
-        { CKA_CLASS, &cls, sizeof(cls) },
-        { CKA_TOKEN, &yes, sizeof(yes) },
-        { CKA_PRIVATE, &priv, sizeof(priv) },
-        { CKA_LABEL, const_cast<char *>(label), static_cast<CK_ULONG>(std::strlen(label)) },
-        { CKA_VALUE, const_cast<char *>(value.data()), static_cast<CK_ULONG>(value.size()) },
-    };
-    return p11()->C_CreateObject(s, tmpl, sizeof(tmpl) / sizeof(tmpl[0]), out);
-}
-
 /// The objects `s` finds by `label`. A failed search fails the test, so it never
 /// passes for an empty result.
 std::vector<CK_OBJECT_HANDLE> find_label(CK_SESSION_HANDLE s, const char *label)
 {
     std::vector<CK_OBJECT_HANDLE> out;
-    CK_ATTRIBUTE by_label = { CKA_LABEL,
-                              const_cast<char *>(label),
-                              static_cast<CK_ULONG>(std::strlen(label)) };
+    CK_ATTRIBUTE by_label = label_attr(label);
     CK_RV rv = p11()->C_FindObjectsInit(s, &by_label, 1);
     EXPECT_CKR_OK(rv) << "searching for " << label;
     if (rv != CKR_OK)
@@ -247,7 +224,7 @@ TEST_F(persist_child, reads_the_token_object)
 TEST_F(persist, private_label_and_value_are_not_stored_in_clear)
 {
     CK_OBJECT_HANDLE obj = CK_INVALID_HANDLE;
-    ASSERT_CKR_OK(create_data(s_, CK_TRUE, kPrivateLabel, kPrivateValue, &obj));
+    ASSERT_CKR_OK(create_data(s_, CK_TRUE, CK_TRUE, kPrivateLabel, &obj, kPrivateValue));
     const char key_label[] = "persist-private-key-label";
     CK_OBJECT_HANDLE key = CK_INVALID_HANDLE;
     ASSERT_CKR_OK(gen_family_key(s_, CKM_AES_CBC, CK_TRUE, CK_TRUE, key_label, &key));
@@ -261,7 +238,7 @@ TEST_F(persist, private_label_and_value_are_not_stored_in_clear)
 TEST_F(persist, private_object_reads_back_after_logout_and_reinitialize)
 {
     CK_OBJECT_HANDLE obj = CK_INVALID_HANDLE;
-    ASSERT_CKR_OK(create_data(s_, CK_TRUE, kPrivateLabel, kPrivateValue, &obj));
+    ASSERT_CKR_OK(create_data(s_, CK_TRUE, CK_TRUE, kPrivateLabel, &obj, kPrivateValue));
 
     ASSERT_CKR_OK(p11()->C_Logout(s_));
     EXPECT_TRUE(find_label(s_, kPrivateLabel).empty()) << "a private object is hidden logged out";
@@ -282,7 +259,7 @@ TEST_F(persist, private_object_reads_back_after_logout_and_reinitialize)
 TEST_F(persist, public_object_reads_without_login)
 {
     CK_OBJECT_HANDLE obj = CK_INVALID_HANDLE;
-    ASSERT_CKR_OK(create_data(s_, CK_FALSE, kLabel, kPayload, &obj));
+    ASSERT_CKR_OK(create_data(s_, CK_TRUE, CK_FALSE, kLabel, &obj, kPayload));
     ASSERT_CKR_OK(p11()->C_Logout(s_));
     EXPECT_EQ(kPayload, read_value(s_, obj)) << "logged out";
 
@@ -298,7 +275,7 @@ TEST_F(persist, public_object_reads_without_login)
 TEST_F(persist, tampered_private_record_is_refused)
 {
     CK_OBJECT_HANDLE obj = CK_INVALID_HANDLE;
-    ASSERT_CKR_OK(create_data(s_, CK_TRUE, kPrivateLabel, kPrivateValue, &obj));
+    ASSERT_CKR_OK(create_data(s_, CK_TRUE, CK_TRUE, kPrivateLabel, &obj, kPrivateValue));
     std::filesystem::path record;
     std::vector<CK_BYTE> data;
     ASSERT_NO_FATAL_FAILURE(only_record(dir_, &record, &data));
@@ -408,14 +385,15 @@ TEST_F(persist, a_record_key_in_a_clear_record_encrypts_nothing)
 TEST_F(persist, a_private_record_is_sealed_up_to_the_device_limit)
 {
     CK_OBJECT_HANDLE obj = CK_INVALID_HANDLE;
+    const std::string too_large(kPrivateValueTooLarge, 'p');
     EXPECT_CKR(
         CKR_DEVICE_MEMORY,
-        create_data(s_, CK_TRUE, kPrivateLabel, std::string(kPrivateValueTooLarge, 'p'), &obj)
+        create_data(s_, CK_TRUE, CK_TRUE, kPrivateLabel, &obj, too_large)
     );
     EXPECT_EQ(CK_INVALID_HANDLE, obj);
 
     const std::string big(kPrivateValueThatFits, 'p');
-    ASSERT_CKR_OK(create_data(s_, CK_TRUE, kPrivateLabel, big, &obj));
+    ASSERT_CKR_OK(create_data(s_, CK_TRUE, CK_TRUE, kPrivateLabel, &obj, big));
     std::string back(big.size(), '\0');
     CK_ATTRIBUTE value = { CKA_VALUE, back.data(), static_cast<CK_ULONG>(back.size()) };
     ASSERT_CKR_OK(p11()->C_GetAttributeValue(s_, obj, &value, 1));
@@ -426,7 +404,7 @@ TEST_F(persist, a_private_record_is_sealed_up_to_the_device_limit)
 TEST_F(persist, a_second_process_reads_the_private_object)
 {
     CK_OBJECT_HANDLE obj = CK_INVALID_HANDLE;
-    ASSERT_CKR_OK(create_data(s_, CK_TRUE, kPrivateLabel, kPrivateValue, &obj));
+    ASSERT_CKR_OK(create_data(s_, CK_TRUE, CK_TRUE, kPrivateLabel, &obj, kPrivateValue));
 
     SubprocessModule::Result child =
         SubprocessModule::run("persist_private_child.reads_the_private_object", store_env());
@@ -453,7 +431,7 @@ TEST_F(persist, a_freshly_provisioned_device_reads_only_its_own_private_objects)
     PrivateSimulator sim;
     ASSERT_TRUE(sim.ok()) << "could not start " << PrivateSimulator::server_bin();
     CK_OBJECT_HANDLE obj = CK_INVALID_HANDLE;
-    ASSERT_CKR_OK(create_data(s_, CK_TRUE, kPrivateLabel, kPrivateValue, &obj));
+    ASSERT_CKR_OK(create_data(s_, CK_TRUE, CK_TRUE, kPrivateLabel, &obj, kPrivateValue));
 
     std::vector<std::string> env = store_env();
     for (const std::string &e : sim.env())
@@ -470,7 +448,7 @@ TEST_F(persist, a_freshly_provisioned_device_reads_only_its_own_private_objects)
     EXPECT_EQ(kPrivateValue, read_value(s_, obj)) << "the parent's record keeps its key";
     EXPECT_TRUE(find_label(s_, kLabel).empty()) << "the child's object is sealed for the child";
     CK_OBJECT_HANDLE again = CK_INVALID_HANDLE;
-    ASSERT_CKR_OK(create_data(s_, CK_TRUE, kLabel, kPayload, &again));
+    ASSERT_CKR_OK(create_data(s_, CK_TRUE, CK_TRUE, kLabel, &again, kPayload));
     EXPECT_EQ(kPayload, read_value(s_, again));
 }
 
@@ -479,6 +457,6 @@ TEST_F(persist_private_child, creates_a_private_object_of_its_own)
     SUBPROCESS_ONLY();
     SubprocessModule::report("seen", std::to_string(find_label(s_, kPrivateLabel).size()));
     CK_OBJECT_HANDLE obj = CK_INVALID_HANDLE;
-    ASSERT_CKR_OK(create_data(s_, CK_TRUE, kLabel, kPayload, &obj));
+    ASSERT_CKR_OK(create_data(s_, CK_TRUE, CK_TRUE, kLabel, &obj, kPayload));
     SubprocessModule::report("value", read_value(s_, obj));
 }

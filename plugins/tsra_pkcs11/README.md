@@ -602,7 +602,7 @@ serve the same callers.
 ```sh
 # Against the simulator over the DDI socket transport (no physical device):
 cargo build -p tsra_pkcs11
-# -> target/debug/tsra_pkcs11.so
+# -> target/debug/tsra_pkcs11.so and the import tool target/debug/tsra_pkcs11_import
 # Start the simulator and point the module at it before loading it:
 cargo run -p ddi_sock_server -- tcp://127.0.0.1:1234 &
 export TSRA_DDI_ARGS="transport=sock;sock=tcp://127.0.0.1:1234"
@@ -706,6 +706,141 @@ credential until the next power cycle. So whoever opens the device node
 first after power-on chooses the credential: restrict the device node to the
 service account that runs the applications using this module.
 
+## Using the token from applications
+
+Applications find the token by its label, `TSRA partition 0` for the first
+partition (`pkcs11:token=TSRA%20partition%200`). Every key operation needs
+the login, and token objects outlive the process only with the file store
+(`TSRA_PKCS11_PERSIST=1`, see Configuration). The checks in
+`tests/interop/`, `tests/pkcs11-provider/` and `tests/p11test/` run the
+setups below; `tests/CONFORMANCE.md` lists what each tool does and does not
+do with the token.
+
+**Keys.** An EC key pair is generated on the token with a private-key
+template that signs or derives, not both (see Deviations):
+`pkcs11-tool --keypairgen --key-type EC:prime256v1 --usage-sign`. GnuTLS
+`p11tool --generate-privkey ECDSA` asks for a signing key by default; NSS
+`certutil -R -k ec` needs `--keyOpFlagsOn sign --keyOpFlagsOff derive`, and
+its default key, like pkcs11-provider's, is refused. RSA keys, and EC keys
+made elsewhere, reach the token only by unwrap, through the import tool
+below. RSA key generation (`pkcs11-tool --keypairgen --key-type rsa:2048`,
+`certutil -R -k rsa`) and plaintext import (`pkcs11-tool --write-object
+--type privkey`, `pk12util -i`) are refused.
+
+**The import tool.** `cargo build -p tsra_pkcs11` also builds
+`tsra_pkcs11_import` next to the module (`tools/tsra_pkcs11_import.c`). It
+reads an unencrypted PEM private key, RSA of 2048, 3072 or 4096 bits with two
+primes and a public exponent of at most four bytes or EC on P-256, P-384 or
+P-521, wraps it for the partition's unwrapping key with
+`CKM_RSA_AES_KEY_WRAP` and calls `C_UnwrapKey`, which stores the private key
+and its public key as token objects. An EC key goes with its named curve and
+its uncompressed public point, whatever form the PEM holds:
+
+```sh
+printf '%s\n' "$PIN" | TSRA_PKCS11_PERSIST=1 tsra_pkcs11_import \
+    --module /path/to/tsra_pkcs11.so --key web.pem --usage sign --label web --id 02
+```
+
+The key pair outlives the tool only in the file store (see Configuration);
+with the default memory store it is gone when the tool exits. The PIN is the
+first line of standard input, a pipe or a file but not a terminal, never an
+argument; a line longer than 256 bytes or with a NUL byte is refused.
+`--usage` is `sign` or `decrypt` for an RSA key and `sign` or `derive` for an
+EC key: a key does one of them (see Deviations), so a key that must do both
+is imported twice. Without `--id` both objects get the SHA-1 of the modulus
+or of the uncompressed EC point; the tool prints the ID either way. `--slot`
+names a slot other than the first. The key is in clear only in the tool's
+memory. The tool wipes the copies it holds (the PKCS#8 key, the key-encryption
+key, the PIN) and reads the PEM file and the PIN unbuffered; OpenSSL's PEM
+decoder and encoder free working copies without wiping them. The PEM file
+stays the caller's to protect or delete. The tool exits 0 once the key is
+on the token, 1 when the import fails and 2 for a usage error.
+
+**Certificates** are plain objects:
+`pkcs11-tool --login --write-object web.der --type cert --label web --id 02`.
+
+**nginx through pkcs11-provider.** OpenSSL 3 reaches the token through
+pkcs11-provider; checked with the Ubuntu 26.04 packages of OpenSSL 3.5.5,
+pkcs11-provider 1.2.0 and nginx 1.28.3. nginx 1.28 reads a key only from a
+file, so the key is named by a PEM file that holds its URI, which the
+provider writes when `pkcs11-module-encode-provider-uri-to-pem` is set:
+
+```ini
+openssl_conf = openssl_init
+[openssl_init]
+providers = provider_sect
+[provider_sect]
+default = default_sect
+pkcs11 = pkcs11_sect
+[default_sect]
+activate = 1
+[pkcs11_sect]
+module = /usr/lib/x86_64-linux-gnu/ossl-modules/pkcs11.so
+pkcs11-module-path = /path/to/tsra_pkcs11.so
+pkcs11-module-token-pin = file:/path/to/pin
+pkcs11-module-encode-provider-uri-to-pem = true
+activate = 1
+```
+
+```sh
+openssl req -new -x509 -key "pkcs11:object=web;type=private" -subj /CN=example.org \
+    -out web.crt
+openssl pkey -in "pkcs11:object=web;type=private" -out web.key
+```
+
+```nginx
+env OPENSSL_CONF;
+env TSRA_PKCS11_CONF;
+env TSRA_PKCS11_DEBUG;
+env TSRA_PKCS11_ID;
+env TSRA_PKCS11_OBK_PATH;
+env TSRA_PKCS11_PERSIST;
+env TSRA_PKCS11_PIN;
+env TSRA_PKCS11_STORE_DIR;
+env TSRA_DDI_ARGS;  # the simulator only
+http {
+    server {
+        listen 443 ssl;
+        ssl_certificate     web.crt;
+        ssl_certificate_key web.key;
+    }
+}
+```
+
+nginx clears its workers' environment, and pkcs11-provider initialises the
+module again in each worker, so pass every `TSRA_*` variable the service
+sets with an `env` line, as above. The workers must be able to read the
+store and the owner backup key: run them as the user that owns both. The
+certificate signature and every TLS handshake are made on the token. TLS 1.3
+signs RSA with PSS; TLS 1.2 RSA key exchange needs `CKM_RSA_PKCS`, which the
+token does not offer.
+
+**What pkcs11-provider cannot do with this token:**
+
+- AES. The provider brings symmetric keys in clear, which the token refuses,
+  and AES-CBC streams need the SDK to stop holding back the last block (SDK
+  issue #51). AES-GCM through the provider needs the PKCS#11 message API,
+  which the module does not implement.
+- ECDH (`openssl pkeyutl -derive`, CMS with EC keys): the shared secret never
+  leaves the device.
+- RSA key generation, raw RSA and PKCS#1 v1.5 encryption.
+- Random numbers: the token has no generator.
+- A mandatory `provider=pkcs11` query on OpenSSL's default context
+  (`default_properties = provider=pkcs11`, `-propquery provider=pkcs11`). The
+  SDK draws the seed of its device session from OpenSSL's global random
+  generator, which that query leaves without a provider, so `C_Login` returns
+  `CKR_DEVICE_ERROR`. The optional `?provider=pkcs11` works.
+
+**Other limits.** An HMAC covers at most 1024 bytes (see Deviations), so the
+token's HMAC cannot authenticate TLS records. An AES-GCM key is generated
+with `CKA_ALLOWED_MECHANISMS = { CKM_AES_GCM }` (see Deviations).
+
+**GnuTLS, NSS and p11-kit.** GnuTLS tools take the module with `--provider`,
+or from p11-kit, which loads a module file holding
+`module: /path/to/tsra_pkcs11.so` (system-wide in `/etc/pkcs11/modules/`, for
+one user in `~/.config/pkcs11/modules/`, which p11-kit ignores for root). NSS adds the module to a database
+with `modutil -add tsra -libfile /path/to/tsra_pkcs11.so`.
+
 ## Testing
 
 `tests/run_validation.sh` builds the module and drives it with OpenSC
@@ -737,7 +872,10 @@ environment configuration, the PIN rules and the owner backup key, built as a
 hardware build) and `tests/config_file_test.c` (the configuration file
 parser). `integration-tests/cpp/` is the functional suite
 (GoogleTest, same shape as the OpenSSL provider's): it `dlopen`s the built
-module and drives the real Cryptoki ABI: keygen including the GCM/XTS key
+module and drives the real Cryptoki ABI: the exact return codes of the
+library, slot, session, object and digest calls before `C_Initialize`, with
+missing pointers and with unknown slots, sessions and objects, keygen
+including the GCM/XTS key
 families, one-shot CBC, GCM and XTS round trips, EC key pairs on every curve
 and ECDSA with every mechanism, each signature verified by the host oracle,
 RSA and EC private keys of every size and curve unwrapped from host keys with
@@ -770,14 +908,11 @@ login case in a process of its own, because the first login of a process
 provisions the emulated partition with its PIN). So it needs the emulator or
 hardware build (see the CMakeLists.txt header for
 the build/run recipe; `TSRA_PKCS11_MODULE` points it at a module,
-`TSRA_PKCS11_TEST_PIN` overrides the test PIN). `tests/pkcs11test/` is
-the conformance gate: it builds Google's PKCS#11 conformance program at a
-pinned revision and requires every test on its include-list to pass, on the
-memory store and again on a file store seeded with objects, which is how spec
-behaviour is kept from regressing as pieces land (the list grows with them;
-see the README there). `tests/pkcs11-check/` is a second, independent
-conformance gate of the same kind: pkcs11-check, pinned with every dependency
-by hash, against its own include-list (see the README there). The functional
+`TSRA_PKCS11_TEST_PIN` overrides the test PIN). `tests/pkcs11-check/` is
+the conformance gate: it runs pkcs11-check, pinned with every dependency by
+hash and as released, and requires every test on its include-list to pass,
+which is how spec behaviour is kept from regressing (see the README there).
+The functional
 suite also links the host's OpenSSL as an oracle (`utils/host_crypto.hpp`:
 HMAC, HKDF, AES-CBC, AES key wrap, ECDSA verification, ECDH, RSA signatures and
 OAEP, and the `CKM_RSA_AES_KEY_WRAP` blob builder), checked against published
@@ -787,17 +922,24 @@ vectors in `crates/crypto/src/testvectors/`. Wycheproof is not in the
 repository: the functional suite's CMake build fetches it at a pinned commit
 with a hash check and `tools/gen_wycheproof.py` converts the sets it uses in
 the build directory (`FETCHCONTENT_SOURCE_DIR_WYCHEPROOF` points it at a local
-copy). The CI
-workflow (`.github/workflows/pkcs11.yml`) runs all of these on pushes/PRs to
-the staging branch: the unit harnesses under UBSan and under ASan
+copy). `tests/import_tool_test.sh` checks the import tool against the
+simulator: host keys of each kind imported and used on the token, and its
+refusals. The CI
+workflow (`.github/workflows/pkcs11.yml`) runs all of these on pull requests
+into main: the unit harnesses under UBSan and under ASan
 (`tests/build_units.sh`), the functional suite on the memory store, on the
 file store (`TSRA_PKCS11_PERSIST=1`) and against an ASan build of the module,
-60 s of libFuzzer over the template decoders (`tests/template_fuzz.c`), and
-the per-PR part of the pkcs11-check gate. `.github/workflows/pkcs11-nightly.yml`
-adds the rest: the functional suite under ASan and UBSan on both stores, the
-full pkcs11-check run against its baseline, the unfiltered pkcs11test run
-against `tests/pkcs11test/offlist.md`, pkcs11-tool thread and import-refusal
-smokes, and OpenSSL 3.5 with pkcs11-provider in front of the module
-(`tests/nightly/`).
-`tests/HARDWARE.md` lists what only a device can show, and how to run the same
-suites on one.
+60 s of libFuzzer over the template decoders (`tests/template_fuzz.c`), the
+per-PR part of the pkcs11-check gate and the import tool's test. A job of its
+own, in the Ubuntu 26.04 container, runs the interop checks: OpenSSL 3.5
+with pkcs11-provider in front of the module (digests, and nginx serving TLS
+1.3 with token keys), GnuTLS, NSS and p11-kit (`tests/interop/`),
+pkcs11-provider's own test suite (`tests/pkcs11-provider/`) and OpenSC
+p11test against a golden result (`tests/p11test/`).
+`.github/workflows/pkcs11-nightly.yml` adds the rest: the functional suite
+under ASan and UBSan on both stores, the full pkcs11-check run against its
+baseline and pkcs11-tool thread and import-refusal smokes
+(`tests/nightly/`), and runs the interop checks again.
+`tests/CONFORMANCE.md` summarises every external tool: its version, where it
+runs, its counts and what stays off. `tests/HARDWARE.md` lists what only a
+device can show, and how to run the same suites on one.

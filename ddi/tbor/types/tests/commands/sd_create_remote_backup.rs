@@ -44,6 +44,7 @@
 //! saw it because the std PAL clears the flag on `part_enable` and
 //! `clear_enabled_state`.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::dev_rev_in_place;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_chain;
@@ -426,7 +427,7 @@ fn dummy_evidence(report: &[u8]) -> ReceiverEvidence {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_roundtrip() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -470,7 +471,7 @@ fn sd_create_remote_backup_roundtrip() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_is_one_shot() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -491,7 +492,7 @@ fn sd_create_remote_backup_is_one_shot() {
     assert_part_state(&ctx, PART_STATE_INITIALIZED, true);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_state_clears_on_erase() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -513,7 +514,7 @@ fn sd_create_remote_backup_state_clears_on_erase() {
     assert_part_state(&ctx, PART_STATE_ENABLED, false);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_missing_oob() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -527,7 +528,7 @@ fn sd_create_remote_backup_rejects_missing_oob() {
     ctx.expect_fw_reject(&req, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_non_backing_policy() {
     let ctx = TestCtx::new();
 
@@ -553,7 +554,7 @@ fn flip_last_byte(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_wrong_sata_anchor() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -574,7 +575,7 @@ fn sd_create_remote_backup_rejects_wrong_sata_anchor() {
     ctx.expect_fw_reject_oob(&req, &evidence.oob(), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_tampered_cert_sig() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -594,7 +595,7 @@ fn sd_create_remote_backup_rejects_tampered_cert_sig() {
     ctx.expect_fw_reject_oob(&req, &evidence.oob(), TborStatus::X509SignatureInvalid);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_trusted_sa_roundtrip() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -628,7 +629,7 @@ fn sd_create_remote_backup_trusted_sa_roundtrip() {
     assert_eq!(resp.sd_mk_backup.len(), SD_MK_BACKUP_LEN);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_trusted_sa_rejects_evidence_leaf_mismatch() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -654,7 +655,7 @@ fn sd_create_remote_backup_trusted_sa_rejects_evidence_leaf_mismatch() {
     ctx.expect_fw_reject_oob(&req, &evidence.oob(), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_trusted_sa_rejects_rcvr_pub_mismatch() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -678,7 +679,7 @@ fn sd_create_remote_backup_trusted_sa_rejects_rcvr_pub_mismatch() {
     ctx.expect_fw_reject_oob(&req, &evidence.oob(), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_trusted_sa_rejects_tampered_report() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -703,7 +704,7 @@ fn sd_create_remote_backup_trusted_sa_rejects_tampered_report() {
 }
 
 /// Verifies that an unknown session ID cannot create a remote backup.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_invalid_session_id() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -721,7 +722,7 @@ fn sd_create_remote_backup_rejects_invalid_session_id() {
 }
 
 /// A PID report does not substitute for SATA authorization of the recipient.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_missing_recipient_authorization() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -739,7 +740,7 @@ fn sd_create_remote_backup_rejects_missing_recipient_authorization() {
 }
 
 /// Corruption of the SATA recipient certificate is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_tampered_recipient_certificate() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -759,7 +760,7 @@ fn sd_create_remote_backup_rejects_tampered_recipient_certificate() {
 }
 
 /// Verifies that a request policy differing from the finalized policy is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_policy_hash_mismatch() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -782,7 +783,7 @@ fn sd_create_remote_backup_rejects_policy_hash_mismatch() {
 }
 
 /// Verifies that an out-of-range receiver certificate descriptor is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_invalid_receiver_cert_index() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -800,7 +801,7 @@ fn sd_create_remote_backup_rejects_invalid_receiver_cert_index() {
 }
 
 /// Verifies that a receiver certificate descriptor with an incorrect length is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_receiver_cert_length_mismatch() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -818,7 +819,7 @@ fn sd_create_remote_backup_rejects_receiver_cert_length_mismatch() {
 }
 
 /// Verifies that trusted-SA validation rejects an invalid attestation-report index.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_invalid_report_index() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -847,7 +848,7 @@ fn sd_create_remote_backup_rejects_invalid_report_index() {
 }
 
 /// Verifies that trusted-SA validation rejects an incorrect attestation-report length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_report_length_mismatch() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -876,7 +877,7 @@ fn sd_create_remote_backup_rejects_report_length_mismatch() {
 }
 
 /// Verifies that an empty receiver certificate chain is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_empty_receiver_cert_chain() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -897,7 +898,7 @@ fn sd_create_remote_backup_rejects_empty_receiver_cert_chain() {
 }
 
 /// Verifies that corrupted receiver certificate data is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_corrupted_receiver_cert() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -923,7 +924,7 @@ fn sd_create_remote_backup_rejects_corrupted_receiver_cert() {
 }
 
 /// Verifies that trusted-SA validation rejects a missing attestation-report OOB item.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_rejects_missing_report_oob() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -952,7 +953,7 @@ fn sd_create_remote_backup_rejects_missing_report_oob() {
 }
 
 /// Verifies that a rejected create leaves the security domain uninitialized.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_failed_create_allows_retry() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();
@@ -1006,7 +1007,7 @@ fn sd_create_remote_backup_failed_create_allows_retry() {
 }
 
 /// Verifies that duplicate receiver certificate descriptors are accepted by the current firmware.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_remote_backup_accepts_duplicate_receiver_cert_descriptor() {
     let ctx = TestCtx::new();
     let sata_key = CaKey::generate();

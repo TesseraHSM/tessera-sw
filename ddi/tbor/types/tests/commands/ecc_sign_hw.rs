@@ -17,6 +17,7 @@
 //! intact -- a handler that signs with the wrong operand still returns a
 //! well-formed, completely invalid signature.
 
+use test_with_tracing::test;
 use tsra_crypto::EccAlgo;
 use tsra_crypto::EccPublicKey;
 use tsra_crypto::Verifier;
@@ -80,7 +81,7 @@ fn verify_wire_ecdsa(pub_le: &[u8], sig_le: &[u8], digest_le: &[u8]) -> bool {
 /// while a short digest is staged into a zeroed operand-width buffer. A
 /// mistake in either yields a signature that will not verify. P-521 also
 /// covers masking a scalar that is not a whole number of AES blocks.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_roundtrip_verifies_on_host() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

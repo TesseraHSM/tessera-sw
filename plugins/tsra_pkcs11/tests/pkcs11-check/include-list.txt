@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 #
-# pkcs11-check include-list for tsra_pkcs11, the second conformance gate.
+# pkcs11-check include-list for tsra_pkcs11, the conformance gate.
 #
 # Every test named here must PASS: run.sh fails if a listed test fails, is an
 # xfail, is skipped, does not exist or crashes, and if anything in the run
@@ -10,11 +10,10 @@
 # tests green (run.sh --full names them) and raise FLOOR in run.sh; never
 # remove a name without saying why in the commit.
 #
-# Curated 2026-11-04 from pkcs11-check 0.2.3 with rng-helper.patch, fast
-# profile (--skip-slow), no downloaded vectors, against the mock build: every
-# test that passed, except the ones in baseline.txt, which pass without
-# showing anything about this module. The blocks at the end name the tests
-# that do not pass, and why.
+# Curated from pkcs11-check 0.2.3 as released, fast profile (--skip-slow), no
+# downloaded vectors: every test that passes against the simulator, except
+# the ones in baseline.txt, which pass without showing anything about this
+# module. The blocks at the end name the tests that do not pass, and why.
 
 testcases/ckr/test_ckr_codes.py::TestCKRAttributeErrors::test_ckr_attribute_sensitive
 testcases/ckr/test_ckr_codes.py::TestCKRAttributeErrors::test_ckr_attribute_type_invalid
@@ -251,8 +250,6 @@ testcases/security/test_nonce_quality.py::TestECDSAPublicRDistribution::test_pub
 testcases/security/test_operation_state_uaf.py::TestAesDecryptDestroyUAF::test_decrypt_after_destroy_does_not_crash[AES-CBC-AES_CBC-CKM_AES_CBC]
 testcases/security/test_operation_state_uaf.py::TestAesEncryptDestroyUAF::test_encrypt_after_destroy_does_not_crash[AES-CBC-AES_CBC-CKM_AES_CBC]
 testcases/security/test_operation_state_uaf.py::TestSignEcdsaOperationStateUAF::test_ecdsa_sign_after_destroy_does_not_crash
-testcases/security/test_padding_oracle.py::TestAESPaddingOracle::test_cbc_pad_all_last_block_positions
-testcases/security/test_padding_oracle.py::TestAESPaddingOracle::test_cbc_pad_error_uniformity
 testcases/security/test_parameter_validation.py::TestCbcIvAllZeros::test_cbc_iv_all_zeros
 testcases/security/test_parameter_validation.py::TestGcmAadNullWithLength::test_gcm_null_aad_pointer_nonzero_length
 testcases/security/test_parameter_validation.py::TestGcmIvWeakness::test_gcm_weak_iv[empty-iv]
@@ -301,7 +298,6 @@ testcases/test_access.py::TestMultipleSessions::test_session_object_visible_in_o
 testcases/test_access.py::TestMultipleSessions::test_two_sessions_independent
 testcases/test_access.py::TestSessionLifecycle::test_session_object_destroyed_on_close
 testcases/test_access.py::TestSessionTypes::test_ro_session_can_create_session_objects
-testcases/test_access.py::TestSessionTypes::test_ro_session_can_read
 testcases/test_access.py::TestSessionTypes::test_rw_session_can_generate_key
 testcases/test_access_control.py::TestModifiableAttribute::test_modifiable_false_blocks_set_attribute
 testcases/test_access_control.py::TestPrivateAttribute::test_non_private_object_visible_without_login
@@ -434,15 +430,11 @@ testcases/test_ec_import_export.py::TestECPointExport::test_two_keypairs_differe
 testcases/test_ecdsa_extended.py::TestECDSAPrehash::test_deterministic_signing_distinct_r[SHA1]
 testcases/test_ecdsa_extended.py::TestECDSAPrehash::test_sign_verify_roundtrip[SHA1]
 testcases/test_ecdsa_extended.py::TestECDSAPrehash::test_tampered_data_fails[SHA1]
-testcases/test_encrypt.py::TestAESEncryption::test_aes_cbc_roundtrip
-testcases/test_encrypt.py::TestAESEncryption::test_aes_different_keys_different_ciphertext
-testcases/test_encrypt.py::TestAESEncryption::test_aes_encrypt_not_deterministic_cbc
 testcases/test_encrypt.py::TestAESEncryption::test_aes_generate_key
 testcases/test_encrypt.py::TestAESEncryption::test_aes_key_sizes[128]
 testcases/test_encrypt.py::TestAESEncryption::test_aes_key_sizes[192]
 testcases/test_encrypt.py::TestAESEncryption::test_aes_key_sizes[256]
 testcases/test_errors.py::TestEmptyInputs::test_digest_empty_data
-testcases/test_errors.py::TestEmptyInputs::test_encrypt_empty_data
 testcases/test_errors.py::TestInvalidOperations::test_generate_key_invalid_size
 testcases/test_errors.py::TestInvalidOperations::test_invalid_mechanism_param
 testcases/test_errors.py::TestKeyLifecycle::test_bulk_key_generation
@@ -590,14 +582,6 @@ testcases/test_kat.py::TestSHA512KAT::test_sha512_kat[204a8fc6dda82f0a]
 testcases/test_kat.py::TestSHA512KAT::test_sha512_kat[cf83e1357eefb8bd]
 testcases/test_kat.py::TestSHA512KAT::test_sha512_kat[ddaf35a193617aba]
 testcases/test_key_flags.py::TestAlwaysSensitive::test_sensitive_key_always_sensitive
-testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[100]
-testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[15]
-testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[16]
-testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[17]
-testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[1]
-testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[31]
-testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[32]
-testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[7]
 testcases/test_key_flags.py::TestLocalFlag::test_generated_key_is_local
 testcases/test_key_flags.py::TestNeverExtractable::test_generated_non_extractable_is_never_extractable
 testcases/test_key_lifecycle.py::TestKeyDestroyVerification::test_destroyed_key_not_findable
@@ -610,7 +594,6 @@ testcases/test_keypair_consistency.py::TestECKeypairConsistency::test_ec_params_
 testcases/test_keypair_consistency.py::TestECKeypairConsistency::test_ec_point_on_pub_only
 testcases/test_keypair_consistency.py::TestECKeypairConsistency::test_key_type_consistent
 testcases/test_large_objects.py::TestLargeDataObjects::test_100kb_data_object
-testcases/test_large_objects.py::TestLargeEncryption::test_encrypt_1mb_aes_cbc
 testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[AES_KEY_GEN]
 testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[ECDSA_KEY_PAIR_GEN]
 testcases/test_mech_attribute.py::TestKeyAttributes::test_key_type_matches_template[AES_KEY_GEN]
@@ -842,7 +825,6 @@ testcases/test_metamorphic.py::TestDeterminismInvariants::test_digest_determinis
 testcases/test_metamorphic.py::TestDigestProperties::test_different_inputs_different_outputs
 testcases/test_metamorphic.py::TestDigestProperties::test_output_length_consistent
 testcases/test_metamorphic.py::TestDigestProperties::test_sha_family_different_outputs
-testcases/test_metamorphic.py::TestRoundTripInvariants::test_aes_cbc_roundtrip
 testcases/test_multipart.py::TestMultiPartDigest::test_sha256_consistency
 testcases/test_multipart.py::TestMultiPartDigest::test_sha256_different_data_different_digest
 testcases/test_multipart.py::TestMultiPartDigest::test_sha512_output_size
@@ -978,7 +960,6 @@ testcases/test_session_state_machine.py::TestROvsRWSessionState::test_ro_session
 testcases/test_session_state_machine.py::TestROvsRWSessionState::test_ro_session_can_digest
 testcases/test_session_state_machine.py::TestROvsRWSessionState::test_ro_session_can_login_user
 testcases/test_session_state_machine.py::TestROvsRWSessionState::test_ro_session_cannot_create_token_objects
-testcases/test_session_state_machine.py::TestSessionCloseEffects::test_close_one_session_others_remain
 testcases/test_session_state_machine.py::TestSessionCloseEffects::test_close_session_destroys_its_session_objects
 testcases/test_session_state_machine.py::TestSessionContextManager::test_open_close_session_works
 testcases/test_session_state_machine.py::TestSessionContextManager::test_open_close_with_login
@@ -1010,7 +991,6 @@ testcases/test_stress.py::TestMultiSessionConcurrency::test_sequential_digest_se
 testcases/test_stress.py::TestMultiSessionConcurrency::test_sequential_multi_session
 testcases/test_stress.py::TestRapidOperations::test_rapid_digest_1000
 testcases/test_stress.py::TestSessionStress::test_create_destroy_cycle
-testcases/test_stress.py::TestSessionStress::test_session_open_close_100
 testcases/test_subprocess_safety.py::TestLibraryReload::test_reload_cycle_5x
 testcases/test_subprocess_safety.py::TestPostFinalize::test_post_finalize_get_slot_list
 testcases/test_subprocess_safety.py::TestPostFinalize::test_reinitialize_after_finalize
@@ -1037,6 +1017,7 @@ testcases/test_token_flags.py::TestSlotInfo::test_slot_has_token_present_flag
 testcases/test_token_flags.py::TestSlotInfo::test_slot_info_readable
 testcases/test_token_flags.py::TestSlotInfo::test_slots_with_tokens
 testcases/test_token_flags.py::TestTokenFlags::test_pin_locked_flags_not_both_set
+testcases/test_token_flags.py::TestTokenFlags::test_rng_flag_matches_capability
 testcases/test_token_flags.py::TestTokenFlags::test_token_initialized
 testcases/test_token_flags.py::TestTokenFlags::test_token_initialized_flag_set
 testcases/test_token_flags.py::TestTokenFlags::test_user_pin_initialized_flag
@@ -1095,6 +1076,45 @@ testcases/x509/test_lifecycle.py::TestCertificateLifecycle::test_cert_modifiabil
 testcases/x509/test_lifecycle.py::TestCertificateLifecycle::test_cert_token_persistence
 
 # Off the list, by reason. run.sh --full shows these failing or as xfails.
+#
+# The token has no random-number generator: C_GenerateRandom answers
+# CKR_RANDOM_NO_RNG (README, Deviations). These tests take IVs, payloads or
+# a session probe from it, or test the generator itself, and fail on that
+# answer. The GoogleTest suite checks what the AES and session ones do.
+# testcases/security/test_padding_oracle.py::TestAESPaddingOracle::test_cbc_pad_all_last_block_positions
+# testcases/security/test_padding_oracle.py::TestAESPaddingOracle::test_cbc_pad_error_uniformity
+# testcases/security/test_padding_oracle.py::TestTimingBasic::test_aes_cbc_pad_decrypt_timing_sanity
+# testcases/test_access.py::TestSessionTypes::test_ro_session_can_read
+# testcases/test_access_levels.py::TestPublicSessionVisibility::test_public_session_can_generate_random
+# testcases/test_benchmark.py::test_bench_aes256_cbc_encrypt
+# testcases/test_benchmark.py::test_bench_rng
+# testcases/test_buffers.py::TestRandomBufferSizes::test_16_bytes
+# testcases/test_buffers.py::TestRandomBufferSizes::test_1_byte
+# testcases/test_buffers.py::TestRandomBufferSizes::test_256_bytes
+# testcases/test_buffers.py::TestRandomBufferSizes::test_4096_bytes
+# testcases/test_encrypt.py::TestAESEncryption::test_aes_cbc_roundtrip
+# testcases/test_encrypt.py::TestAESEncryption::test_aes_different_keys_different_ciphertext
+# testcases/test_encrypt.py::TestAESEncryption::test_aes_encrypt_not_deterministic_cbc
+# testcases/test_errors.py::TestEmptyInputs::test_encrypt_empty_data
+# testcases/test_errors.py::TestSessionEdgeCases::test_large_random_generation
+# testcases/test_errors.py::TestSessionEdgeCases::test_small_random_generation
+# testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[100]
+# testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[15]
+# testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[16]
+# testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[17]
+# testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[1]
+# testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[31]
+# testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[32]
+# testcases/test_key_flags.py::TestAutopadding::test_aes_cbc_pad_variable_length[7]
+# testcases/test_large_objects.py::TestLargeEncryption::test_encrypt_1mb_aes_cbc
+# testcases/test_large_objects.py::TestLargeRandomGeneration::test_generate_100kb_random
+# testcases/test_large_objects.py::TestLargeRandomGeneration::test_generate_1kb_random_is_unique
+# testcases/test_metamorphic.py::TestRoundTripInvariants::test_aes_cbc_roundtrip
+# testcases/test_session_state_machine.py::TestLoginTypeSpecificity::test_generate_random_without_login
+# testcases/test_session_state_machine.py::TestSessionCloseEffects::test_close_one_session_others_remain
+# testcases/test_stress.py::TestRapidOperations::test_rapid_random_1000
+# testcases/test_stress.py::TestSessionStress::test_session_open_close_100
+# testcases/test_surface_audit.py::TestFunctionRobustness::test_random_with_zero_bits
 #
 # C_CreateObject creates no secret or private key (README, Deviations), and
 # each of these imports one, as what it tests or as its first step.

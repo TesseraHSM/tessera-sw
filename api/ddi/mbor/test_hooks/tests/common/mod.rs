@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+#![allow(clippy::unwrap_used)]
+
 //! Self-contained harness for the DDI test-hook integration tests.
 //!
 //! The low-level request helpers are reused from
@@ -25,6 +27,7 @@ use tsra_crypto::*;
 use tsra_ddi::*;
 use tsra_ddi_mbor_codec::MborByteArray;
 pub use tsra_ddi_mbor_test_helpers::*;
+use tsra_ddi_mbor_test_hooks::helper_test_capabilities;
 use tsra_ddi_mbor_types::*;
 use x509::X509CertificateOp;
 use x509::*;
@@ -115,6 +118,41 @@ impl Drop for HardwareTestLock {
     }
 }
 
+/// Entry check for every test-hook test: call it first, on the test's own
+/// session, and return when it returns `false`.
+///
+/// `TestCapabilities` is a `TestAction` sub-action, so it needs a session.
+/// [`ddi_dev_test`] opens one per device, so each device is checked before
+/// its test body runs. Returns `false`, after printing why, when the
+/// firmware has no test hooks (it answers `UnsupportedCmd`: a production
+/// image or the socket simulator) or lacks a `TEST_CAP_*` bit in `required`
+/// (wrong test hooks compiled). Fails the test (assert) on any other error.
+/// When it returns `true`, the test can treat its test-hook commands as
+/// supported.
+pub fn has_test_capabilities(dev: &<DdiTest as Ddi>::Dev, session_id: u16, required: u32) -> bool {
+    let caps = helper_test_capabilities(dev, session_id, Some(selected_api_rev()));
+    if matches!(caps, Err(DdiError::DdiStatus(DdiStatus::UnsupportedCmd))) {
+        println!("Skipped: firmware has no test hooks (TestCapabilities answered UnsupportedCmd).");
+        return false;
+    }
+    assert!(caps.is_ok(), "TestCapabilities failed: {caps:?}");
+    let caps = caps.unwrap();
+    if caps & required != required {
+        println!(
+            "Skipped: wrong test hooks compiled (firmware caps {caps:#x}, test needs {required:#x})."
+        );
+        return false;
+    }
+    true
+}
+
+/// The API revision MBOR requests carry: `api_rev` from `TSRA_TEST_ARGS`, or
+/// 1.1 if unset (see `ddi_sock_server::TestArgs::api_rev_or_default`).
+pub fn selected_api_rev() -> DdiApiRev {
+    let (major, minor) = ddi_sock_server::TestArgs::from_env().api_rev_or_default();
+    DdiApiRev { major, minor }
+}
+
 /// Run `test` against every discovered device, wrapping it in the shared
 /// setup/cleanup lifecycle. Panics if no device is present.
 pub fn ddi_dev_test(
@@ -164,7 +202,7 @@ pub fn common_setup(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str) 
     let resp = helper_open_session(
         dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         encrypted_credential,
         pub_key,
     );
@@ -183,11 +221,7 @@ pub fn common_cleanup(
     session_to_close: Option<u16>,
 ) {
     if let Some(session_id) = session_to_close {
-        let _resp = helper_close_session(
-            dev,
-            Some(session_id),
-            Some(DdiApiRev { major: 1, minor: 0 }),
-        );
+        let _resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
     }
 
     let cleanup_dev = ddi.open_dev(path).unwrap();
@@ -198,8 +232,13 @@ pub fn common_cleanup(
 /// Sign the device's attestation public key with the test POTA key to
 /// produce the POTA endorsement `(signature, pota_pub_key)` pair.
 pub fn helper_get_pota_endorsement(dev: &<DdiTest as Ddi>::Dev) -> (Vec<u8>, Vec<u8>) {
-    let get_cert_chain_info = helper_get_cert_chain_info(dev).unwrap();
-    let cert_resp = helper_get_certificate(dev, get_cert_chain_info.data.num_certs - 1).unwrap();
+    let get_cert_chain_info = helper_get_cert_chain_info(dev, Some(selected_api_rev())).unwrap();
+    let cert_resp = helper_get_certificate(
+        dev,
+        Some(selected_api_rev()),
+        get_cert_chain_info.data.num_certs - 1,
+    )
+    .unwrap();
     let cert = cert_resp.data.certificate.as_slice();
     let cert = X509Certificate::from_der(cert).unwrap();
     let cert_pub_key_der = cert.get_public_key_der().unwrap();
@@ -230,11 +269,7 @@ pub fn helper_common_establish_credential_no_unwrap(
     id: [u8; 16],
     pin: [u8; 16],
 ) -> Result<(), DdiError> {
-    let resp = helper_get_establish_cred_encryption_key(
-        dev,
-        None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
-    )?;
+    let resp = helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev()))?;
 
     let nonce = resp.data.nonce;
     let param_encryption_key = DeviceCredKey::new(&resp.data.pub_key, nonce).unwrap();
@@ -245,13 +280,13 @@ pub fn helper_common_establish_credential_no_unwrap(
         .encrypt_establish_credential(id, pin, nonce)
         .unwrap();
 
-    let masked_bk3 = helper_get_or_init_bk3(dev);
+    let masked_bk3 = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
     let (signature, pota_pub_key) = helper_get_pota_endorsement(dev);
 
     let _ = helper_establish_credential(
         dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         ddi_encrypted_credential,
         ddi_public_key,
         masked_bk3,
@@ -276,8 +311,7 @@ pub fn encrypt_userid_pin_for_open_session(
     pin: [u8; 16],
     seed: [u8; 48],
 ) -> (DdiEncryptedSessionCredential, DdiDerPublicKey) {
-    let resp = helper_get_session_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }))
-        .unwrap();
+    let resp = helper_get_session_encryption_key(dev, None, Some(selected_api_rev())).unwrap();
     let nonce = resp.data.nonce;
     let param_encryption_key = DeviceCredKey::new(&resp.data.pub_key, nonce).unwrap();
     let (establish_cred_encryption_key, ddi_public_key) = param_encryption_key
@@ -288,22 +322,4 @@ pub fn encrypt_userid_pin_for_open_session(
         .unwrap();
 
     (ddi_encrypted_credential, ddi_public_key)
-}
-
-/// Query the device kind (Virtual vs Physical). The FIPS-validation
-/// hooks only run on physical hardware.
-pub fn get_device_kind(dev: &mut <DdiTest as Ddi>::Dev) -> DdiDeviceKind {
-    let resp = helper_get_device_info(dev, None, Some(DdiApiRev { major: 1, minor: 0 })).unwrap();
-    resp.data.kind
-}
-
-/// True when the error is `UnsupportedCmd` — i.e. the firmware was not
-/// built with `fips_validation_hooks`, so the test should skip.
-pub fn is_unsupported_cmd(err: &DdiError) -> bool {
-    if let DdiError::DdiStatus(DdiStatus::UnsupportedCmd) = err {
-        println!("Firmware is not built with fips_validation_hooks.");
-        true
-    } else {
-        false
-    }
 }

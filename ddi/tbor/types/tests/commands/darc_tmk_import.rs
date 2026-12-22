@@ -27,6 +27,7 @@
 //! * `policy` hash mismatch → `InvalidArg`.
 //! * Sender chain not anchored to the policy POTA → `InvalidArg`.
 
+use test_with_tracing::test;
 use tsra_crypto::seal_vec;
 use tsra_crypto::EccCurve;
 use tsra_crypto::EccKeyOp;
@@ -174,7 +175,7 @@ fn seal_tmk(pk_r: &EccPublicKey, sk_s: &EccPrivateKey, tmk: &[u8]) -> [u8; SEALE
         .expect("signed TMK length")
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_roundtrip() {
     let ready = sd_initialized_session();
     let ctx = &ready.ctx;
@@ -272,7 +273,7 @@ pub(crate) fn build_valid_import(
 /// so it routes to — and unmasks successfully under — the same masking
 /// key: the handler's `key_kind == DarcKex` gate is what rejects it, not
 /// an unmask (AEAD) failure.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_wrong_key_kind() {
     let ready = sd_initialized_session();
     let ctx = &ready.ctx;
@@ -294,7 +295,7 @@ fn darc_tmk_import_rejects_wrong_key_kind() {
 }
 
 /// A flipped ciphertext byte fails the signed envelope digest before opening.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_tampered_sealed_tmk() {
     let ready = sd_initialized_session();
     let ctx = &ready.ctx;
@@ -306,7 +307,7 @@ fn darc_tmk_import_rejects_tampered_sealed_tmk() {
     ctx.expect_fw_reject_oob(&req, &chain.der_items(), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_report_and_recipient_substitution() {
     let ready = sd_initialized_session();
     let (mut req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
@@ -333,7 +334,7 @@ fn darc_tmk_import_rejects_report_and_recipient_substitution() {
         .expect_fw_reject_oob(&req, &chain.der_items(), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_public_key_report_bytes_and_zero_envelope() {
     let ready = sd_initialized_session();
     let (mut req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
@@ -354,7 +355,7 @@ fn darc_tmk_import_rejects_public_key_report_bytes_and_zero_envelope() {
 /// A `policy` whose SHA-384 digest does not match the partition's bound
 /// `policy_hash` is rejected with `InvalidArg`, before the POTA anchor it
 /// carries is ever trusted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_policy_hash_mismatch() {
     let ready = sd_initialized_session();
     let ctx = &ready.ctx;
@@ -371,7 +372,7 @@ fn darc_tmk_import_rejects_policy_hash_mismatch() {
 /// rejected with `InvalidArg`.  The chain here is anchored to an unrelated
 /// CA while the policy (and thus the on-device anchor) is unchanged, so
 /// `verify_policy_hash` passes and validation fails at the anchor check.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_unanchored_cert_chain() {
     let ready = sd_initialized_session();
     let ctx = &ready.ctx;
@@ -401,7 +402,7 @@ fn dummy_req(session_id: u16) -> TborDarcTmkImportReq {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_before_finalize() {
     // A rotated CO session but no PartInit/PartFinal → the partition is
     // not Initialized, so the command is rejected at the lifecycle gate
@@ -411,7 +412,7 @@ fn darc_tmk_import_rejects_before_finalize() {
     ctx.expect_fw_reject(&dummy_req(session.session_id), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejected_on_cu_session() {
     // DarcTmkImport is Crypto-Officer-only: the handler's role gate
     // (checked before the state/crypto gates) rejects a CU session.
@@ -423,7 +424,7 @@ fn darc_tmk_import_rejected_on_cu_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejected_on_default_psk() {
     // A CO session on the still-default PSK is rejected by the
     // dispatcher's default-PSK gate before the handler runs.
@@ -438,7 +439,7 @@ fn darc_tmk_import_rejected_on_default_psk() {
 
 /// Rejects a misaligned masked key-exchange key and one without its
 /// padding entry; the decoder rejects before the OOB chain is read.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_bad_masked_key_layout() {
     let ready = sd_initialized_session();
     let (req, _chain) = build_valid_import(&ready, &ready.pota, &[0x5Au8; TMK_LEN]);

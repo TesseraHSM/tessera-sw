@@ -57,6 +57,16 @@ other clients. Socket connections permit multiple sessions; per-file-handle
 limit tests apply only to the native drivers. Invalid or closed socket
 session IDs can be rejected by the ownership gate before reaching firmware.
 
+## API revision
+
+Requests carry the device's revision: 1.1 on Uno, 2.0 on Duo. TBOR needs
+1.1 or later, so every device test is marked
+`#[test(api_rev_at_least(1, 1))]` and is skipped when `api_rev` in
+`TSRA_TEST_ARGS` is `1_0`. With an in-process socket server, `api_rev=2_0`
+runs the suite against Duo. The pure codec tests (`fw_error_decode`,
+`forward_compat`, `unexpected_toc_type`) are not marked. See
+[API Revision Modes](../../../../README.md#api-revision-modes).
+
 ## Spec coverage matrix
 
 [`SPEC_COVERAGE.md`](SPEC_COVERAGE.md) maps each TBOR wire-protocol

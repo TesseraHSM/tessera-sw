@@ -132,10 +132,9 @@ TEST_F(aes_multipart_cbc, padded_parts_agree_with_one_shot)
 TEST_F(aes_multipart_cbc, output_trails_the_input_by_one_block)
 {
     // The SDK stream holds back the last full block even without padding.
-    // PKCS#11 allows that, but pkcs11test's EncryptDecryptParts expects one
-    // block out per one-block part, so it stays off the conformance list. This
-    // pins the SDK behaviour: it fails the day the SDK stops holding back, and
-    // then that pkcs11test case can join the list.
+    // PKCS#11 allows that, but a caller that expects one block out per
+    // one-block part sees each block one call late. This pins the SDK
+    // behaviour: it fails the day the SDK stops holding back.
     const CK_ULONG released[] = { 0, kAesBlock, kAesBlock };
     constexpr size_t kBlocks = sizeof(released) / sizeof(released[0]);
     std::vector<CK_BYTE> pt = pattern(kBlocks * kAesBlock);
@@ -399,6 +398,16 @@ TEST_F(aes_multipart_cbc, bad_arguments_terminate_the_operation)
     ASSERT_CKR_OK(p11()->C_DecryptInit(s_, &raw_, key_));
     EXPECT_CKR(CKR_ARGUMENTS_BAD, p11()->C_DecryptFinal(s_, out, nullptr));
     expect_terminated(s_, false);
+
+    ASSERT_CKR_OK(p11()->C_DecryptInit(s_, &raw_, key_));
+    EXPECT_CKR(CKR_ARGUMENTS_BAD, update(s_, false, pt.data(), kAesBlock, nullptr, nullptr))
+        << "no output and no length";
+    expect_terminated(s_, false);
+
+    ASSERT_CKR_OK(p11()->C_EncryptInit(s_, &raw_, key_));
+    EXPECT_CKR(CKR_ARGUMENTS_BAD, p11()->C_EncryptFinal(s_, nullptr, nullptr))
+        << "no output and no length";
+    expect_terminated(s_, true);
 }
 
 TEST_F(aes_multipart_cbc, calls_need_an_operation_of_their_direction)
@@ -432,6 +441,20 @@ TEST_F(aes_multipart_cbc, an_invalid_session_leaves_the_operation_alone)
     EXPECT_CKR_OK(update(s_, true, pt.data(), kAesBlock, out, &len));
     len = sizeof(out);
     EXPECT_CKR_OK(p11()->C_EncryptFinal(s_, out, &len));
+
+    ASSERT_CKR_OK(p11()->C_DecryptInit(s_, &raw_, key_));
+    len = sizeof(out);
+    EXPECT_CKR(
+        CKR_SESSION_HANDLE_INVALID,
+        p11()->C_DecryptUpdate(kInvalidSession, pt.data(), kAesBlock, out, &len)
+    ) << "a handle no session has";
+    EXPECT_CKR(CKR_SESSION_HANDLE_INVALID, p11()->C_DecryptFinal(kInvalidSession, out, &len))
+        << "a handle no session has";
+    len = sizeof(out);
+    EXPECT_CKR_OK(update(s_, false, pt.data(), kAesBlock, out, &len))
+        << "the decryption on the real session is still alive";
+    len = sizeof(out);
+    EXPECT_CKR_OK(p11()->C_DecryptFinal(s_, out, &len));
 }
 
 TEST_F(aes_multipart_cbc, update_after_the_final_call_ran_is_operation_active)

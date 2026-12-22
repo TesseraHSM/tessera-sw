@@ -55,6 +55,10 @@ extern "C"
 #define RSA_MID_KEY_BITS 3072
 #define RSA_MAX_KEY_BITS 4096
 
+/* The firmware's longest public exponent of an unwrapped RSA key
+ * (key_assurance.rs check_rsa_components). */
+#define RSA_MAX_EXPONENT_BYTES 4
+
 /*
  * The TSRA key kinds this module can bind. PKCS#11 has one CKK_AES (and
  * CKK_AES_XTS), while the device has three disjoint kinds with distinct
