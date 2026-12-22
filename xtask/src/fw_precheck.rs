@@ -19,6 +19,9 @@ pub struct FwPrecheck {
     /// Skip `cargo audit` (useful offline).
     #[clap(long)]
     pub skip_audit: bool,
+    /// Skip setup stage.
+    #[clap(long)]
+    pub skip_setup: bool,
 }
 
 impl Xtask for FwPrecheck {
@@ -30,6 +33,9 @@ impl Xtask for FwPrecheck {
         let mut command = cmd!(sh, "cargo xtask precheck");
         if self.skip_audit {
             command = command.arg("--skip-audit");
+        }
+        if self.skip_setup {
+            command = command.arg("--skip-setup");
         }
         command.run()?;
 

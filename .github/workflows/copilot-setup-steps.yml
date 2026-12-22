@@ -18,6 +18,8 @@ on:
       - .github/workflows/copilot-setup-steps.yml
 env:
   CACHE_KEY_ID: 9709feeb3d4e548df12fa714f6280701bd98c486
+  # Keep in sync with xtask\src\main.rs.
+  NIGHTLY_TOOLCHAIN: nightly-2026-11-17
 
 jobs:
   # The job MUST be called `copilot-setup-steps` or it will not be picked up by Copilot.
@@ -51,6 +53,6 @@ jobs:
           key: ${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.CACHE_KEY_ID }}
           fail-on-cache-miss: false # If the cache is missing, we can still proceed as copilot can always do cargo xtask precheck --setup.
       - name: Install nightly rustfmt
-        run: cargo xtask rustup-component-add --component rustfmt --toolchain nightly
+        run: cargo xtask rustup-component-add --component rustfmt --toolchain "$NIGHTLY_TOOLCHAIN"
       - name: Install clippy
         run: cargo xtask rustup-component-add --component clippy
