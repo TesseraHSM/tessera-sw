@@ -59,14 +59,16 @@ fn trigger_rng_hw_failure() {
         println!("{TEST_NUMBER_VAR} not set; skipping.");
         return;
     };
-    if let Err(err) = parse_rng_hw_failure_test_number(&input) {
-        panic!("invalid {TEST_NUMBER_VAR}={input:?}: {err}");
-    }
+    let selector = parse_rng_hw_failure_test_number(&input);
+    assert!(
+        selector.is_ok(),
+        "invalid {TEST_NUMBER_VAR}={input:?}: {selector:?}"
+    );
 
     ddi_dev_test(
         common_setup,
         rng_hw_failure_cleanup,
-        |dev, _ddi, path, session_id| {
+        |dev, _ddi, _path, session_id| {
             if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
@@ -74,16 +76,22 @@ fn trigger_rng_hw_failure() {
             let rng_test_id = read_rng_hw_failure_test_env_variable(TEST_NUMBER_VAR)
                 .expect("RNG_HW_FAILURE_TEST_NUMBER validated before setup");
 
-            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
-            assert!(resp.is_ok(), "{:?}", resp);
-
-            send_rng_hw_failure_request(path.to_string(), rng_test_id);
+            let resp = helper_test_action_cmd(
+                dev,
+                session_id,
+                Some(selected_api_rev()),
+                TestActionRequest::TriggerRngHwFailure(rng_test_id),
+            );
+            assert!(resp.is_ok(), "resp {:?}", resp);
         },
     );
 }
 
 /// Best-effort cleanup: after the injected failure the device stays in the
 /// FIPS error state until a power-on reset, so the erase is expected to fail.
+/// It also runs when the test skips because the image has no FIPS validation
+/// hooks; the device is healthy then and the erase succeeds. Neither outcome
+/// is asserted here: the test body decides the result.
 fn rng_hw_failure_cleanup(
     dev: &mut <DdiTest as Ddi>::Dev,
     ddi: &DdiTest,
@@ -152,29 +160,4 @@ fn trigger_rng_hw_failure_invalid_selector() {
             }
         },
     );
-}
-
-fn send_rng_hw_failure_request(device_path: String, test: u32) {
-    let ddi = DdiTest::default();
-    let dev = ddi.open_dev(device_path.as_str()).unwrap();
-
-    let (encrypted_credential, pub_key) =
-        encrypt_userid_pin_for_open_session(&dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
-    let resp = helper_open_session(
-        &dev,
-        None,
-        Some(selected_api_rev()),
-        encrypted_credential,
-        pub_key,
-    );
-    assert!(resp.is_ok(), "{:?}", resp);
-    let session_id = resp.unwrap().hdr.sess_id.unwrap();
-
-    let resp = helper_test_action_cmd(
-        &dev,
-        session_id,
-        Some(selected_api_rev()),
-        TestActionRequest::TriggerRngHwFailure(test),
-    );
-    assert!(resp.is_ok(), "resp {:?}", resp);
 }

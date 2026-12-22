@@ -344,6 +344,10 @@ impl RngDriver {
     /// raises the RNG error interrupt, whose handler enters the error state.
     /// The reseed wait is best effort: the alarm, not this call, reports the
     /// failure.
+    ///
+    /// The shortened reseed interval survives a warm reset; calibration does
+    /// not restore it. After the SP resets the device, the RNG stays in
+    /// reseed and the device does not recover until a power-on reset.
     #[cfg(feature = "fips_validation_hooks")]
     pub fn inject_hw_failure(&self, test: RngHealthTest) {
         Self::set_enable(false);
@@ -392,10 +396,16 @@ impl RngDriver {
     /// entropy and consuming one 32-bit word per loop iteration.
     ///
     /// The final chunk may be shorter than 4 bytes; the unused tail of
-    /// the last word is discarded. Always returns `Ok(())` —
-    /// transient TRBG/DRBG faults are transparently recovered inside
-    /// `wait_for_random_data`; the call only returns once `buf` is
-    /// fully written.
+    /// the last word is discarded. Returns `Ok(())` once `buf` is fully
+    /// written.
+    ///
+    /// `wait_for_random_data` resets and retries on every busy or fault
+    /// status flag, so DRBG instantiate/reseed busy states do not reach the
+    /// caller. A continuous health-test failure (repetition count, adaptive
+    /// proportion, chi-square) or a DRBG fault also raises the RNG error
+    /// interrupt. Its handler preempts this loop and enters the FIPS error
+    /// state, so in that case the call never returns and no further random
+    /// data is produced.
     pub fn fill_bytes(&self, buf: &mut HsmDmaBuf) -> HsmResult<()> {
         for chunk in buf.chunks_mut(core::mem::size_of::<u32>()) {
             Self::wait_for_random_data();
@@ -420,8 +430,12 @@ impl RngDriver {
     /// Wait until the RNG has random data ready to read; restart on
     /// any TRBG/DRBG fault. This includes the deliberate treatment of
     /// `DRBG_INST_BUSY` and `DRBG_RESEED_BUSY` as triggers for a full
-    /// reset rather than fault flags. Infallible — only returns once
-    /// `STATUS.BUSY` is clear.
+    /// reset rather than fault flags. Only returns once `STATUS.BUSY` is
+    /// clear.
+    ///
+    /// The reset here does not recover from a health-test or DRBG fault:
+    /// those faults also raise the RNG error interrupt, whose handler
+    /// preempts this loop and halts in the FIPS error state.
     fn wait_for_random_data() {
         loop {
             let status = REGS.status.extract();
