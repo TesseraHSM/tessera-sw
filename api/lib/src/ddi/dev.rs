@@ -37,27 +37,23 @@ pub(in crate::ddi) type TsraDev = <HsmDdi as Ddi>::Dev;
 /// Lazily initialized singleton providing access to the DDI implementation.
 static DDI: LazyLock<HsmDdi> = LazyLock::new(HsmDdi::default);
 
-/// Raw [`DdiError::DdiError`] status firmware returns for two distinct
-/// "unsupported" conditions that both collapse to the same generic
-/// completion status rather than a typed `DdiStatus`/`TborStatus`:
+/// Raw [`DdiError::DdiError`] status firmware predating the TBOR dispatcher
+/// returns when it does not recognize the SQE opcode used to route TBOR
+/// requests at all (`OP_TBOR`, see `ddi/nix/src/dev.rs::exec_tbor`) and
+/// rejects it at the opcode-routing layer, before the request ever reaches
+/// TBOR-specific decoding or dispatch.
 ///
-/// 1. Firmware predating the TBOR dispatcher does not recognize the SQE
-///    opcode used to route TBOR requests at all (`OP_TBOR`, see
-///    `ddi/nix/src/dev.rs::exec_tbor`) and rejects it at the
-///    opcode-routing layer.
-/// 2. Firmware that *does* implement the TBOR dispatcher but does not
-///    recognize a specific TBOR sub-opcode (e.g. an older TBOR firmware
-///    missing a command added later) falls through to
-///    `HsmSessCtrl::NoSession` in `sess_ctrl_from_tbor_opcode`
-///    (`fw/core/lib/src/op.rs`), surfacing `HsmError::UnsupportedCmd` from
-///    the handler layer with this same raw status.
-///
-/// Firmware does not distinguish these two cases at the status-code level,
-/// so callers can't either. Both are treated identically here because both
-/// mean "this device cannot service this TBOR command," which is exactly
-/// the condition this fallback needs to detect — whether the gap is the
-/// whole TBOR dispatcher or just one command within it does not change the
-/// required MBOR/graceful-fallback behavior.
+/// This is distinct from a TBOR-capable device that doesn't recognize a
+/// specific TBOR sub-opcode: that case is dispatched successfully at the
+/// SQE level (`sess_ctrl_from_tbor_opcode` in `fw/core/lib/src/op.rs`
+/// classifies the unknown opcode as `HsmSessCtrl::NoSession` so dispatch can
+/// proceed), and the resulting `HsmError::UnsupportedCmd` is encoded as a
+/// typed error *inside* the TBOR response (`fw/core/lib/src/io_uno.rs`),
+/// surfacing to the host as `DdiError::TborStatus(TborStatus::UnsupportedCmd)`
+/// — not this raw status. Both conditions ultimately mean "this device
+/// cannot service this TBOR command" and are treated identically by
+/// [`is_tbor_unsupported`], but they are produced by different layers and
+/// carry different `DdiError` shapes.
 const RAW_STATUS_TBOR_OPCODE_UNSUPPORTED: u32 = 1;
 
 /// Returns `true` when `err` indicates that the device cannot service a TBOR
@@ -65,8 +61,9 @@ const RAW_STATUS_TBOR_OPCODE_UNSUPPORTED: u32 = 1;
 /// [`get_sd_initialized`], treat the security domain as uninitialized)
 /// rather than treating `err` as an operational failure.
 ///
-/// See [`RAW_STATUS_TBOR_OPCODE_UNSUPPORTED`] for the firmware conditions
-/// this collapses together.
+/// See [`RAW_STATUS_TBOR_OPCODE_UNSUPPORTED`] for how firmware predating the
+/// TBOR dispatcher produces this raw status, as opposed to the typed
+/// `DdiStatus`/`TborStatus` "unsupported" errors matched alongside it below.
 fn is_tbor_unsupported(err: &DdiError) -> bool {
     matches!(
         err,
