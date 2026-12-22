@@ -13,16 +13,23 @@
 //!   the same `(UDS, MachineSeed, Policy)` inputs.
 //! * [`part_init_multi_threaded_single_winner`] — concurrent requests
 //!   race the write-once partition commit; exactly one succeeds and
-//!   every loser observes `PtaKeyAlreadySet`.
+//!   every loser observes `PtaKeyAlreadySet`. The winner's response
+//!   must pass the same checks as a single request.
+//! * Key derivation tests cover input changes, restoration after erase,
+//!   and session changes before and after initialization.
+//! * Host-side AAD tests check the layout for every 16-bit session ID.
 
 use std::sync::Barrier;
+use std::sync::OnceLock;
 
 use minicbor::data::Type as CborType;
 use test_with_tracing::test;
 use tsra_crypto::DerEccPublicKey;
+use tsra_crypto::EccCurve;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::build_part_init_mach_seed_aad;
+use tsra_ddi_tbor_test_harness::SessionGuard;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_types::PolicyFlags;
@@ -44,116 +51,42 @@ use super::known_good_test_policy;
 use super::mach_seed;
 use super::open_co_with;
 use super::FILLER_POTA_THUMBPRINT;
+use crate::commands::part_info::PART_STATE_ENABLED;
 use crate::commands::part_info::PART_STATE_INITIALIZING;
 
-/// Runs the supplied cleanup function when this value goes out of scope,
-/// including during panic unwinding.
-struct CleanupGuard<F: FnOnce()> {
-    cleanup: Option<F>,
+fn rotated_co(ctx: &TestCtx) -> SessionGuard<'_> {
+    SessionGuard::new(ctx, bootstrap_rotated_co(ctx, &ROTATED_CO_PSK))
 }
 
-impl<F: FnOnce()> CleanupGuard<F> {
-    fn new(cleanup: F) -> Self {
-        Self {
-            cleanup: Some(cleanup),
-        }
-    }
+fn reopen_co(ctx: &TestCtx) -> SessionGuard<'_> {
+    SessionGuard::new(ctx, open_co_with(ctx, &ROTATED_CO_PSK))
 }
 
-impl<F: FnOnce()> Drop for CleanupGuard<F> {
-    fn drop(&mut self) {
-        if let Some(cleanup) = self.cleanup.take() {
-            cleanup();
-        }
-    }
-}
-
+/// Verify the first response and the one-shot guard on a fresh CO session.
 #[test(api_rev_at_least(1, 1))]
 fn part_init_smoke_roundtrip() {
     let ctx = TestCtx::new();
 
     // 1. Bootstrap: rotate CO PSK so PartInit clears the
     //    default-PSK reject arm, then open under the rotated PSK.
-    let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
+    let session = rotated_co(&ctx);
     let policy = known_good_part_policy();
     let seed = mach_seed();
-
     let resp = ctx
-        .part_init(&session, &seed, &policy)
+        .part_init(session.handshake(), &seed, &policy)
         .expect("PartInit roundtrip");
-
-    // CSR — DER `SEQUENCE` (0x30) tag, length fits the FW max.
-    assert!(!resp.pta_csr.is_empty(), "PTACSR must be non-empty");
-    assert!(
-        resp.pta_csr.len() <= PTA_CSR_MAX_LEN,
-        "PTACSR len {} exceeds wire max {}",
-        resp.pta_csr.len(),
-        PTA_CSR_MAX_LEN,
-    );
-    assert_eq!(
-        resp.pta_csr[0], 0x30,
-        "PTACSR must begin with DER SEQUENCE tag",
-    );
-
-    // Full PKCS#10 parse + ECDSA-P384 self-signature verification.
-    // Confirms the FW's CSR builder produced a syntactically valid,
-    // self-consistent CertificationRequest signed by the embedded
-    // PTA pubkey.
-
-    let csr = X509Csr::from_der(&resp.pta_csr).unwrap_or_else(|e| {
-        panic!(
-            "PTACSR parses as PKCS#10: {e:?}\nlen={} first16={:02x?}",
-            resp.pta_csr.len(),
-            &resp.pta_csr[..resp.pta_csr.len().min(16)],
-        )
-    });
-    let v = csr.verify();
-    if !matches!(v, Ok(true)) {
-        panic!(
-            "PTACSR verify expected Ok(true), got {v:?}\nDER (len={}): {}",
-            resp.pta_csr.len(),
-            resp.pta_csr
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>(),
-        );
-    }
-    let pta_spki = csr
-        .get_public_key_der()
-        .expect("PTA SubjectPublicKeyInfo extracts");
-    assert!(!pta_spki.is_empty(), "PTA SPKI must be non-empty");
-
-    // PTAReport — CBOR tag 18 (COSE_Sign1) opening byte 0xD2.
-    assert!(!resp.pta_report.is_empty(), "PTAReport must be non-empty");
-    assert!(
-        resp.pta_report.len() <= PTA_REPORT_MAX_LEN,
-        "PTAReport len {} exceeds wire max {}",
-        resp.pta_report.len(),
-        PTA_REPORT_MAX_LEN,
-    );
-    assert_eq!(
-        resp.pta_report[0], 0xD2,
-        "PTAReport must begin with COSE_Sign1 CBOR tag (0xD2)",
-    );
-
-    // Full COSE_Sign1 verification of the PTAReport under the PID
-    // pubkey.  The PID pubkey is the SubjectPublicKeyInfo of the
-    // slot-0 cert-chain leaf (idx = num_certs - 1; signed by the
-    // Alias CA in the std PAL emu cert store).  Cross-binds the
-    // report by also asserting its embedded COSE_Key `pk_x`/`pk_y`
-    // matches the PTA pubkey we just extracted from the CSR.
-    verify_pta_report(&ctx, &resp.pta_report, &pta_spki);
+    verify_part_init_artifacts(&ctx, &resp.pta_csr, &resp.pta_report);
 
     // 2. Second PartInit on a freshly-opened session must be rejected
     //    by the one-shot `part_set_pta_key` guard with
     //    `TborStatus::PtaKeyAlreadySet`.
-    ctx.session_close(session.session_id)
-        .expect("close first PartInit session");
-    let session2 = open_co_with(&ctx, &ROTATED_CO_PSK);
+    session.close().expect("close first PartInit session");
+    let session2 = reopen_co(&ctx);
     let err = ctx
-        .part_init(&session2, &seed, &policy)
+        .part_init(session2.handshake(), &seed, &policy)
         .expect_err("second PartInit must be rejected by one-shot state guard");
     assert_fw_rejects(&err, TborStatus::PtaKeyAlreadySet);
+    session2.close().expect("close second PartInit session");
 }
 
 /// Concurrent requests share the same active CO session. Firmware publishes
@@ -164,49 +97,61 @@ fn part_init_multi_threaded_single_winner() {
     const THREAD_COUNT: usize = 16;
 
     let ctx = TestCtx::new();
-    let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
+    let session = rotated_co(&ctx);
+    let handshake = session.handshake();
     let policy = known_good_part_policy();
     let seed = mach_seed();
-    let barrier = Barrier::new(THREAD_COUNT);
+    // Publish the barrier only once all workers exist. On a spawn error,
+    // release the workers with None so the scope can join them without a commit.
+    let start = OnceLock::<Option<Barrier>>::new();
 
     let results: Vec<_> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..THREAD_COUNT)
+        let handles = (0..THREAD_COUNT)
             .map(|_| {
-                let barrier = &barrier;
-                let worker_ctx = &ctx;
-                let handshake = &session;
-                let seed = &seed;
-                let policy = &policy;
-
-                scope.spawn(move || {
-                    barrier.wait();
-                    worker_ctx.part_init(handshake, seed, policy)
+                std::thread::Builder::new().spawn_scoped(scope, || {
+                    start.wait().as_ref()?.wait();
+                    Some(ctx.part_init(handshake, &seed, &policy))
                 })
             })
-            .collect();
+            .collect::<std::io::Result<Vec<_>>>();
+
+        start
+            .set(handles.is_ok().then(|| Barrier::new(THREAD_COUNT)))
+            .expect("publish worker start decision once");
 
         handles
+            .expect("spawn all PartInit workers")
             .into_iter()
-            .map(|handle| handle.join().expect("worker thread must not panic"))
+            .map(|handle| {
+                handle
+                    .join()
+                    .expect("PartInit worker panicked")
+                    .expect("worker cancelled after successful startup")
+            })
             .collect()
     });
 
-    let (winners, rejections): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
-
     assert_eq!(
-        winners.len(),
-        1,
-        "exactly one concurrent PartInit request must succeed",
+        results.len(),
+        THREAD_COUNT,
+        "missing PartInit worker result"
     );
-    assert_eq!(
-        rejections.len(),
-        THREAD_COUNT - 1,
-        "every non-winning PartInit request must be rejected",
-    );
-
-    for err in rejections.into_iter().map(Result::unwrap_err) {
-        assert_fw_rejects(&err, TborStatus::PtaKeyAlreadySet);
+    let mut winner = None;
+    for (worker, result) in results.into_iter().enumerate() {
+        match result {
+            Ok(resp) => {
+                assert!(
+                    winner.is_none(),
+                    "worker {worker} committed a second PartInit"
+                );
+                winner = Some(resp);
+            }
+            Err(err) => assert_fw_rejects(&err, TborStatus::PtaKeyAlreadySet),
+        }
     }
+
+    let winner = winner.expect("no concurrent PartInit request succeeded");
+    verify_part_init_artifacts(&ctx, &winner.pta_csr, &winner.pta_report);
 
     let part_info = ctx
         .tbor(&TborPartInfoReq::new())
@@ -215,6 +160,38 @@ fn part_init_multi_threaded_single_winner() {
         part_info.part_state, PART_STATE_INITIALIZING,
         "the winning PartInit must leave the partition Initializing",
     );
+    session.close().expect("close concurrent PartInit session");
+}
+
+/// Check both signed artifacts and return the public key for comparisons
+/// across runs. Keep the raw CSR and report out of assertion diagnostics.
+#[track_caller]
+fn verify_part_init_artifacts(ctx: &TestCtx, pta_csr: &[u8], pta_report: &[u8]) -> Vec<u8> {
+    let csr_len = pta_csr.len();
+    assert!(
+        (1..=PTA_CSR_MAX_LEN).contains(&csr_len),
+        "invalid PTACSR length {csr_len}"
+    );
+    assert_eq!(pta_csr[0], 0x30, "PTACSR must begin with DER SEQUENCE");
+    let csr = X509Csr::from_der(pta_csr).expect("PTACSR parses as PKCS#10");
+    assert!(
+        csr.verify().expect("verify PTACSR self-signature"),
+        "PTACSR self-signature must verify"
+    );
+    let spki = csr.get_public_key_der().expect("PTA SPKI extracts");
+    assert!(!spki.is_empty(), "PTA SPKI must be non-empty");
+
+    let report_len = pta_report.len();
+    assert!(
+        (1..=PTA_REPORT_MAX_LEN).contains(&report_len),
+        "invalid PTAReport length {report_len}"
+    );
+    assert_eq!(
+        pta_report[0], 0xD2,
+        "PTAReport must begin with COSE_Sign1 tag"
+    );
+    verify_pta_report(ctx, pta_report, &spki);
+    spki
 }
 
 /// Verify the PTAReport COSE_Sign1 envelope and cross-bind its
@@ -240,6 +217,7 @@ fn part_init_multi_threaded_single_winner() {
 ///    the CSR's SubjectPublicKeyInfo — proving the report
 ///    actually attests the same key the CSR is requesting a cert
 ///    for.
+#[track_caller]
 fn verify_pta_report(ctx: &TestCtx, pta_report: &[u8], pta_spki_der: &[u8]) {
     // 1. PID pubkey from the slot-0 chain leaf.
     let leaf_der = ctx.leaf_certificate().expect("PID leaf certificate");
@@ -250,7 +228,10 @@ fn verify_pta_report(ctx: &TestCtx, pta_report: &[u8], pta_spki_der: &[u8]) {
     let report = crate::commands::key_report::verify_cose_sign1(pta_report, &pid_spki);
 
     // 3. Cross-binding: report's embedded COSE_Key matches CSR pub.
-    let cose_key = &report.public_key[..report.public_key_size as usize];
+    let cose_key = report
+        .public_key
+        .get(..report.public_key_size as usize)
+        .expect("reported COSE_Key length exceeds the public key buffer");
 
     // Walk the COSE_Key CBOR map and pull labels -2 (`x`) and -3
     // (`y`).  We could call `CoseKey::EccPublic { ... }` if there
@@ -261,7 +242,7 @@ fn verify_pta_report(ctx: &TestCtx, pta_report: &[u8], pta_spki_der: &[u8]) {
         .map()
         .expect("COSE_Key is a CBOR map")
         .expect("COSE_Key map length is known");
-    let (mut x_bytes, mut y_bytes): (Option<Vec<u8>>, Option<Vec<u8>>) = (None, None);
+    let (mut x_bytes, mut y_bytes) = (None, None);
     for _ in 0..entries {
         let label_ty = decoder.datatype().expect("COSE_Key entry has datatype");
         let label = match label_ty {
@@ -269,16 +250,19 @@ fn verify_pta_report(ctx: &TestCtx, pta_report: &[u8], pta_spki_der: &[u8]) {
                 decoder.i64().expect("COSE_Key label decodes as int")
             }
             CborType::U8 | CborType::U16 | CborType::U32 | CborType::U64 => {
-                decoder.u64().expect("COSE_Key label decodes as uint") as i64
+                let unsigned = decoder.u64().expect("COSE_Key label decodes as uint");
+                i64::try_from(unsigned).expect("COSE_Key label must fit i64")
             }
             other => panic!("unexpected COSE_Key label type {other:?}"),
         };
         match label {
             -2 => {
-                x_bytes = Some(decoder.bytes().expect("pk_x bytes").to_vec());
+                assert!(x_bytes.is_none(), "duplicate COSE_Key pk_x");
+                x_bytes = Some(decoder.bytes().expect("pk_x bytes"));
             }
             -3 => {
-                y_bytes = Some(decoder.bytes().expect("pk_y bytes").to_vec());
+                assert!(y_bytes.is_none(), "duplicate COSE_Key pk_y");
+                y_bytes = Some(decoder.bytes().expect("pk_y bytes"));
             }
             _ => {
                 // Skip kty / crv / any future labels.
@@ -286,39 +270,42 @@ fn verify_pta_report(ctx: &TestCtx, pta_report: &[u8], pta_spki_der: &[u8]) {
             }
         }
     }
+    assert_eq!(
+        decoder.position(),
+        cose_key.len(),
+        "trailing data after COSE_Key"
+    );
     let x_rep = x_bytes.expect("COSE_Key carries pk_x (label -2)");
     let y_rep = y_bytes.expect("COSE_Key carries pk_y (label -3)");
 
     let csr_pub =
         DerEccPublicKey::from_der(pta_spki_der).expect("CSR SubjectPublicKeyInfo decodes");
-    assert_eq!(
-        x_rep.as_slice(),
-        csr_pub.x(),
+    assert_eq!(csr_pub.curve(), EccCurve::P384, "expected a P-384 PTA key");
+    assert!(
+        x_rep == csr_pub.x(),
         "PTAReport COSE_Key pk_x must equal the PTA pubkey X carried in the CSR",
     );
-    assert_eq!(
-        y_rep.as_slice(),
-        csr_pub.y(),
+    assert!(
+        y_rep == csr_pub.y(),
         "PTAReport COSE_Key pk_y must equal the PTA pubkey Y carried in the CSR",
     );
 }
 
-/// Run the canonical CO bootstrap → rotate PSK → reopen → PartInit
-/// flow with the supplied inputs and return the PTA SubjectPublicKeyInfo
-/// extracted from the CSR.
+/// Bootstrap CO, initialize the partition, verify both signed artifacts,
+/// and close the session. Return the CSR's SubjectPublicKeyInfo.
+#[track_caller]
 fn run_part_init_capture_pta_pub(
     ctx: &TestCtx,
     seed: &[u8; MACH_SEED_LEN],
     policy: &[u8],
 ) -> Vec<u8> {
-    let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
+    let session = rotated_co(ctx);
     let resp = ctx
-        .part_init(&session, seed, policy)
+        .part_init(session.handshake(), seed, policy)
         .expect("PartInit roundtrip");
-    let _ = ctx.session_close(session.session_id);
-
-    let csr = X509Csr::from_der(&resp.pta_csr).expect("PTACSR parses");
-    csr.get_public_key_der().expect("CSR SPKI extracts")
+    let spki = verify_part_init_artifacts(ctx, &resp.pta_csr, &resp.pta_report);
+    session.close().expect("close PartInit session");
+    spki
 }
 
 /// Encode the known-good policy with `pota` as its POTA thumbprint.
@@ -328,6 +315,18 @@ fn policy_with_pota(pota: [u8; POLICY_THUMBPRINT_LEN]) -> Vec<u8> {
     p.encode()
 }
 
+/// Encode the same fixture with INCLUDE_FMC_CDI cleared and set.
+fn fmc_cdi_policies() -> (Vec<u8>, Vec<u8>) {
+    let base = known_good_test_policy().with_flags(0);
+    let unflagged = base.encode();
+    let flagged = base.with_flags(PolicyFlags::INCLUDE_FMC_CDI).encode();
+    assert!(
+        unflagged != flagged,
+        "FMC CDI flag missing from policy encoding"
+    );
+    (unflagged, flagged)
+}
+
 /// Changing only `PolicyFlags::INCLUDE_FMC_CDI` must produce a different PTA public key.
 #[test(api_rev_at_least(1, 1))]
 fn part_init_pta_pub_differs_when_include_fmc_cdi_flag_toggled() {
@@ -335,10 +334,7 @@ fn part_init_pta_pub_differs_when_include_fmc_cdi_flag_toggled() {
 
     let seed = mach_seed();
 
-    let default_policy = known_good_part_policy();
-    let fmc_cdi_policy = known_good_test_policy()
-        .with_flags(PolicyFlags::INCLUDE_FMC_CDI)
-        .encode();
+    let (default_policy, fmc_cdi_policy) = fmc_cdi_policies();
 
     let pta_pub_default = run_part_init_capture_pta_pub(&ctx, &seed, &default_policy);
 
@@ -361,8 +357,8 @@ fn part_init_pta_pub_differs_when_include_fmc_cdi_flag_toggled() {
 ///
 /// The emu device's `erase()` performs `part_disable` + `part_enable`,
 /// matching what real hardware does on NSSR: it wipes the rotated
-/// PSKs, the prior PTA key material, the partition policy, and the
-/// partition policy, and re-derives a fresh-but-deterministic UDS via
+/// PSKs, the prior PTA key material, and the partition policy. It
+/// re-derives a fresh-but-deterministic UDS via
 /// `derive_sim_uds(pid)`.  Each run therefore starts from a pristine
 /// `Enabled` partition with the canonical default PSKs and the
 /// same UDS, which means PTA = f(UDS, MachineSeed,
@@ -516,42 +512,24 @@ fn part_init_distinct_valid_input_combinations_produce_unique_keys() {
     let mut thumb_2 = thumb_0;
     thumb_2[POLICY_THUMBPRINT_LEN - 1] ^= 0x80;
 
-    ctx.erase().expect("erase before combination 0");
-    let pub_0 = run_part_init_capture_pta_pub(&ctx, &seed_0, &policy_with_pota(thumb_0));
-
-    ctx.erase().expect("erase before combination 1");
-    let pub_1 = run_part_init_capture_pta_pub(&ctx, &seed_1, &policy_with_pota(thumb_0));
-
-    ctx.erase().expect("erase before combination 2");
-    let pub_2 = run_part_init_capture_pta_pub(&ctx, &seed_0, &policy_with_pota(thumb_1));
-
-    ctx.erase().expect("erase before combination 3");
-    let pub_3 = run_part_init_capture_pta_pub(&ctx, &seed_2, &policy_with_pota(thumb_2));
-
-    assert_ne!(
-        pub_0, pub_1,
-        "changing the first MachineSeed byte must change the PTA key",
-    );
-    assert_ne!(
-        pub_0, pub_2,
-        "changing the first POTA-thumbprint byte must change the PTA key",
-    );
-    assert_ne!(
-        pub_0, pub_3,
-        "changing the final seed/thumb bytes must change the PTA key",
-    );
-    assert_ne!(
-        pub_1, pub_2,
-        "different valid input combinations must not collide",
-    );
-    assert_ne!(
-        pub_1, pub_3,
-        "different valid input combinations must not collide",
-    );
-    assert_ne!(
-        pub_2, pub_3,
-        "different valid input combinations must not collide",
-    );
+    let policy_0 = policy_with_pota(thumb_0);
+    let policy_1 = policy_with_pota(thumb_1);
+    let policy_2 = policy_with_pota(thumb_2);
+    let cases = [
+        ("baseline", &seed_0, &policy_0),
+        ("first seed byte", &seed_1, &policy_0),
+        ("first POTA byte", &seed_0, &policy_1),
+        ("last seed and POTA bytes", &seed_2, &policy_2),
+    ];
+    let mut seen = Vec::with_capacity(cases.len());
+    for (name, seed, policy) in cases {
+        ctx.erase().expect("erase before input combination");
+        let key = run_part_init_capture_pta_pub(&ctx, seed, policy);
+        for (previous, other_key) in &seen {
+            assert!(other_key != &key, "same PTA key for {previous} and {name}");
+        }
+        seen.push((name, key));
+    }
 }
 
 /// Every byte position tested at the MachineSeed boundaries must influence
@@ -613,8 +591,6 @@ fn part_init_first_pota_thumbprint_byte_changes_pta_key() {
 /// cross-binding between the CSR public key and the PTAReport public key.
 #[test(api_rev_at_least(1, 1))]
 fn part_init_modified_inputs_return_fully_valid_artifacts() {
-    use x509::X509Csr;
-
     let ctx = TestCtx::new();
 
     let mut seed = mach_seed();
@@ -629,91 +605,198 @@ fn part_init_modified_inputs_return_fully_valid_artifacts() {
     ctx.erase()
         .expect("erase before modified-input artifact validation");
 
-    let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
-
-    // Panic-safe cleanup: if any assertion or parsing step below panics,
-    // this guard still closes the emulator session during stack unwinding.
-    let _session_cleanup = CleanupGuard::new(|| {
-        let _ = ctx.session_close(session.session_id);
-    });
-
-    let resp = ctx
-        .part_init(&session, &seed, &policy)
-        .expect("PartInit with modified valid inputs");
-
-    // Validate the returned PKCS#10 CSR.
-    //
-    // Store the length in a local scalar before asserting to avoid the
-    // CodeQL sensitive-information data-flow false positive on is_empty().
-    let pta_csr_len = resp.pta_csr.len();
-
-    assert_ne!(pta_csr_len, 0, "modified-input PTACSR must be non-empty",);
-
-    assert!(
-        pta_csr_len <= PTA_CSR_MAX_LEN,
-        "modified-input PTACSR length exceeds wire maximum",
-    );
-
-    assert_eq!(
-        resp.pta_csr[0], 0x30,
-        "modified-input PTACSR must begin with DER SEQUENCE",
-    );
-
-    let csr = X509Csr::from_der(&resp.pta_csr).expect("modified-input PTACSR parses as PKCS#10");
-
-    let verification = csr.verify();
-
-    assert!(
-        matches!(verification, Ok(true)),
-        "modified-input PTACSR self-signature must verify",
-    );
-
-    let pta_spki = csr
-        .get_public_key_der()
-        .expect("modified-input CSR SPKI extracts");
-
-    assert!(
-        !pta_spki.is_empty(),
-        "modified-input CSR SPKI must be non-empty",
-    );
-
-    // Validate the returned COSE_Sign1 PTAReport.
-    //
-    // Store the length in a local scalar before asserting to avoid the
-    // CodeQL sensitive-information data-flow false positive on is_empty().
-    let pta_report_len = resp.pta_report.len();
-
-    assert_ne!(
-        pta_report_len, 0,
-        "modified-input PTAReport must be non-empty",
-    );
-
-    assert!(
-        pta_report_len <= PTA_REPORT_MAX_LEN,
-        "modified-input PTAReport length exceeds wire maximum",
-    );
-
-    assert_eq!(
-        resp.pta_report[0], 0xD2,
-        "modified-input PTAReport must begin with COSE_Sign1 tag",
-    );
-
-    // Verify the report signature and confirm that its embedded public key
-    // matches the PTA public key carried in the CSR.
-    verify_pta_report(&ctx, &resp.pta_report, &pta_spki);
+    run_part_init_capture_pta_pub(&ctx, &seed, &policy);
 }
 
-#[test]
+/// Pin the v1 label, little-endian session ID, and zero padding independently.
+#[test(api_rev_at_least(1, 1))]
 fn mach_seed_aad_layout() {
+    let mut expected = [0u8; 32];
+    let prefix = b"part-init-seed-v1\x34\x12";
+    expected[..prefix.len()].copy_from_slice(prefix);
     let aad = build_part_init_mach_seed_aad(0x1234);
-    assert_eq!(
-        &aad[..PART_INIT_MACH_SEED_AAD_LABEL.len()],
-        PART_INIT_MACH_SEED_AAD_LABEL
+    assert_eq!(PART_INIT_MACH_SEED_AAD_LEN, expected.len());
+    assert_eq!(&PART_INIT_MACH_SEED_AAD_LABEL[..], b"part-init-seed-v1");
+    assert_eq!(aad, expected);
+}
+
+/// Run A → B → A across clean starts. The middle run must use the new
+/// input, and the last run must reproduce the first public key.
+#[track_caller]
+fn assert_pta_key_recovers(
+    seed_a: &[u8; MACH_SEED_LEN],
+    policy_a: &[u8],
+    seed_b: &[u8; MACH_SEED_LEN],
+    policy_b: &[u8],
+) {
+    let ctx = TestCtx::new();
+    let original = run_part_init_capture_pta_pub(&ctx, seed_a, policy_a);
+
+    ctx.erase().expect("erase before changing inputs");
+    let changed = run_part_init_capture_pta_pub(&ctx, seed_b, policy_b);
+    assert!(original != changed, "changed input must change the PTA key");
+
+    ctx.erase().expect("erase before restoring inputs");
+    let restored = run_part_init_capture_pta_pub(&ctx, seed_a, policy_a);
+    assert!(
+        original == restored,
+        "restoring the original inputs must restore the original PTA key",
     );
-    assert_eq!(
-        &aad[PART_INIT_MACH_SEED_AAD_LABEL.len()..PART_INIT_MACH_SEED_AAD_LABEL.len() + 2],
-        &[0x34, 0x12],
+}
+
+/// Restore the original key after changing only the middle seed byte.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_middle_seed_byte_changes_key_and_restores_after_erase() {
+    let seed = mach_seed();
+    let mut changed = seed;
+    changed[MACH_SEED_LEN / 2] ^= 0x01;
+    let policy = known_good_part_policy();
+
+    assert_pta_key_recovers(&seed, &policy, &changed, &policy);
+}
+
+/// Restore the original key after changing only the middle POTA thumbprint byte.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_middle_pota_byte_changes_key_and_restores_after_erase() {
+    let seed = mach_seed();
+    let thumb = FILLER_POTA_THUMBPRINT;
+    let mut changed = thumb;
+    changed[POLICY_THUMBPRINT_LEN / 2] ^= 0x01;
+
+    assert_pta_key_recovers(
+        &seed,
+        &policy_with_pota(thumb),
+        &seed,
+        &policy_with_pota(changed),
     );
-    assert_eq!(aad.len(), PART_INIT_MACH_SEED_AAD_LEN);
-    assert_eq!(PART_INIT_MACH_SEED_AAD_LEN, 32);
+}
+
+/// The flagged policy must derive the same key again after an intervening
+/// initialization with the flag cleared.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_fmc_cdi_key_is_restored_after_default_policy() {
+    let seed = mach_seed();
+    let (unflagged, flagged) = fmc_cdi_policies();
+
+    assert_pta_key_recovers(&seed, &flagged, &seed, &unflagged);
+}
+
+/// Hold INCLUDE_FMC_CDI fixed while changing each of the other inputs alone.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_fmc_cdi_binds_seed_and_pota_independently() {
+    let ctx = TestCtx::new();
+    let seed = mach_seed();
+    let mut other_seed = seed;
+    other_seed[MACH_SEED_LEN / 2] ^= 0x80;
+
+    let mut other = known_good_test_policy().with_flags(PolicyFlags::INCLUDE_FMC_CDI);
+    let policy = other.encode();
+    other.pota_spki_thumbprint[POLICY_THUMBPRINT_LEN / 2] ^= 0x80;
+    let other_policy = other.encode();
+    assert!(
+        policy != other_policy,
+        "POTA change missing from policy encoding"
+    );
+
+    let baseline = run_part_init_capture_pta_pub(&ctx, &seed, &policy);
+    ctx.erase().expect("erase before changing the seed");
+    let seed_only = run_part_init_capture_pta_pub(&ctx, &other_seed, &policy);
+    ctx.erase()
+        .expect("erase before changing the POTA thumbprint");
+    let pota_only = run_part_init_capture_pta_pub(&ctx, &seed, &other_policy);
+
+    assert!(
+        baseline != seed_only,
+        "flagged policy must bind MachineSeed"
+    );
+    assert!(
+        baseline != pota_only,
+        "flagged policy must bind the POTA thumbprint"
+    );
+    assert!(
+        seed_only != pota_only,
+        "seed and POTA changes must produce distinct keys"
+    );
+}
+
+/// An extra CO close/open before PartInit must not affect key derivation.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_reopening_co_before_init_preserves_pta_key() {
+    let ctx = TestCtx::new();
+    let seed = mach_seed();
+    let policy = known_good_part_policy();
+    let baseline = run_part_init_capture_pta_pub(&ctx, &seed, &policy);
+
+    ctx.erase().expect("erase before CO reopen run");
+    let initial = rotated_co(&ctx);
+    initial.close().expect("close CO before PartInit");
+    let reopened = reopen_co(&ctx);
+    let resp = ctx
+        .part_init(reopened.handshake(), &seed, &policy)
+        .expect("PartInit after CO reopen");
+    let actual = verify_part_init_artifacts(&ctx, &resp.pta_csr, &resp.pta_report);
+    assert!(
+        baseline == actual,
+        "CO session history must not affect the PTA key"
+    );
+    reopened.close().expect("close reopened CO session");
+}
+
+/// The partition stays Initializing across a CO close and a fresh CO open.
+/// The original signed response must still verify against the current PID leaf.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_state_and_artifacts_survive_co_reopen() {
+    let ctx = TestCtx::new();
+    let session = rotated_co(&ctx);
+    let resp = ctx
+        .part_init(session.handshake(), &mach_seed(), &known_good_part_policy())
+        .expect("PartInit before CO close");
+
+    let state = || {
+        ctx.tbor(&TborPartInfoReq::new())
+            .expect("PartInfo")
+            .part_state
+    };
+    assert_eq!(state(), PART_STATE_INITIALIZING, "after PartInit");
+    session.close().expect("close CO after PartInit");
+    assert_eq!(state(), PART_STATE_INITIALIZING, "after CO close");
+
+    let reopened = reopen_co(&ctx);
+    assert_eq!(state(), PART_STATE_INITIALIZING, "after CO reopen");
+    verify_part_init_artifacts(&ctx, &resp.pta_csr, &resp.pta_report);
+    reopened.close().expect("close reopened CO session");
+}
+
+/// Observe the lifecycle directly on both sides of erase, before a new
+/// bootstrap can make any changes to the partition.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_erase_restores_pre_init_state() {
+    let ctx = TestCtx::new();
+    ctx.erase().expect("establish a clean partition");
+    let state = || {
+        ctx.tbor(&TborPartInfoReq::new())
+            .expect("PartInfo")
+            .part_state
+    };
+    assert_eq!(state(), PART_STATE_ENABLED, "after initial erase");
+
+    run_part_init_capture_pta_pub(&ctx, &mach_seed(), &known_good_part_policy());
+    assert_eq!(state(), PART_STATE_INITIALIZING, "after PartInit");
+    ctx.erase().expect("erase after PartInit");
+    assert_eq!(state(), PART_STATE_ENABLED, "after final erase");
+}
+
+/// Pure host-side check. Only the two little-endian ID bytes may vary.
+/// No CO sessions are opened by this loop.
+#[test(api_rev_at_least(1, 1))]
+fn mach_seed_aad_all_session_ids_preserve_layout() {
+    let offset = PART_INIT_MACH_SEED_AAD_LABEL.len();
+    let end = offset + size_of::<u16>();
+    let mut expected = [0u8; PART_INIT_MACH_SEED_AAD_LEN];
+    expected[..offset].copy_from_slice(&PART_INIT_MACH_SEED_AAD_LABEL[..]);
+    for id in 0..=u16::MAX {
+        expected[offset..end].copy_from_slice(&id.to_le_bytes());
+        let aad = build_part_init_mach_seed_aad(id);
+        assert_eq!(aad, expected, "AAD layout for ID {id:#06x}");
+    }
 }
