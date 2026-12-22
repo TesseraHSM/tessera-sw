@@ -226,12 +226,8 @@ fn import_key(ctx: &TestCtx, session_id: u16, scope: u8, class: u8, der: &[u8]) 
         .expect("GetUnwrappingKey")
         .pub_key;
     let modulus_len = wire.len() - core::mem::size_of::<u32>();
-    let public_be: Vec<u8> = wire[..modulus_len]
-        .iter()
-        .rev()
-        .chain(wire[modulus_len..].iter().rev())
-        .copied()
-        .collect();
+    let mut public_be = dev_rev(&wire[..modulus_len]);
+    public_be.extend(dev_rev(&wire[modulus_len..]));
     let public = RsaPublicKey::from_hsm_bytes(&public_be).expect("unwrapping public key");
     let kek_bytes = Rng::rand_vec(32).expect("host KEK");
     let mut wrapped = Encrypter::encrypt_vec(
@@ -240,7 +236,7 @@ fn import_key(ctx: &TestCtx, session_id: u16, scope: u8, class: u8, der: &[u8]) 
         &kek_bytes,
     )
     .expect("RSA-OAEP wrap KEK");
-    wrapped.reverse();
+    dev_rev_in_place(&mut wrapped);
     let kek = AesKey::from_bytes(&kek_bytes).expect("AES KEK");
     wrapped.extend(
         Encrypter::encrypt_vec(&mut AesKeyWrapPadAlgo::default(), &kek, der)
@@ -311,10 +307,10 @@ fn make_key(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) -> Key
                 })
                 .expect("SD sealing-key generation");
             KeyMaterial {
-                masked: key.masked_key.to_vec(),
+                masked: key.masked_key,
                 public: PublicKey::Ecc {
                     curve: common::EccCurve::P384,
-                    wire: key.pub_key.to_vec(),
+                    wire: key.pub_key,
                 },
                 flags: FLAG_GENERATED | FLAG_DERIVE | FLAG_SD_SEALING,
             }
@@ -328,9 +324,9 @@ fn make_key(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) -> Key
             let key = tsra_crypto::EccPrivateKey::from_curve(curve).expect("host ECC generation");
             let (x, y) = key.coord_vec().expect("host ECC public coordinates");
             let wire_len = input.curve.wire_pub_key_len() / 2;
-            let mut wire: Vec<u8> = x.iter().rev().copied().collect();
+            let mut wire = dev_rev(&x);
             wire.resize(wire_len, 0);
-            wire.extend(y.iter().rev());
+            wire.extend(dev_rev(&y));
             wire.resize(2 * wire_len, 0);
             KeyMaterial {
                 masked: import_key(
@@ -469,13 +465,8 @@ fn verify_report(
 ) {
     assert!(!report.is_empty() && report.len() <= KEY_REPORT_MAX_LEN);
     assert_eq!(report.first(), Some(&0xD2));
-    let info = ctx.cert_chain_info().expect("certificate-chain info");
-    assert!(info.data.num_certs > 0);
-    let leaf = ctx
-        .get_certificate(info.data.num_certs - 1)
-        .expect("PID leaf");
-    let cert =
-        X509Certificate::from_der(leaf.data.certificate.as_slice()).expect("PID certificate");
+    let leaf_der = ctx.leaf_certificate().expect("PID leaf certificate");
+    let cert = X509Certificate::from_der(&leaf_der).expect("PID certificate");
     let public = EccPublicKey::from_bytes(&cert.get_public_key_der().expect("PID SPKI"))
         .expect("PID public key");
     let cose = CoseSign1Object::decode(report).expect("COSE envelope");
@@ -544,9 +535,9 @@ fn verify_report(
             let (wire_len, raw_len) = coord_sizes(wire.len());
             assert_eq!(first.len(), raw_len);
             assert_eq!(second.len(), raw_len);
-            for (be, le) in [first, second].into_iter().zip(wire.chunks_exact(wire_len)) {
-                assert!(be.iter().rev().eq(le[..raw_len].iter()));
-                assert!(le[raw_len..].iter().all(|&b| b == 0));
+            for (be, component) in [first, second].into_iter().zip(wire.chunks_exact(wire_len)) {
+                assert_eq!(dev_rev(be), component[..raw_len]);
+                assert!(component[raw_len..].iter().all(|&b| b == 0));
             }
         }
         PublicKey::Rsa { n, e } => {

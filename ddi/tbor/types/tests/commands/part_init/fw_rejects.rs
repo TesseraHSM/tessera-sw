@@ -9,6 +9,7 @@
 //! [`tsra_ddi_tbor_test_harness::bootstrap_rotated_cu`] (where needed) to clear the
 //! default-PSK arm before reaching the path under test.
 
+use test_with_tracing::test;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
@@ -62,7 +63,7 @@ fn zero_version_policy() -> Vec<u8> {
 /// with [`TborStatus::DefaultPskMustRotate`] **before** the handler
 /// runs.  Independent of partition state: the rejection lives in the
 /// dispatcher gate, not in any setter.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_reject_default_psk_co() {
     let ctx = TestCtx::new();
 
@@ -83,7 +84,7 @@ fn part_init_reject_default_psk_co() {
 ///
 /// [`bootstrap_rotated_cu`] rotates the CU PSK first so the request
 /// bypasses the default-PSK dispatcher gate and reaches the role check.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_reject_cu_session() {
     let ctx = TestCtx::new();
 
@@ -103,7 +104,7 @@ fn part_init_reject_cu_session() {
 /// The rotated CO session is wrapped in [`SessionGuard`] so the session
 /// is closed automatically if an assertion or request unexpectedly
 /// panics.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_reject_bad_policy() {
     let ctx = TestCtx::new();
 
@@ -123,7 +124,7 @@ fn part_init_reject_bad_policy() {
 ///
 /// Even though the supplied policy is malformed, a CO session still using
 /// the default PSK must receive `DefaultPskMustRotate`, not `InvalidArg`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_default_psk_gate_precedes_policy_decode() {
     let ctx = TestCtx::new();
 
@@ -147,7 +148,7 @@ fn part_init_default_psk_gate_precedes_policy_decode() {
 /// CU session is still using its default PSK. Therefore, the dispatcher
 /// must reject the request with `DefaultPskMustRotate` before the handler
 /// can return `InvalidPermissions`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_default_psk_gate_precedes_cu_role_gate() {
     let ctx = TestCtx::new();
 
@@ -168,7 +169,7 @@ fn part_init_default_psk_gate_precedes_cu_role_gate() {
 ///
 /// Although the policy is malformed, the rotated CU session must be
 /// rejected with `InvalidPermissions` before policy decoding occurs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_cu_role_gate_precedes_policy_decode() {
     let ctx = TestCtx::new();
 
@@ -188,7 +189,7 @@ fn part_init_cu_role_gate_precedes_policy_decode() {
 ///
 /// This complements the all-zero policy test and exercises a malformed
 /// policy whose fields decode to their maximum encoded values.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_reject_all_ff_policy() {
     let ctx = TestCtx::new();
 
@@ -205,7 +206,7 @@ fn part_init_reject_all_ff_policy() {
 
 /// A canonically encoded policy whose only defect is `version == 0`
 /// must be rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_reject_zero_policy_version() {
     let ctx = TestCtx::new();
 
@@ -226,7 +227,7 @@ fn part_init_reject_zero_policy_version() {
 ///
 /// This also helps detect accidental state mutation after the first
 /// rejected request.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_bad_policy_rejection_is_repeatable() {
     let ctx = TestCtx::new();
 
@@ -255,7 +256,7 @@ fn part_init_bad_policy_rejection_is_repeatable() {
 /// After the invalid request is rejected, a valid `PartInit` on the same
 /// rotated CO session must still succeed. If the failed request partially
 /// changed partition state, the valid retry would be rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_bad_policy_does_not_mutate_partition_state() {
     let ctx = TestCtx::new();
 
@@ -279,7 +280,7 @@ fn part_init_bad_policy_does_not_mutate_partition_state() {
 ///
 /// This is the basic positive-path test for PartInit. The other tests
 /// depend on this combination representing a valid initialization request.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_valid_rotated_co_request_succeeds() {
     let ctx = TestCtx::new();
 
@@ -295,7 +296,7 @@ fn part_init_valid_rotated_co_request_succeeds() {
 ///
 /// After the CU request is rejected with `InvalidPermissions`, a valid rotated-CO
 /// `PartInit` request must still succeed.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_cu_rejection_does_not_mutate_partition_state() {
     let ctx = TestCtx::new();
 
@@ -324,7 +325,7 @@ fn part_init_cu_rejection_does_not_mutate_partition_state() {
 /// the first initialization. Opening a new session with the pre-init
 /// rotated CO PSK is not valid after `PartInit` changes partition
 /// authentication state.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_rejects_second_initialization() {
     let ctx = TestCtx::new();
 
@@ -347,7 +348,7 @@ fn part_init_rejects_second_initialization() {
 ///
 /// A separate `TestCtx` is used for each case because the final valid request
 /// initializes that case's partition.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_policy_rejection_matrix_does_not_mutate_state() {
     enum BadPolicyCase {
         AllZero,
@@ -387,7 +388,7 @@ fn part_init_policy_rejection_matrix_does_not_mutate_state() {
 ///
 /// Submit multiple malformed policies through the same session, followed
 /// by one valid request.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_session_remains_usable_after_policy_rejections() {
     let ctx = TestCtx::new();
 
@@ -423,7 +424,7 @@ fn part_init_session_remains_usable_after_policy_rejections() {
 /// the `PartInit` handler performs any state mutation. After closing that
 /// session and rotating the CO PSK, a valid `PartInit` request must still
 /// succeed.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_default_psk_rejection_does_not_mutate_partition_state() {
     let ctx = TestCtx::new();
 
@@ -460,7 +461,7 @@ fn part_init_default_psk_rejection_does_not_mutate_partition_state() {
 /// 3. Malformed policy rejection.
 ///
 /// A valid rotated-CO `PartInit` request must still succeed afterward.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_multiple_rejections_do_not_mutate_partition_state() {
     let ctx = TestCtx::new();
 
@@ -515,7 +516,7 @@ fn part_init_multiple_rejections_do_not_mutate_partition_state() {
 /// reference. This test confirms the harness and serialization path do
 /// not unexpectedly alter those buffers when firmware rejects the
 /// request.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_rejection_does_not_modify_input_buffers() {
     let ctx = TestCtx::new();
 
@@ -550,7 +551,7 @@ fn part_init_rejection_does_not_modify_input_buffers() {
 /// Every malformed request must return the canonical
 /// [`TborStatus::InvalidArg`] status. After the rejected requests, a valid
 /// policy must still initialize the partition successfully.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_repeated_policy_rejections_preserve_session_and_state() {
     const ATTEMPTS: usize = 5;
 
@@ -645,7 +646,7 @@ fn without_entry(key: PolicyKey) -> Vec<u8> {
 /// [`TborStatus::InvalidArg`] — the single status every `PolicyError`
 /// maps to.  All cases share one rotated CO session; rejections never
 /// mutate partition state, which the trailing valid `PartInit` confirms.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_rejects_malformed_cbor_policies() {
     let minimal = encode_map(&minimal_entries());
 
@@ -857,7 +858,7 @@ fn part_init_rejects_malformed_cbor_policies() {
 
 /// A policy populating every optional field (SAPOTA, backing partition,
 /// all known flags, maximum-length info, DATA) must be accepted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_accepts_policy_with_all_optional_fields() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -877,7 +878,7 @@ fn part_init_accepts_policy_with_all_optional_fields() {
 
 /// The minimal policy (only the required keys, no `info`) and a
 /// one-byte `info` must each be accepted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_accepts_minimal_policy_boundaries() {
     for policy in [
         TestPolicy::new(POTA_TP, SATA_TP).encode(),
@@ -895,7 +896,7 @@ fn part_init_accepts_minimal_policy_boundaries() {
 /// A policy larger than [`PART_POLICY_MAX_LEN`] is refused: the harness
 /// rejects it up front, and a raw request carrying it is rejected by the
 /// firmware TBOR codec (schema `max_len`) with `TborInvalidFixedLength`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_rejects_oversized_policy() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);

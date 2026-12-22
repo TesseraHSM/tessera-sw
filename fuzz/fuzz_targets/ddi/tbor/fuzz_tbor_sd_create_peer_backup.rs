@@ -114,14 +114,11 @@ fn make_evidence(
     }
 }
 
-/// Convert a wire-LE P-384 public key into big-endian `x || y` bytes for
+/// Convert a device-order P-384 public key into big-endian `x || y` bytes for
 /// the receiver certificate fixture.
-fn public_key_be(wire_le: &[u8]) -> [u8; SD_SEALING_PUB_KEY_LEN] {
+fn public_key_be(wire: &[u8]) -> [u8; SD_SEALING_PUB_KEY_LEN] {
     let mut out = [0u8; SD_SEALING_PUB_KEY_LEN];
-    for i in 0..common::EccCurve::P384.coord_len() {
-        out[i] = wire_le[common::EccCurve::P384.coord_len() - 1 - i];
-        out[common::EccCurve::P384.coord_len() + i] = wire_le[SD_SEALING_PUB_KEY_LEN - 1 - i];
-    }
+    out.copy_from_slice(&common::EccCurve::P384.wire_pair_to_be(wire));
     out
 }
 
@@ -249,7 +246,7 @@ fuzz_target!(|input: FuzzInput| {
         let report = ctx
             .key_report(&TborKeyReportReq {
                 session_id: session.session_id,
-                masked_key: recipient.masked_key.to_vec(),
+                masked_key: recipient.masked_key.clone(),
                 report_data: input.report_data,
                 auth_envelope: Vec::new(),
             })
@@ -368,7 +365,7 @@ fuzz_target!(|input: FuzzInput| {
                 let report = ctx
                     .key_report(&TborKeyReportReq {
                         session_id: session.session_id,
-                        masked_key: replacement.masked_key.to_vec(),
+                        masked_key: replacement.masked_key.clone(),
                         report_data: input.report_data,
                         auth_envelope: Vec::new(),
                     })

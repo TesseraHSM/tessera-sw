@@ -11,6 +11,7 @@
 //! sessions. Inconsistent SD provisioning and PAL fault injection are out of scope.
 
 #![no_main]
+#![allow(clippy::unwrap_used)]
 
 #[path = "../../common.rs"]
 mod common;

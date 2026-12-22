@@ -187,23 +187,13 @@ fn create_restore_fixture(ctx: &TestCtx, key_scope: common::KeyScope) -> Option<
         Err(err) => panic!("bootstrap SD sealing-key generation failed: {err}"),
     };
     let mut sealing_pub = [0u8; RAW_PUB_LEN];
-    for (dst, src) in sealing_pub[..COORD_LEN]
-        .iter_mut()
-        .zip(sealing_key.pub_key[..COORD_LEN].iter().rev())
-    {
-        *dst = *src;
-    }
-    for (dst, src) in sealing_pub[COORD_LEN..]
-        .iter_mut()
-        .zip(sealing_key.pub_key[COORD_LEN..].iter().rev())
-    {
-        *dst = *src;
-    }
+    sealing_pub[..COORD_LEN].copy_from_slice(&dev_rev(&sealing_key.pub_key[..COORD_LEN]));
+    sealing_pub[COORD_LEN..].copy_from_slice(&dev_rev(&sealing_key.pub_key[COORD_LEN..]));
 
     let report_bytes = ctx
         .key_report(&TborKeyReportReq {
             session_id: source_session.session_id,
-            masked_key: sealing_key.masked_key.to_vec(),
+            masked_key: sealing_key.masked_key.clone(),
             report_data: [0u8; KEY_REPORT_DATA_LEN],
             auth_envelope: Vec::new(),
         })

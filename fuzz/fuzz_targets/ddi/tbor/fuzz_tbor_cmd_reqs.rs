@@ -41,7 +41,7 @@ fn next_random(state: &mut u64) -> u64 {
     value ^ (value >> 31)
 }
 
-fuzz_target!(|input: FuzzInput| {
+fn run(input: FuzzInput) {
     common::common_fuzz_test(&|ctx: &TestCtx, _path: &str| {
         let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
         let number_of_reqs = (input.rand_seed as usize
@@ -179,4 +179,8 @@ fuzz_target!(|input: FuzzInput| {
         ctx.session_close(session.session_id)
             .expect("session close should succeed");
     });
+}
+
+fuzz_target!(|input: FuzzInput| {
+    run(input);
 });

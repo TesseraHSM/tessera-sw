@@ -3,6 +3,7 @@
 
 //! Rejection and exact-parameter tests for TBOR `RsaVerify`.
 
+use test_with_tracing::test;
 use tsra_crypto::ExportableKey;
 use tsra_crypto::HashAlgo;
 use tsra_crypto::KeyGenerationOp;
@@ -36,7 +37,7 @@ use crate::commands::sd_sealing_key_gen::finalized_co_session;
 use crate::commands::unwrap_key::unwrap;
 use crate::commands::unwrap_key::unwrap_with_usage;
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_cipher_only_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -66,7 +67,7 @@ fn rsa_verify_rejects_cipher_only_keys() {
 }
 
 /// A wrong explicit PSS salt length is a verification failure, not success.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_different_explicit_pss_salt_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -103,7 +104,7 @@ fn rsa_verify_rejects_different_explicit_pss_salt_length() {
     ctx.expect_fw_reject_oob(&mismatched_salt, &[message], TborStatus::RsaVerifyFailed);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_accepts_all_key_sizes_forms_hashes_and_paddings() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -160,7 +161,7 @@ fn rsa_verify_accepts_all_key_sizes_forms_hashes_and_paddings() {
 
 /// The request schema preserves optional salt presence, and the handler
 /// rejects selector/conditional errors before consulting the OOB descriptor.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_invalid_selectors_and_salt_presence() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -211,7 +212,7 @@ fn rsa_verify_rejects_invalid_selectors_and_salt_presence() {
 }
 
 /// Rejects signatures with modified bytes at different positions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_tampered_signature_bytes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -256,7 +257,7 @@ fn rsa_verify_rejects_tampered_signature_bytes() {
 }
 
 /// Rejects a valid signature generated using a different RSA private key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_signature_from_different_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -291,7 +292,7 @@ fn rsa_verify_rejects_signature_from_different_key() {
 }
 
 /// Rejects signatures verified using a different supported hash algorithm.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_mismatched_hash_algorithm() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -335,7 +336,7 @@ fn rsa_verify_rejects_mismatched_hash_algorithm() {
 }
 
 /// Rejects PKCS#1 v1.5 and PSS signatures under the opposite padding mode.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_mismatched_padding() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -385,7 +386,7 @@ fn rsa_verify_rejects_mismatched_padding() {
 }
 
 /// Verifies valid signatures over empty messages for both padding modes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_accepts_empty_messages() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -419,7 +420,7 @@ fn rsa_verify_accepts_empty_messages() {
 }
 
 /// Verifies PSS signatures across zero, intermediate, and maximum salt lengths.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_accepts_pss_salt_length_boundaries() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -481,7 +482,7 @@ fn rsa_verify_accepts_pss_salt_length_boundaries() {
 }
 
 /// Rejects PSS salt lengths exceeding the maximum for each supported hash.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_pss_salt_length_overflow() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -512,7 +513,7 @@ fn rsa_verify_rejects_pss_salt_length_overflow() {
 }
 
 /// Rejects signature lengths that do not match the RSA modulus size.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_invalid_signature_lengths() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -545,7 +546,7 @@ fn rsa_verify_rejects_invalid_signature_lengths() {
 }
 
 /// Rejects RSA signatures exceeding the maximum supported length of 512 bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_signature_exceeding_max_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -568,7 +569,7 @@ fn rsa_verify_rejects_signature_exceeding_max_length() {
 }
 
 /// Rejects signatures supplied in the reverse of the expected device byte order.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_incorrect_signature_byte_order() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -604,7 +605,7 @@ fn rsa_verify_rejects_incorrect_signature_byte_order() {
 }
 
 /// Rejects declared message lengths exceeding the supplied OOB buffer.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_oversized_message_before_oob_read() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -639,7 +640,7 @@ fn rsa_verify_rejects_oversized_message_before_oob_read() {
 }
 
 /// Rejects references to nonexistent OOB message descriptors.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_out_of_range_message_index() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -674,7 +675,7 @@ fn rsa_verify_rejects_out_of_range_message_index() {
 }
 
 /// Rejects masked RSA keys with corrupted bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_tampered_masked_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -715,7 +716,7 @@ fn rsa_verify_rejects_tampered_masked_key() {
 }
 
 /// Rejects masked RSA keys truncated by different numbers of bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_truncated_masked_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -755,7 +756,7 @@ fn rsa_verify_rejects_truncated_masked_key() {
 }
 
 /// Verifies signatures over binary messages and hash block boundary lengths.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_accepts_binary_message_length_boundaries() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -800,7 +801,7 @@ fn rsa_verify_accepts_binary_message_length_boundaries() {
 }
 
 /// Rejects a verification session ID that differs from the handle's active session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_invalid_session_id() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -832,7 +833,7 @@ fn rsa_verify_rejects_invalid_session_id() {
 }
 
 /// Confirms successful verification remains possible after repeated failures.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_recovers_after_failed_verification() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -871,7 +872,7 @@ fn rsa_verify_recovers_after_failed_verification() {
 }
 
 /// Rejects an authenticated AES key when supplied to RsaVerify.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_wrong_key_class() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -904,7 +905,7 @@ fn rsa_verify_rejects_wrong_key_class() {
 }
 
 /// Rejects a session-scoped RSA verification key from a replacement CO session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_key_from_other_session() {
     let ctx = TestCtx::new();
     let session_a = finalized_co_session(&ctx);
@@ -986,13 +987,13 @@ fn check_rsa_verify_message_limit(message_len: usize, reject: bool) {
 }
 
 /// Accepts the inclusive maximum raw message length for both RSA paddings.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_accepts_message_8192() {
     check_rsa_verify_message_limit(8192, false);
 }
 
 /// Rejects a complete raw message one byte above the maximum for both paddings.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_rejects_message_8193() {
     check_rsa_verify_message_limit(8193, true);
 }
@@ -1052,109 +1053,109 @@ fn check_rsa_verify_pss_salt_limit(
 }
 
 /// Accepts the 222-byte maximum salt for RSA-2048/SHA-256.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_2048_sha256_accepts_max_salt() {
     check_rsa_verify_pss_salt_limit(256, RSA_HASH_SHA256, HashAlgo::sha256(), 222, false);
 }
 
 /// Rejects 223 bytes of salt (maximum 222) for RSA-2048/SHA-256.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_2048_sha256_rejects_max_salt_plus_one() {
     check_rsa_verify_pss_salt_limit(256, RSA_HASH_SHA256, HashAlgo::sha256(), 222, true);
 }
 
 /// Accepts the 206-byte maximum salt for RSA-2048/SHA-384.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_2048_sha384_accepts_max_salt() {
     check_rsa_verify_pss_salt_limit(256, RSA_HASH_SHA384, HashAlgo::sha384(), 206, false);
 }
 
 /// Rejects 207 bytes of salt (maximum 206) for RSA-2048/SHA-384.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_2048_sha384_rejects_max_salt_plus_one() {
     check_rsa_verify_pss_salt_limit(256, RSA_HASH_SHA384, HashAlgo::sha384(), 206, true);
 }
 
 /// Accepts the 190-byte maximum salt for RSA-2048/SHA-512.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_2048_sha512_accepts_max_salt() {
     check_rsa_verify_pss_salt_limit(256, RSA_HASH_SHA512, HashAlgo::sha512(), 190, false);
 }
 
 /// Rejects 191 bytes of salt (maximum 190) for RSA-2048/SHA-512.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_2048_sha512_rejects_max_salt_plus_one() {
     check_rsa_verify_pss_salt_limit(256, RSA_HASH_SHA512, HashAlgo::sha512(), 190, true);
 }
 
 /// Accepts the 350-byte maximum salt for RSA-3072/SHA-256.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_3072_sha256_accepts_max_salt() {
     check_rsa_verify_pss_salt_limit(384, RSA_HASH_SHA256, HashAlgo::sha256(), 350, false);
 }
 
 /// Rejects 351 bytes of salt (maximum 350) for RSA-3072/SHA-256.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_3072_sha256_rejects_max_salt_plus_one() {
     check_rsa_verify_pss_salt_limit(384, RSA_HASH_SHA256, HashAlgo::sha256(), 350, true);
 }
 
 /// Accepts the 334-byte maximum salt for RSA-3072/SHA-384.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_3072_sha384_accepts_max_salt() {
     check_rsa_verify_pss_salt_limit(384, RSA_HASH_SHA384, HashAlgo::sha384(), 334, false);
 }
 
 /// Rejects 335 bytes of salt (maximum 334) for RSA-3072/SHA-384.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_3072_sha384_rejects_max_salt_plus_one() {
     check_rsa_verify_pss_salt_limit(384, RSA_HASH_SHA384, HashAlgo::sha384(), 334, true);
 }
 
 /// Accepts the 318-byte maximum salt for RSA-3072/SHA-512.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_3072_sha512_accepts_max_salt() {
     check_rsa_verify_pss_salt_limit(384, RSA_HASH_SHA512, HashAlgo::sha512(), 318, false);
 }
 
 /// Rejects 319 bytes of salt (maximum 318) for RSA-3072/SHA-512.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_3072_sha512_rejects_max_salt_plus_one() {
     check_rsa_verify_pss_salt_limit(384, RSA_HASH_SHA512, HashAlgo::sha512(), 318, true);
 }
 
 /// Accepts the 478-byte maximum salt for RSA-4096/SHA-256.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_4096_sha256_accepts_max_salt() {
     check_rsa_verify_pss_salt_limit(512, RSA_HASH_SHA256, HashAlgo::sha256(), 478, false);
 }
 
 /// Rejects 479 bytes of salt (maximum 478) for RSA-4096/SHA-256.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_4096_sha256_rejects_max_salt_plus_one() {
     check_rsa_verify_pss_salt_limit(512, RSA_HASH_SHA256, HashAlgo::sha256(), 478, true);
 }
 
 /// Accepts the 462-byte maximum salt for RSA-4096/SHA-384.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_4096_sha384_accepts_max_salt() {
     check_rsa_verify_pss_salt_limit(512, RSA_HASH_SHA384, HashAlgo::sha384(), 462, false);
 }
 
 /// Rejects 463 bytes of salt (maximum 462) for RSA-4096/SHA-384.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_4096_sha384_rejects_max_salt_plus_one() {
     check_rsa_verify_pss_salt_limit(512, RSA_HASH_SHA384, HashAlgo::sha384(), 462, true);
 }
 
 /// Accepts the 446-byte maximum salt for RSA-4096/SHA-512.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_4096_sha512_accepts_max_salt() {
     check_rsa_verify_pss_salt_limit(512, RSA_HASH_SHA512, HashAlgo::sha512(), 446, false);
 }
 
 /// Rejects 447 bytes of salt (maximum 446) for RSA-4096/SHA-512.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_verify_4096_sha512_rejects_max_salt_plus_one() {
     check_rsa_verify_pss_salt_limit(512, RSA_HASH_SHA512, HashAlgo::sha512(), 446, true);
 }

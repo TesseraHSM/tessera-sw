@@ -24,6 +24,7 @@
 //! * Crypto-User session → `InvalidPermissions`.
 //! * Default-PSK gate → `DefaultPskMustRotate` (dispatcher, pre-handler).
 
+use test_with_tracing::test;
 use tsra_crypto::EccAlgo;
 use tsra_crypto::EccPublicKey;
 use tsra_crypto::Verifier;
@@ -221,22 +222,22 @@ fn assert_roundtrip_on(curve: u8) {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_wrap_roundtrip_p256() {
     assert_roundtrip_on(ECC_CURVE_P256);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_wrap_roundtrip_p384() {
     assert_roundtrip_on(ECC_CURVE_P384);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_wrap_roundtrip_p521() {
     assert_roundtrip_on(ECC_CURVE_P521);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_wrap_e2e_create_export_import_sign() {
     // The full DARC hand-off on a single device: create a TMK, wrap a
     // local EC key under it, ship the TMK to a "target" via
@@ -312,7 +313,7 @@ fn darc_key_wrap_e2e_create_export_import_sign() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_wrap_rejects_wrong_masked_tmk_kind() {
     // Feed a masked EC key where the masked TMK is expected: it unmasks
     // fine but its kind is not `DarcTmk`.
@@ -342,7 +343,7 @@ fn darc_key_wrap_rejects_wrong_masked_tmk_kind() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_wrap_rejects_wrong_masked_key_kind() {
     // Feed a masked TMK where the masked EC key is expected: it unmasks
     // fine but its kind is `DarcTmk`, not an EC private key.
@@ -377,7 +378,7 @@ fn dummy_req(session_id: u16) -> TborDarcKeyWrapReq {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_wrap_rejects_before_sd_init() {
     // Finalized but no security domain: the SDMK the TMK is masked under
     // does not exist → rejected before any crypto work.
@@ -386,7 +387,7 @@ fn darc_key_wrap_rejects_before_sd_init() {
     ctx.expect_fw_reject(&dummy_req(session.session_id), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_wrap_rejects_before_finalize() {
     // A rotated CO session but no PartInit/PartFinal → the partition is
     // not Initialized, so the command is rejected at the lifecycle gate.
@@ -395,7 +396,7 @@ fn darc_key_wrap_rejects_before_finalize() {
     ctx.expect_fw_reject(&dummy_req(session.session_id), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_wrap_rejected_on_cu_session() {
     // DarcKeyWrap is Crypto-Officer-only: a CU session is rejected at the
     // role gate before any crypto work.
@@ -407,7 +408,7 @@ fn darc_key_wrap_rejected_on_cu_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_wrap_rejected_on_default_psk() {
     // A CO session on the still-default PSK is rejected by the dispatcher's
     // default-PSK gate before the handler runs.
@@ -421,7 +422,7 @@ fn darc_key_wrap_rejected_on_default_psk() {
 }
 
 /// Rejects a misaligned masked TMK or key and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_wrap_rejects_bad_masked_key_layout() {
     let ready = sd_initialized_session();
     let tmk = ready

@@ -417,7 +417,7 @@ fn mutate(
             let report = ctx
                 .key_report(&TborKeyReportReq {
                     session_id: req.session_id,
-                    masked_key: key.masked_key.to_vec(),
+                    masked_key: key.masked_key.clone(),
                     report_data: [0; KEY_REPORT_DATA_LEN],
                     auth_envelope: Vec::new(),
                 })

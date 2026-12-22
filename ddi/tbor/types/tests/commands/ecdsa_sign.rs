@@ -3,6 +3,7 @@
 
 //! Integration tests for message-level TBOR `EcdsaSign`.
 
+use test_with_tracing::test;
 use tsra_crypto::HashAlgo;
 use tsra_crypto::Hasher;
 use tsra_ddi_tbor_test_harness::dev_rev;
@@ -27,7 +28,7 @@ use crate::commands::sd_sealing_key_gen::finalized_co_session;
 use crate::commands::unwrap_key::unwrap;
 
 /// Verifies OOB message signing across all supported curves and hash algorithms.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_hashes_oob_message_for_all_curves_and_hashes() {
     let hashes = [
         (HASH_ALGO_SHA256, HashAlgo::sha256()),
@@ -65,7 +66,7 @@ fn ecdsa_sign_hashes_oob_message_for_all_curves_and_hashes() {
 }
 
 /// Verifies that an empty message can be signed without an OOB item.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_accepts_empty_message_without_oob_item() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
         let response = ctx
@@ -85,7 +86,7 @@ fn ecdsa_sign_accepts_empty_message_without_oob_item() {
 }
 
 /// Rejects messages exceeding the maximum supported length before OOB access.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_rejects_oversized_message_before_oob_read() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
         for message_len in [8193, 16384, 32768, u16::MAX] {
@@ -103,7 +104,7 @@ fn ecdsa_sign_rejects_oversized_message_before_oob_read() {
 }
 
 /// Verifies SHA256 signing at padding, block, and message length boundaries.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_hashes_message_boundaries() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, pub_key| {
         for len in [
@@ -142,7 +143,7 @@ fn ecdsa_sign_hashes_message_boundaries() {
 }
 
 /// Rejects invalid OOB references, mismatched message lengths, and unsupported hashes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_rejects_invalid_oob_references_and_lengths() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
         let request = |message_index, message_len| TborEcdsaSignReq {
@@ -177,7 +178,7 @@ fn ecdsa_sign_rejects_invalid_oob_references_and_lengths() {
 }
 
 /// Rejects signing with a derive-only ECC key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_requires_sign_permission() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -206,7 +207,7 @@ fn ecdsa_sign_requires_sign_permission() {
 }
 
 /// Verifies empty-message signatures across all supported curves and hashes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_verifies_empty_message_for_all_curves_and_hashes() {
     let hashes = [
         (HASH_ALGO_SHA256, HashAlgo::sha256()),
@@ -243,7 +244,7 @@ fn ecdsa_sign_verifies_empty_message_for_all_curves_and_hashes() {
 }
 
 /// Verifies SHA384 and SHA512 signing at padding and message length boundaries.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_hashes_sha384_and_sha512_boundaries() {
     let hashes = [
         (HASH_ALGO_SHA384, HashAlgo::sha384()),
@@ -289,7 +290,7 @@ fn ecdsa_sign_hashes_sha384_and_sha512_boundaries() {
 }
 
 /// Rejects masked keys with modified bytes across all supported curves.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_rejects_tampered_masked_key() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, _| {
@@ -322,7 +323,7 @@ fn ecdsa_sign_rejects_tampered_masked_key() {
 }
 
 /// Rejects masked keys truncated by varying numbers of bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_rejects_truncated_masked_key() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
         let message = b"truncated masked key test";
@@ -348,7 +349,7 @@ fn ecdsa_sign_rejects_truncated_masked_key() {
 }
 
 /// Rejects signing with an empty masked key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_rejects_empty_masked_key() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, _, _| {
         let message = b"empty masked key test";
@@ -366,7 +367,7 @@ fn ecdsa_sign_rejects_empty_masked_key() {
 }
 
 /// Rejects masked keys containing unexpected trailing bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_rejects_extended_masked_key() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
         let message = b"extended masked key test";
@@ -397,7 +398,7 @@ fn ecdsa_sign_rejects_extended_masked_key() {
 }
 
 /// Rejects a signing session ID that differs from the handle's active session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_rejects_invalid_session_id() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
         assert_ne!(session_id, u16::MAX);
@@ -415,7 +416,7 @@ fn ecdsa_sign_rejects_invalid_session_id() {
 }
 
 /// Rejects signing with a session-scoped key after its session is closed.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_rejects_closed_session() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -446,7 +447,7 @@ fn ecdsa_sign_rejects_closed_session() {
 }
 
 /// Verifies that signatures authenticate the original message and reject modified messages.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_signature_is_bound_to_original_message() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, pub_key| {
@@ -482,7 +483,7 @@ fn ecdsa_sign_signature_is_bound_to_original_message() {
 }
 
 /// Verifies that SHA256 signatures fail verification with SHA384 or SHA512 digests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_signature_is_bound_to_hash_algorithm() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, pub_key| {
         let message = b"hash algorithm binding test";
@@ -521,7 +522,7 @@ fn ecdsa_sign_signature_is_bound_to_hash_algorithm() {
 }
 
 /// Verifies that tampered signatures fail independent host verification.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_tampered_signature_fails_verification() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, pub_key| {
@@ -566,7 +567,7 @@ fn ecdsa_sign_tampered_signature_fails_verification() {
 }
 
 /// Verifies repeated signing of different messages using the same key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_repeated_signing_with_same_key() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, pub_key| {
         for iteration in 0..16u8 {
@@ -595,7 +596,7 @@ fn ecdsa_sign_repeated_signing_with_same_key() {
 }
 
 /// Verifies signing of 8192-byte messages across all supported curves and hashes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_accepts_max_message_for_all_curves_and_hashes() {
     let hashes = [
         (HASH_ALGO_SHA256, HashAlgo::sha256()),
@@ -633,7 +634,7 @@ fn ecdsa_sign_accepts_max_message_for_all_curves_and_hashes() {
 }
 
 /// Verifies that valid signing succeeds after rejected requests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_recovers_after_invalid_requests() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, pub_key| {
         let message = b"signing recovery test";
@@ -678,7 +679,7 @@ fn ecdsa_sign_recovers_after_invalid_requests() {
 }
 
 /// Rejects every unsupported one-byte hash algorithm identifier.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_rejects_all_unsupported_hash_algorithms() {
     with_generated_ecc_key(ECC_CURVES[0], |ctx, session_id, masked_key, _| {
         let message = b"x";
@@ -702,7 +703,7 @@ fn ecdsa_sign_rejects_all_unsupported_hash_algorithms() {
 }
 
 /// Rejects an authenticated AES key when supplied to EcdsaSign.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_rejects_wrong_key_class() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -723,7 +724,7 @@ fn ecdsa_sign_rejects_wrong_key_class() {
 }
 
 /// Rejects a session-scoped ECC signing key from a replacement CO session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecdsa_sign_rejects_key_from_other_session() {
     let ctx = TestCtx::new();
     let session_a = finalized_co_session(&ctx);

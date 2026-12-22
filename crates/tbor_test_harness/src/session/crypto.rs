@@ -54,12 +54,12 @@ fn fetch_leaf_cert_der_bank(dev: &TestDev, bank: u8) -> Result<Vec<u8>, DdiError
         cert.truncate(usize::from(leaf.cert_len.get()));
         return Ok(cert);
     }
-    let info = helper_get_cert_chain_info(dev)?;
+    let info = helper_get_cert_chain_info(dev, dev.mbor_api_rev())?;
     let num_certs = info.data.num_certs;
     if num_certs == 0 {
         return Err(DdiError::InvalidParameter);
     }
-    let leaf = helper_get_certificate(dev, num_certs - 1)?;
+    let leaf = helper_get_certificate(dev, dev.mbor_api_rev(), num_certs - 1)?;
     Ok(leaf.data.certificate.as_slice().to_vec())
 }
 

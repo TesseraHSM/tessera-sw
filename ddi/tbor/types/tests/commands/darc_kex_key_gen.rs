@@ -32,6 +32,7 @@
 //! `PartFinal`, whose PTA chain travels out of band, so the tests that
 //! need a finalized partition also need the driver's data-transfer path.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::SessionSuite;
@@ -119,17 +120,17 @@ fn roundtrip_for_kem(
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_ephemeral_roundtrip() {
     roundtrip_for_scope(SCOPE_EPHEMERAL);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_local_roundtrip() {
     roundtrip_for_scope(SCOPE_LOCAL);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_rejects_unsupported_scope() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -147,7 +148,7 @@ fn darc_kex_key_gen_rejects_unsupported_scope() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_rejects_unknown_kem() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -160,7 +161,7 @@ fn darc_kex_key_gen_rejects_unknown_kem() {
     ctx.expect_fw_reject(&req, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_rejects_before_finalize() {
     let ctx = TestCtx::new();
     // Rotated CO session but no PartInit/PartFinal → the partition is not
@@ -175,7 +176,7 @@ fn darc_kex_key_gen_rejects_before_finalize() {
     ctx.expect_fw_reject(&req, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_rejected_on_cu_session() {
     let ctx = TestCtx::new();
 
@@ -195,7 +196,7 @@ fn darc_kex_key_gen_rejected_on_cu_session() {
     ctx.expect_fw_reject(&req, TborStatus::InvalidPermissions);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_rejected_on_default_psk() {
     let ctx = TestCtx::new();
     // Open a CO session WITHOUT rotating the PSK (still the public

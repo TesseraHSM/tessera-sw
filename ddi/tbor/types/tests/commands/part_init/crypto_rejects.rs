@@ -25,6 +25,7 @@ const MACH_SEED_ENVELOPE_LEN: usize = ENVELOPE_HEADER_LEN
     + ENVELOPE_CIPHERTEXT_LEN
     + ENVELOPE_TAG_LEN;
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::build_part_init_mach_seed_aad;
 use tsra_ddi_tbor_test_harness::encrypt_mach_seed_envelope;
@@ -49,7 +50,7 @@ fn make_part_init_req(session_id: u16, mach_seed_envelope: Vec<u8>) -> TborPartI
 /// Bit-flip the ciphertext of a valid `mach_seed_envelope`.  AEAD-GCM
 /// tag verification must fail before any plaintext is exposed, and
 /// the handler surfaces [`TborStatus::AeadEnvelopeAuthFailed`].
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_tampered() {
     let ctx = TestCtx::new();
 
@@ -79,7 +80,7 @@ fn part_init_envelope_tampered() {
 /// mismatches and the handler surfaces
 /// [`TborStatus::AeadEnvelopeAuthFailed`]. Mirrors the equivalent
 /// `psk_change_envelope_from_other_session` test.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_from_other_session() {
     let ctx = TestCtx::new();
 
@@ -117,7 +118,7 @@ fn part_init_envelope_from_other_session() {
 /// [`MACH_SEED_ENVELOPE_LEN`] (104 B), so the FW schema's fixed-length
 /// check rejects it at decode with
 /// [`TborStatus::TborInvalidFixedLength`] before any AEAD work.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_wrong_aad_length() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -136,7 +137,7 @@ fn part_init_wrong_aad_length() {
 /// `MACH_SEED_LEN ± 1` to cover the shortest excursions on either side
 /// of the canonical length. Mirrors
 /// `psk_change_wrong_plaintext_length`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_wrong_mach_seed_length() {
     let ctx = TestCtx::new();
     // Hoist bootstrap out of the loop: PartInit's length check rejects
@@ -167,7 +168,7 @@ fn part_init_wrong_mach_seed_length() {
 /// constant-compares the AAD against
 /// `build_part_init_mach_seed_aad(req.session_id)` and rejects with
 /// [`TborStatus::AeadEnvelopeAuthFailed`].
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_wrong_session_id_in_aad() {
     let ctx = TestCtx::new();
 
@@ -185,7 +186,7 @@ fn part_init_wrong_session_id_in_aad() {
 /// GCM authenticates the IV indirectly through tag generation. Firmware
 /// decrypts using the modified IV, so authentication must fail before the
 /// `mach_seed` plaintext is accepted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_iv_tampered() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -214,7 +215,7 @@ fn part_init_envelope_iv_tampered() {
 /// The stored GCM tag was calculated over the original AAD, so authentication
 /// must fail before firmware reaches the explicit AAD-versus-request-session
 /// comparison.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_aad_tampered() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -241,7 +242,7 @@ fn part_init_envelope_aad_tampered() {
 ///
 /// This directly covers the tag-verification failure path independently from
 /// IV, AAD, and ciphertext corruption.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_tag_tampered() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -264,7 +265,7 @@ fn part_init_envelope_tag_tampered() {
 ///
 /// Removing or appending one byte must be rejected by TBOR fixed-length
 /// validation before AEAD parsing or partition-state mutation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_wrong_fixed_length() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -306,7 +307,7 @@ fn part_init_envelope_wrong_fixed_length() {
 /// The same malformed request is submitted twice. Both attempts must reach
 /// the same AEAD rejection rather than failing later because the first request
 /// partially initialized or disabled the partition.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_rejection_is_repeatable() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -344,7 +345,7 @@ fn part_init_envelope_rejection_is_repeatable() {
 /// follow a separate structural-decoding path and return a status other than
 /// `AeadEnvelopeAuthFailed`.
 /// The stored IV's four-byte suffix is ignored, not authenticated.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_every_authenticated_envelope_byte_tampered() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -387,7 +388,7 @@ fn part_init_every_authenticated_envelope_byte_tampered() {
 ///
 /// This covers empty, very short, header-only, one-byte-short,
 /// one-byte-long, and substantially oversized envelopes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_invalid_length_matrix() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -440,7 +441,7 @@ fn part_init_envelope_invalid_length_matrix() {
 ///
 /// The existing tag test checks one selected bit. This test covers all eight
 /// bit positions in a tag byte.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_each_tag_bit_tampered() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -476,7 +477,7 @@ fn part_init_envelope_each_tag_bit_tampered() {
 /// This is slightly broader than submitting the exact same request twice:
 /// each rejection must leave both the partition and session usable for the
 /// next independently malformed request.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_multiple_distinct_envelope_rejections_are_isolated() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -525,7 +526,7 @@ fn part_init_multiple_distinct_envelope_rejections_are_isolated() {
 ///
 /// This is stronger than submitting two malformed requests: the second
 /// request must complete the normal PartInit path successfully.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_valid_request_succeeds_after_envelope_rejection() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -562,7 +563,7 @@ fn part_init_valid_request_succeeds_after_envelope_rejection() {
 ///
 /// Each case uses its own TestCtx because the final valid request initializes
 /// the partition.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_recovers_after_each_envelope_rejection_stage() {
     enum RejectionCase {
         InvalidFixedLength,
@@ -613,7 +614,7 @@ fn part_init_recovers_after_each_envelope_rejection_stage() {
 /// The envelope was valid when it was created, but its session no longer
 /// exists. Firmware must reject the request rather than accepting an
 /// envelope associated with a closed session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_rejected_after_session_closed() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -638,7 +639,7 @@ fn part_init_envelope_rejected_after_session_closed() {
 ///
 /// This verifies that a valid `mach_seed_envelope` cannot be replayed after
 /// successful partition initialization.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_valid_envelope_cannot_be_replayed() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -661,7 +662,7 @@ fn part_init_valid_envelope_cannot_be_replayed() {
 /// AAD-versus-request mismatch from causing the rejection. Therefore, an
 /// authentication failure demonstrates that session B received fresh
 /// cryptographic key material rather than session A's parameter key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_stale_envelope_rejected_after_session_reopen() {
     let ctx = TestCtx::new();
 
@@ -691,7 +692,7 @@ fn part_init_stale_envelope_rejected_after_session_reopen() {
 ///
 /// Firmware currently treats `mach_seed` as opaque input; an all-zero seed
 /// should be accepted as long as the envelope authenticates correctly.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_all_zero_mach_seed() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -709,7 +710,7 @@ fn part_init_all_zero_mach_seed() {
 
 /// Reject an envelope whose four-byte format magic does not match
 /// [`tsra_crypto::aead_envelope::FORMAT_TAG`].
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_wrong_magic_rejected() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -736,7 +737,7 @@ fn part_init_envelope_wrong_magic_rejected() {
 /// AEAD envelope v1 does not have a separate version byte. The version is
 /// encoded by the four-byte `FORMAT_TAG`, so changing the tag represents an
 /// unsupported envelope version.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_unsupported_version_rejected() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -763,7 +764,7 @@ fn part_init_envelope_unsupported_version_rejected() {
 /// Reject an envelope whose algorithm discriminant is unsupported.
 ///
 /// Version 1 supports only AES-256-GCM (`AeadAlg` discriminant `0x03`).
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_unsupported_algorithm_rejected() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -787,7 +788,7 @@ fn part_init_envelope_unsupported_algorithm_rejected() {
 /// Reject an envelope whose reserved header byte is nonzero.
 ///
 /// The v1 envelope format requires the reserved byte to remain zero.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_nonzero_reserved_byte_rejected() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);

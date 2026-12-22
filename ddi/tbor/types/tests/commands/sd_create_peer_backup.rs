@@ -20,6 +20,7 @@
 //! * Policy without `allow_peer_cloning` → `SdPeerCloningNotAllowed`.
 //! * Not finalized → `InvalidArg`.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::dev_rev_in_place;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_pta_chain;
@@ -46,7 +47,7 @@ use crate::commands::sd_create_remote_backup::masked_key_report_and_pub;
 use crate::commands::sd_create_remote_backup::ReceiverEvidence;
 use crate::commands::sd_create_remote_backup::SdOob;
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_mldsa_dma_roundtrip() {
     use tsra_ddi_tbor_types::TRANSFER_KEM_P384;
 
@@ -138,7 +139,7 @@ pub(crate) fn create_peer_req(
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_roundtrip() {
     let ctx = TestCtx::new();
     let sata = CaKey::generate();
@@ -177,7 +178,7 @@ fn sd_create_peer_backup_roundtrip() {
 
 /// Destination evidence must chain to the policy POTA key; a partition-owner
 /// chain rooted at the policy SATA key is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_sata_anchored_evidence() {
     let ctx = TestCtx::new();
     let sata = CaKey::generate();
@@ -204,7 +205,7 @@ fn sd_create_peer_backup_rejects_sata_anchored_evidence() {
     ctx.expect_sd_reject(&req, &evidence.oob(), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_ordinary_cu_key_attestation() {
     use tsra_crypto::EccCurve;
     use tsra_crypto::EccPrivateKey;
@@ -263,7 +264,7 @@ fn sd_create_peer_backup_rejects_ordinary_cu_key_attestation() {
     ctx.session_close(sid).expect("close CO");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_without_peer_cloning() {
     let ctx = TestCtx::new();
     let sata = CaKey::generate();
@@ -282,7 +283,7 @@ fn sd_create_peer_backup_rejects_without_peer_cloning() {
     ctx.expect_sd_reject(&req, &evidence.oob(), TborStatus::SdPeerCloningNotAllowed);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_before_finalize() {
     // A partition that has not been finalized is rejected at the lifecycle
     // gate before any evidence or crypto work.
@@ -331,7 +332,7 @@ fn valid_peer_backup_fixture() -> (TestCtx, TborSdCreatePeerBackupReq, ReceiverE
 }
 
 /// Reject a peer-backup request using an invalid session ID.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_invalid_session_id() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -348,7 +349,7 @@ fn sd_create_peer_backup_rejects_invalid_session_id() {
 }
 
 /// Reject a local SD backup whose contents have been corrupted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_corrupted_local_backup() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -361,7 +362,7 @@ fn sd_create_peer_backup_rejects_corrupted_local_backup() {
 }
 
 /// Reject an all-zero local SD backup.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_zero_local_backup() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -374,7 +375,7 @@ fn sd_create_peer_backup_rejects_zero_local_backup() {
 }
 
 /// Reject a request whose policy disables peer cloning.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_modified_policy() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -396,7 +397,7 @@ fn sd_create_peer_backup_rejects_modified_policy() {
 }
 
 /// Reject an empty destination PublicKey report.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_empty_destination_report() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -409,7 +410,7 @@ fn sd_create_peer_backup_rejects_empty_destination_report() {
 }
 
 /// Reject missing destination manufacturer certificates.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_empty_mfgr_cert_chain() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -423,7 +424,7 @@ fn sd_create_peer_backup_rejects_empty_mfgr_cert_chain() {
 
 //TODO add this back when firmware supports it in tsra
 /*/// Reject missing destination owner certificates.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_empty_owner_cert_chain() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -436,7 +437,7 @@ fn sd_create_peer_backup_rejects_empty_owner_cert_chain() {
 }*/
 
 /// Reject missing destination partition-owner certificates.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_empty_part_owner_cert_chain() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -449,7 +450,7 @@ fn sd_create_peer_backup_rejects_empty_part_owner_cert_chain() {
 }
 
 /// Reject an invalid destination attestation report.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_invalid_destination_report() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -462,7 +463,7 @@ fn sd_create_peer_backup_rejects_invalid_destination_report() {
 }
 
 /// Allow repeated peer-backup requests without additional state changes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_allows_repeated_calls() {
     let (ctx, req, evidence) = valid_peer_backup_fixture();
 
@@ -485,7 +486,7 @@ fn sd_create_peer_backup_allows_repeated_calls() {
 }
 
 /// Reject corruption near the end of the local SD backup.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_corrupted_local_backup_tail() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -498,7 +499,7 @@ fn sd_create_peer_backup_rejects_corrupted_local_backup_tail() {
 }
 
 /// Reject corruption at multiple offsets within the local SD backup.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_local_backup_corruption_at_offsets() {
     let offsets = [0, MASKED_SD_LEN / 4, MASKED_SD_LEN / 2, MASKED_SD_LEN - 1];
 
@@ -515,7 +516,7 @@ fn sd_create_peer_backup_rejects_local_backup_corruption_at_offsets() {
 }
 
 /// Reject a malformed destination PublicKey report.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_corrupted_destination_report_header() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -528,7 +529,7 @@ fn sd_create_peer_backup_rejects_corrupted_destination_report_header() {
 }
 
 /// Reject a destination report descriptor that exceeds its OOB item.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_oversized_destination_report() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -541,7 +542,7 @@ fn sd_create_peer_backup_rejects_oversized_destination_report() {
 }
 
 /// Reject a destination with all certificate chains missing.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_all_empty_cert_chains() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -556,7 +557,7 @@ fn sd_create_peer_backup_rejects_all_empty_cert_chains() {
 }
 
 /// Preserve a valid session after a rejected peer-backup request.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_valid_after_rejected_request() {
     let (ctx, req, evidence) = valid_peer_backup_fixture();
 
@@ -581,7 +582,7 @@ fn sd_create_peer_backup_valid_after_rejected_request() {
 }
 
 /// Reject repeated invalid local backups without losing session state.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_repeated_invalid_backups() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -596,7 +597,7 @@ fn sd_create_peer_backup_rejects_repeated_invalid_backups() {
 }
 
 /// Preserve the active session after an invalid session ID request.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_valid_after_invalid_session_id() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -623,7 +624,7 @@ fn sd_create_peer_backup_valid_after_invalid_session_id() {
 }
 
 /// Preserve a valid session after several different malformed requests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_recovers_after_multiple_failures() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -660,7 +661,7 @@ fn sd_create_peer_backup_recovers_after_multiple_failures() {
 }
 
 /// Allow a valid peer-backup request after repeated successful operations.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_remains_usable_after_successes() {
     let (ctx, req, evidence) = valid_peer_backup_fixture();
 
@@ -683,7 +684,7 @@ fn sd_create_peer_backup_remains_usable_after_successes() {
 }
 
 /// Reject a peer-backup request using an inactive session ID.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_max_session_id() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -702,7 +703,7 @@ fn sd_create_peer_backup_rejects_max_session_id() {
 }
 
 /// Verify that session ID zero is rejected only when it is inactive.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_zero_session_id_boundary() {
     let (ctx, mut req, evidence) = valid_peer_backup_fixture();
 
@@ -726,7 +727,7 @@ fn sd_create_peer_backup_zero_session_id_boundary() {
 
 /// Rejects a misaligned masked sealing key and one without its padding
 /// entry; the decoder rejects before the OOB evidence is read.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_create_peer_backup_rejects_bad_masked_key_layout() {
     let (ctx, req, _evidence) = valid_peer_backup_fixture();
     assert_masked_key_layout_rejected(&ctx, &req);

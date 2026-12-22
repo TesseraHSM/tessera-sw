@@ -22,7 +22,7 @@ enum TestAppOps {
     CloseSession(u16),
 }
 
-fuzz_target!(|ops: Vec<TestAppOps>| {
+fn run(ops: Vec<TestAppOps>) {
     common::common_fuzz_test(&|ctx: &TestCtx, path: &str| {
         let session = bootstrap_rotated_co(ctx, &ROTATED_CO_PSK);
         let mut file_handles = Vec::new();
@@ -123,4 +123,6 @@ fuzz_target!(|ops: Vec<TestAppOps>| {
         ctx.session_close(session.session_id)
             .expect("closing the bootstrap session should succeed");
     });
-});
+}
+
+fuzz_target!(|ops: Vec<TestAppOps>| run(ops));

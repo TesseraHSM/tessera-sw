@@ -14,17 +14,13 @@ use super::common::*;
 
 const NUM_SECS: u64 = 5;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_aes_gcm_encrypt_decrypt_multi_threaded_stress() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, ddi, path, session_id| {
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp: {:?}", resp);
 
             // We create a key in each thread and we can only do 7 bulk keys per table.
@@ -77,7 +73,7 @@ fn test_aes_gcm_encrypt_decrypt_thread_fn(
         let resp = helper_open_session(
             &dev,
             None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             encrypted_credential,
             pub_key,
         );
@@ -177,11 +173,7 @@ fn test_aes_gcm_encrypt_decrypt_thread_fn(
 
     // Close App Session
     println!("Closing App Session");
-    let resp = helper_close_session(
-        &dev,
-        Some(app_sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
-    );
+    let resp = helper_close_session(&dev, Some(app_sess_id), Some(selected_api_rev()));
 
     assert!(resp.is_ok(), "resp: {:?}", resp);
 }

@@ -506,8 +506,12 @@ fn assert_success(
                 session_id: req.session_id,
                 hash_algo: ecc_sign_hash_algo(digest.len()).expect("SHA-2 digest length"),
                 masked_key: recovered.masked_key,
-                input: ecc_sign_input(input.curve.wire_sig_len() / 2, 4, &digest)
-                    .expect("bounded ECC signing layout"),
+                input: ecc_sign_input(
+                    input.curve.wire_coord_len(),
+                    if device_is_little_endian() { 4 } else { 8 },
+                    &digest,
+                )
+                .expect("bounded ECC signing layout"),
             })
             .expect("sign with round-tripped key")
             .signature;
