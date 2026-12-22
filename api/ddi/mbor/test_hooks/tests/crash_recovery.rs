@@ -8,9 +8,10 @@
 //! into a named SoC core with
 //! [`DdiTestAction::TriggerCrash`] — whose parameters travel as the opaque
 //! [`DdiTestActionCrashReqInfo`] body inside the `TestAction` payload — then
-//! waits for the firmware and driver to recover and confirms the device is
-//! healthy again (close the crashed session, re-provision, re-open, and read
-//! the API revision).
+//! waits for the firmware and driver to recover, checks that the crash reset
+//! the device (the credential is erased), and confirms the device is healthy
+//! again (close the crashed session, re-provision, re-open, and read the API
+//! revision).
 //!
 //! It uses this crate's harness (`resp.hdr.sess_id`,
 //! `helper_common_establish_credential_no_unwrap`).
@@ -335,7 +336,7 @@ fn test_trigger_hang_in_fp0() {
 }
 
 /// Inject a crash into `cpu_id` of the requested `crash_type`, then confirm
-/// the device recovers.
+/// the device reset (the credential is erased) and recovers.
 ///
 /// Runs on the setup session `session_id` that `common_setup` opened on
 /// `dev`; callers have already checked for `tsra_test_hooks` on it. FP
@@ -378,6 +379,7 @@ fn trigger_crash(
         "TriggerCrash unexpectedly succeeded: {resp:?}"
     );
 
-    // Wait for recovery and prove the device is usable again.
-    wait_and_verify_recovery(dev, session_id, None);
+    // Every crash target ends in a device reset that erases the credential,
+    // so check the reset really happened, then that the device is usable.
+    wait_and_verify_recovery(dev, session_id, Some(true));
 }
