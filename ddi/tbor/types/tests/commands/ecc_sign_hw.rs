@@ -166,7 +166,7 @@ fn ecc_sign_roundtrip_verifies_on_host() {
 
 /// Exercise all nine supported curve/hash combinations
 /// within the same hardware session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_hw_all_curve_digest_combinations() {
     const DIGEST_START: u8 = 0x29;
     const DIGEST_STEP: u8 = 13;
@@ -193,7 +193,7 @@ fn ecc_sign_hw_all_curve_digest_combinations() {
 
 /// Exercise extreme digest values that can expose
 /// byte-order, masking, and zero-extension defects.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_hw_extreme_digest_patterns() {
     const EXTREME_DIGEST_BYTES: [u8; 4] = [0x00, 0xFF, 0xAA, 0x55];
 
@@ -213,7 +213,7 @@ fn ecc_sign_hw_extreme_digest_patterns() {
 
 /// Alternate long and short digests to detect stale
 /// bytes remaining in the engine operand buffer.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_hw_alternating_digest_lengths() {
     const ALTERNATING_DIGEST_CASES: [(usize, u8); 7] = [
         (SHA512_DIGEST_BYTES, 0xFF),
@@ -242,7 +242,7 @@ fn ecc_sign_hw_alternating_digest_lengths() {
 /// Regression test for P-521 private-key masking.
 /// Generate multiple independent keys because a single
 /// randomly generated scalar may not expose every defect.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_hw_p521_repeated_key_generation() {
     const KEY_GENERATIONS: u8 = 8;
 
@@ -269,7 +269,7 @@ fn ecc_sign_hw_p521_repeated_key_generation() {
 /// scalars contain no non-zero bits above bit 521.
 ///
 /// Also verify that alignment padding is zero.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_hw_p521_scalar_padding_and_high_bits() {
     const DIGEST_FILL_BYTES: [u8; 4] = [0x00, 0xFF, 0xA5, 0x5A];
     // Only the low bit of the most significant byte belongs to a P-521 component.
@@ -325,7 +325,7 @@ fn ecc_sign_hw_p521_scalar_padding_and_high_bits() {
 ///
 /// Do not require identical or different signatures,
 /// since verification is the contract being tested.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_hw_repeated_same_digest() {
     const DIGEST_FILL: u8 = 0xA7;
     const SIGNATURES_PER_KEY: usize = 8;
@@ -346,7 +346,7 @@ fn ecc_sign_hw_repeated_same_digest() {
 
 /// Verify that signatures are bound to their originating
 /// private keys, even when the keys have the same curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_hw_cross_key_verification() {
     const DIGEST_FILL: u8 = 0x42;
 
@@ -383,7 +383,7 @@ fn ecc_sign_hw_cross_key_verification() {
 
 /// Interleave signing operations across all three curves
 /// to detect stale engine configuration or key material.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_hw_interleaved_curve_operations() {
     const DIGEST_START: u8 = 0x39;
 
@@ -414,7 +414,7 @@ fn ecc_sign_hw_interleaved_curve_operations() {
 
 /// Check the exact boundary between retained and
 /// discarded digest bits during ECDSA truncation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_hw_digest_truncation_boundary() {
     const DIGEST_START: u8 = 0x15;
     const P256_RETAINED_BYTES: usize = 32;
@@ -466,7 +466,7 @@ fn ecc_sign_hw_digest_truncation_boundary() {
 
 /// A corrupted masked key must be rejected without
 /// preventing subsequent valid signing operations.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_hw_recovery_after_tampered_key() {
     const DIGEST_FILL: u8 = 0x73;
 
@@ -501,7 +501,7 @@ fn ecc_sign_hw_recovery_after_tampered_key() {
 
 /// Verify recovery after unsupported hash algorithms
 /// and malformed signing operands.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_hw_recovery_after_invalid_requests() {
     const DIGEST_FILL: u8 = 0x92;
     const UNSUPPORTED_HASH_ALGO: u8 = 0xFF;
@@ -549,7 +549,7 @@ fn ecc_sign_hw_recovery_after_invalid_requests() {
 
 /// A derive-only ECC key must not be usable for signing.
 /// A subsequent authorized key must continue to work.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_hw_derive_only_key_rejected_and_recovery() {
     const DIGEST_FILL: u8 = 0x67;
 

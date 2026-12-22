@@ -54,6 +54,7 @@ use tsra_ddi_tbor_test_harness::dev_rev;
 use tsra_ddi_tbor_test_harness::wire_coord_len;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_types::TborEccGenerateKeyReq;
+use tsra_ddi_tbor_types::TborGetPublicKeyReq;
 use tsra_ddi_tbor_types::TborGetUnwrappingKeyReq;
 use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::ECC_CURVE_P256;
@@ -1219,9 +1220,19 @@ fn generate_distinct_keys(curve: Curve, usage: u64) {
         first.pub_key, second.pub_key,
         "generated public keys must differ"
     );
-    for resp in [first, second] {
+    for (which, resp) in [("first", first), ("second", second)] {
         assert_eq!(resp.pub_key.len(), 2 * wire_coord_len(curve.ecc.raw));
         assert!(resp.pub_key.iter().any(|&b| b != 0), "non-zero public key");
+        let retrieved = ctx
+            .tbor(&TborGetPublicKeyReq {
+                session_id: sid,
+                masked_key: resp.masked_key.clone(),
+            })
+            .expect("GetPublicKey");
+        assert_eq!(
+            retrieved.pub_key, resp.pub_key,
+            "{which} masked key must retain its generated public key"
+        );
         assert_ecc_works(&ctx, sid, curve, usage, resp.masked_key, &resp.pub_key);
     }
 }

@@ -198,7 +198,7 @@ fn get_public_key_rejects_bad_masked_key_layout() {
 }
 
 /// Repeated retrieval of the same generated ECC key is stable.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_ecc_repeated_retrieval_all_curves() {
     for curve in ECC_CURVES {
         let ctx = TestCtx::new();
@@ -217,7 +217,7 @@ fn get_public_key_ecc_repeated_retrieval_all_curves() {
 
 /// Independently generated keys on the same curve have distinct
 /// public keys and are retrieved correctly.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_distinct_ecc_keys_same_curve() {
     for curve in ECC_CURVES {
         let ctx = TestCtx::new();
@@ -235,7 +235,7 @@ fn get_public_key_distinct_ecc_keys_same_curve() {
 
 /// Interleaving requests across different ECC curves does not
 /// cause stale public-key data or curve state to be reused.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_interleaved_ecc_curves() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -266,7 +266,7 @@ fn get_public_key_interleaved_ecc_curves() {
 
 /// Crypto-User sessions support public-key retrieval on every
 /// supported ECC curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_crypto_user_all_ecc_curves() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -283,7 +283,7 @@ fn get_public_key_crypto_user_all_ecc_curves() {
 }
 
 /// Repeated retrieval of imported ECC keys remains stable.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_imported_ecc_repeated_retrieval() {
     for curve in [EccCurve::P256, EccCurve::P384, EccCurve::P521] {
         let ctx = TestCtx::new();
@@ -306,7 +306,7 @@ fn get_public_key_imported_ecc_repeated_retrieval() {
 
 /// Importing the same ECC private key twice produces the same
 /// public key, regardless of its masked representation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_same_ecc_key_imported_twice() {
     for curve in [EccCurve::P256, EccCurve::P384, EccCurve::P521] {
         let ctx = TestCtx::new();
@@ -331,7 +331,7 @@ fn get_public_key_same_ecc_key_imported_twice() {
 
 /// The same RSA private key has an identical wire public key
 /// when imported in CRT and non-CRT representations.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_rsa_crt_and_non_crt_equivalent() {
     for modulus_bytes in [256, 384, 512] {
         let ctx = TestCtx::new();
@@ -358,7 +358,7 @@ fn get_public_key_rsa_crt_and_non_crt_equivalent() {
 
 /// Distinct RSA private keys of the same modulus size must not
 /// produce the same public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_distinct_rsa_keys_same_size() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -384,7 +384,7 @@ fn get_public_key_distinct_rsa_keys_same_size() {
 
 /// Interleaved ECC, RSA and RSA-CRT requests must not reuse
 /// stale algorithm-specific state or response data.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_interleaved_ecc_and_rsa() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -416,7 +416,7 @@ fn get_public_key_interleaved_ecc_and_rsa() {
 }
 
 /// Masked-key authentication is enforced on every ECC curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_tampered_ecc_all_curves_rejected() {
     for curve in ECC_CURVES {
         let ctx = TestCtx::new();
@@ -437,7 +437,7 @@ fn get_public_key_tampered_ecc_all_curves_rejected() {
 }
 
 /// Masked-key authentication is enforced for RSA and RSA-CRT.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_tampered_rsa_rejected() {
     let host_key = RsaPrivateKey::generate(256).expect("generate RSA key");
     let der = host_key.to_vec().expect("RSA private DER export");
@@ -464,7 +464,7 @@ fn get_public_key_tampered_rsa_rejected() {
 
 /// An authentication failure does not corrupt the session
 /// or prevent subsequent valid public-key retrieval.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_recovers_after_tampered_key_rejection() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -502,7 +502,7 @@ fn get_public_key_recovers_after_tampered_key_rejection() {
 
 /// Rejecting a symmetric key must not affect subsequent
 /// retrieval of a valid asymmetric public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_recovers_after_invalid_key_type() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -531,7 +531,7 @@ fn get_public_key_recovers_after_invalid_key_type() {
 }
 
 /// Malformed masked-key layouts are rejected on every ECC curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_bad_masked_key_layout_all_ecc_curves() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -558,7 +558,7 @@ fn get_public_key_bad_masked_key_layout_all_ecc_curves() {
 
 /// Malformed masked-key layouts are rejected for both RSA
 /// private-key representations.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_bad_masked_key_layout_rsa() {
     let host_key = RsaPrivateKey::generate(256).expect("generate RSA key");
     let der = host_key.to_vec().expect("RSA private DER export");
@@ -588,7 +588,7 @@ fn get_public_key_bad_masked_key_layout_rsa() {
 
 /// Session-scoped keys from every supported ECC curve must
 /// fail authentication after the originating session is closed.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn get_public_key_session_isolation_all_ecc_curves() {
     let ctx = TestCtx::new();
     let session_a = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);

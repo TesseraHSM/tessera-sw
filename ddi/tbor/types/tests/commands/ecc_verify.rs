@@ -636,7 +636,7 @@ fn ecc_verify_crypto_user_session() {
 }
 
 /// Independently sign on the host for every supported curve/hash pair.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_host_signatures_all_curve_hash_pairs() {
     for (host_curve, curve) in [
         (EccCurve::P256, ECC_CURVE_P256),
@@ -683,7 +683,7 @@ fn ecc_verify_host_signatures_all_curve_hash_pairs() {
 }
 
 /// A valid signature must not verify with a different key on the same curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_rejects_different_key() {
     for curve in [ECC_CURVE_P256, ECC_CURVE_P384, ECC_CURVE_P521] {
         let ctx = TestCtx::new();
@@ -721,7 +721,7 @@ fn ecc_verify_rejects_different_key() {
 }
 
 /// Independently replace r and s with valid components from another signature.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_rejects_modified_signature_components() {
     for curve in [ECC_CURVE_P256, ECC_CURVE_P384, ECC_CURVE_P521] {
         let ctx = TestCtx::new();
@@ -758,7 +758,7 @@ fn ecc_verify_rejects_modified_signature_components() {
 }
 
 /// A single-bit change to a retained digest bit must invalidate the signature.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_rejects_modified_digest_all_curves() {
     for (curve, hash_algo, digest_len) in [
         (ECC_CURVE_P256, HASH_ALGO_SHA256, 32usize),
@@ -789,7 +789,7 @@ fn ecc_verify_rejects_modified_digest_all_curves() {
 }
 
 /// Boundary digest contents are valid precomputed digests, not empty messages.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_boundary_digests() {
     for (curve, hash_algo, digest_len) in [
         (ECC_CURVE_P256, HASH_ALGO_SHA256, 32usize),
@@ -816,7 +816,7 @@ fn ecc_verify_boundary_digests() {
 }
 
 /// ECDSA uses only the most significant curve-width bits of a long digest.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_digest_truncation_boundaries() {
     for (curve, hash_algo, digest_len) in [
         (ECC_CURVE_P256, HASH_ALGO_SHA384, 48usize),
@@ -862,7 +862,7 @@ fn ecc_verify_digest_truncation_boundaries() {
 }
 
 /// Reject empty, truncated and oversized packed inputs on supported curves.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_rejects_packed_input_length_boundaries() {
     for curve in [ECC_CURVE_P256, ECC_CURVE_P384, ECC_CURVE_P521] {
         let ctx = TestCtx::new();
@@ -908,7 +908,7 @@ fn ecc_verify_rejects_packed_input_length_boundaries() {
 }
 
 /// Reject unsupported and inconsistent hash selectors without changing the key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_rejects_invalid_hash_selectors() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -937,7 +937,7 @@ fn ecc_verify_rejects_invalid_hash_selectors() {
 }
 
 /// Exercise every P-521 r/s padding byte and both ends of digest padding.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_rejects_nonzero_padding_all_lanes() {
     for (curve, hash_algo, digest_len) in [
         (ECC_CURVE_P384, HASH_ALGO_SHA256, 32usize),
@@ -978,7 +978,7 @@ fn ecc_verify_rejects_nonzero_padding_all_lanes() {
 }
 
 /// Reject a SHA-512 request relabeled SHA-256 even if the packed length matches.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_rejects_hash_mismatch_with_same_packed_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -998,9 +998,9 @@ fn ecc_verify_rejects_hash_mismatch_with_same_packed_length() {
     ctx.tbor(&req).expect("verify with original selector");
 }
 
-/// A request cannot claim a session other than its transport-owned session.
-#[test]
-fn ecc_verify_mismatched_session_id_rejected() {
+/// An unknown session is rejected and the original session remains usable.
+#[test(api_rev_at_least(1, 1))]
+fn ecc_verify_unknown_session_id_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
     let req = generated_verify_req(
@@ -1012,15 +1012,23 @@ fn ecc_verify_mismatched_session_id_rejected() {
         &[0x8D; 32],
     );
     ctx.tbor(&req).expect("verify in originating session");
-    let mut changed = req.clone();
-    changed.session_id = u16::MAX;
-    assert_ne!(changed.session_id, session.session_id);
-    ctx.expect_session_reject(&changed, TborStatus::FileHandleSessionIdDoesNotMatch);
+
+    // This exercises unknown-session handling before the dispatcher checks the body ID.
+    let unknown = TborEccVerifyReq {
+        session_id: u16::MAX,
+        ..req.clone()
+    };
+    assert_ne!(unknown.session_id, session.session_id);
+    let err = ctx
+        .tbor(&unknown)
+        .expect_err("EccVerify must reject an unknown session");
+    ctx.assert_unknown_session_rejects(&err, TborStatus::FileHandleSessionIdDoesNotMatch);
+
     ctx.tbor(&req).expect("originating session remains usable");
 }
 
 /// Session-scoped keys cannot survive session replacement, while local keys can.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_scope_isolation_across_sessions() {
     let ctx = TestCtx::new();
     // Local-scoped masking keys require a finalized partition.
@@ -1061,7 +1069,7 @@ fn ecc_verify_scope_isolation_across_sessions() {
 }
 
 /// Crypto-User sessions can verify signatures on the two larger curves as well.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_crypto_user_larger_curves() {
     let ctx = TestCtx::new();
     let cu = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);

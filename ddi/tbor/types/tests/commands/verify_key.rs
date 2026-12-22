@@ -201,7 +201,7 @@ fn verify_key_rejects_bad_masked_key_layout() {
 }
 
 /// Verifying a key repeatedly must not consume or invalidate it.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_accepts_repeated_verification() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -216,7 +216,7 @@ fn verify_key_accepts_repeated_verification() {
 }
 
 /// Multiple independent keys remain verifiable in any order.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_accepts_multiple_keys_in_same_session() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -236,7 +236,7 @@ fn verify_key_accepts_multiple_keys_in_same_session() {
 }
 
 /// Modifying the first, middle, or last byte of the GCM nonce must fail authentication.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_rejects_iv_tampering() {
     // The stored IV includes a suffix beyond the GCM nonce.
     const GCM_NONCE_LEN: usize = 12;
@@ -263,7 +263,7 @@ fn verify_key_rejects_iv_tampering() {
 
 /// Rejects corruption at the first, middle, and last bytes
 /// of the encrypted payload and authentication tag.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_rejects_payload_and_tag_boundary_tampering() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -297,7 +297,7 @@ fn verify_key_rejects_payload_and_tag_boundary_tampering() {
 }
 
 /// An authentication tag from another valid key cannot be reused.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_rejects_swapped_authentication_tag() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -334,7 +334,7 @@ fn verify_key_rejects_swapped_authentication_tag() {
 
 /// Authentication failures must not invalidate the session
 /// or affect subsequent requests using valid keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_recovers_after_authentication_failure() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -359,7 +359,7 @@ fn verify_key_recovers_after_authentication_failure() {
 
 /// Large ML-DSA and ML-KEM envelopes must enforce authentication
 /// just like smaller symmetric and asymmetric keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_rejects_tampered_large_pqc_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -407,7 +407,7 @@ fn verify_key_rejects_tampered_large_pqc_keys() {
 
 /// Session-scoped AES and PQC keys must fail authentication
 /// in another session, while Local-scoped keys remain valid.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn verify_key_rejects_cross_session_aes_and_pqc_keys() {
     let ctx = TestCtx::new();
     let session_a = finalized_co_session(&ctx);
