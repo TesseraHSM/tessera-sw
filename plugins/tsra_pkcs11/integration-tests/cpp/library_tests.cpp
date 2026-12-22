@@ -6,7 +6,11 @@
 /// The calls outside a session: before C_Initialize every entry point answers
 /// CKR_CRYPTOKI_NOT_INITIALIZED, C_Initialize takes arguments without mutex
 /// callbacks but no reserved pointer, and a second C_Initialize or a
-/// C_Finalize with a reserved pointer leaves the module running. Once it runs,
+/// C_Finalize with a reserved pointer leaves the module running. The module
+/// locks with its own mutex: it takes application mutex callbacks only with
+/// CKF_OS_LOCKING_OK and never calls them, refuses them without it with
+/// CKR_CANT_LOCK before anything is initialised, and starts no thread of its
+/// own. Once it runs,
 /// a NULL output pointer is CKR_ARGUMENTS_BAD and an unknown slot
 /// CKR_SLOT_ID_INVALID, the slot and mechanism lists follow the two-call rule,
 /// the info structures hold blank-padded text and only defined flags, and no
@@ -14,6 +18,7 @@
 /// module first and leave it initialized again.
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <functional>
@@ -21,12 +26,54 @@
 #include <string>
 #include <vector>
 
-#include "tsra_pkcs11_internal.h"
 #include "utils/aes_helpers.hpp"
 #include "utils/module.hpp"
 
 namespace
 {
+
+/// What the module reports about itself, written here so that a change shows.
+const std::string kManufacturer = "Microsoft Corporation";
+const std::string kLibraryDescription = "TSRA PKCS#11";
+const std::string kTokenModel = "TSRA";
+const std::string kSlotDescription = "Azure Integrated HSM partition";
+
+/// Calls of the application mutex callbacks below; the module makes none.
+std::atomic<int> g_mutex_calls{ 0 };
+
+CK_RV count_create(CK_VOID_PTR_PTR mutex)
+{
+    g_mutex_calls++;
+    *mutex = nullptr;
+    return CKR_OK;
+}
+
+CK_RV count_use(CK_VOID_PTR mutex)
+{
+    (void)mutex;
+    g_mutex_calls++;
+    return CKR_OK;
+}
+
+/// C_Initialize arguments with all four mutex callbacks and `flags`.
+CK_C_INITIALIZE_ARGS counting_mutexes(CK_FLAGS flags)
+{
+    CK_C_INITIALIZE_ARGS args = {};
+    args.CreateMutex = count_create;
+    args.DestroyMutex = count_use;
+    args.LockMutex = count_use;
+    args.UnlockMutex = count_use;
+    args.flags = flags;
+    return args;
+}
+
+/// Open a read/write session on the test slot and log the token in.
+CK_RV open_and_login(CK_SESSION_HANDLE *s)
+{
+    CK_RV rv =
+        p11()->C_OpenSession(kSlot, CKF_SERIAL_SESSION | CKF_RW_SESSION, nullptr, nullptr, s);
+    return (rv == CKR_OK) ? login_user(*s) : rv;
+}
 
 /// A call through the module and the code it must answer.
 struct Row
@@ -241,6 +288,43 @@ TEST_F(uninitialized, initialize_takes_arguments_without_callbacks_but_no_reserv
     }
 }
 
+TEST_F(uninitialized, application_mutexes_without_os_locking_are_cant_lock)
+{
+    g_mutex_calls = 0;
+    CK_C_INITIALIZE_ARGS with_flag = counting_mutexes(CKF_OS_LOCKING_OK);
+    ASSERT_CKR_OK(p11()->C_Initialize(&with_flag)) << "the same callbacks with CKF_OS_LOCKING_OK";
+    ASSERT_CKR_OK(p11()->C_Finalize(nullptr));
+
+    CK_C_INITIALIZE_ARGS without_flag = counting_mutexes(0);
+    EXPECT_CKR(CKR_CANT_LOCK, p11()->C_Initialize(&without_flag))
+        << "a module that cannot use the application's mutexes refuses them";
+    CK_INFO info = {};
+    EXPECT_CKR(CKR_CRYPTOKI_NOT_INITIALIZED, p11()->C_GetInfo(&info))
+        << "the refused C_Initialize initialised nothing";
+    EXPECT_CKR_OK(p11()->C_Initialize(nullptr)) << "and left nothing that blocks the next one";
+    EXPECT_EQ(0, g_mutex_calls.load()) << "the module never calls the application's mutexes";
+}
+
+TEST_F(uninitialized, application_mutexes_with_os_locking_ok_initialize)
+{
+    g_mutex_calls = 0;
+    CK_C_INITIALIZE_ARGS args = counting_mutexes(CKF_OS_LOCKING_OK);
+    ASSERT_CKR_OK(p11()->C_Initialize(&args))
+        << "with CKF_OS_LOCKING_OK the module may lock with the operating system's primitives";
+    CK_SESSION_HANDLE s = 0;
+    EXPECT_CKR_OK(open_and_login(&s)) << "the module works as after C_Initialize(NULL)";
+    EXPECT_EQ(0, g_mutex_calls.load()) << "the module locks with its own mutex, never these";
+}
+
+TEST_F(uninitialized, no_new_threads_is_accepted)
+{
+    CK_C_INITIALIZE_ARGS args = {};
+    args.flags = CKF_LIBRARY_CANT_CREATE_OS_THREADS;
+    EXPECT_CKR_OK(p11()->C_Initialize(&args)) << "neither the module nor the SDK starts a thread";
+    CK_SESSION_HANDLE s = 0;
+    EXPECT_CKR_OK(open_and_login(&s));
+}
+
 // ---------------------------------------------------------------------------
 // Initialized
 // ---------------------------------------------------------------------------
@@ -363,8 +447,8 @@ TEST(library, info_holds_blank_padded_text_and_only_defined_flags)
 
     CK_INFO info{};
     ASSERT_CKR_OK(p11()->C_GetInfo(&info));
-    expect_padded_text(info.manufacturerID, TSRA_PKCS11_MANUFACTURER, "the library manufacturerID");
-    expect_padded_text(info.libraryDescription, TSRA_PKCS11_LIBRARY_DESC, "the libraryDescription");
+    expect_padded_text(info.manufacturerID, kManufacturer, "the library manufacturerID");
+    expect_padded_text(info.libraryDescription, kLibraryDescription, "the libraryDescription");
 
     auto slot_list = [](CK_BBOOL token_present) {
         CK_ULONG n = 0;
@@ -386,9 +470,9 @@ TEST(library, info_holds_blank_padded_text_and_only_defined_flags)
         ASSERT_CKR_OK(p11()->C_GetSlotInfo(slot, &si));
         /* The description names the device path, which the device supplies. */
         expect_printable_text(si.slotDescription, "the slotDescription");
-        EXPECT_TRUE(text_of(si.slotDescription).starts_with(TSRA_PKCS11_SLOT_DESC " ["))
+        EXPECT_TRUE(text_of(si.slotDescription).starts_with(kSlotDescription + " ["))
             << "the slotDescription names the partition";
-        expect_padded_text(si.manufacturerID, TSRA_PKCS11_MANUFACTURER, "the slot manufacturerID");
+        expect_padded_text(si.manufacturerID, kManufacturer, "the slot manufacturerID");
         EXPECT_EQ(0u, si.flags & ~defined_slot_flags) << "only defined slot flags are set";
     }
     for (CK_SLOT_ID slot : with_token)
@@ -399,8 +483,8 @@ TEST(library, info_holds_blank_padded_text_and_only_defined_flags)
         CK_TOKEN_INFO ti{};
         ASSERT_CKR_OK(p11()->C_GetTokenInfo(slot, &ti));
         expect_printable_text(ti.label, "the token label");
-        expect_padded_text(ti.manufacturerID, TSRA_PKCS11_MANUFACTURER, "the token manufacturerID");
-        expect_padded_text(ti.model, TSRA_PKCS11_TOKEN_MODEL, "the token model");
+        expect_padded_text(ti.manufacturerID, kManufacturer, "the token manufacturerID");
+        expect_padded_text(ti.model, kTokenModel, "the token model");
         expect_printable_text(ti.serialNumber, "the token serialNumber");
         EXPECT_EQ(0u, ti.flags & ~defined_token_flags) << "only defined token flags are set";
     }

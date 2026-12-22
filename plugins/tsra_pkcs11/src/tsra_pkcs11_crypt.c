@@ -72,17 +72,9 @@ typedef struct
     CK_ULONG buf_cap;
 } cipher_op;
 
-void tsra_pkcs11_cipher_op_free(void *op_ctx)
+/* Wipe and free what the operation holds on the host, and the operation. */
+static void cipher_op_free_host(cipher_op *op)
 {
-    cipher_op *op = (cipher_op *)op_ctx;
-    if (op == NULL)
-    {
-        return;
-    }
-    /* The stream first: it references the device key. */
-    tsra_pkcs11_key_aes_cbc_stream_free(op->cbc);
-    tsra_pkcs11_key_release(op->hsm_key);
-    tsra_pkcs11_key_release(op->hsm_other);
     if (op->aad != NULL)
     {
         tsra_pkcs11_wipe(op->aad, op->aad_len);
@@ -95,6 +87,30 @@ void tsra_pkcs11_cipher_op_free(void *op_ctx)
     }
     tsra_pkcs11_wipe(op, sizeof(*op));
     free(op);
+}
+
+void tsra_pkcs11_cipher_op_free(void *op_ctx)
+{
+    cipher_op *op = (cipher_op *)op_ctx;
+    if (op == NULL)
+    {
+        return;
+    }
+    /* The stream first: it references the device key. */
+    tsra_pkcs11_key_aes_cbc_stream_free(op->cbc);
+    tsra_pkcs11_key_release(op->hsm_key);
+    tsra_pkcs11_key_release(op->hsm_other);
+    cipher_op_free_host(op);
+}
+
+void tsra_pkcs11_cipher_op_forget(void *op_ctx)
+{
+    /* The CBC stream stays allocated: the SDK's context, which the child
+     * cannot free, points into it. It holds the chained IV, no key. */
+    if (op_ctx != NULL)
+    {
+        cipher_op_free_host((cipher_op *)op_ctx);
+    }
 }
 
 CK_RV tsra_pkcs11_store_key(

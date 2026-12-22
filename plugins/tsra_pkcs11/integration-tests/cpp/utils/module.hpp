@@ -286,6 +286,17 @@ class ModuleEnvironment : public ::testing::Environment
   public:
     void SetUp() override
     {
+        // The recovery directory belongs to the device under test, so only
+        // the script or PrivateSimulator that starts the device may choose it;
+        // the module's default is never a test's.
+        const char *res = std::getenv("TSRA_PKCS11_RESILIENCY_DIR");
+        if ((res == nullptr) || (*res == '\0'))
+        {
+            throw std::runtime_error(
+                "TSRA_PKCS11_RESILIENCY_DIR is not set: point it at the device's recovery "
+                "directory (tests/start_sock_server.sh sets it for its simulator)"
+            );
+        }
         Pkcs11Module::instance().load();
     }
     void TearDown() override

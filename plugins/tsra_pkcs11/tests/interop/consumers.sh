@@ -33,11 +33,15 @@
 # overrides the path of OpenSC's pkcs11-spy.so (by default in the library
 # directory that holds OpenSSL's module directory, the multiarch one on
 # Debian and Ubuntu).
+# TSRA_PKCS11_RESILIENCY_DIR, the device's recovery directory, must be set.
 set -euo pipefail
 
 CHECK="${1:?usage: $0 gnutls|nss|p11-kit <module.so>}"
 MOD="${2:?usage: $0 gnutls|nss|p11-kit <module.so>}"
-PIN="${TSRA_PKCS11_TEST_PIN:-1234}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NAME="consumers $CHECK"
+# shellcheck source=SCRIPTDIR/../lib.sh
+source "$HERE/../lib.sh"
 SPY="${PKCS11_SPY:-$(dirname "$(openssl version -m | sed -E 's/^MODULESDIR: "(.*)"$/\1/')")/pkcs11-spy.so}"
 WORK="$(mktemp -d)"
 SERVER_PID=""
@@ -47,18 +51,17 @@ trap '[ -z "$SERVER_PID" ] || kill "$SERVER_PID" 2>/dev/null || true
     [ -z "$MODULE_FILE" ] || rm -f "$MODULE_FILE"
     for d in "${CREATED_DIRS[@]}"; do rmdir "$d" 2>/dev/null || true; done
     rm -rf "$WORK"' EXIT
-[ -f "$MOD" ] || { echo "consumers: module not found: $MOD" >&2; exit 1; }
-MOD="$(cd "$(dirname "$MOD")" && pwd)/$(basename "$MOD")"
+MOD="$(module_path "$MOD")"
 export TSRA_PKCS11_PERSIST=1
 export TSRA_PKCS11_STORE_DIR="$WORK/store" # not pre-created: the module creates it
 TOKEN="$(pkcs11-tool --module "$MOD" -L | sed -n 's/^ *token label *: *//p')"
 TOKEN="${TOKEN%%$'\n'*}" # the first slot
-[ -n "$TOKEN" ] || { echo "consumers: the module shows no token" >&2; exit 1; }
+[ -n "$TOKEN" ] || fail "the module shows no token"
 
 # expect <file> <pattern> <what>: fail with the file unless it holds the pattern.
 expect()
 {
-    grep -q -E "$2" "$1" || { cat "$1"; echo "consumers $CHECK: $3" >&2; exit 1; }
+    grep -q -E "$2" "$1" || { cat "$1"; fail "$3"; }
 }
 
 # run ok|refused <file> <command...>: the command with its output in the
@@ -78,13 +81,12 @@ run()
         return 0
     fi
     cat "$out"
-    echo "consumers $CHECK: $1 exited with status $status" >&2
-    exit 1
+    fail "$1 exited with status $status"
 }
 
 case "$CHECK" in
     gnutls)
-        [ -f "$SPY" ] || { echo "consumers gnutls: no pkcs11-spy at $SPY" >&2; exit 1; }
+        [ -f "$SPY" ] || fail "no pkcs11-spy at $SPY"
         export GNUTLS_PIN="$PIN"
         url="pkcs11:token=${TOKEN// /%20}"
         run ok "$WORK/tokens" p11tool --provider "$MOD" --list-tokens
@@ -124,18 +126,18 @@ case "$CHECK" in
         grep -E 'Description|Handshake was completed|served by the token' "$WORK/client" || true
         expect "$WORK/client" '\(TLS1.3-X.509\)-.*-\(ECDSA-SECP256R1-SHA256\)' "no TLS 1.3 handshake"
         expect "$WORK/client" '^served by the token' "gnutls-serv did not echo the message"
-        [ "$after" -gt "$before" ] || { echo "consumers gnutls: the handshake was not signed on the token" >&2; exit 1; }
+        [ "$after" -gt "$before" ] || fail "the handshake was not signed on the token"
         # A server that died after the handshake fails too; on SIGTERM it
         # exits 1 and says so.
         kill -0 "$SERVER_PID" 2> /dev/null ||
-            { cat "$WORK/server"; echo "consumers gnutls: gnutls-serv died" >&2; exit 1; }
+            { cat "$WORK/server"; fail "gnutls-serv died"; }
         kill "$SERVER_PID"
         status=0
         wait "$SERVER_PID" || status=$?
         SERVER_PID=""
         expect "$WORK/server" '^Exiting via signal 15$' "gnutls-serv did not shut down cleanly"
         [ "$status" -eq 1 ] ||
-            { cat "$WORK/server"; echo "consumers gnutls: gnutls-serv stopped with status $status" >&2; exit 1; }
+            { cat "$WORK/server"; fail "gnutls-serv stopped with status $status"; }
         ;;
     nss)
         db="sql:$WORK/db"
@@ -177,7 +179,7 @@ case "$CHECK" in
         cat "$WORK/keys"
         expect "$WORK/keys" '^< *0> ec ' "the EC key is not on the token"
         [ "$(grep -c -E '^< *[0-9]+> ' "$WORK/keys" || true)" -eq 1 ] ||
-            { echo "consumers nss: the token holds a private key other than the EC one" >&2; exit 1; }
+            fail "the token holds a private key other than the EC one"
         ;;
     p11-kit)
         # p11-kit reads a user's modules from $HOME/.config/pkcs11/modules,

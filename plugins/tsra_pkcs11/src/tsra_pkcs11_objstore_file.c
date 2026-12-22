@@ -30,8 +30,8 @@
  * tag guards every private object and every private and secret key.
  *
  * Like the in-memory backend this file links no libcrypto (durability rests on
- * the filesystem, and sealing on the device) so the no-device smoke build
- * compiles.
+ * the filesystem, and sealing on the device), so its unit harnesses need a
+ * compiler alone.
  * It does no internal thread locking — the framework holds the module lock
  * across every call — but takes the cross-process flock for each disk mutation
  * and read.

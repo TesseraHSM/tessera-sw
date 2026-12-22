@@ -10,10 +10,14 @@
 /// The server binary is named by server_bin= in TSRA_TEST_ARGS. It is started
 /// on an ephemeral loopback port and stopped when the object goes out of
 /// scope; pass env() to SubprocessModule::run() so the child talks to it.
+/// Each server is a device of its own and gets its own recovery directory
+/// (TSRA_PKCS11_RESILIENCY_DIR), removed with it: two devices sharing one would
+/// restore each other's material.
 
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -31,6 +35,13 @@ class PrivateSimulator
         {
             return;
         }
+        std::string tmpl =
+            (std::filesystem::temp_directory_path() / "tsra-pkcs11-resiliency.XXXXXX");
+        if (mkdtemp(tmpl.data()) == nullptr)
+        {
+            return;
+        }
+        resiliency_dir_ = tmpl;
         int fds[2];
         if (pipe(fds) != 0)
         {
@@ -87,6 +98,14 @@ class PrivateSimulator
             kill(pid_, SIGTERM);
             waitpid(pid_, nullptr, 0);
         }
+        if (!resiliency_dir_.empty())
+        {
+            std::error_code ec;
+            // A case killed before it gave the directory its mode back leaves
+            // it without access, and remove_all could not enter it.
+            std::filesystem::permissions(resiliency_dir_, std::filesystem::perms::owner_all, ec);
+            std::filesystem::remove_all(resiliency_dir_, ec); // a leftover is only clutter
+        }
     }
 
     PrivateSimulator(const PrivateSimulator &) = delete;
@@ -101,7 +120,14 @@ class PrivateSimulator
     /// The environment entries that point a child process at this server.
     std::vector<std::string> env() const
     {
-        return { "TSRA_DDI_ARGS=transport=sock;sock=" + endpoint_ };
+        return { "TSRA_DDI_ARGS=transport=sock;sock=" + endpoint_,
+                 std::string(kResiliencyVar) + "=" + resiliency_dir_ };
+    }
+
+    /// This server's recovery directory.
+    const std::string &resiliency_dir() const
+    {
+        return resiliency_dir_;
     }
 
     /// The server_bin= value of TSRA_TEST_ARGS, or "" if unset.
@@ -124,6 +150,7 @@ class PrivateSimulator
     }
 
     static constexpr const char *kArgsVar = "TSRA_TEST_ARGS";
+    static constexpr const char *kResiliencyVar = "TSRA_PKCS11_RESILIENCY_DIR";
 
   private:
     static std::string trim(const std::string &s)
@@ -135,4 +162,5 @@ class PrivateSimulator
 
     pid_t pid_ = -1;
     std::string endpoint_;
+    std::string resiliency_dir_;
 };

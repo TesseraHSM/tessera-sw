@@ -5,15 +5,14 @@
 
 /*
  * The cases use the raw tsra_status integer values (names in the comments)
- * rather than the TSRA_STATUS_* macros so this file also compiles in the
- * no-device build, which links no tsra.h. The values are part of the C ABI
- * (api/native) and are stable.
+ * rather than the TSRA_STATUS_* macros, so this file needs no tsra.h and its
+ * unit harness links it with a compiler alone. The values are part of the C
+ * ABI (api/native) and are stable.
  *
- * Administrative "already provisioned" statuses (PARTITION_ALREADY_PROVISIONED,
- * VAULT_APP_LIMIT_REACHED) are handled by the caller before mapping — the lazy
- * provisioning in tsra_pkcs11_hsm_login treats them as "already established" and lets
- * the sess_open retry decide — so the conservative mapping here is only a
- * fallback should one reach a caller.
+ * The administrative "already provisioned" statuses (PARTITION_ALREADY_PROVISIONED,
+ * VAULT_APP_LIMIT_REACHED) do not reach C_Login: the SDK's tsra_part_init
+ * answers a provisioned partition with success itself. The conservative
+ * mapping here is a fallback should one reach a caller.
  */
 CK_RV tsra_pkcs11_ckr_from_tsra_hint(int status, CK_RV invalid_handle)
 {
@@ -50,7 +49,6 @@ CK_RV tsra_pkcs11_ckr_from_tsra_hint(int status, CK_RV invalid_handle)
     case -19: /* INVALID_TWEAK */
         return CKR_MECHANISM_PARAM_INVALID;
     case -20: /* NOT_FOUND */
-    case -31: /* KEY_NOT_FOUND */
         return CKR_OBJECT_HANDLE_INVALID;
     case -23: /* CREDENTIALS_NOT_ESTABLISHED */
     case -25: /* PARTITION_NOT_PROVISIONED */
@@ -59,16 +57,30 @@ CK_RV tsra_pkcs11_ckr_from_tsra_hint(int status, CK_RV invalid_handle)
                * materialised into a device key (corrupt, or bound to another
                * partition), so the PKCS#11 key it claims to back is unusable. */
         return CKR_KEY_HANDLE_INVALID;
-    case -29: /* SESSION_NEEDS_RENEGOTIATION — a resiliency event (live
-               * migration, firmware recovery) invalidated the device session;
-               * recovery is C_Logout then C_Login, so surface it as the login
-               * domain does until the resiliency callbacks land. */
+    case -29: /* SESSION_NEEDS_RENEGOTIATION: the SDK could not renegotiate
+               * the device session behind the login, even after its retries.
+               * With the callbacks C_Login registers, either its restore
+               * failed for good (a later call may still restore it), or
+               * another process provisioned the partition again through its
+               * first login, for which the SDK advances no restore epoch, and
+               * only C_Logout and C_Login bring a session back. */
         return CKR_USER_NOT_LOGGED_IN;
-    case -30: /* PENDING_KEY_GENERATION — transient: the device is still
-               * regenerating internal keys after a resiliency event. The spec
-               * documents CKR_FUNCTION_FAILED as possibly-retryable, which is
-               * exactly this. */
-        return CKR_FUNCTION_FAILED;
+    case -21: /* IO_ABORTED */
+    case -22: /* IO_ABORT_IN_PROGRESS */
+    case -24: /* NONCE_MISMATCH */
+    case -30: /* PENDING_KEY_GENERATION */
+    case -31: /* KEY_NOT_FOUND */
+        /*
+         * What a reset, a live migration or a firmware recovery leaves
+         * behind. With the recovery callbacks C_Login registers, the SDK
+         * retries these where they occur (session open, key operations) and
+         * restores the partition in between, five times with a backoff from
+         * 400 ms (api/lib/src/resiliency.rs, about 13 s in all). One that
+         * reaches the module is a recovery that failed for good: a device
+         * failure. Sessions, the login and the objects stay, and the caller
+         * may retry the call.
+         */
+        return CKR_DEVICE_ERROR;
     case -34: /* VAULT_APP_LIMIT_REACHED */
         return CKR_PIN_LOCKED;
     case -35: /* RETRY_EXHAUSTED */
@@ -82,8 +94,9 @@ CK_RV tsra_pkcs11_ckr_from_tsra_hint(int status, CK_RV invalid_handle)
     case -40: /* INVALID_CONTEXT_STATE — a streaming crypto context was driven
                * out of order. */
         return CKR_OPERATION_NOT_INITIALIZED;
-    case -42: /* INVALID_SESSION: the device session behind the login is gone,
-               * and recovery is C_Logout then C_Login, as for -29. */
+    case -42: /* INVALID_SESSION: the device session behind the login was
+               * closed under the module, which no reset does and the SDK does
+               * not retry; a new login opens one, as for -29. */
         return CKR_USER_NOT_LOGGED_IN;
     case -45: /* UNSUPPORTED_KEY_OPERATION */
         return CKR_KEY_FUNCTION_NOT_PERMITTED;

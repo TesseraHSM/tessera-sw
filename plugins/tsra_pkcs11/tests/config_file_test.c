@@ -6,17 +6,18 @@
  * tsra_pkcs11_config_parse on text, and tsra_pkcs11_config_load on files with
  * setenv. No device, no libcrypto:
  *
- *   gcc -DTSRA_WITH_HSM -I ../include/pkcs11-v3.1 -I ../src config_file_test.c \
+ *   gcc -I ../include/pkcs11-v3.1 -I ../src config_file_test.c \
  *       ../src/tsra_pkcs11_config.c ../src/tsra_pkcs11_store_io.c \
  *       -o config_file_test && ./config_file_test
  *
  * Covers comments and blank lines, blanks and CRLF line ends, every key,
  * unknown keys and credentials refused, malformed lines and values, overlong
- * values, the "file:" prefix, relative paths and ".." failing closed, a NUL
+ * values, the "file:" prefix, relative paths and ".." failing closed (the
+ * resiliency directory's included), a NUL
  * byte, the line number in the reason, a missing file, the environment winning
- * over the file, and the sample file next to the README. Built like a hardware
- * build, so every file a load accepts names an obk_path and main sets the
- * partition ID.
+ * over the file, and the sample file next to the README. Every file a load
+ * accepts names an obk_path, and main sets the partition ID, as every load
+ * needs both.
  */
 
 #define _DEFAULT_SOURCE
@@ -53,6 +54,12 @@ static CK_RV parse(tsra_pkcs11_config *cfg, const char *text)
 {
     memset(cfg, 0, sizeof(*cfg));
     snprintf(cfg->store_dir, sizeof(cfg->store_dir), "%s", TSRA_PKCS11_DEFAULT_STORE_DIR);
+    snprintf(
+        cfg->resiliency_dir,
+        sizeof(cfg->resiliency_dir),
+        "%s",
+        TSRA_PKCS11_DEFAULT_RESILIENCY_DIR
+    );
     return tsra_pkcs11_config_parse(cfg, text, strlen(text));
 }
 
@@ -67,6 +74,11 @@ static void test_accepted(void)
         "comments and blank lines change nothing"
     );
     CHECK(tsra_pkcs11_config_parse(&cfg, NULL, 0) == CKR_OK, "no text at all");
+    CHECK(
+        (parse(&cfg, "resiliency_dir = file:/srv/res\n") == CKR_OK) &&
+            (strcmp(cfg.resiliency_dir, "/srv/res") == 0),
+        "the resiliency directory, a file: prefix stripped"
+    );
     CHECK(
         (parse(&cfg, "store_dir=/srv/p11\npersist=1\ndebug=true\nobk_path=/etc/tsra/obk.bin\n") ==
          CKR_OK) &&
@@ -130,6 +142,8 @@ static void test_refused(void)
         { "obk_path = ../obk.bin\n", "'..' in the key path" },
         { "store_dir = srv/p11\n", "a relative path" },
         { "obk_path = file:obk.bin\n", "a relative key path after file:" },
+        { "resiliency_dir = /srv/../res\n", "'..' in the resiliency directory" },
+        { "resiliency_dir = res\n", "a relative resiliency directory" },
     };
     tsra_pkcs11_config cfg;
     for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
@@ -226,6 +240,22 @@ static void test_load(const char *root)
             (strcmp(cfg.store_dir, "/srv/env") == 0) && (strcmp(cfg.obk_path, "/srv/obk.bin") == 0),
         "the environment wins over the file, key by key"
     );
+    CHECK(
+        write_text(conf, "resiliency_dir = /srv/file-res\nobk_path = /srv/obk.bin\n"),
+        "write a file with a resiliency directory"
+    );
+    CHECK(
+        (tsra_pkcs11_config_load(&cfg) == CKR_OK) &&
+            (strcmp(cfg.resiliency_dir, "/srv/file-res") == 0),
+        "the file sets the resiliency directory"
+    );
+    setenv(TSRA_PKCS11_ENV_RESILIENCY_DIR, "/srv/env-res", 1);
+    CHECK(
+        (tsra_pkcs11_config_load(&cfg) == CKR_OK) &&
+            (strcmp(cfg.resiliency_dir, "/srv/env-res") == 0),
+        "TSRA_PKCS11_RESILIENCY_DIR wins over the file"
+    );
+    unsetenv(TSRA_PKCS11_ENV_RESILIENCY_DIR);
     setenv(TSRA_PKCS11_ENV_STORE_DIR, "/srv/../env", 1);
     CHECK(
         tsra_pkcs11_config_load(&cfg) == CKR_GENERAL_ERROR,
@@ -265,7 +295,8 @@ static void test_load(const char *root)
     CHECK(
         (tsra_pkcs11_config_load(&cfg) == CKR_OK) && cfg.store_persist && !cfg.debug &&
             (strcmp(cfg.store_dir, TSRA_PKCS11_DEFAULT_STORE_DIR) == 0) &&
-            (strcmp(cfg.obk_path, "/var/lib/tsra/obk.bin") == 0),
+            (strcmp(cfg.obk_path, "/var/lib/tsra/obk.bin") == 0) &&
+            (strcmp(cfg.resiliency_dir, TSRA_PKCS11_DEFAULT_RESILIENCY_DIR) == 0),
         "the sample file loads with the values it documents"
     );
     unsetenv(TSRA_PKCS11_ENV_CONF);
@@ -282,9 +313,9 @@ int main(void)
         return 1;
     }
     static const char *const vars[] = {
-        TSRA_PKCS11_ENV_CONF,  TSRA_PKCS11_ENV_STORE_DIR, TSRA_PKCS11_ENV_PERSIST,
-        TSRA_PKCS11_ENV_DEBUG, TSRA_PKCS11_ENV_OBK_PATH,  TSRA_PKCS11_ENV_ID,
-        TSRA_PKCS11_ENV_PIN,
+        TSRA_PKCS11_ENV_CONF,  TSRA_PKCS11_ENV_STORE_DIR,      TSRA_PKCS11_ENV_PERSIST,
+        TSRA_PKCS11_ENV_DEBUG, TSRA_PKCS11_ENV_OBK_PATH,       TSRA_PKCS11_ENV_ID,
+        TSRA_PKCS11_ENV_PIN,   TSRA_PKCS11_ENV_RESILIENCY_DIR,
     };
     for (size_t i = 0; i < sizeof(vars) / sizeof(vars[0]); i++)
     {

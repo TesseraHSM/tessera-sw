@@ -17,7 +17,7 @@ extern "C"
  * owner-only directory creation, crash-atomic whole-file writes, hardened reads,
  * and cross-process advisory locking. These mirror the provider's resiliency
  * store (plugins/ossl_prov/src/tsra_ossl_resiliency.c) but stay in the CK_RV
- * domain and link no libcrypto, so the no-device smoke build still compiles.
+ * domain and link no libcrypto, so their unit harness needs a compiler alone.
  *
  * The framework holds the module lock across every store call, so these do no
  * in-process locking; tsra_pkcs11_store_lock adds cross-PROCESS exclusion for the shared
@@ -57,7 +57,8 @@ CK_RV tsra_pkcs11_store_path_join(char *out, size_t outlen, const char *dir, con
  * never a partial file. A failed directory fsync is reported, although the new
  * content may already be visible. CKR_ARGUMENTS_BAD for NULL `data` or a zero
  * `len`: the store never writes an empty file. CKR_DEVICE_MEMORY for more than
- * P11_STORE_MAX_FILE_SIZE bytes.
+ * P11_STORE_MAX_FILE_SIZE bytes. A crash may leave the temp file
+ * ".<name>.<random>.tmp" behind, which nothing removes.
  */
 CK_RV tsra_pkcs11_store_write(
     const char *dir,

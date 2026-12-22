@@ -16,6 +16,7 @@
 #include "tsra_pkcs11_internal.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 /* ========================================================================= */
 /* Operation state                                                           */
@@ -44,6 +45,28 @@ CK_RV tsra_pkcs11_session_reset_op(tsra_pkcs11_session_t *s)
     s->op = P11_OP_NONE;
     s->op_mode = P11_OP_MODE_UNSET;
     return CKR_OK;
+}
+
+void tsra_pkcs11_session_forget(tsra_pkcs11_session_t *s)
+{
+    if (s->op == P11_OP_DIGEST)
+    {
+        tsra_pkcs11_digest_op_free(s->op_ctx); /* host state only */
+    }
+    if ((s->op == P11_OP_ENCRYPT) || (s->op == P11_OP_DECRYPT))
+    {
+        tsra_pkcs11_cipher_op_forget(s->op_ctx);
+    }
+    if ((s->op == P11_OP_SIGN) || (s->op == P11_OP_VERIFY))
+    {
+        tsra_pkcs11_sign_op_forget(s->op_ctx);
+    }
+    if ((s->op == P11_OP_FIND) && (s->find_cursor != NULL))
+    {
+        g_tsra_pkcs11.store.ops->find_final(g_tsra_pkcs11.store.ctx, s->find_cursor);
+    }
+    free(s->owned);
+    memset(s, 0, sizeof(*s));
 }
 
 void tsra_pkcs11_session_cancel_op(tsra_pkcs11_session_t *s, tsra_pkcs11_op_type_t op)
@@ -205,28 +228,33 @@ CK_RV C_OpenSession(
     CK_SESSION_HANDLE_PTR phSession
 )
 {
-    if (!g_tsra_pkcs11.initialized)
+    CK_RV rv = tsra_pkcs11_lock_initialized();
+    if (rv != CKR_OK)
     {
-        return CKR_CRYPTOKI_NOT_INITIALIZED;
+        return rv;
     }
     if (phSession == NULL_PTR)
     {
-        return CKR_ARGUMENTS_BAD;
+        rv = CKR_ARGUMENTS_BAD;
     }
-    if (slotID >= g_tsra_pkcs11.slot_count)
+    else if (slotID >= g_tsra_pkcs11.slot_count)
     {
-        return CKR_SLOT_ID_INVALID;
+        rv = CKR_SLOT_ID_INVALID;
     }
-    if (!g_tsra_pkcs11.slots[slotID].token_recognized)
+    else if (!g_tsra_pkcs11.slots[slotID].token_recognized)
     {
-        return CKR_TOKEN_NOT_RECOGNIZED;
+        rv = CKR_TOKEN_NOT_RECOGNIZED;
     }
-    if ((flags & CKF_SERIAL_SESSION) == 0)
+    else if ((flags & CKF_SERIAL_SESSION) == 0)
     {
-        return CKR_SESSION_PARALLEL_NOT_SUPPORTED;
+        rv = CKR_SESSION_PARALLEL_NOT_SUPPORTED;
+    }
+    if (rv != CKR_OK)
+    {
+        tsra_pkcs11_unlock();
+        return rv;
     }
 
-    tsra_pkcs11_lock();
     tsra_pkcs11_session_t *s = NULL;
     for (size_t i = 0; i < TSRA_PKCS11_MAX_SESSIONS; i++)
     {
@@ -298,15 +326,16 @@ CK_RV C_CloseSession(CK_SESSION_HANDLE hSession)
 
 CK_RV C_CloseAllSessions(CK_SLOT_ID slotID)
 {
-    if (!g_tsra_pkcs11.initialized)
+    CK_RV rv = tsra_pkcs11_lock_initialized();
+    if (rv != CKR_OK)
     {
-        return CKR_CRYPTOKI_NOT_INITIALIZED;
+        return rv;
     }
     if (slotID >= g_tsra_pkcs11.slot_count)
     {
+        tsra_pkcs11_unlock();
         return CKR_SLOT_ID_INVALID;
     }
-    tsra_pkcs11_lock();
     for (size_t i = 0; i < TSRA_PKCS11_MAX_SESSIONS; i++)
     {
         if (g_tsra_pkcs11.sessions[i].in_use && g_tsra_pkcs11.sessions[i].slot == slotID)
