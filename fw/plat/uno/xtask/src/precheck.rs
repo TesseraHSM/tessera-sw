@@ -80,6 +80,9 @@ pub struct Precheck {
     /// Skip `cargo audit` (useful offline).
     #[clap(long)]
     skip_audit: bool,
+    /// Skip setup stage.
+    #[clap(long)]
+    skip_setup: bool,
 }
 
 impl Xtask for Precheck {
@@ -93,7 +96,7 @@ impl Xtask for Precheck {
             Stage::all()
         };
 
-        if stage.setup {
+        if stage.setup && !self.skip_setup {
             log::info!("=== setup ===");
             if let Err(e) = (crate::setup::Setup {
                 force: false,
