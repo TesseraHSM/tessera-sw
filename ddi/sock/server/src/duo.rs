@@ -97,7 +97,10 @@ pub(super) async fn execute_submission(
         }
         Ok(DuoOp::Tbor) if plain_close => {
             let mut sessions = server.sessions.write().await;
-            if !state.owns_session(session_id, &sessions) {
+            // Only another connection's lease needs protecting. Firmware
+            // rejects unknown, vacant and stale IDs itself, and on Duo an
+            // unsealed `SessionClose` is indistinguishable from this.
+            if sessions.contains_key(&session_id) && !state.owns_session(session_id, &sessions) {
                 return rejected(TRANSPORT_SESSION_NOT_OWNED);
             }
             let response = execute_frame(Arc::clone(&server), request).await;
@@ -240,6 +243,7 @@ mod tests {
     use tsra_ddi_tbor_types::TborApiRevReq;
     use tsra_ddi_tbor_types::TborApiRevResp;
     use tsra_ddi_tbor_types::TborOpReq;
+    use tsra_ddi_tbor_types::TborSessionClosePlainReq;
     use tsra_ddi_tbor_types::TborSessionOpenInitReq;
     use tsra_session_ex_crypto::SessionInitiator;
     use tsra_session_ex_crypto::SessionSuite;
@@ -250,6 +254,8 @@ mod tests {
     fn run(test: impl std::future::Future<Output = ()>) {
         // Partition setup blocks on its own runtime, so it must run first.
         duo_hsm();
+        // The Duo HSM is shared, so tests opening sessions must not overlap.
+        let _guard = crate::test_partition_lock();
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -347,6 +353,36 @@ mod tests {
             assert_eq!(
                 submit(&owner, flush(id)).await.status,
                 TRANSPORT_SESSION_NOT_OWNED
+            );
+        });
+    }
+
+    #[test]
+    fn plain_close_of_unowned_slot_reaches_firmware() {
+        run(async {
+            let owner = Connection::new(duo_hsm());
+            let other = Connection::new(duo_hsm());
+            let id = open_init(&owner).await;
+            let close = || {
+                tbor(
+                    DuoOp::Tbor,
+                    id,
+                    &TborSessionClosePlainReq { session_id: id },
+                )
+            };
+
+            assert_eq!(
+                submit(&other, close()).await.status,
+                TRANSPORT_SESSION_NOT_OWNED
+            );
+            assert!(succeeded(&submit(&owner, flush(id)).await));
+
+            // Vacant slot: firmware, not the transport, rejects the close.
+            let response = submit(&other, close()).await;
+            assert!(succeeded(&response));
+            assert!(
+                tsra_ddi_tbor_types::codec::ResponseView::parse(&response.payload)
+                    .is_ok_and(|view| view.status() != 0)
             );
         });
     }
