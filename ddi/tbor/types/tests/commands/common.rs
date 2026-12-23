@@ -28,6 +28,7 @@ use tsra_ddi_tbor_test_harness::dev_coord_to_host_be;
 use tsra_ddi_tbor_test_harness::dev_rev;
 use tsra_ddi_tbor_test_harness::dev_rev_in_place;
 use tsra_ddi_tbor_test_harness::wire_coord_len;
+use tsra_ddi_tbor_test_harness::SessionGuard;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_types::ecc_sign_hash_algo;
@@ -691,4 +692,9 @@ where
             );
         }
     }
+}
+
+/// Rotate the default CO PSK and close the new session when the guard drops.
+pub(crate) fn rotated_co(ctx: &TestCtx) -> SessionGuard<'_> {
+    SessionGuard::new(ctx, bootstrap_rotated_co(ctx, &ROTATED_CO_PSK))
 }

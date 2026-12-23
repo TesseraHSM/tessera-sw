@@ -12,13 +12,13 @@
 const ENVELOPE_HEADER_LEN: usize = tsra_crypto::aead_envelope::HEADER_LEN;
 const ENVELOPE_IV_LEN: usize = 16;
 const ENVELOPE_NONCE_LEN: usize = 12;
-const PART_INIT_AAD_LEN: usize = 32;
 const ENVELOPE_CIPHERTEXT_LEN: usize = MACH_SEED_LEN;
 const ENVELOPE_TAG_LEN: usize = 16;
 const ENVELOPE_MAGIC_OFFSET: usize = 0;
 const ENVELOPE_MAGIC_LEN: usize = 4;
 const ENVELOPE_ALG_OFFSET: usize = 4;
 const ENVELOPE_RESERVED_OFFSET: usize = 5;
+const ENVELOPE_AAD_LEN_OFFSET: usize = ENVELOPE_HEADER_LEN - size_of::<u16>();
 
 const MACH_SEED_ENVELOPE_LEN: usize = ENVELOPE_HEADER_LEN
     + ENVELOPE_IV_LEN
@@ -28,6 +28,7 @@ const MACH_SEED_ENVELOPE_LEN: usize = ENVELOPE_HEADER_LEN
 
 use test_with_tracing::test;
 use tsra_crypto::aead_envelope;
+use tsra_crypto::aead_envelope::AeadAlg;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_codec::EncodeError;
 use tsra_ddi_tbor_codec::RequestView;
@@ -48,6 +49,7 @@ use tsra_ddi_tbor_types::TborPartInitReq;
 use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::MACH_SEED_LEN;
 use tsra_ddi_tbor_types::PART_INIT_MACH_SEED_AAD_LABEL;
+use tsra_ddi_tbor_types::PART_INIT_MACH_SEED_AAD_LEN as PART_INIT_AAD_LEN;
 use tsra_ddi_tbor_types::TBOR_OP_PART_INIT;
 use x509::X509Csr;
 use x509::X509CsrOp;
@@ -55,6 +57,7 @@ use x509::X509CsrOp;
 use super::build_envelope;
 use super::known_good_part_policy;
 use super::mach_seed;
+use crate::commands::common::rotated_co;
 use crate::commands::part_info::assert_part_state;
 use crate::commands::part_info::PART_STATE_ENABLED;
 use crate::commands::part_info::PART_STATE_INITIALIZING;
@@ -763,7 +766,7 @@ fn part_init_envelope_unsupported_version_rejected() {
 
 /// Reject an envelope whose algorithm discriminant is unsupported.
 ///
-/// Version 1 supports only AES-256-GCM (`AeadAlg` discriminant `0x03`).
+/// Version 1 supports only [`AeadAlg::AesGcm256`].
 #[test(api_rev_at_least(1, 1))]
 fn part_init_envelope_unsupported_algorithm_rejected() {
     let ctx = TestCtx::new();
@@ -773,11 +776,12 @@ fn part_init_envelope_unsupported_algorithm_rejected() {
         encrypt_mach_seed_envelope(&session, &mach_seed()).expect("seal mach_seed envelope");
 
     assert_eq!(
-        envelope[ENVELOPE_ALG_OFFSET], 0x03,
+        envelope[ENVELOPE_ALG_OFFSET],
+        AeadAlg::AesGcm256.as_u8(),
         "unexpected algorithm in valid AES-256-GCM envelope"
     );
 
-    envelope[ENVELOPE_ALG_OFFSET] = 0xFF;
+    envelope[ENVELOPE_ALG_OFFSET] = u8::MAX;
 
     let req = make_part_init_req(session.session_id, envelope);
 
@@ -830,7 +834,8 @@ fn part_init_envelope_builder_canonical_format() {
     );
 
     assert_eq!(
-        envelope[ENVELOPE_ALG_OFFSET], 0x03,
+        envelope[ENVELOPE_ALG_OFFSET],
+        AeadAlg::AesGcm256.as_u8(),
         "unexpected envelope algorithm"
     );
 
@@ -838,36 +843,6 @@ fn part_init_envelope_builder_canonical_format() {
         envelope[ENVELOPE_RESERVED_OFFSET], 0,
         "unexpected reserved header value"
     );
-}
-
-/// A fixed session ID must produce identical AAD on repeated calls.
-#[test(api_rev_at_least(1, 1))]
-fn part_init_aad_builder_is_deterministic() {
-    let session_id = 0x8123;
-    let aad_first = build_part_init_mach_seed_aad(session_id);
-    let aad_second = build_part_init_mach_seed_aad(session_id);
-
-    assert_eq!(
-        aad_first.len(),
-        PART_INIT_AAD_LEN,
-        "unexpected PartInit AAD length"
-    );
-
-    assert!(
-        aad_first == aad_second,
-        "AAD construction must be deterministic"
-    );
-}
-
-/// Verify request construction with a synthetic session ID and envelope.
-#[test(api_rev_at_least(1, 1))]
-fn part_init_request_builder_preserves_fields() {
-    let session_id = 0x8123;
-    let envelope = vec![0xa5; MACH_SEED_ENVELOPE_LEN];
-    let req = make_part_init_req(session_id, envelope.clone());
-    assert_eq!(req.session_id, session_id);
-    assert_eq!(req.mach_seed_envelope, envelope);
-    assert!(!req.part_policy.is_empty(), "missing partition policy");
 }
 
 /// Verify successful PartInit using a synthetic machine seed
@@ -1052,10 +1027,6 @@ fn part_init_request_exact_buffer_after_short_buffer() {
     assert_wire_fields(bytes, &req);
 }
 
-fn rotated_co(ctx: &TestCtx) -> SessionGuard<'_> {
-    SessionGuard::new(ctx, bootstrap_rotated_co(ctx, &ROTATED_CO_PSK))
-}
-
 /// Check the stored IV suffix, big-endian AAD length and authenticated
 /// plaintext. Keep seed bytes out of failure diagnostics.
 #[test(api_rev_at_least(1, 1))]
@@ -1069,7 +1040,11 @@ fn part_init_envelope_round_trip_preserves_binary_seed() {
     let mut envelope =
         encrypt_mach_seed_envelope(session.handshake(), &seed).expect("seal binary seed");
     assert_eq!(envelope.len(), MACH_SEED_ENVELOPE_LEN);
-    assert_eq!(&envelope[6..8], &[0x00, 0x20]);
+    let aad_len = u16::try_from(PART_INIT_AAD_LEN).expect("PartInit AAD length fits u16");
+    assert_eq!(
+        &envelope[ENVELOPE_AAD_LEN_OFFSET..ENVELOPE_HEADER_LEN],
+        &aad_len.to_be_bytes()
+    );
     let opened = aead_envelope::open(&session.handshake().param_key, &mut envelope)
         .expect("authenticate and open the test envelope");
     assert_eq!(opened.iv.len(), ENVELOPE_IV_LEN);

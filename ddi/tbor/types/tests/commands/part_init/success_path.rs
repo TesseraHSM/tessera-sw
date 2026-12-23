@@ -27,7 +27,6 @@ use test_with_tracing::test;
 use tsra_crypto::DerEccPublicKey;
 use tsra_crypto::EccCurve;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
-use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::build_part_init_mach_seed_aad;
 use tsra_ddi_tbor_test_harness::SessionGuard;
 use tsra_ddi_tbor_test_harness::TestCtx;
@@ -51,12 +50,9 @@ use super::known_good_test_policy;
 use super::mach_seed;
 use super::open_co_with;
 use super::FILLER_POTA_THUMBPRINT;
+use crate::commands::common::rotated_co;
 use crate::commands::part_info::PART_STATE_ENABLED;
 use crate::commands::part_info::PART_STATE_INITIALIZING;
-
-fn rotated_co(ctx: &TestCtx) -> SessionGuard<'_> {
-    SessionGuard::new(ctx, bootstrap_rotated_co(ctx, &ROTATED_CO_PSK))
-}
 
 fn reopen_co(ctx: &TestCtx) -> SessionGuard<'_> {
     SessionGuard::new(ctx, open_co_with(ctx, &ROTATED_CO_PSK))

@@ -22,7 +22,6 @@ use tsra_ddi_tbor_test_harness::dev_rev;
 use tsra_ddi_tbor_test_harness::policy::CborWriter;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_pta_chain_csr_subject;
 use tsra_ddi_tbor_test_harness::x509_fixture::CaKey;
-use tsra_ddi_tbor_test_harness::SessionGuard;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::TestPolicy;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
@@ -46,6 +45,7 @@ use super::known_good_test_policy;
 use super::mach_seed;
 use super::FILLER_POTA_THUMBPRINT;
 use super::FILLER_SATA_THUMBPRINT;
+use crate::commands::common::rotated_co;
 use crate::commands::key_report::verify_key_report;
 use crate::commands::part_info::assert_part_state;
 use crate::commands::part_info::PART_STATE_ENABLED;
@@ -54,10 +54,6 @@ use crate::commands::part_info::PART_STATE_INITIALIZING;
 
 const SAPOTA_TP: [u8; POLICY_THUMBPRINT_LEN] = [0x33; POLICY_THUMBPRINT_LEN];
 const THUMBPRINT_POSITIONS: [usize; 3] = [0, POLICY_THUMBPRINT_LEN / 2, POLICY_THUMBPRINT_LEN - 1];
-
-fn rotated_co(ctx: &TestCtx) -> SessionGuard<'_> {
-    SessionGuard::new(ctx, bootstrap_rotated_co(ctx, &ROTATED_CO_PSK))
-}
 
 /// Rebuild the signed claim from the request per docs/tbor-ddi/commands/part_init.md.
 /// SHA-384 covers the label, two-byte big-endian length and exact CBOR bytes.

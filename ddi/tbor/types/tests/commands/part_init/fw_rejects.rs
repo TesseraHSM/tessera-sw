@@ -16,7 +16,6 @@ use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::encrypt_mach_seed_envelope;
 use tsra_ddi_tbor_test_harness::policy::CborWriter;
-use tsra_ddi_tbor_test_harness::session_guard::SessionGuard;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::TestPolicy;
@@ -41,6 +40,7 @@ use super::known_good_test_policy;
 use super::mach_seed;
 use super::FILLER_POTA_THUMBPRINT;
 use super::FILLER_SATA_THUMBPRINT;
+use crate::commands::common::rotated_co;
 use crate::commands::part_info::PART_STATE_ENABLED;
 use crate::commands::part_info::PART_STATE_INITIALIZING;
 
@@ -131,14 +131,12 @@ fn part_init_reject_cu_session() {
 /// A malformed partition policy must be rejected before firmware
 /// applies any partition configuration.
 ///
-/// The rotated CO session is wrapped in [`SessionGuard`] so the session
-/// is closed automatically if an assertion or request unexpectedly
-/// panics.
+/// The guard returned by [`rotated_co`] closes the session even if the test panics.
 #[test(api_rev_at_least(1, 1))]
 fn part_init_reject_bad_policy() {
     let ctx = TestCtx::new();
 
-    let session = SessionGuard::new(&ctx, bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK));
+    let session = rotated_co(&ctx);
 
     let seed = mach_seed();
     let bad_policy = malformed_policy();
@@ -943,7 +941,7 @@ fn assert_part_init_accepts_encoding(policy: &[u8], expected: &[u8]) {
     assert!(policy.len() <= PART_POLICY_MAX_LEN);
 
     let ctx = TestCtx::new();
-    let session = SessionGuard::new(&ctx, bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK));
+    let session = rotated_co(&ctx);
     ctx.part_init(session.handshake(), &mach_seed(), policy)
         .expect("valid policy must initialize the partition");
     assert_initializing(&ctx);
