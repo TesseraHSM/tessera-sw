@@ -19,6 +19,8 @@ use std::sync::Once;
 
 use libfuzzer_sys::fuzz_target;
 use tsra_crypto::*;
+use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::pqc::*;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
@@ -271,18 +273,20 @@ fn expected_outcome(
     req: &TborMlDsaGenerateKeyReq,
     active_session_id: u16,
     lifecycle: Lifecycle,
-) -> Result<(), TborStatus> {
+) -> Result<(), DdiError> {
     if lifecycle == Lifecycle::Closed {
-        return Err(TborStatus::SessionNotFound);
+        return Err(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession));
     }
     if req.session_id != active_session_id {
-        return Err(TborStatus::FileHandleSessionIdDoesNotMatch);
+        return Err(DdiError::DdiStatus(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        ));
     }
     if lifecycle == Lifecycle::DefaultPsk {
-        return Err(TborStatus::DefaultPskMustRotate);
+        return Err(DdiError::TborStatus(TborStatus::DefaultPskMustRotate));
     }
     if parameters(req.key_kind).is_none() {
-        return Err(TborStatus::InvalidArg);
+        return Err(DdiError::TborStatus(TborStatus::InvalidArg));
     }
     let available = match req.scope {
         common::KEY_SCOPE_SESSION => true,
@@ -295,7 +299,7 @@ fn expected_outcome(
     if available {
         Ok(())
     } else {
-        Err(TborStatus::UnsupportedKeyScope)
+        Err(DdiError::TborStatus(TborStatus::UnsupportedKeyScope))
     }
 }
 
@@ -376,15 +380,8 @@ fn run(input: &FuzzInput<'_>) {
                     check_signing_key(ctx, input, &req, resp);
                 }
             }
-            Err(status) => {
-                if matches!(
-                    status,
-                    TborStatus::SessionNotFound | TborStatus::FileHandleSessionIdDoesNotMatch
-                ) {
-                    ctx.expect_session_reject(&req, status);
-                } else {
-                    ctx.expect_fw_reject(&req, status);
-                }
+            Err(rejection) => {
+                ctx.expect_session_reject(&req, &rejection);
             }
         }
         if let Some(session) = session {

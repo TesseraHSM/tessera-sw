@@ -36,6 +36,8 @@
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_interface::DdiResult;
 use tsra_ddi_interface::TborOobItem;
+use tsra_ddi_mbor_types::DdiStatus;
+use tsra_ddi_tbor_types::SessionControlKind;
 use tsra_ddi_tbor_types::TborApiRevResp;
 use tsra_ddi_tbor_types::TborOpReq;
 use tsra_ddi_tbor_types::TborPartFinalResp;
@@ -210,7 +212,7 @@ impl TestCtx {
     /// [`Self::unknown_session_status`]).
     pub fn device_status<R: TborOpReq>(&self, req: &R, expected: TborStatus) -> TborStatus {
         if self.dev.sends_unsealed_session_cmd(req) {
-            self.unknown_session_status(expected)
+            self.unknown_session_status()
         } else {
             expected
         }
@@ -218,12 +220,12 @@ impl TestCtx {
 
     /// The status the device reports for an in-session or close command
     /// addressed to a session this handle holds no transport keys for
-    /// (unknown, closed, erased, or opened elsewhere), when firmware would
-    /// reject it with `expected`. The device receives such a command
+    /// (unknown, closed, erased, or opened elsewhere), when the transport
+    /// forwards it to firmware. The device receives such a command
     /// unsealed and rejects it before any session lookup: Duo's channel
     /// policy as `InvalidSessionControlOpcode`, Uno's frame check as
     /// `SessionTransportError`.
-    pub fn unknown_session_status(&self, _expected: TborStatus) -> TborStatus {
+    pub fn unknown_session_status(&self) -> TborStatus {
         if self.is_duo() {
             TborStatus::InvalidSessionControlOpcode
         } else {
@@ -231,19 +233,38 @@ impl TestCtx {
         }
     }
 
-    /// [`assert_session_rejects`] for a command addressed to a session this
-    /// handle holds no transport keys for (see
-    /// [`Self::unknown_session_status`]).
+    /// Assert the rejection of an in-session command addressed to a session
+    /// this handle holds no transport keys for.
+    ///
+    /// A transport that checks session ownership rejects the command before
+    /// firmware sees it, with its own status `transport_status` (see
+    /// [`assert_session_rejects`]). A transport that forwards it lets firmware
+    /// reject it with [`Self::unknown_session_status`]. For a close, use
+    /// [`Self::assert_unknown_session_close_rejects`].
     #[track_caller]
-    pub fn assert_unknown_session_rejects(&self, err: &DdiError, expected: TborStatus) {
-        // Plaintext close now reaches the stale-slot policy on Duo.
-        if self.is_duo()
-            && expected == TborStatus::SessionNotFound
-            && matches!(err, DdiError::TborStatus(TborStatus::SessionNotFound))
-        {
+    pub fn assert_unknown_session_rejects(&self, err: &DdiError, transport_status: DdiStatus) {
+        if matches!(err, DdiError::DdiStatus(_)) {
+            assert_session_rejects(err, &DdiError::DdiStatus(transport_status));
             return;
         }
-        assert_session_rejects(err, self.unknown_session_status(expected));
+        assert_fw_rejects(err, self.unknown_session_status());
+    }
+
+    /// [`Self::assert_unknown_session_rejects`] for a close.
+    ///
+    /// Duo's request carries no session-control kind, so an unsealed close
+    /// looks the same as a plaintext close. Firmware lets it through to the
+    /// stale-slot policy, which rejects an unknown slot with `SessionNotFound`.
+    #[track_caller]
+    pub fn assert_unknown_session_close_rejects(
+        &self,
+        err: &DdiError,
+        transport_status: DdiStatus,
+    ) {
+        if self.is_duo() && matches!(err, DdiError::TborStatus(TborStatus::SessionNotFound)) {
+            return;
+        }
+        self.assert_unknown_session_rejects(err, transport_status);
     }
 
     /// [`Self::expect_fw_reject`] for a request carrying in / out
@@ -293,16 +314,42 @@ impl TestCtx {
     }
 
     /// Expect a session rejection from firmware or the socket ownership gate.
+    ///
+    /// A [`DdiError::TborStatus`] is the status firmware would report; the
+    /// device reports [`Self::device_status`] for a command it receives
+    /// unsealed. A [`DdiError::DdiStatus`] is the transport's own rejection;
+    /// for a command the device receives unsealed it is checked with
+    /// [`Self::assert_unknown_session_rejects`], so a transport that forwards
+    /// the command (Duo) lets firmware reject it instead.
     #[track_caller]
-    pub fn expect_session_reject<R: TborOpReq>(&self, req: &R, expected: TborStatus) -> DdiError
+    pub fn expect_session_reject<R: TborOpReq>(&self, req: &R, expected: &DdiError) -> DdiError
     where
         R::OpResp: core::fmt::Debug,
     {
         let err = self
             .tbor(req)
             .expect_err("session command must be rejected");
-        assert_session_rejects(&err, self.device_status(req, expected));
+        self.assert_rejects(req, &err, expected);
         err
+    }
+
+    /// Assert that `err`, returned for `req`, is the expected rejection, as
+    /// checked by [`Self::expect_session_reject`].
+    #[track_caller]
+    pub fn assert_rejects<R: TborOpReq>(&self, req: &R, err: &DdiError, expected: &DdiError) {
+        match *expected {
+            DdiError::TborStatus(status) => {
+                assert_session_rejects(err, &DdiError::TborStatus(self.device_status(req, status)));
+            }
+            DdiError::DdiStatus(status) if self.dev.sends_unsealed_session_cmd(req) => {
+                if req.session_ctrl() == SessionControlKind::Close {
+                    self.assert_unknown_session_close_rejects(err, status);
+                } else {
+                    self.assert_unknown_session_rejects(err, status);
+                }
+            }
+            _ => assert_session_rejects(err, expected),
+        }
     }
 
     /// [`Self::expect_fw_reject`] for a request carrying out-of-band SGL

@@ -39,6 +39,7 @@
 //! begin at their canonical defaults.
 
 use test_with_tracing::test;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 use tsra_ddi_tbor_test_harness::SessionSuite;
@@ -721,7 +722,7 @@ fn default_psk_gate_second_close_of_same_session_is_rejected() {
         .session_close(session_id)
         .expect_err("second SessionClose for the same session must be rejected");
 
-    ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+    ctx.assert_unknown_session_close_rejects(&err, DdiStatus::FileHandleNoExistingSession);
 
     let replacement = ctx
         .open_session(CO, SessionSuite::EcdhP384)

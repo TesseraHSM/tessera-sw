@@ -15,6 +15,7 @@ use tsra_ddi_sock_proto::Request;
 use tsra_ddi_sock_proto::RequestFrame;
 use tsra_ddi_sock_proto::Response;
 use tsra_ddi_sock_proto::ResponseFrame;
+use tsra_ddi_sock_proto::TRANSPORT_NO_SESSION;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NOT_OWNED;
 use tsra_ddi_tbor_types::TBOR_OP_SESSION_OPEN_INIT;
 use tsra_ddi_tbor_types::TborResp;
@@ -73,6 +74,9 @@ pub(super) async fn execute_submission(
         // this just fails foreign IDs early, like Uno.
         Ok(DuoOp::TborSecure) => {
             let sessions = server.sessions.read().await;
+            if state.sessions.is_empty() {
+                return rejected(TRANSPORT_NO_SESSION);
+            }
             if !state.owns_session(session_id, &sessions) {
                 return rejected(TRANSPORT_SESSION_NOT_OWNED);
             }
@@ -83,6 +87,9 @@ pub(super) async fn execute_submission(
         }
         Ok(DuoOp::FlushSession) => {
             let mut sessions = server.sessions.write().await;
+            if state.sessions.is_empty() {
+                return rejected(TRANSPORT_NO_SESSION);
+            }
             if !state.owns_session(session_id, &sessions) {
                 return rejected(TRANSPORT_SESSION_NOT_OWNED);
             }
@@ -240,6 +247,8 @@ pub(super) async fn execute(server: &SocketHsm, hsm: &DuoHsm, request: Request) 
 
 #[cfg(test)]
 mod tests {
+    use tsra_ddi_tbor_test_harness::CO_PSK_ID;
+    use tsra_ddi_tbor_test_harness::CU_PSK_ID;
     use tsra_ddi_tbor_types::TborApiRevReq;
     use tsra_ddi_tbor_types::TborApiRevResp;
     use tsra_ddi_tbor_types::TborOpReq;
@@ -303,9 +312,9 @@ mod tests {
         }
     }
 
-    async fn open_init(connection: &Connection) -> u16 {
+    async fn open_init(connection: &Connection, psk_id: u8) -> u16 {
         let request = TborSessionOpenInitReq {
-            psk_id: 0,
+            psk_id,
             pk_init: SessionInitiator::generate(SessionSuite::EcdhP384, (2, 0))
                 .expect("ephemeral")
                 .pk_init()
@@ -336,11 +345,23 @@ mod tests {
         run(async {
             let owner = Connection::new(duo_hsm());
             let other = Connection::new(duo_hsm());
-            let id = open_init(&owner).await;
+            let id = open_init(&owner, CO_PSK_ID).await;
 
+            // A connection that owns no session gets the driver's
+            // "no existing session" rejection.
             let secure = tbor(DuoOp::TborSecure, id, &TborApiRevReq);
+            assert_eq!(submit(&other, secure).await.status, TRANSPORT_NO_SESSION);
+            assert_eq!(submit(&other, flush(id)).await.status, TRANSPORT_NO_SESSION);
+
+            // One that owns another session gets "not owned".
+            let other_id = open_init(&other, CU_PSK_ID).await;
+            let secure = tbor(DuoOp::TborSecure, other_id, &TborApiRevReq);
             assert_eq!(
-                submit(&other, secure).await.status,
+                submit(&owner, secure).await.status,
+                TRANSPORT_SESSION_NOT_OWNED
+            );
+            assert_eq!(
+                submit(&owner, flush(other_id)).await.status,
                 TRANSPORT_SESSION_NOT_OWNED
             );
             assert_eq!(
@@ -348,12 +369,10 @@ mod tests {
                 TRANSPORT_SESSION_NOT_OWNED
             );
 
+            assert!(succeeded(&submit(&other, flush(other_id)).await));
             assert!(succeeded(&submit(&owner, flush(id)).await));
-            // The flush released the lease.
-            assert_eq!(
-                submit(&owner, flush(id)).await.status,
-                TRANSPORT_SESSION_NOT_OWNED
-            );
+            // The flush released the lease, the owner's only one.
+            assert_eq!(submit(&owner, flush(id)).await.status, TRANSPORT_NO_SESSION);
         });
     }
 
@@ -362,7 +381,7 @@ mod tests {
         run(async {
             let owner = Connection::new(duo_hsm());
             let other = Connection::new(duo_hsm());
-            let id = open_init(&owner).await;
+            let id = open_init(&owner, CO_PSK_ID).await;
             let close = || {
                 tbor(
                     DuoOp::Tbor,

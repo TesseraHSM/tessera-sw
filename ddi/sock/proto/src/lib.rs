@@ -101,6 +101,10 @@ pub const TRANSPORT_SESSION_NOT_OWNED: u32 = 3;
 /// invalidated and that has not been renegotiated yet.
 pub const TRANSPORT_SESSION_NEEDS_RENEGOTIATION: u32 = 4;
 
+/// Transport rejection of a session-scoped command on a connection that owns
+/// no session, like the device driver's per-handle "no existing session".
+pub const TRANSPORT_NO_SESSION: u32 = 5;
+
 /// Maximum main request/response buffer, matching the firmware's two-page limit.
 pub const MAX_DMA_BUFFER: u32 = 8192;
 

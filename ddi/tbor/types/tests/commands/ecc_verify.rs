@@ -16,6 +16,7 @@ use tsra_crypto::EccPrivateKey;
 use tsra_crypto::ExportableKey;
 use tsra_crypto::Signer;
 use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_codec::EncodeError;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::dev_rev;
@@ -1026,7 +1027,7 @@ fn ecc_verify_unknown_session_id_rejected() {
     let err = ctx
         .tbor(&unknown)
         .expect_err("EccVerify must reject an unknown session");
-    ctx.assert_unknown_session_rejects(&err, TborStatus::FileHandleSessionIdDoesNotMatch);
+    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleSessionIdDoesNotMatch);
 
     ctx.tbor(&req).expect("originating session remains usable");
 }

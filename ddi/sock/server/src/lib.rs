@@ -58,6 +58,7 @@ use tsra_ddi_sock_proto::Request;
 use tsra_ddi_sock_proto::RequestFrame;
 use tsra_ddi_sock_proto::Response;
 use tsra_ddi_sock_proto::ResponseFrame;
+use tsra_ddi_sock_proto::TRANSPORT_NO_SESSION;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NEEDS_RENEGOTIATION;
 use tsra_ddi_sock_proto::TRANSPORT_SESSION_NOT_OWNED;
 use tsra_ddi_tbor_types::SessionControlKind;
@@ -344,8 +345,11 @@ impl Connection {
                 && session_flags.id_valid()
                 && tsra_ddi_tbor_types::codec::RequestView::parse(&submission.payload)
                     .is_ok_and(|view| view.opcode() == 0x05);
+            // A plaintext close travels as a no-session command but tears
+            // down the session it names, so it is gated like any other close.
             let scoped = session_ctrl == u8::from(SessionControlKind::InSession)
-                || session_ctrl == u8::from(SessionControlKind::Close);
+                || session_ctrl == u8::from(SessionControlKind::Close)
+                || plain_close;
             if scoped && !session_flags.id_valid() {
                 return Ok(ResponseFrame::Submit(transport_error(
                     TRANSPORT_INVALID_REQUEST,
@@ -371,6 +375,15 @@ impl Connection {
                     return Ok(execute_frame(server, request).await);
                 }
                 let sessions = server.sessions.read().await;
+                // Like the device driver's per-handle session bookkeeping: a
+                // connection that holds no session is told so, and one that
+                // holds other sessions is told it does not own this one. A
+                // lease whose slot another connection has since reused still
+                // counts as held, as the driver still records it for the
+                // handle.
+                if state.sessions.is_empty() {
+                    return Ok(ResponseFrame::Submit(transport_error(TRANSPORT_NO_SESSION)));
+                }
                 if !state.owns_session(session_id, &sessions) {
                     return Ok(ResponseFrame::Submit(transport_error(
                         TRANSPORT_SESSION_NOT_OWNED,
@@ -388,7 +401,15 @@ impl Connection {
             // Serialize slot mutations through firmware completion and ownership
             // publication; ordinary in-session commands can still run concurrently.
             let mut sessions = server.sessions.write().await;
-            if ((scoped || reopen || plain_close) && !state.owns_session(session_id, &sessions))
+            if scoped && state.sessions.is_empty() {
+                return Ok(ResponseFrame::Submit(transport_error(TRANSPORT_NO_SESSION)));
+            }
+            if scoped && !state.owns_session(session_id, &sessions) {
+                return Ok(ResponseFrame::Submit(transport_error(
+                    TRANSPORT_SESSION_NOT_OWNED,
+                )));
+            }
+            if (reopen && !state.owns_session(session_id, &sessions))
                 || tbor_reopen.is_some_and(|id| !state.owns_session(id, &sessions))
             {
                 return Ok(ResponseFrame::Submit(transport_error(

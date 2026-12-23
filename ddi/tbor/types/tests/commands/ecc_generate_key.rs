@@ -14,6 +14,8 @@
 //! tests, which build on this command.
 
 use test_with_tracing::test;
+use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::wire_coord_len;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
@@ -280,7 +282,7 @@ fn ecc_generate_key_mismatched_session_id_rejected() {
                 key_usage: KEY_USAGE_SIGN,
                 key_label: Vec::new(),
             },
-            TborStatus::FileHandleSessionIdDoesNotMatch,
+            &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
         );
     }
 }
@@ -493,7 +495,7 @@ fn ecc_generate_key_closed_session_rejected() {
                 key_usage: KEY_USAGE_SIGN,
                 key_label: Vec::new(),
             },
-            TborStatus::SessionNotFound,
+            &DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession),
         );
     }
 }

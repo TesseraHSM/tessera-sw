@@ -17,6 +17,7 @@ mod common;
 use libfuzzer_sys::*;
 use tsra_crypto::*;
 use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_fw_core_crypto_key_masking::aead::*;
@@ -543,7 +544,7 @@ fn assert_success(
 fn assert_rejection(ctx: &TestCtx, req: &TborDarcKeyWrapReq, status: TborStatus) {
     let error = ctx.tbor(req).expect_err("invalid DarcKeyWrap must fail");
     let status = ctx.device_status(req, status);
-    assertions::assert_session_rejects(&error, status);
+    assertions::assert_session_rejects(&error, &DdiError::TborStatus(status));
 }
 
 /// Execute one isolated scenario, avoiding provisioning when an early gate rejects.
@@ -570,15 +571,28 @@ fn run(ctx: &TestCtx, input: &FuzzInput<'_>) {
         }
         Scenario::MismatchedSession => {
             req.session_id ^= 1;
-            Some(TborStatus::FileHandleSessionIdDoesNotMatch)
+            ctx.expect_session_reject(
+                &req,
+                &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
+            );
+            session.close().expect("close early-gate session");
+            return;
         }
         Scenario::ArbitrarySession if input.session_id != req.session_id => {
             req.session_id = input.session_id;
-            Some(TborStatus::FileHandleSessionIdDoesNotMatch)
+            ctx.expect_session_reject(
+                &req,
+                &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
+            );
+            session.close().expect("close early-gate session");
+            return;
         }
         Scenario::ClosedSession => {
             session.close().expect("close before export");
-            assert_rejection(ctx, &req, TborStatus::SessionNotFound);
+            ctx.expect_session_reject(
+                &req,
+                &DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession),
+            );
             return;
         }
         _ => None,

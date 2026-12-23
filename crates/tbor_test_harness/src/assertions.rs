@@ -11,6 +11,7 @@
 //! change to that contract only touches this one place.
 
 use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_types::TborStatus;
 
 /// CQE status for a session-transport failure (firmware `HostStatus::SESSION_TRANSPORT_ERR`).
@@ -73,24 +74,57 @@ pub fn assert_fw_rejects(err: &DdiError, expected: TborStatus) {
     }
 }
 
-/// Assert a session rejection, including socket ownership checks that reject
-/// unknown or closed allocations before the command reaches firmware.
+/// Assert a session rejection for a command the transport may reject
+/// before firmware sees it.
+///
+/// `expected` is either a firmware rejection ([`DdiError::TborStatus`]) or
+/// a transport or driver rejection raised before firmware saw the command
+/// ([`DdiError::DdiStatus`]): the socket ownership gate, or the device
+/// driver's per-fd session bookkeeping.
+///
+/// For a [`DdiError::TborStatus`]: `SessionTransportError` (Uno) and
+/// `InvalidSessionControlOpcode` (Duo) are firmware's checks on an unsealed
+/// in-session or close command. Firmware runs them only if the transport
+/// forwards the command; a transport that does not hold the session rejects
+/// it first with its own status (see [`host_rejected_session`]), so either
+/// outcome passes. Every other firmware status must match exactly.
+///
+/// A [`DdiError::DdiStatus`] must match the transport's rejection exactly:
+/// [`DdiStatus::FileHandleNoExistingSession`] when the handle holds no
+/// session, [`DdiStatus::FileHandleSessionIdDoesNotMatch`] when it holds a
+/// session with another id, [`DdiStatus::FileHandleSessionLimitReached`]
+/// when it already holds its maximum number of sessions.
 #[track_caller]
-pub fn assert_session_rejects(err: &DdiError, expected: TborStatus) {
-    if tsra_ddi::sock_selected()
-        && matches!(
-            expected,
-            TborStatus::SessionNotFound
-                | TborStatus::FileHandleSessionIdDoesNotMatch
-                | TborStatus::SessionTransportError
-                | TborStatus::InvalidSessionControlOpcode
-        )
-        && matches!(
-            err,
-            DdiError::DdiStatus(tsra_ddi_mbor_types::DdiStatus::FileHandleSessionIdDoesNotMatch)
-        )
-    {
-        return;
+pub fn assert_session_rejects(err: &DdiError, expected: &DdiError) {
+    assert!(
+        matches!(expected, DdiError::TborStatus(_) | DdiError::DdiStatus(_)),
+        "expected must be DdiError::TborStatus or DdiError::DdiStatus, got {expected:?}",
+    );
+    if let DdiError::TborStatus(status) = *expected {
+        // A transport that does not hold the session rejects an unsealed
+        // command before firmware's unsealed-command check can run.
+        let transport_rejected_first = matches!(
+            status,
+            TborStatus::SessionTransportError | TborStatus::InvalidSessionControlOpcode
+        ) && host_rejected_session(err);
+        if !transport_rejected_first {
+            assert_fw_rejects(err, status);
+        }
+    } else {
+        assert!(
+            matches!((err, expected), (DdiError::DdiStatus(got), DdiError::DdiStatus(want)) if got == want),
+            "expected the transport to reject with {expected:?}, got {err:?}",
+        );
     }
-    assert_fw_rejects(err, expected);
+}
+
+/// Whether `err` is a transport's own rejection of a command for a session
+/// the handle does not own, raised before firmware sees it.
+fn host_rejected_session(err: &DdiError) -> bool {
+    matches!(
+        err,
+        DdiError::DdiStatus(
+            DdiStatus::FileHandleNoExistingSession | DdiStatus::FileHandleSessionIdDoesNotMatch
+        )
+    )
 }

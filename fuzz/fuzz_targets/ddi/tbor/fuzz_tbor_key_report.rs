@@ -19,6 +19,7 @@ use libfuzzer_sys::arbitrary::*;
 use tsra_crypto::*;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_mbor_test_helpers::*;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_session_ex_crypto::seal_key_report_auth;
@@ -386,10 +387,10 @@ fn make_key(ctx: &TestCtx, session_id: u16, scope: u8, input: &FuzzInput) -> Key
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 enum Expected {
     Success,
-    Status(TborStatus),
+    Status(DdiError),
     /// Arbitrary envelopes may fail framing, metadata, scope resolution, or GCM.
     MalformedKey,
 }
@@ -407,11 +408,11 @@ fn same_envelope(left: &[u8], right: &[u8]) -> bool {
 /// Classify key mutations without deriving expectations from the firmware result.
 fn key_outcome(masked: &[u8], original: &[u8]) -> Expected {
     if masked.len() > KEY_REPORT_MASKED_KEY_MAX_LEN {
-        Expected::Status(TborStatus::TborInvalidFixedLength)
+        Expected::Status(DdiError::TborStatus(TborStatus::TborInvalidFixedLength))
     } else if same_envelope(masked, original) {
         Expected::Success
     } else if aead_envelope::inspect(masked).is_err() {
-        Expected::Status(TborStatus::InvalidArg)
+        Expected::Status(DdiError::TborStatus(TborStatus::InvalidArg))
     } else {
         Expected::MalformedKey
     }
@@ -421,14 +422,14 @@ fn key_outcome(masked: &[u8], original: &[u8]) -> Expected {
 fn check_result(
     ctx: &TestCtx,
     req: &TborKeyReportReq,
-    expected: Expected,
+    expected: &Expected,
 ) -> Option<TborKeyReportResp> {
     match (ctx.tbor(req), expected) {
-        (Ok(response), Expected::Success) => Some(response),
+        (Ok(response), &Expected::Success) => Some(response),
         (Ok(_), _) => panic!("invalid KeyReport unexpectedly succeeded: {expected:?}"),
         (Err(error), Expected::Success) => panic!("valid KeyReport failed: {error:?}"),
         (Err(error), Expected::Status(wanted)) => {
-            assertions::assert_session_rejects(&error, ctx.device_status(req, wanted));
+            ctx.assert_rejects(req, &error, wanted);
             None
         }
         (Err(DdiError::TborStatus(status)), Expected::MalformedKey) => {
@@ -602,7 +603,7 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
         check_result(
             ctx,
             &req,
-            Expected::Status(TborStatus::DefaultPskMustRotate),
+            &Expected::Status(DdiError::TborStatus(TborStatus::DefaultPskMustRotate)),
         );
         session.close().expect("close default-PSK session");
         return;
@@ -644,7 +645,11 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
     };
     if scenario == Scenario::Unfinalized {
         req.auth_envelope = seal_key_report_auth(&session.param_key, &req).expect("authenticate");
-        check_result(caller, &req, Expected::Status(TborStatus::InvalidArg));
+        check_result(
+            caller,
+            &req,
+            &Expected::Status(DdiError::TborStatus(TborStatus::InvalidArg)),
+        );
         caller
             .session_close(session.session_id)
             .expect("close unfinalized session");
@@ -682,7 +687,9 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
         Scenario::ArbitrarySession => {
             req.session_id = input.session_id;
             if req.session_id != session.session_id {
-                expected = Expected::Status(TborStatus::FileHandleSessionIdDoesNotMatch);
+                expected = Expected::Status(DdiError::DdiStatus(
+                    DdiStatus::FileHandleSessionIdDoesNotMatch,
+                ));
             }
         }
         Scenario::ClosedSession => {
@@ -690,7 +697,8 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
                 .session_close(session.session_id)
                 .expect("close before request");
             closed = true;
-            expected = Expected::Status(TborStatus::SessionNotFound);
+            expected =
+                Expected::Status(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession));
         }
         Scenario::StaleCredential => {
             let other = TestCtx::new_with_path(path);
@@ -722,15 +730,17 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
             fresh_req.session_id = fresh.session_id;
             fresh_req.auth_envelope = seal_key_report_auth(&fresh.param_key, &fresh_req)
                 .expect("authenticate fresh credential");
-            let response = check_result(&other, &fresh_req, Expected::Success)
+            let response = check_result(&other, &fresh_req, &Expected::Success)
                 .expect("fresh credential remains valid");
             verify_report(ctx, &response, &fresh_req, &key, &next_psk[..16]);
             other
                 .session_close(fresh.session_id)
                 .expect("close fresh session");
-            expected = Expected::Status(TborStatus::SessionAuthFailure);
+            expected = Expected::Status(DdiError::TborStatus(TborStatus::SessionAuthFailure));
         }
-        Scenario::Symmetric => expected = Expected::Status(TborStatus::UnsupportedKeyType),
+        Scenario::Symmetric => {
+            expected = Expected::Status(DdiError::TborStatus(TborStatus::UnsupportedKeyType))
+        }
         Scenario::RawKey | Scenario::KeyBoundary | Scenario::KeyMutation => {
             if scenario == Scenario::RawKey {
                 req.masked_key = input.bytes.clone();
@@ -796,11 +806,11 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
             }
             req.auth_envelope =
                 seal_key_report_auth(&session.param_key, &req).expect("authenticate corrupted key");
-            expected = Expected::Status(status);
+            expected = Expected::Status(DdiError::TborStatus(status));
         }
         Scenario::MissingCuAuth => {
             req.auth_envelope.clear();
-            expected = Expected::Status(TborStatus::AeadEnvelopeAuthFailed);
+            expected = Expected::Status(DdiError::TborStatus(TborStatus::AeadEnvelopeAuthFailed));
         }
         Scenario::InvalidCoAuth
         | Scenario::RawAuth
@@ -834,18 +844,18 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
                 }
             }
             expected = if req.auth_envelope.len() > AUTH_MAX_LEN {
-                Expected::Status(TborStatus::TborInvalidFixedLength)
+                Expected::Status(DdiError::TborStatus(TborStatus::TborInvalidFixedLength))
             } else if (!cu && req.auth_envelope.is_empty())
                 || same_envelope(&req.auth_envelope, &original.auth_envelope)
             {
                 Expected::Success
             } else {
-                Expected::Status(TborStatus::AeadEnvelopeAuthFailed)
+                Expected::Status(DdiError::TborStatus(TborStatus::AeadEnvelopeAuthFailed))
             };
         }
         Scenario::WrongDigest | Scenario::WrongAad => {
             req.auth_envelope = semantic_auth(&session, &req, scenario == Scenario::WrongAad);
-            expected = Expected::Status(TborStatus::AeadEnvelopeAuthFailed);
+            expected = Expected::Status(DdiError::TborStatus(TborStatus::AeadEnvelopeAuthFailed));
         }
         Scenario::ChangedReportData | Scenario::ChangedMaskedKey => {
             if scenario == Scenario::ChangedReportData {
@@ -854,7 +864,7 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
                 let index = usize::from(input.offset) % req.masked_key.len();
                 req.masked_key[index] ^= input.mask | 1;
             }
-            expected = Expected::Status(TborStatus::AeadEnvelopeAuthFailed);
+            expected = Expected::Status(DdiError::TborStatus(TborStatus::AeadEnvelopeAuthFailed));
         }
         Scenario::WrongParamKey | Scenario::ReplayAuth | Scenario::WrongMaskingSession => {
             let other = TestCtx::new_with_path(path);
@@ -872,15 +882,19 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
                 other
                     .session_close(other_session.session_id)
                     .expect("close wrong-key session");
-                expected = Expected::Status(TborStatus::AeadEnvelopeAuthFailed);
+                expected =
+                    Expected::Status(DdiError::TborStatus(TborStatus::AeadEnvelopeAuthFailed));
             } else {
                 req.session_id = other_session.session_id;
                 if scenario == Scenario::WrongMaskingSession {
                     req.auth_envelope = seal_key_report_auth(&other_session.param_key, &req)
                         .expect("authenticate wrong masking session");
-                    expected = Expected::Status(TborStatus::AesGcmDecryptTagDoesNotMatch);
+                    expected = Expected::Status(DdiError::TborStatus(
+                        TborStatus::AesGcmDecryptTagDoesNotMatch,
+                    ));
                 } else {
-                    expected = Expected::Status(TborStatus::AeadEnvelopeAuthFailed);
+                    expected =
+                        Expected::Status(DdiError::TborStatus(TborStatus::AeadEnvelopeAuthFailed));
                 }
                 session = other_session;
                 extra = Some(other);
@@ -889,14 +903,14 @@ fn run_case(ctx: &TestCtx, path: &str, input: &FuzzInput) {
         _ => {}
     }
     let request_ctx = extra.as_ref().unwrap_or(caller);
-    if let Some(response) = check_result(request_ctx, &req, expected) {
+    if let Some(response) = check_result(request_ctx, &req, &expected) {
         verify_report(ctx, &response, &req, &key, &psk[..16]);
     }
     if !matches!(expected, Expected::Success)
         && !closed
         && !matches!(scenario, Scenario::StaleCredential | Scenario::Symmetric)
     {
-        let response = check_result(caller, &original, Expected::Success).expect("valid retry");
+        let response = check_result(caller, &original, &Expected::Success).expect("valid retry");
         verify_report(ctx, &response, &original, &key, &psk[..16]);
     }
     if !closed {

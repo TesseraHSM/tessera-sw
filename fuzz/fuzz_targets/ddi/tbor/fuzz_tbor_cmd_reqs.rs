@@ -151,7 +151,7 @@ fn run(input: FuzzInput) {
                 Err(err) if !input.use_valid_header => {
                     ctx.assert_unknown_session_rejects(
                         &err,
-                        TborStatus::FileHandleSessionIdDoesNotMatch,
+                        tsra_ddi_mbor_types::DdiStatus::FileHandleSessionIdDoesNotMatch,
                     );
                     false
                 }
