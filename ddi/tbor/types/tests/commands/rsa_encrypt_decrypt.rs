@@ -1522,7 +1522,7 @@ fn rsa_encrypt_decrypt_closed_session_rejects_decryption() {
                 &[],
                 &ciphertext,
             ),
-            TborStatus::SessionNotFound,
+            &DdiError::TborStatus(TborStatus::SessionNotFound),
         );
     }
 }
