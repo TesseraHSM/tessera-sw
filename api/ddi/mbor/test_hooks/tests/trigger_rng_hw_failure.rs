@@ -16,9 +16,10 @@
 //!   images and the socket simulator have no test hooks).
 //! - The firmware tightens the selected hardware health-test cutoff. The RNG
 //!   error interrupt fires and the HSM halts in the FIPS error state before it
-//!   responds. The request is asserted to succeed, so the test **fails** with
-//!   the driver error (e.g. `IoAborted`). This explicitly reports that the
-//!   device failed. A passing test means the alarm did not fire.
+//!   responds, so the driver aborts the IO with `IoAborted`. The test **fails**
+//!   in every case once the action is sent, so the dead device is reported:
+//!   `IoAborted` fails with "RNG alarm fired as expected", and any other
+//!   result fails with "RNG alarm did not fire".
 //! - The device is intentionally left unusable after the hardware failure, as
 //!   FIPS 140-3 requires for a hardware fault (the injected RNG configuration
 //!   persists across warm resets). A power-on reset is required before running
@@ -82,7 +83,12 @@ fn trigger_rng_hw_failure() {
                 Some(selected_api_rev()),
                 TestActionRequest::TriggerRngHwFailure(rng_test_id),
             );
-            assert!(resp.is_ok(), "resp {:?}", resp);
+            match resp {
+                Err(DdiError::DriverError(DriverError::IoAborted)) => {
+                    panic!("RNG alarm fired as expected; power-cycle the device before more tests")
+                }
+                other => panic!("RNG alarm did not fire: {other:?}"),
+            }
         },
     );
 }
