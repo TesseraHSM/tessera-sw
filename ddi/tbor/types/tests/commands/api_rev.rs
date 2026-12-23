@@ -309,7 +309,7 @@ fn api_rev_works_after_failed_session_operation() {
         .session_close(u16::MAX)
         .expect_err("invalid session close should fail");
 
-    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleNoExistingSession);
+    ctx.assert_unknown_session_close_rejects(&err, DdiStatus::FileHandleNoExistingSession);
 
     let after_error = ctx
         .tbor(&TborApiRevReq::new())
