@@ -37,6 +37,7 @@ use tsra_ddi_interface::DdiError;
 use tsra_ddi_interface::DdiResult;
 use tsra_ddi_interface::TborOobItem;
 use tsra_ddi_mbor_types::DdiStatus;
+use tsra_ddi_tbor_types::SessionControlKind;
 use tsra_ddi_tbor_types::TborApiRevResp;
 use tsra_ddi_tbor_types::TborOpReq;
 use tsra_ddi_tbor_types::TborPartFinalResp;
@@ -232,27 +233,38 @@ impl TestCtx {
         }
     }
 
-    /// Assert the rejection of an in-session or close command addressed to
-    /// a session this handle holds no transport keys for.
+    /// Assert the rejection of an in-session command addressed to a session
+    /// this handle holds no transport keys for.
     ///
     /// A transport that checks session ownership rejects the command before
     /// firmware sees it, with its own status `transport_status` (see
     /// [`assert_session_rejects`]). A transport that forwards it lets firmware
-    /// reject it with [`Self::unknown_session_status`], except that on Duo a
-    /// plaintext close reaches the stale-slot policy, which rejects it with
-    /// `SessionNotFound`.
+    /// reject it with [`Self::unknown_session_status`]. For a close, use
+    /// [`Self::assert_unknown_session_close_rejects`].
     #[track_caller]
     pub fn assert_unknown_session_rejects(&self, err: &DdiError, transport_status: DdiStatus) {
         if matches!(err, DdiError::DdiStatus(_)) {
             assert_session_rejects(err, &DdiError::DdiStatus(transport_status));
             return;
         }
-        // Plaintext close now reaches the stale-slot policy on Duo; the
-        // channel policy rejects every other unsealed command first.
+        assert_fw_rejects(err, self.unknown_session_status());
+    }
+
+    /// [`Self::assert_unknown_session_rejects`] for a close.
+    ///
+    /// Duo's request carries no session-control kind, so an unsealed close
+    /// looks the same as a plaintext close. Firmware lets it through to the
+    /// stale-slot policy, which rejects an unknown slot with `SessionNotFound`.
+    #[track_caller]
+    pub fn assert_unknown_session_close_rejects(
+        &self,
+        err: &DdiError,
+        transport_status: DdiStatus,
+    ) {
         if self.is_duo() && matches!(err, DdiError::TborStatus(TborStatus::SessionNotFound)) {
             return;
         }
-        assert_fw_rejects(err, self.unknown_session_status());
+        self.assert_unknown_session_rejects(err, transport_status);
     }
 
     /// [`Self::expect_fw_reject`] for a request carrying in / out
@@ -330,7 +342,11 @@ impl TestCtx {
                 assert_session_rejects(err, &DdiError::TborStatus(self.device_status(req, status)));
             }
             DdiError::DdiStatus(status) if self.dev.sends_unsealed_session_cmd(req) => {
-                self.assert_unknown_session_rejects(err, status);
+                if req.session_ctrl() == SessionControlKind::Close {
+                    self.assert_unknown_session_close_rejects(err, status);
+                } else {
+                    self.assert_unknown_session_rejects(err, status);
+                }
             }
             _ => assert_session_rejects(err, expected),
         }

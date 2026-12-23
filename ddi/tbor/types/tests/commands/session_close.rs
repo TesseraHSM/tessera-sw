@@ -116,7 +116,7 @@ fn session_close_unknown_id() {
     let err = ctx
         .session_close(0xFFFF)
         .expect_err("close of unknown id must fail");
-    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleNoExistingSession);
+    ctx.assert_unknown_session_close_rejects(&err, DdiStatus::FileHandleNoExistingSession);
 }
 
 #[test(api_rev_at_least(1, 1))]
@@ -133,7 +133,7 @@ fn session_close_double_close() {
     let err = ctx
         .session_close(session_id)
         .expect_err("second close against the same id must fail");
-    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleNoExistingSession);
+    ctx.assert_unknown_session_close_rejects(&err, DdiStatus::FileHandleNoExistingSession);
 }
 
 // ---------------------------------------------------------------------------

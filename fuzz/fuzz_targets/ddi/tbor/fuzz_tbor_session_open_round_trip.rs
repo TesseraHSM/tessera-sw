@@ -72,7 +72,7 @@ fn round_trip(ctx: &TestCtx, input: &FuzzInput) {
         let err = ctx
             .session_close(session_id)
             .expect_err("SessionClose on a session that failed to open must fail");
-        ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleNoExistingSession);
+        ctx.assert_unknown_session_close_rejects(&err, DdiStatus::FileHandleNoExistingSession);
     }
 }
 

@@ -722,7 +722,7 @@ fn default_psk_gate_second_close_of_same_session_is_rejected() {
         .session_close(session_id)
         .expect_err("second SessionClose for the same session must be rejected");
 
-    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleNoExistingSession);
+    ctx.assert_unknown_session_close_rejects(&err, DdiStatus::FileHandleNoExistingSession);
 
     let replacement = ctx
         .open_session(CO, SessionSuite::EcdhP384)

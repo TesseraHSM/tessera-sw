@@ -83,7 +83,7 @@ fn run(ops: Vec<TestAppOps>) {
                         let error = secondary
                             .session_close(pending_session_id)
                             .expect_err("SessionClose on a failed handshake should fail");
-                        secondary.assert_unknown_session_rejects(
+                        secondary.assert_unknown_session_close_rejects(
                             &error,
                             DdiStatus::FileHandleNoExistingSession,
                         );
@@ -98,7 +98,7 @@ fn run(ops: Vec<TestAppOps>) {
                             let error = result.expect_err(
                                 "SessionClose for a different session ID should be rejected",
                             );
-                            file_handle.assert_unknown_session_rejects(
+                            file_handle.assert_unknown_session_close_rejects(
                                 &error,
                                 DdiStatus::FileHandleSessionIdDoesNotMatch,
                             );
