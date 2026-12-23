@@ -9,17 +9,13 @@
 use core::convert::Infallible;
 
 use open_enum::open_enum;
-use tsra_fw_ddi_mbor::MborDecode;
 use tsra_fw_ddi_mbor::MborDecoder;
-use tsra_fw_ddi_mbor::MborEncode;
-use tsra_fw_ddi_mbor::MborEncodeError;
-use tsra_fw_ddi_mbor::MborEncoder;
-use tsra_fw_ddi_mbor::MborLen;
-use tsra_fw_ddi_mbor::MborLenAccumulator;
 use tsra_fw_ddi_mbor_derive::Ddi;
 use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmResult;
 
+use super::common::DdiTestActionSocCpuId;
+use super::common::impl_open_enum_mbor;
 use super::test_action::decode_payload;
 use crate::ipc::CrashType;
 use crate::ipc::SocCpuId;
@@ -42,66 +38,7 @@ enum DdiTestActionCrashType {
     Hang = 4,
 }
 
-// Open-enum values are encoded as their `u32` discriminants. Implement the
-// firmware MBOR traits locally so the request map can retain typed fields
-// without depending on the host codec or a core-owned test-hook type.
-impl<'a> MborDecode<'a> for DdiTestActionCrashType {
-    fn mbor_decode(
-        decoder: &mut MborDecoder<'a>,
-    ) -> Result<Self, tsra_fw_ddi_mbor::MborDecodeError> {
-        Ok(Self(u32::mbor_decode(decoder)?))
-    }
-}
-
-impl MborEncode for DdiTestActionCrashType {
-    fn mbor_encode(&self, encoder: &mut MborEncoder<'_>) -> Result<(), MborEncodeError> {
-        self.0.mbor_encode(encoder)
-    }
-}
-
-impl MborLen for DdiTestActionCrashType {
-    fn mbor_len(&self, acc: &mut MborLenAccumulator) {
-        self.0.mbor_len(acc);
-    }
-}
-
-/// On-wire target processor, matching the host `DdiTestActionSocCpuId`.
-#[open_enum]
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-#[repr(u32)]
-enum DdiTestActionSocCpuId {
-    /// Admin core.
-    Admin = 0,
-    /// HSM core.
-    Hsm = 1,
-    /// Fast-path core 0.
-    Fp0 = 2,
-    /// Fast-path core 1.
-    Fp1 = 3,
-    /// Fast-path core 2.
-    Fp2 = 4,
-}
-
-// See `DdiTestActionCrashType` for the local codec rationale.
-impl<'a> MborDecode<'a> for DdiTestActionSocCpuId {
-    fn mbor_decode(
-        decoder: &mut MborDecoder<'a>,
-    ) -> Result<Self, tsra_fw_ddi_mbor::MborDecodeError> {
-        Ok(Self(u32::mbor_decode(decoder)?))
-    }
-}
-
-impl MborEncode for DdiTestActionSocCpuId {
-    fn mbor_encode(&self, encoder: &mut MborEncoder<'_>) -> Result<(), MborEncodeError> {
-        self.0.mbor_encode(encoder)
-    }
-}
-
-impl MborLen for DdiTestActionSocCpuId {
-    fn mbor_len(&self, acc: &mut MborLenAccumulator) {
-        self.0.mbor_len(acc);
-    }
-}
+impl_open_enum_mbor!(DdiTestActionCrashType);
 
 /// Wire request for `TestAction::TriggerCrash`.
 ///
