@@ -18,9 +18,8 @@
 //!   lengths, equal halves, and non-cipher usage are rejected.
 //! * HMAC key — the recovered key's kind is `VarLenHmacSha256` and it
 //!   carries no public key; each HMAC class enforces its key-length range.
-//!   (Using the recovered key via `Hmac` to
-//!   compute a MAC is exercised by the HMAC command's own emu tests,
-//!   which build on this command.)
+//!   (Using the recovered key via `Hmac` to compute a MAC is exercised by
+//!   the HMAC command's own emu tests, which build on this command.)
 //! * ECC P-256 — PKCS#8 decode and public-key re-derivation.
 //! * RSA-4096 (CRT and non-CRT) — the largest supported key and the
 //!   tightest on the per-IO DMA budget; exercises the transient-vault
