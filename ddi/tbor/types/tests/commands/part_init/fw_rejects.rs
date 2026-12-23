@@ -16,7 +16,6 @@ use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::encrypt_mach_seed_envelope;
 use tsra_ddi_tbor_test_harness::policy::CborWriter;
-use tsra_ddi_tbor_test_harness::session_guard::SessionGuard;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::TestPolicy;
@@ -26,6 +25,8 @@ use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::ROTATED_CU_PSK;
 use tsra_ddi_tbor_types::PolicyFlags;
 use tsra_ddi_tbor_types::PolicyKey;
+use tsra_ddi_tbor_types::TborPartInfoReq;
+use tsra_ddi_tbor_types::TborPartInfoResp;
 use tsra_ddi_tbor_types::TborPartInitReq;
 use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::PART_POLICY_MAX_LEN;
@@ -39,6 +40,36 @@ use super::known_good_test_policy;
 use super::mach_seed;
 use super::FILLER_POTA_THUMBPRINT;
 use super::FILLER_SATA_THUMBPRINT;
+use crate::commands::common::rotated_co;
+use crate::commands::part_info::PART_STATE_ENABLED;
+use crate::commands::part_info::PART_STATE_INITIALIZING;
+
+#[track_caller]
+fn part_info(ctx: &TestCtx) -> TborPartInfoResp {
+    ctx.tbor(&TborPartInfoReq::new()).expect("read PartInfo")
+}
+
+#[track_caller]
+fn enabled_info(ctx: &TestCtx) -> TborPartInfoResp {
+    let info = part_info(ctx);
+    assert_eq!(info.part_state, PART_STATE_ENABLED, "before PartInit");
+    info
+}
+
+/// Compare the whole response without printing identity data on failure.
+#[track_caller]
+fn assert_unchanged(ctx: &TestCtx, before: &TborPartInfoResp, case: impl std::fmt::Display) {
+    assert!(part_info(ctx) == *before, "PartInfo changed after {case}");
+}
+
+#[track_caller]
+fn assert_initializing(ctx: &TestCtx) {
+    assert_eq!(
+        part_info(ctx).part_state,
+        PART_STATE_INITIALIZING,
+        "after PartInit"
+    );
+}
 
 /// A structurally malformed policy (all zero bytes: a CBOR uint where
 /// the top-level map is expected).
@@ -100,14 +131,12 @@ fn part_init_reject_cu_session() {
 /// A malformed partition policy must be rejected before firmware
 /// applies any partition configuration.
 ///
-/// The rotated CO session is wrapped in [`SessionGuard`] so the session
-/// is closed automatically if an assertion or request unexpectedly
-/// panics.
+/// The guard returned by [`rotated_co`] closes the session even if the test panics.
 #[test(api_rev_at_least(1, 1))]
 fn part_init_reject_bad_policy() {
     let ctx = TestCtx::new();
 
-    let session = SessionGuard::new(&ctx, bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK));
+    let session = rotated_co(&ctx);
 
     let seed = mach_seed();
     let bad_policy = malformed_policy();
@@ -183,11 +212,7 @@ fn part_init_cu_role_gate_precedes_policy_decode() {
     assert_fw_rejects(&err, TborStatus::InvalidPermissions);
 }
 
-/// A policy containing only `0xFF` bytes must fail canonical policy
-/// decoding with `InvalidArg`.
-///
-/// This complements the all-zero policy test and exercises a malformed
-/// policy whose fields decode to their maximum encoded values.
+/// The CBOR break code `0xFF` cannot start a policy map.
 #[test(api_rev_at_least(1, 1))]
 fn part_init_reject_all_ff_policy() {
     let ctx = TestCtx::new();
@@ -221,11 +246,7 @@ fn part_init_reject_zero_policy_version() {
     assert_fw_rejects(&err, TborStatus::InvalidArg);
 }
 
-/// Repeating the same malformed-policy request must return the same
-/// canonical status each time.
-///
-/// This also helps detect accidental state mutation after the first
-/// rejected request.
+/// Repeating the malformed policy must preserve both the status and PartInfo.
 #[test(api_rev_at_least(1, 1))]
 fn part_init_bad_policy_rejection_is_repeatable() {
     let ctx = TestCtx::new();
@@ -233,28 +254,18 @@ fn part_init_bad_policy_rejection_is_repeatable() {
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
     let bad_policy = malformed_policy();
     let seed = mach_seed();
+    let before = enabled_info(&ctx);
 
     for attempt in 1..=2 {
-        let result = ctx.part_init(&session, &seed, &bad_policy);
-
-        let err = match result {
-            Ok(_) => panic!(
-                "malformed PartPolicy unexpectedly succeeded on attempt {}",
-                attempt
-            ),
-            Err(err) => err,
+        let Err(err) = ctx.part_init(&session, &seed, &bad_policy) else {
+            panic!("malformed policy accepted on attempt {attempt}");
         };
-
         assert_fw_rejects(&err, TborStatus::InvalidArg);
+        assert_unchanged(&ctx, &before, format_args!("attempt {attempt}"));
     }
 }
 
-/// A malformed-policy rejection must occur before partition-state
-/// mutation.
-///
-/// After the invalid request is rejected, a valid `PartInit` on the same
-/// rotated CO session must still succeed. If the failed request partially
-/// changed partition state, the valid retry would be rejected.
+/// A bad policy must leave PartInfo unchanged and allow a valid retry.
 #[test(api_rev_at_least(1, 1))]
 fn part_init_bad_policy_does_not_mutate_partition_state() {
     let ctx = TestCtx::new();
@@ -263,15 +274,18 @@ fn part_init_bad_policy_does_not_mutate_partition_state() {
     let bad_policy = malformed_policy();
     let good_policy = known_good_part_policy();
     let seed = mach_seed();
+    let before = enabled_info(&ctx);
 
     let err = ctx
         .part_init(&session, &seed, &bad_policy)
         .expect_err("malformed PartPolicy must be rejected");
 
     assert_fw_rejects(&err, TborStatus::InvalidArg);
+    assert_unchanged(&ctx, &before, "malformed policy");
 
     ctx.part_init(&session, &seed, &good_policy)
         .expect("valid PartInit must succeed after malformed-policy rejection");
+    assert_initializing(&ctx);
 }
 
 /// A valid PartInit request from an authenticated CO session using a
@@ -289,6 +303,7 @@ fn part_init_valid_rotated_co_request_succeeds() {
 
     ctx.part_init(&session, &seed, &policy)
         .expect("valid PartInit from rotated authenticated CO must succeed");
+    assert_initializing(&ctx);
 }
 
 /// A rejection caused by the CU permission gate must not mutate partition state.
@@ -302,12 +317,14 @@ fn part_init_cu_rejection_does_not_mutate_partition_state() {
     let cu_session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
     let policy = known_good_part_policy();
     let seed = mach_seed();
+    let before = enabled_info(&ctx);
 
     let err = ctx
         .part_init(&cu_session, &seed, &policy)
         .expect_err("PartInit from a CU session must be rejected");
 
     assert_fw_rejects(&err, TborStatus::InvalidPermissions);
+    assert_unchanged(&ctx, &before, "CU rejection");
 
     let co_ctx = TestCtx::new_with_path(ctx.path());
     let co_session = bootstrap_rotated_co(&co_ctx, &ROTATED_CO_PSK);
@@ -315,10 +332,11 @@ fn part_init_cu_rejection_does_not_mutate_partition_state() {
     co_ctx
         .part_init(&co_session, &seed, &policy)
         .expect("valid CO PartInit must succeed after CU rejection");
+    assert_initializing(&co_ctx);
 }
 
-/// After successful partition initialization, a second `PartInit` request
-/// must be rejected because the partition's PTA key has already been set.
+/// After PartInit sets the PTA key, a second call must leave the
+/// partition in Initializing with the same metadata.
 ///
 /// The second request reuses the authenticated CO session that performed
 /// the first initialization. Opening a new session with the pre-init
@@ -334,52 +352,44 @@ fn part_init_rejects_second_initialization() {
 
     ctx.part_init(&session, &seed, &policy)
         .expect("first valid PartInit must succeed");
+    let before = part_info(&ctx);
+    assert_eq!(before.part_state, PART_STATE_INITIALIZING);
 
     let err = ctx
         .part_init(&session, &seed, &policy)
-        .expect_err("second PartInit on an initialized partition must be rejected");
+        .expect_err("second PartInit must be rejected");
 
     assert_fw_rejects(&err, TborStatus::PtaKeyAlreadySet);
+    assert_unchanged(&ctx, &before, "second PartInit");
 }
 
-/// Verify that several malformed policy representations are independently
-/// rejected and that no rejection changes partition state.
-///
-/// A separate `TestCtx` is used for each case because the final valid request
-/// initializes that case's partition.
+fn bad_policy_cases() -> [(&'static str, Vec<u8>); 3] {
+    [
+        ("all-zero policy", malformed_policy()),
+        ("all-0xFF policy", all_ff_policy()),
+        ("zero policy version", zero_version_policy()),
+    ]
+}
+
+/// Check each rejection and retry on its own partition.
 #[test(api_rev_at_least(1, 1))]
 fn part_init_policy_rejection_matrix_does_not_mutate_state() {
-    enum BadPolicyCase {
-        AllZero,
-        AllOnes,
-        ZeroVersion,
-    }
-
-    for case in [
-        BadPolicyCase::AllZero,
-        BadPolicyCase::AllOnes,
-        BadPolicyCase::ZeroVersion,
-    ] {
+    for (name, bad_policy) in bad_policy_cases() {
         let ctx = TestCtx::new();
         let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
-
-        let bad_policy = match case {
-            BadPolicyCase::AllZero => malformed_policy(),
-            BadPolicyCase::AllOnes => all_ff_policy(),
-            BadPolicyCase::ZeroVersion => zero_version_policy(),
-        };
-
         let good_policy = known_good_part_policy();
         let seed = mach_seed();
+        let before = enabled_info(&ctx);
 
-        let err = ctx
-            .part_init(&session, &seed, &bad_policy)
-            .expect_err("malformed PartPolicy must be rejected");
-
+        let Err(err) = ctx.part_init(&session, &seed, &bad_policy) else {
+            panic!("PartInit accepted {name}");
+        };
         assert_fw_rejects(&err, TborStatus::InvalidArg);
+        assert_unchanged(&ctx, &before, name);
 
         ctx.part_init(&session, &seed, &good_policy)
             .expect("valid PartInit must succeed after policy rejection");
+        assert_initializing(&ctx);
     }
 }
 
@@ -394,26 +404,20 @@ fn part_init_session_remains_usable_after_policy_rejections() {
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
     let seed = mach_seed();
 
-    let bad_policies = [malformed_policy(), all_ff_policy(), zero_version_policy()];
-
-    for (index, bad_policy) in bad_policies.iter().enumerate() {
-        let result = ctx.part_init(&session, &seed, bad_policy);
-
-        let err = match result {
-            Ok(_) => panic!(
-                "malformed PartPolicy unexpectedly succeeded at index {}",
-                index
-            ),
-            Err(err) => err,
+    let before = enabled_info(&ctx);
+    for (name, bad_policy) in bad_policy_cases() {
+        let Err(err) = ctx.part_init(&session, &seed, &bad_policy) else {
+            panic!("PartInit accepted {name}");
         };
-
         assert_fw_rejects(&err, TborStatus::InvalidArg);
+        assert_unchanged(&ctx, &before, name);
     }
 
     let good_policy = known_good_part_policy();
 
     ctx.part_init(&session, &seed, &good_policy)
         .expect("session must remain usable after policy rejections");
+    assert_initializing(&ctx);
 }
 
 /// A rejection caused by the default-PSK dispatcher gate must not mutate
@@ -434,11 +438,13 @@ fn part_init_default_psk_rejection_does_not_mutate_partition_state() {
     let policy = known_good_part_policy();
     let seed = mach_seed();
 
+    let before = enabled_info(&ctx);
     let err = ctx
         .part_init(default_session.handshake(), &seed, &policy)
         .expect_err("PartInit under default CO PSK must be rejected");
 
     assert_fw_rejects(&err, TborStatus::DefaultPskMustRotate);
+    assert_unchanged(&ctx, &before, "default CO PSK rejection");
 
     default_session
         .close()
@@ -448,6 +454,7 @@ fn part_init_default_psk_rejection_does_not_mutate_partition_state() {
 
     ctx.part_init(&rotated_session, &seed, &policy)
         .expect("valid PartInit must succeed after default-PSK rejection");
+    assert_initializing(&ctx);
 }
 
 /// Multiple rejection classes must not collectively contaminate partition
@@ -472,22 +479,26 @@ fn part_init_multiple_rejections_do_not_mutate_partition_state() {
     let default_co = ctx
         .open_session(CO, SessionSuite::EcdhP384)
         .expect("open default-PSK CO session");
+    let before = enabled_info(&ctx);
     let err = ctx
         .part_init(default_co.handshake(), &seed, &policy)
         .expect_err("PartInit under default CO PSK must be rejected");
 
     assert_fw_rejects(&err, TborStatus::DefaultPskMustRotate);
+    assert_unchanged(&ctx, &before, "default CO PSK rejection");
 
     default_co.close().expect("close default-PSK CO session");
 
     // Second rejection: CU role.
     let cu_session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
+    let before = enabled_info(&ctx);
 
     let err = ctx
         .part_init(&cu_session, &seed, &policy)
         .expect_err("PartInit from CU must be rejected");
 
     assert_fw_rejects(&err, TborStatus::InvalidPermissions);
+    assert_unchanged(&ctx, &before, "CU rejection");
 
     // Open an authorized CO session on a separate handle: the CU session
     // remains live, and each hardware handle permits only one session.
@@ -495,17 +506,20 @@ fn part_init_multiple_rejections_do_not_mutate_partition_state() {
     let co_session = bootstrap_rotated_co(&co_ctx, &ROTATED_CO_PSK);
 
     // Third rejection: malformed policy.
+    let before = enabled_info(&co_ctx);
     let err = co_ctx
         .part_init(&co_session, &seed, &bad_policy)
         .expect_err("malformed PartPolicy must be rejected");
 
     assert_fw_rejects(&err, TborStatus::InvalidArg);
+    assert_unchanged(&co_ctx, &before, "malformed policy");
 
     // None of the preceding rejections may have initialized or otherwise
     // mutated the partition.
     co_ctx
         .part_init(&co_session, &seed, &policy)
         .expect("valid PartInit must succeed after multiple rejected requests");
+    assert_initializing(&co_ctx);
 }
 
 /// A malformed-policy rejection must not modify any caller-owned input
@@ -538,8 +552,8 @@ fn part_init_rejection_does_not_modify_input_buffers() {
         "PartInit rejection modified the caller-owned policy buffer",
     );
 
-    assert_eq!(
-        seed, expected_seed,
+    assert!(
+        seed == expected_seed,
         "PartInit rejection modified the caller-owned seed buffer",
     );
 }
@@ -561,22 +575,18 @@ fn part_init_repeated_policy_rejections_preserve_session_and_state() {
     let good_policy = known_good_part_policy();
     let seed = mach_seed();
 
+    let before = enabled_info(&ctx);
     for attempt in 1..=ATTEMPTS {
-        let result = ctx.part_init(&session, &seed, &bad_policy);
-
-        let err = match result {
-            Ok(_) => panic!(
-                "malformed PartPolicy unexpectedly succeeded on attempt {}",
-                attempt,
-            ),
-            Err(err) => err,
+        let Err(err) = ctx.part_init(&session, &seed, &bad_policy) else {
+            panic!("malformed policy accepted on attempt {attempt}");
         };
-
         assert_fw_rejects(&err, TborStatus::InvalidArg);
+        assert_unchanged(&ctx, &before, format_args!("attempt {attempt}"));
     }
 
     ctx.part_init(&session, &seed, &good_policy)
         .expect("valid PartInit must succeed after repeated policy rejections");
+    assert_initializing(&ctx);
 }
 
 /// A value in a hand-built policy map entry.
@@ -617,17 +627,21 @@ fn minimal_entries() -> Vec<(u64, Val<'static>)> {
     ]
 }
 
-/// [`minimal_entries`] with the entry for `key` replaced by `val`
-/// (inserted in key order if absent).
-fn with_entry(key: PolicyKey, val: Val<'static>) -> Vec<u8> {
-    let mut e = minimal_entries();
-    let k = key as u64;
-    match e.iter().position(|(ek, _)| *ek >= k) {
-        Some(i) if e[i].0 == k => e[i].1 = val,
-        Some(i) => e.insert(i, (k, val)),
-        None => e.push((k, val)),
+/// Replace required fields or insert optional fields in canonical key order.
+fn with_entries(options: &[(PolicyKey, Val<'_>)]) -> Vec<u8> {
+    let mut entries = minimal_entries();
+    for &(key, value) in options {
+        let key = key as u64;
+        match entries.binary_search_by_key(&key, |&(k, _)| k) {
+            Ok(i) => entries[i].1 = value,
+            Err(i) => entries.insert(i, (key, value)),
+        }
     }
-    encode_map(&e)
+    encode_map(&entries)
+}
+
+fn with_entry(key: PolicyKey, val: Val<'_>) -> Vec<u8> {
+    with_entries(&[(key, val)])
 }
 
 /// [`minimal_entries`] without the entry for `key`.
@@ -637,11 +651,8 @@ fn without_entry(key: PolicyKey) -> Vec<u8> {
     encode_map(&e)
 }
 
-/// Every non-canonical or schema-violating policy document must be
-/// rejected by the firmware's strict CBOR decoder with
-/// [`TborStatus::InvalidArg`] — the single status every `PolicyError`
-/// maps to.  All cases share one rotated CO session; rejections never
-/// mutate partition state, which the trailing valid `PartInit` confirms.
+/// Each malformed policy must return `InvalidArg` and preserve PartInfo.
+/// The same CO session must then accept the minimal valid policy.
 #[test(api_rev_at_least(1, 1))]
 fn part_init_rejects_malformed_cbor_policies() {
     let minimal = encode_map(&minimal_entries());
@@ -716,10 +727,16 @@ fn part_init_rejects_malformed_cbor_policies() {
         }),
         ("non-shortest bstr length".into(), {
             let mut w = CborWriter::new();
-            w.map(4).uint(1).uint(1).uint(2);
-            w.raw(&[0x59, 0x00, POLICY_THUMBPRINT_LEN as u8])
-                .raw(&POTA_TP);
-            w.uint(3).bstr(&SATA_TP).uint(7).uint(0);
+            w.map(4)
+                .uint(PolicyKey::Version as u64)
+                .uint(POLICY_VERSION.into())
+                .uint(PolicyKey::PotaSpkiThumbprint as u64);
+            let len = u8::try_from(POLICY_THUMBPRINT_LEN).expect("one-byte thumbprint length");
+            w.raw(&[0x59, 0x00, len]).raw(&POTA_TP);
+            w.uint(PolicyKey::SataSpkiThumbprint as u64)
+                .bstr(&SATA_TP)
+                .uint(PolicyKey::Flags as u64)
+                .uint(0);
             w.finish()
         }),
         ("indefinite-length map".into(), {
@@ -814,11 +831,12 @@ fn part_init_rejects_malformed_cbor_policies() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
     let seed = mach_seed();
+    let before = enabled_info(&ctx);
 
     for (name, bad_policy) in &cases {
-        let err = ctx
-            .part_init(&session, &seed, bad_policy)
-            .expect_err(&format!("malformed policy ({name}) must be rejected"));
+        let Err(err) = ctx.part_init(&session, &seed, bad_policy) else {
+            panic!("PartInit accepted malformed policy ({name})");
+        };
         match err {
             DdiError::TborStatus(status) => assert_eq!(
                 status,
@@ -827,47 +845,53 @@ fn part_init_rejects_malformed_cbor_policies() {
             ),
             other => panic!("malformed policy ({name}): expected FW reject, got {other:?}"),
         }
+        assert_unchanged(&ctx, &before, name);
     }
 
     ctx.part_init(&session, &seed, &minimal)
         .expect("minimal valid policy must be accepted after the rejections");
+    assert_initializing(&ctx);
 }
 
 /// A policy populating every optional field (SAPOTA, backing partition,
 /// all known flags, maximum-length info, DATA) must be accepted.
 #[test(api_rev_at_least(1, 1))]
 fn part_init_accepts_policy_with_all_optional_fields() {
-    let ctx = TestCtx::new();
-    let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
-
+    let backup_tp = [0x44; POLICY_THUMBPRINT_LEN];
+    let data_tp = [0x55; POLICY_THUMBPRINT_LEN];
+    let info = [0xAB; POLICY_INFO_MAX_LEN];
     let policy = TestPolicy::new(POTA_TP, SATA_TP)
         .with_sapota(OTHER_TP)
-        .with_backup_part(BACKUP_ID, [0x44; POLICY_THUMBPRINT_LEN])
+        .with_backup_part(BACKUP_ID, backup_tp)
         .with_flags(PolicyFlags::KNOWN_MASK)
-        .with_info(&[0xAB; POLICY_INFO_MAX_LEN])
-        .with_data([0x55; POLICY_THUMBPRINT_LEN])
+        .with_info(&info)
+        .with_data(data_tp)
         .encode();
-    assert!(policy.len() <= PART_POLICY_MAX_LEN);
-
-    ctx.part_init(&session, &mach_seed(), &policy)
-        .expect("policy with every optional field must be accepted");
+    assert_part_init_accepts_options(
+        &policy,
+        &[
+            (PolicyKey::SapotaSpkiThumbprint, Val::B(&OTHER_TP)),
+            (PolicyKey::BackupPartId, Val::B(&BACKUP_ID)),
+            (PolicyKey::BackupPartSpkiThumbprint, Val::B(&backup_tp)),
+            (PolicyKey::Flags, Val::U(u64::from(PolicyFlags::KNOWN_MASK))),
+            (PolicyKey::Info, Val::B(&info)),
+            (PolicyKey::DataSpkiThumbprint, Val::B(&data_tp)),
+        ],
+    );
 }
 
 /// The minimal policy (only the required keys, no `info`) and a
 /// one-byte `info` must each be accepted.
 #[test(api_rev_at_least(1, 1))]
 fn part_init_accepts_minimal_policy_boundaries() {
-    for policy in [
-        TestPolicy::new(POTA_TP, SATA_TP).encode(),
-        TestPolicy::new(POTA_TP, SATA_TP)
-            .with_info(&[0x01])
-            .encode(),
-    ] {
-        let ctx = TestCtx::new();
-        let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
-        ctx.part_init(&session, &mach_seed(), &policy)
-            .expect("minimal-boundary policy must be accepted");
-    }
+    let minimal = TestPolicy::new(POTA_TP, SATA_TP).with_flags(0).encode();
+    assert_part_init_accepts_options(&minimal, &[]);
+
+    let with_info = TestPolicy::new(POTA_TP, SATA_TP)
+        .with_flags(0)
+        .with_info(&[0x01])
+        .encode();
+    assert_part_init_accepts_options(&with_info, &[(PolicyKey::Info, Val::B(&[0x01]))]);
 }
 
 /// A policy larger than [`PART_POLICY_MAX_LEN`] is refused: the harness
@@ -878,25 +902,219 @@ fn part_init_rejects_oversized_policy() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
     let oversized = vec![0u8; PART_POLICY_MAX_LEN + 1];
+    let seed = mach_seed();
+    let before = enabled_info(&ctx);
 
     let err = ctx
-        .part_init(&session, &mach_seed(), &oversized)
+        .part_init(&session, &seed, &oversized)
         .expect_err("oversized policy must be refused by the harness");
     assert!(
         matches!(err, DdiError::InvalidParameter),
         "expected InvalidParameter, got {err:?}",
     );
+    assert_unchanged(&ctx, &before, "host size rejection");
 
     let req = TborPartInitReq {
         session_id: session.session_id,
-        mach_seed_envelope: encrypt_mach_seed_envelope(&session, &mach_seed())
+        mach_seed_envelope: encrypt_mach_seed_envelope(&session, &seed)
             .expect("seal mach_seed envelope"),
         part_policy: oversized,
     };
     // The host encoder does not enforce `max_len`; the firmware codec
     // rejects the over-long field before the handler runs.
     ctx.expect_fw_reject(&req, TborStatus::TborInvalidFixedLength);
+    assert_unchanged(&ctx, &before, "firmware size rejection");
 
-    ctx.part_init(&session, &mach_seed(), &known_good_part_policy())
-        .expect("valid PartInit must succeed after host-side rejects");
+    ctx.part_init(&session, &seed, &known_good_part_policy())
+        .expect("valid PartInit after host and firmware size rejections");
+    assert_initializing(&ctx);
+}
+
+/// Check the actual bytes submitted to PartInit against a separately built
+/// CBOR map. Each successful initialization needs its own partition.
+#[track_caller]
+fn assert_part_init_accepts_encoding(policy: &[u8], expected: &[u8]) {
+    assert!(
+        policy == expected,
+        "TestPolicy encoding differs from the expected policy map",
+    );
+    assert!(policy.len() <= PART_POLICY_MAX_LEN);
+
+    let ctx = TestCtx::new();
+    let session = rotated_co(&ctx);
+    ctx.part_init(session.handshake(), &mach_seed(), policy)
+        .expect("valid policy must initialize the partition");
+    assert_initializing(&ctx);
+}
+
+/// Compare the builder output with the expected fields in canonical order.
+#[track_caller]
+fn assert_part_init_accepts_options(policy: &[u8], options: &[(PolicyKey, Val<'_>)]) {
+    assert_part_init_accepts_encoding(policy, &with_entries(options));
+}
+
+/// Accept a policy whose only optional field is the SAPOTA thumbprint.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_sapota_only() {
+    let policy = TestPolicy::new(POTA_TP, SATA_TP)
+        .with_flags(0)
+        .with_sapota(OTHER_TP)
+        .encode();
+    assert_part_init_accepts_options(
+        &policy,
+        &[(PolicyKey::SapotaSpkiThumbprint, Val::B(&OTHER_TP))],
+    );
+}
+
+/// Accept a policy whose only optional field is the DATA thumbprint.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_data_only() {
+    let policy = TestPolicy::new(POTA_TP, SATA_TP)
+        .with_flags(0)
+        .with_data(OTHER_TP)
+        .encode();
+    assert_part_init_accepts_options(
+        &policy,
+        &[(PolicyKey::DataSpkiThumbprint, Val::B(&OTHER_TP))],
+    );
+}
+
+/// Accept the backup partition ID and thumbprint together.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_backup_pair_only() {
+    let policy = TestPolicy::new(POTA_TP, SATA_TP)
+        .with_flags(0)
+        .with_backup_part(BACKUP_ID, OTHER_TP)
+        .encode();
+    assert_part_init_accepts_options(
+        &policy,
+        &[
+            (PolicyKey::BackupPartId, Val::B(&BACKUP_ID)),
+            (PolicyKey::BackupPartSpkiThumbprint, Val::B(&OTHER_TP)),
+        ],
+    );
+}
+
+/// Using different thumbprints makes a swap between SAPOTA and DATA visible.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_sapota_and_data_without_backup() {
+    const DATA_TP: [u8; POLICY_THUMBPRINT_LEN] = [0x55; POLICY_THUMBPRINT_LEN];
+    let policy = TestPolicy::new(POTA_TP, SATA_TP)
+        .with_data(DATA_TP)
+        .with_flags(0)
+        .with_sapota(OTHER_TP)
+        .encode();
+    assert_part_init_accepts_options(
+        &policy,
+        &[
+            (PolicyKey::SapotaSpkiThumbprint, Val::B(&OTHER_TP)),
+            (PolicyKey::DataSpkiThumbprint, Val::B(&DATA_TP)),
+        ],
+    );
+}
+
+/// Info is an opaque byte string. Preserve embedded and trailing zeroes
+/// and the DATA field immediately following it.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_binary_info_followed_by_data() {
+    let info = [0x00, 0x80, 0xFF, 0x00, 0x41, 0x00];
+    let policy = TestPolicy::new(POTA_TP, SATA_TP)
+        .with_data(OTHER_TP)
+        .with_info(&info)
+        .with_flags(0)
+        .encode();
+    assert_part_init_accepts_options(
+        &policy,
+        &[
+            (PolicyKey::Info, Val::B(&info)),
+            (PolicyKey::DataSpkiThumbprint, Val::B(&OTHER_TP)),
+        ],
+    );
+}
+
+/// Accept the maximum permitted info length with no other options.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_max_length_info_only() {
+    let info = [0xAB; POLICY_INFO_MAX_LEN];
+    let policy = TestPolicy::new(POTA_TP, SATA_TP)
+        .with_flags(0)
+        .with_info(&info)
+        .encode();
+    assert_part_init_accepts_options(&policy, &[(PolicyKey::Info, Val::B(&info))]);
+}
+
+/// Check the length header independently of the CBOR writer used by both
+/// TestPolicy and encode_map. Info is the last entry in this policy.
+#[track_caller]
+fn assert_part_init_info_header(info: &[u8], header: &[u8]) {
+    let policy = TestPolicy::new(POTA_TP, SATA_TP)
+        .with_flags(0)
+        .with_info(info)
+        .encode();
+    let mut suffix = vec![PolicyKey::Info as u8];
+    suffix.extend_from_slice(header);
+    suffix.extend_from_slice(info);
+    assert!(
+        policy.ends_with(&suffix),
+        "unexpected CBOR byte-string header for {} bytes of info",
+        info.len(),
+    );
+    assert_part_init_accepts_options(&policy, &[(PolicyKey::Info, Val::B(info))]);
+}
+
+/// Encode 23 bytes of info with the largest inline CBOR length.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_23_byte_info_with_inline_length() {
+    assert_part_init_info_header(&[0xAB; 23], &[0x57]);
+}
+
+/// Encode 24 bytes of info with a separate length byte.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_24_byte_info_with_extended_length() {
+    assert_part_init_info_header(&[0xAB; 24], &[0x58, 0x18]);
+}
+
+/// Exercise the six nonempty proper subsets of the three defined flags.
+/// The minimal and all-options tests already cover zero and the full mask.
+#[track_caller]
+fn assert_part_init_accepts_flags(flags: u8) {
+    let policy = TestPolicy::new(POTA_TP, SATA_TP).with_flags(flags).encode();
+    let expected = with_entry(PolicyKey::Flags, Val::U(u64::from(flags)));
+    assert_part_init_accepts_encoding(&policy, &expected);
+}
+
+/// Accept a policy with only flag bit 0 set.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_flag_bit_0_only() {
+    assert_part_init_accepts_flags(0b001);
+}
+
+/// Accept a policy with only flag bit 1 set.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_flag_bit_1_only() {
+    assert_part_init_accepts_flags(0b010);
+}
+
+/// Accept a policy with only flag bit 2 set.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_flag_bit_2_only() {
+    assert_part_init_accepts_flags(0b100);
+}
+
+/// Accept the combination of flag bits 0 and 1.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_flag_bits_0_and_1() {
+    assert_part_init_accepts_flags(0b011);
+}
+
+/// Accept the combination of flag bits 0 and 2.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_flag_bits_0_and_2() {
+    assert_part_init_accepts_flags(0b101);
+}
+
+/// Accept the combination of flag bits 1 and 2.
+#[test(api_rev_at_least(1, 1))]
+fn part_init_accepts_flag_bits_1_and_2() {
+    assert_part_init_accepts_flags(0b110);
 }
