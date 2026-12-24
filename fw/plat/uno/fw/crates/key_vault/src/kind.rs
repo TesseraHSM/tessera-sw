@@ -95,6 +95,18 @@ impl KeyLen {
 /// the HSM runs bulk crypto itself and the vault keeps the AES-256 key.
 pub const BULK_KEY_LEN: u16 = if cfg!(feature = "bulk_crypto") { 2 } else { 32 };
 
+/// Variable-length HMAC bounds from the shared
+/// [`HsmVaultKeyKind::var_hmac_len_range`] table.
+const fn var_hmac(kind: HsmVaultKeyKind) -> KeyLen {
+    match kind.var_hmac_len_range() {
+        Some((min, max)) => KeyLen::Variable {
+            min: min as u16,
+            max: max as u16,
+        },
+        None => KeyLen::Invalid,
+    }
+}
+
 /// Per-kind length table, indexed by `HsmVaultKeyKind` discriminant.
 ///
 /// Mirrors the reference firmware's `raw_key_blob_size()` (fixed kinds)
@@ -145,9 +157,9 @@ static KIND_LEN: [KeyLen; 65] = [
     /* 29 _HmacSha384                  */ KeyLen::Fixed(48),
     /* 30 _HmacSha512                  */ KeyLen::Fixed(64),
     /* 31 MaskingKey                   */ KeyLen::Fixed(80),
-    /* 32 VarLenHmacSha256             */ KeyLen::Variable { min: 32, max: 64 },
-    /* 33 VarLenHmacSha384             */ KeyLen::Variable { min: 48, max: 128 },
-    /* 34 VarLenHmacSha512             */ KeyLen::Variable { min: 64, max: 128 },
+    /* 32 VarLenHmacSha256             */ var_hmac(HsmVaultKeyKind::VarLenHmacSha256),
+    /* 33 VarLenHmacSha384             */ var_hmac(HsmVaultKeyKind::VarLenHmacSha384),
+    /* 34 VarLenHmacSha512             */ var_hmac(HsmVaultKeyKind::VarLenHmacSha512),
     /* 35 SessionExPending           */
     KeyLen::Variable {
         min: 32,

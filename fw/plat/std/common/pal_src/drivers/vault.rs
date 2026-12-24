@@ -255,6 +255,13 @@ impl KeyVault {
         if kind == HsmVaultKeyKind::SessionEx && !session_ex_len_valid(key.len()) {
             return Err(HsmError::InvalidArg);
         }
+        // Variable-length HMAC keys must fall in the shared range, as the Uno
+        // vault enforces.
+        if let Some((min, max)) = kind.var_hmac_len_range() {
+            if !(min..=max).contains(&key.len()) {
+                return Err(HsmError::InvalidArg);
+            }
+        }
 
         let cost = fw_storage_cost(kind, key.len()).ok_or(HsmError::InvalidKeyType)?;
 
@@ -482,6 +489,32 @@ mod tests {
                 attrs
             )
             .is_ok());
+    }
+
+    /// Variable-length HMAC keys are accepted only within each kind's
+    /// `[min, max]` range, matching the Uno vault.
+    #[test]
+    fn create_enforces_var_hmac_len_range() {
+        let mut v = KeyVault::new(1);
+        let attrs = HsmVaultKeyAttrs::new().with_sign(true).with_verify(true);
+        let key: Vec<u8> = (1..=129u8).collect();
+
+        for (kind, min, max) in [
+            (HsmVaultKeyKind::VarLenHmacSha256, 32, 64),
+            (HsmVaultKeyKind::VarLenHmacSha384, 48, 128),
+            (HsmVaultKeyKind::VarLenHmacSha512, 64, 128),
+        ] {
+            for len in [min, max] {
+                assert!(v.create(&key[..len], kind, None, attrs).is_ok());
+            }
+            for len in [1, min - 1, max + 1] {
+                assert_eq!(
+                    v.create(&key[..len], kind, None, attrs),
+                    Err(HsmError::InvalidArg),
+                    "{kind:?} with a {len}-byte key"
+                );
+            }
+        }
     }
 
     fn aes256_attrs() -> HsmVaultKeyAttrs {

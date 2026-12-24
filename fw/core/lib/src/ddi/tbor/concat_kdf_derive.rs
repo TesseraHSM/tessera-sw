@@ -135,27 +135,29 @@ fn resolve_target(key_type: KdfKeyType, key_length: u8) -> HsmResult<KdfTarget> 
 
         KdfKeyType::VarHmac256 => hmac(
             HsmVaultKeyKind::VarLenHmacSha256,
-            var_hmac_len(key_length, 32, 64)?,
+            var_hmac_len(key_length, HsmVaultKeyKind::VarLenHmacSha256)?,
         ),
         KdfKeyType::VarHmac384 => hmac(
             HsmVaultKeyKind::VarLenHmacSha384,
-            var_hmac_len(key_length, 48, 128)?,
+            var_hmac_len(key_length, HsmVaultKeyKind::VarLenHmacSha384)?,
         ),
         KdfKeyType::VarHmac512 => hmac(
             HsmVaultKeyKind::VarLenHmacSha512,
-            var_hmac_len(key_length, 64, 128)?,
+            var_hmac_len(key_length, HsmVaultKeyKind::VarLenHmacSha512)?,
         ),
 
         _ => Err(HsmError::InvalidKeyType),
     }
 }
 
-/// Validate a variable-length HMAC `key_length`.
+/// Validate a variable-length HMAC `key_length` against `kind`'s
+/// [`var_hmac_len_range`](HsmVaultKeyKind::var_hmac_len_range).
 ///
 /// A `0` length is [`HsmError::InvalidKeyType`] (the wire sentinel for "var
 /// HMAC without an explicit length"); an out-of-range length is
 /// [`HsmError::InvalidKeyLength`].
-fn var_hmac_len(key_length: u8, min: usize, max: usize) -> HsmResult<usize> {
+fn var_hmac_len(key_length: u8, kind: HsmVaultKeyKind) -> HsmResult<usize> {
+    let (min, max) = kind.var_hmac_len_range().ok_or(HsmError::InvalidKeyType)?;
     let len = usize::from(key_length);
     if len == 0 {
         return Err(HsmError::InvalidKeyType);
