@@ -455,6 +455,86 @@ fn test_gcm_wrong_tag_fails(session: HsmSession) {
     assert!(result.is_err(), "Decryption should fail with wrong tag");
 }
 
+/// A rejected tag is `AesGcmTagMismatch` on a legacy session, single-shot
+/// and streaming, for a modified tag, ciphertext or AAD. Extended sessions
+/// report `MaskedKeyAuthenticationFailed`: TBOR `AesGcmEncryptDecrypt`
+/// returns one status for a rejected tag and for a masked key that fails
+/// authentication.
+#[session_test]
+fn test_gcm_rejected_tag_error(session: HsmSession) {
+    let expected = if crate::utils::session::api_rev_at_least(1, 1) {
+        HsmError::MaskedKeyAuthenticationFailed
+    } else {
+        HsmError::AesGcmTagMismatch
+    };
+    let iv = test_iv();
+    let aad = Some(b"tag mismatch aad".to_vec());
+    let plaintext = vec![0x3Cu8; 200];
+    let key = aes_gcm_generate_streaming_key(&session);
+    let (ciphertext, tag) =
+        gcm_encrypt(&key, &iv, aad.clone(), &plaintext).expect("Failed to encrypt");
+
+    let mut bad_tag = tag.clone();
+    bad_tag[15] ^= 1;
+    assert_eq!(
+        gcm_decrypt(&key, &iv, &bad_tag, aad.clone(), &ciphertext),
+        Err(expected)
+    );
+    let mut bad_ciphertext = ciphertext.clone();
+    bad_ciphertext[100] ^= 1;
+    assert_eq!(
+        gcm_decrypt(&key, &iv, &tag, aad.clone(), &bad_ciphertext),
+        Err(expected)
+    );
+    assert_eq!(
+        gcm_decrypt(&key, &iv, &tag, Some(b"other aad".to_vec()), &ciphertext),
+        Err(expected)
+    );
+    assert_eq!(
+        gcm_decrypt_streaming(&key, &iv, &bad_tag, aad.clone(), &ciphertext, &[64]),
+        Err(expected)
+    );
+    assert_eq!(
+        gcm_decrypt(&key, &iv, &tag, aad, &ciphertext).expect("Failed to decrypt"),
+        plaintext
+    );
+}
+
+/// On an extended session the padded AAD and the text travel in one
+/// request: `HsmAesGcmAlgo::ex_max_text_len` is the longest text the device
+/// takes, and one byte more is refused before it reaches the device.
+#[session_test(api_rev_at_least(1, 1))]
+fn test_gcm_ex_max_text_len_is_the_device_limit(session: HsmSession) {
+    let iv = test_iv();
+    let key = aes_gcm_generate_key(&session);
+    for aad_len in [0usize, 13, 48] {
+        let aad = (aad_len > 0).then(|| vec![0x5Au8; aad_len]);
+        let max = HsmAesGcmAlgo::ex_max_text_len(aad_len).expect("the AAD fits");
+        let plaintext = vec![0xA5u8; max];
+        let (ciphertext, tag) =
+            gcm_encrypt(&key, &iv, aad.clone(), &plaintext).expect("the longest text encrypts");
+        assert_eq!(
+            gcm_decrypt(&key, &iv, &tag, aad.clone(), &ciphertext)
+                .expect("the longest text decrypts"),
+            plaintext
+        );
+        let longer = vec![0xA5u8; max + 1];
+        assert_eq!(
+            gcm_encrypt(&key, &iv, aad.clone(), &longer).err(),
+            Some(HsmError::InvalidArgument),
+            "aad_len {aad_len}"
+        );
+        let mut longer_ct = ciphertext;
+        longer_ct.push(0);
+        assert_eq!(
+            gcm_decrypt(&key, &iv, &tag, aad, &longer_ct).err(),
+            Some(HsmError::InvalidArgument),
+            "aad_len {aad_len}"
+        );
+    }
+    assert_eq!(HsmAesGcmAlgo::ex_max_text_len(16 * 1024 + 1), None);
+}
+
 /// Verify AES-GCM decrypt fails when incorrect AAD is supplied.
 #[session_test]
 fn test_gcm_wrong_aad_fails(session: HsmSession) {

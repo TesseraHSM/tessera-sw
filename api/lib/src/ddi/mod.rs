@@ -12,11 +12,14 @@ mod darc_tmk_import;
 mod descriptor_utils;
 mod dev;
 mod ecc;
+mod hash;
 mod hkdf;
 mod hmac;
 mod kbkdf;
 mod key;
 mod masked_key;
+mod mldsa;
+mod mlkem;
 mod part_policy;
 mod partition;
 mod partition_ex;
@@ -45,11 +48,14 @@ pub(crate) use darc_tmk_import::*;
 pub(crate) use descriptor_utils::*;
 pub(crate) use dev::*;
 pub(crate) use ecc::*;
+pub(crate) use hash::*;
 pub(crate) use hkdf::*;
 pub(crate) use hmac::*;
 pub(crate) use kbkdf::*;
 pub(crate) use key::*;
 pub(crate) use masked_key::*;
+pub(crate) use mldsa::*;
+pub(crate) use mlkem::*;
 pub use part_policy::PartPolicyBuilder;
 pub use part_policy::PolicyKeyFormat;
 pub use part_policy::policy_key_thumbprint;
@@ -86,6 +92,8 @@ pub use tsra_ddi_tbor_types::EVIDENCE_CHAIN_MAX_CERTS;
 pub use tsra_ddi_tbor_types::KEX_PUB_KEY_LEN;
 /// Size, in bytes, of the `part_final` `local_mk_backup` envelope.
 pub use tsra_ddi_tbor_types::LOCAL_MK_BACKUP_LEN;
+/// Length, in bytes, of the `part_init` machine seed (`mach_seed`).
+pub use tsra_ddi_tbor_types::MACH_SEED_LEN;
 /// Wire length of the masked DARC key-exchange private key.
 pub use tsra_ddi_tbor_types::MASKED_KEX_KEY_LEN;
 /// Exact length of the local (masked) security-domain backup.

@@ -264,6 +264,8 @@ impl HsmSession {
     ///
     /// Seals `mach_seed` under the session `param_key` and ships it
     /// alongside `part_policy` (the partition policy CBOR document).
+    /// `mach_seed` must be [`MACH_SEED_LEN`] bytes, otherwise
+    /// [`HsmError::InvalidArgument`] is returned.
     /// Only valid on a V2 session; a V1 session returns
     /// [`HsmError::InvalidSession`].
     pub fn part_init_ex(

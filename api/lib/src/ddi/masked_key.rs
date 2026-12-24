@@ -242,6 +242,18 @@ struct HsmMaskedKeyMetadata {
     curve: Option<HsmEccCurve>,
 }
 
+/// Metadata of a TBOR masked ML-DSA or ML-KEM private key.
+pub(crate) struct HsmPqcMaskedKeyInfo {
+    /// The `HsmVaultKeyKind` discriminant (the parameter set's seed kind).
+    pub(crate) kind: u8,
+    /// The TBOR `KeyScope` discriminant.
+    pub(crate) scope: u8,
+    pub(crate) can_sign: bool,
+    pub(crate) can_derive: bool,
+    /// Plaintext length: the seed followed by the expanded key.
+    pub(crate) payload_len: usize,
+}
+
 /// HSM masked key operations.
 pub(crate) struct HsmMaskedKey;
 
@@ -363,6 +375,26 @@ impl HsmMaskedKey {
     /// is rejected with [`HsmError::MaskedKeyDecodeFailed`] rather than
     /// panicking.
     fn parse_tbor_metadata(masked_key: &[u8]) -> HsmResult<HsmMaskedKeyMetadata> {
+        let (metadata, payload_len) = Self::tbor_envelope(masked_key)?;
+        let tbor_kind = TborMaskedKeyKind::try_from(metadata.key_kind)?;
+        let (kind, bits, curve) = tbor_kind.key_metadata();
+        if !tbor_kind.payload_len_valid(bits, payload_len) {
+            return Err(HsmError::MaskedKeyDecodeFailed);
+        }
+
+        Ok(HsmMaskedKeyMetadata {
+            attrs: metadata.attrs(),
+            label: metadata.label()?,
+            kind,
+            bits,
+            curve,
+        })
+    }
+
+    /// Validates a TBOR masked-key envelope and its authenticated metadata,
+    /// and returns the metadata with the payload length less its declared
+    /// padding. Every device-supplied length is bounds-checked.
+    fn tbor_envelope(masked_key: &[u8]) -> HsmResult<(&TborMaskedKeyMetadata, usize)> {
         let envelope =
             aead_envelope::inspect(masked_key).map_err(|_| HsmError::MaskedKeyDecodeFailed)?;
         if !matches!(envelope.alg, aead_envelope::AeadAlg::AesGcm256)
@@ -375,24 +407,29 @@ impl HsmMaskedKey {
         let metadata = TborMaskedKeyMetadata::ref_from_bytes(envelope.aad)
             .map_err(|_| HsmError::MaskedKeyDecodeFailed)?;
         metadata.validate()?;
-
-        let tbor_kind = TborMaskedKeyKind::try_from(metadata.key_kind)?;
-        let (kind, bits, curve) = tbor_kind.key_metadata();
         let payload_len = envelope
             .payload
             .len()
             .checked_sub(usize::from(metadata.data_pad_len))
             .ok_or(HsmError::MaskedKeyDecodeFailed)?;
-        if !tbor_kind.payload_len_valid(bits, payload_len) {
-            return Err(HsmError::MaskedKeyDecodeFailed);
-        }
+        Ok((metadata, payload_len))
+    }
 
-        Ok(HsmMaskedKeyMetadata {
-            attrs: metadata.attrs(),
-            label: metadata.label()?,
-            kind,
-            bits,
-            curve,
+    /// Inspects a TBOR masked post-quantum private key, which no
+    /// [`HsmKeyKind`] describes: the ML-DSA and ML-KEM algorithms take
+    /// caller-held masked keys directly and check the kind and payload
+    /// length against their parameter sets. Validates framing and metadata
+    /// only; the device authenticates the blob on use.
+    pub(crate) fn pqc_info(masked_key: &[u8]) -> HsmResult<HsmPqcMaskedKeyInfo> {
+        let (metadata, payload_len) = Self::tbor_envelope(masked_key)?;
+        let attrs = metadata.attrs();
+        Ok(HsmPqcMaskedKeyInfo {
+            kind: metadata.key_kind,
+            scope: ((metadata.usage_flags.get() >> TBOR_KEY_SCOPE_SHIFT) & TBOR_KEY_SCOPE_MASK)
+                as u8,
+            can_sign: attrs.contains(HsmMaskedKeyAttributes::SIGN),
+            can_derive: attrs.contains(HsmMaskedKeyAttributes::DERIVE),
+            payload_len,
         })
     }
 

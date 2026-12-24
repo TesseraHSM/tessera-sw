@@ -70,5 +70,32 @@
 |            | Encrypted session responses are bound to their request IV     |
 |            | using implicit 32-byte AAD; SDK and firmware must be updated   |
 |            | together. Out-of-order completions remain supported.           |
+|            | Rust SDK (`tsra_api`) only, no C binding yet:                    |
+|            | `HsmDeviceHashAlgo` hashes on the device (MBOR `ShaDigest` on a  |
+|            | legacy session, at most 1024 bytes; TBOR `Hash` on an extended   |
+|            | session, at most 3072 bytes, also SHAKE128/256). The C           |
+|            | `tsra_crypt_digest` and `HsmHashAlgo` still hash on the host     |
+|            | Rust SDK only: `HsmRsaDeviceHashSignAlgo` signs a message (at    |
+|            | most 8192 bytes) that the device hashes (SHA-256/384/512) and    |
+|            | encodes (PKCS#1 v1.5, or PSS with a device-drawn salt) on an     |
+|            | extended session (TBOR `RsaSign`); `HsmRsaHashSignAlgo` and      |
+|            | `HsmRsaSignAlgo` are unchanged (host-side hashing and padding)   |
+|            | Rust SDK only: ML-DSA and ML-KEM with caller-held masked keys    |
+|            | (`HsmMlDsaAlgo`, `HsmMlKemAlgo`, extended sessions);             |
+|            | `HsmMlDsaAlgo::mu`, `prehash_mu` and `internal_mu` compute the   |
+|            | ML-DSA message representative on the device (pure ML-DSA with a  |
+|            | context, HashML-DSA with SHA-256/384/512 or SHAKE128/256, and    |
+|            | the internal interface; `M'` of at most 3008 bytes) for          |
+|            | `HsmMlDsaAlgo::verify` under a caller-supplied public key        |
+|            | Added `TSRA_STATUS_AES_GCM_TAG_MISMATCH` (`HsmError::            |
+|            | AesGcmTagMismatch`): AES-GCM decryption with a rejected tag on   |
+|            | a `tsra_sess_open` session (previously                           |
+|            | `TSRA_STATUS_DDI_CMD_FAILURE`); extended sessions still report   |
+|            | `TSRA_STATUS_MASKED_KEY_AUTHENTICATION_FAILED`                   |
+|            | Rust SDK only: `MACH_SEED_LEN`, the length of the                |
+|            | `part_init_ex` machine seed, and `HsmAesGcmAlgo::                |
+|            | ex_max_text_len`, the longest text of one AES-GCM operation on   |
+|            | an extended session next to a given AAD length (one request      |
+|            | carries the padded AAD and the text, at most 16 KiB)             |
 
 \pagebreak
