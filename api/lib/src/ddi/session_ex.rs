@@ -496,6 +496,9 @@ pub(crate) fn psk_change(
 /// A dedicated renegotiation response permits plaintext stale-slot cleanup;
 /// authentication failures never trigger that fallback.
 ///
+/// Whatever the outcome, the session's transport keys are dropped and the
+/// slot is flushed, so a Duo driver releases the handle's session ownership.
+///
 /// # Arguments
 ///
 /// * `partition` - The HSM partition handle.
@@ -505,7 +508,8 @@ pub(crate) fn psk_change(
 ///
 /// # Errors
 ///
-/// Propagates DDI failures from the round-trip.
+/// Propagates the close's DDI failure or, if the close succeeded, the
+/// flush's.
 pub(crate) fn close_session_ex(
     partition: &HsmPartition,
     rev: HsmApiRev,
@@ -530,9 +534,10 @@ pub(crate) fn close_session_ex(
     } else {
         result
     };
-    if dev.remove_session_transport(session_id) && result.is_err() {
-        // Release the slot of an encrypted session the close left open.
-        let _ = dev.flush_session(session_id);
-    }
-    result
+    // The session handle is being dropped, so nothing can retry a failed
+    // close: release the transport keys and the slot either way, keeping
+    // the close error if there was one.
+    dev.remove_session_transport(session_id);
+    let flushed = dev.flush_session(session_id).map_err(HsmError::from);
+    result.and(flushed)
 }

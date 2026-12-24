@@ -1037,8 +1037,8 @@ impl DdiNixDev {
         let result = submit(&mut cmd);
         self.map_ioctl_status_tbor(cmd.generic.out_data.ioctl_status)?;
         result.map_err(DdiError::NixError)?;
-        if cmd.generic.out_data.status != 0 {
-            return Err(DdiError::DdiError(cmd.generic.out_data.status));
+        if let Some(error) = DdiError::from_tbor_completion_status(cmd.generic.out_data.status) {
+            return Err(error);
         }
         if cmd.transport.error != 0 || cmd.generic.out_data.byte_count as usize > response.len() {
             return Err(DdiError::InvalidParameter);

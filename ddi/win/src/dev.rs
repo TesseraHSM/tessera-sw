@@ -1033,8 +1033,8 @@ impl DdiWinDev {
         if output.generic.ioctl_status != 0 {
             return Err(DdiError::WinError(output.generic.ioctl_status));
         }
-        if output.generic.status != 0 {
-            return Err(DdiError::DdiError(output.generic.status));
+        if let Some(error) = DdiError::from_tbor_completion_status(output.generic.status) {
+            return Err(error);
         }
         // Software rejections can return only the generic prefix, never a seal.
         if returned != mem::size_of::<TborSecureIoctlOutData>() {
