@@ -95,6 +95,8 @@ pub struct DecodedKey<'p> {
 /// - [`HsmError::InvalidArg`](tsra_fw_hsm_pal_traits::HsmError::InvalidArg)
 ///   — the AES key is not 16 / 24 / 32 B, the AES-XTS key is not 64 B
 ///   or has equal halves, or the RSA / ECC DER fails to parse.
+/// - [`HsmError::InvalidKeyLength`](tsra_fw_hsm_pal_traits::HsmError::InvalidKeyLength)
+///   — the HMAC key is outside its SHA variant's length range.
 /// - Propagated PAL conversion / public-key derivation failures, including
 ///   a key that the PAL's key assurance rejects.
 pub async fn decode<'p, P: HsmPal>(

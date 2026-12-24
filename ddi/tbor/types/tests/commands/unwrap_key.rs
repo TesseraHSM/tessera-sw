@@ -17,9 +17,9 @@
 //! * AES-XTS key — a 64-byte `K1 ‖ K2` imports as `AesXts512`; wrong
 //!   lengths, equal halves, and non-cipher usage are rejected.
 //! * HMAC key — the recovered key's kind is `VarLenHmacSha256` and it
-//!   carries no public key.  (Using the recovered key via `Hmac` to
-//!   compute a MAC is exercised by the HMAC command's own emu tests,
-//!   which build on this command.)
+//!   carries no public key; each HMAC class enforces its key-length range.
+//!   (Using the recovered key via `Hmac` to compute a MAC is exercised by
+//!   the HMAC command's own emu tests, which build on this command.)
 //! * ECC P-256 — PKCS#8 decode and public-key re-derivation.
 //! * RSA-4096 (CRT and non-CRT) — the largest supported key and the
 //!   tightest on the per-IO DMA budget; exercises the transient-vault
@@ -366,6 +366,70 @@ fn unwrap_key_hmac() {
         resp.masked_key.iter().any(|&b| b != 0),
         "masked HMAC key must not be all-zero",
     );
+}
+
+/// Every HMAC class accepts its exact `[min, max]` key-length bounds and
+/// rejects lengths just outside them, on every platform.
+#[test(api_rev_at_least(1, 1))]
+fn unwrap_key_hmac_key_length_bounds() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let usage = KEY_USAGE_SIGN | KEY_USAGE_VERIFY;
+    let key: Vec<u8> = (1..=129u8).collect();
+
+    for (class, min, max) in [
+        (KEY_CLASS_HMAC_SHA256, 32, 64),
+        (KEY_CLASS_HMAC_SHA384, 48, 128),
+        (KEY_CLASS_HMAC_SHA512, 64, 128),
+    ] {
+        for len in [min, max] {
+            unwrap(&ctx, sid, class, &key[..len]);
+        }
+        for len in [1, min - 1, max + 1] {
+            let req = unwrap_req(&ctx, sid, class, usage, &key[..len]);
+            ctx.expect_fw_reject(&req, TborStatus::InvalidKeyLength);
+        }
+    }
+}
+
+/// The requests reported in issue #272: a 1-byte HMAC-SHA-384 key (session
+/// scope, OAEP SHA-1) and a 31-byte HMAC-SHA-512 key (invalid scope `0`,
+/// OAEP SHA-384) are both rejected for their length, before the scope is
+/// checked.
+#[test(api_rev_at_least(1, 1))]
+fn unwrap_key_hmac_length_checked_before_scope() {
+    let ctx = TestCtx::new();
+    let sid = finalized_co_session(&ctx).session_id;
+    let hsm_pub = get_unwrapping_key(&ctx, sid);
+    let key: Vec<u8> = (1..=31u8).collect();
+
+    for (class, len, scope, hash_algo, oaep) in [
+        (
+            KEY_CLASS_HMAC_SHA384,
+            1,
+            SCOPE_SESSION,
+            HASH_ALGO_SHA1,
+            HashAlgo::sha1(),
+        ),
+        (
+            KEY_CLASS_HMAC_SHA512,
+            31,
+            0,
+            HASH_ALGO_SHA384,
+            HashAlgo::sha384(),
+        ),
+    ] {
+        let req = TborUnwrapKeyReq {
+            session_id: sid,
+            scope,
+            key_class: class,
+            key_usage: KEY_USAGE_SIGN | KEY_USAGE_VERIFY,
+            oaep_hash_algo: hash_algo,
+            wrapped_blob: rsa_aes_wrap(&hsm_pub, &key[..len], oaep),
+            key_label: Vec::new(),
+        };
+        ctx.expect_fw_reject(&req, TborStatus::InvalidKeyLength);
+    }
 }
 
 #[test(api_rev_at_least(1, 1))]

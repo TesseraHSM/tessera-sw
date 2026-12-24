@@ -119,27 +119,29 @@ pub(crate) fn resolve_target(key_type: DdiKeyType, key_len: Option<u8>) -> HsmRe
 
         DdiKeyType::VarHmac256 => hmac(
             HsmVaultKeyKind::VarLenHmacSha256,
-            var_hmac_len(key_len, 32, 64)?,
+            var_hmac_len(key_len, HsmVaultKeyKind::VarLenHmacSha256)?,
         ),
         DdiKeyType::VarHmac384 => hmac(
             HsmVaultKeyKind::VarLenHmacSha384,
-            var_hmac_len(key_len, 48, 128)?,
+            var_hmac_len(key_len, HsmVaultKeyKind::VarLenHmacSha384)?,
         ),
         DdiKeyType::VarHmac512 => hmac(
             HsmVaultKeyKind::VarLenHmacSha512,
-            var_hmac_len(key_len, 64, 128)?,
+            var_hmac_len(key_len, HsmVaultKeyKind::VarLenHmacSha512)?,
         ),
 
         _ => Err(HsmError::InvalidKeyType),
     }
 }
 
-/// Validate a variable-length HMAC `key_length`.
+/// Validate a variable-length HMAC `key_length` against `kind`'s
+/// [`var_hmac_len_range`](HsmVaultKeyKind::var_hmac_len_range).
 ///
 /// A missing length is [`HsmError::InvalidKeyType`] (the reference
 /// firmware's sentinel for "var-len HMAC without an explicit
 /// length"); an out-of-range length is [`HsmError::InvalidKeyLength`].
-fn var_hmac_len(key_len: Option<u8>, min: usize, max: usize) -> HsmResult<usize> {
+fn var_hmac_len(key_len: Option<u8>, kind: HsmVaultKeyKind) -> HsmResult<usize> {
+    let (min, max) = kind.var_hmac_len_range().ok_or(HsmError::InvalidKeyType)?;
     let len = usize::from(key_len.ok_or(HsmError::InvalidKeyType)?);
     if len < min || len > max {
         return Err(HsmError::InvalidKeyLength);

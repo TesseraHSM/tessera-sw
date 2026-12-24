@@ -152,6 +152,11 @@ Both SIGN and VERIFY must be true. ENCRYPT, DECRYPT, DERIVE, WRAP, and UNWRAP
 must be false, and ECC_CURVE must be absent. Unsupported sizes or usage
 properties return `TSRA_STATUS_INVALID_KEY_PROPS`.
 
+The raw key must be exactly the length in the table above. If its length is
+outside the device's range for the KIND (32–64 bytes for HMAC-SHA-256,
+48–128 bytes for HMAC-SHA-384, 64–128 bytes for HMAC-SHA-512), the device
+rejects it and `TSRA_STATUS_INVALID_KEY_SIZE` is returned.
+
 The wrapped plaintext is the raw HMAC key, not an ASN.1 structure. Use
 `TSRA_ALGO_ID_RSA_AES_KEY_WRAP` to unwrap the RSA-OAEP-wrapped AES key followed
 by the AES-KWP-wrapped HMAC key material. The resulting handle supports
