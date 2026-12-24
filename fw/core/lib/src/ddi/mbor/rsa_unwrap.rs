@@ -252,7 +252,7 @@ pub(crate) async fn rsa_unwrap<'p, P: HsmPal>(
                         HsmVaultPct::None,
                     )
                     .await?;
-                undo.push_vault_create(key_id)?;
+                super::push_created_key(pal, io, undo, key_id).await?;
 
                 Ok((key_id, vault_kind))
             },

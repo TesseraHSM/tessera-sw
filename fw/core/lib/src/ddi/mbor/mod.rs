@@ -308,6 +308,25 @@ pub(crate) async fn sign_p384_in_slot<P: HsmPal>(
     .map(|_| ())
 }
 
+/// Record the undo for key `id`, which this command has just created.
+///
+/// If the undo log cannot take the entry, the key is deleted (best
+/// effort) before the error is returned, so a failed command never
+/// leaves a key behind without its inverse.  Bulk keys are deleted
+/// through the same vault path.
+pub(crate) async fn push_created_key<P: HsmPal>(
+    pal: &P,
+    io: &P::Io,
+    undo: &mut UndoLog<'_>,
+    id: HsmKeyId,
+) -> HsmResult<()> {
+    if let Err(e) = undo.push_vault_create(id) {
+        let _ = pal.vault_key_delete(io, id).await;
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// Encode a DDI error response into `smem`.
 ///
 /// Writes `DdiRespHdr { op, status } + DdiErrResp {}` and returns the

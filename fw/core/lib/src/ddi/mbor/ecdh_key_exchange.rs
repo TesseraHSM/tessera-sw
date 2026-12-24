@@ -96,7 +96,7 @@ pub(crate) async fn ecdh_key_exchange<'p, P: HsmPal>(
                 HsmVaultPct::None,
             )
             .await?;
-        undo.push_vault_create(key_id)?;
+        super::push_created_key(pal, io, undo, key_id).await?;
         let key_id: u16 = key_id.into();
 
         // Envelope the derived shared secret into the host's re-import blob.

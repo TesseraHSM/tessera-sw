@@ -80,9 +80,7 @@ pub(crate) async fn ecc_generate_key_pair<'p, P: HsmPal>(
             HsmVaultPct::None,
         )
         .await?;
-    // The dispatcher preallocates one empty entry before invoking this
-    // handler, so the inverse fits without a fallible allocation here.
-    undo.push_vault_create(private_key_id)?;
+    super::push_created_key(pal, io, undo, private_key_id).await?;
     let private_key_id: u16 = private_key_id.into();
 
     // Build the host's re-import blob.  ECC envelopes the private-key

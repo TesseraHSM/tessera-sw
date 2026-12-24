@@ -54,6 +54,6 @@ pub(crate) async fn commit_key<P: HsmPal>(
             .await?;
         (handle, None)
     };
-    undo.push_vault_create(result.0)?;
+    super::push_created_key(pal, io, undo, result.0).await?;
     Ok(result)
 }

@@ -174,7 +174,7 @@ pub(crate) async fn unmask_key<'p, P: HsmPal>(
                             HsmVaultPct::None,
                         )
                         .await?;
-                    undo.push_vault_create(created)?;
+                    super::push_created_key(pal, io, undo, created).await?;
                     Ok(created)
                 })
                 .await?;
