@@ -354,7 +354,7 @@ impl UnoHsmPal {
             HsmVaultKeyKind::AesGcmBulk256,
             HsmVaultKeyKind::AesGcmBulk256Unapproved,
         ];
-        let (key, kind) = bulk_vault_key(io, gcm.key_id, host.session_id, GCM)?;
+        let (key, kind, _) = bulk_vault_key(io, gcm.key_id, host.session_id, GCM)?;
         let (mut s, key_slot) = Scratch::gcm(io)?;
         let key = snapshot(key_slot, key)?;
         let g = self
@@ -407,8 +407,9 @@ impl UnoHsmPal {
         cqe: &mut BulkCqe,
     ) -> HsmResult<()> {
         const XTS: &[HsmVaultKeyKind] = &[HsmVaultKeyKind::AesXtsBulk256];
-        let (key1, kind) = bulk_vault_key(io, xts.key_id1, host.session_id, XTS)?;
-        let (key2, _) = bulk_vault_key(io, xts.key_id2, host.session_id, XTS)?;
+        let (key1, kind, scope1) = bulk_vault_key(io, xts.key_id1, host.session_id, XTS)?;
+        let (key2, _, scope2) = bulk_vault_key(io, xts.key_id2, host.session_id, XTS)?;
+        XtsParams::validate_key_scopes(scope1, scope2)?;
         let [slot1, slot2] = scratch_views(io, [(KEY, 2), (0, 2)])?;
         let key1 = snapshot(slot1, key1)?;
         let key2 = snapshot(slot2, key2)?;
