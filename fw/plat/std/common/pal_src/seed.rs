@@ -9,6 +9,8 @@
 //! reference firmware so derived masking keys are bit-compatible with
 //! persisted `Masked_BK_BOOT` blobs across the emulator and real
 //! hardware.
+//!
+//! The UDS belongs to the PAL instance, independently of the BKS rows.
 
 use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmResult;
@@ -49,16 +51,6 @@ const STD_FW_SEED48: [u8; 48] = [
     0xe5, 0x73, 0x98, 0x75, 0xb4, 0x0d, 0xa1, 0x24, 0x08, 0x36, 0x70, 0xa7, 0x65, 0xa1, 0x36, 0x7d,
 ];
 
-/// Unique Device Secret — the device-global root secret.  The std PAL
-/// has no fused per-device secret, so a fixed device constant stands
-/// in.  Per-partition material is derived from this with
-/// partition-distinguishing KBKDF context, so a single device-wide
-/// value is correct.
-const STD_UDS: [u8; 32] = [
-    0x55, 0x44, 0x53, 0x00, 0x9b, 0x4e, 0x4e, 0xb7, 0xad, 0xab, 0xdc, 0xd6, 0xb4, 0xd5, 0x07, 0xeb,
-    0x68, 0xeb, 0x26, 0x99, 0x2a, 0xbb, 0xca, 0xb5, 0x5c, 0xfb, 0x77, 0x3b, 0xc4, 0xd0, 0xa8, 0x8c,
-];
-
 impl HsmSeedStore for StdHsmPal {
     fn mfgr_svn(&self) -> u64 {
         STD_SVN
@@ -96,8 +88,8 @@ impl HsmSeedStore for StdHsmPal {
         &STD_FW_SEED48
     }
 
-    fn uds(&self) -> &[u8] {
-        &STD_UDS
+    fn uds(&self) -> HsmResult<&[u8]> {
+        Ok(self.uds.as_bytes())
     }
 }
 

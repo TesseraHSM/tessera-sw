@@ -1,7 +1,9 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! GSRAM-backed BKS table accessor for the Uno platform.
+//! GSRAM-backed seed table accessors for the Uno platform.
+//!
+//! [`UdsStore`] reads the device-rooted UDS seed from the separate HSM seed table.
 //!
 //! The BKS table is device-global root-of-trust seed material populated
 //! by the secure platform (SP) into a fixed GSRAM region (mirroring the
@@ -24,7 +26,9 @@
 #![allow(unsafe_code)]
 
 mod bks_store;
+mod uds_store;
 
 pub use bks_store::BksStore;
 pub use bks_store::BK_SEED_LEN;
 pub use bks_store::NUM_BKS_ENTRIES;
+pub use uds_store::UdsStore;

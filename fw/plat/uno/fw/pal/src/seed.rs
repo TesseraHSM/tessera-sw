@@ -5,6 +5,7 @@
 //!
 //! Device-global BKS seed material is read from the GSRAM BKS table via
 //! the [`BksStore`](tsra_fw_uno_drivers_bks_store::BksStore) driver.
+//! The UDS is read from the SP-published HSM seed table via [`UdsStore`].
 //! Only one device-owner lineage (BKS2) is supported, so
 //! [`dev_owner_svn`](HsmSeedStore::dev_owner_svn) is always `0` and
 //! [`dev_owner_seed`](HsmSeedStore::dev_owner_seed) accepts only selector `0`.
@@ -13,6 +14,7 @@ use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_hsm_pal_traits::HsmSeedStore;
 use tsra_fw_uno_drivers_bks_store::BksStore;
+use tsra_fw_uno_drivers_bks_store::UdsStore;
 
 use crate::UnoHsmPal;
 
@@ -28,16 +30,6 @@ const FW_SEED: [u8; 48] = [
     0x5f, 0xb0, 0x8b, 0x84, 0xb2, 0x8c, 0x54, 0xc5, 0x73, 0x5c, 0x73, 0x07, 0x96, 0x99, 0xc0, 0xd0,
     0xe6, 0x11, 0x84, 0x8f, 0x65, 0xa1, 0xa5, 0x8e, 0x75, 0x72, 0x43, 0x59, 0x9e, 0x99, 0x2c, 0x88,
     0xe5, 0x73, 0x98, 0x75, 0xb4, 0x0d, 0xa1, 0x24, 0x08, 0x36, 0x70, 0xa7, 0x65, 0xa1, 0x36, 0x7d,
-];
-
-/// Unique Device Secret — the device-global root secret.  On real
-/// hardware this is a fused per-device secret; the emulator has no
-/// fuses, so a fixed device constant stands in.  Per-partition material
-/// is derived from this with partition-distinguishing KBKDF context, so
-/// a single device-wide value is correct.
-const UDS: [u8; 32] = [
-    0x55, 0x44, 0x53, 0x00, 0x9b, 0x4e, 0x4e, 0xb7, 0xad, 0xab, 0xdc, 0xd6, 0xb4, 0xd5, 0x07, 0xeb,
-    0x68, 0xeb, 0x26, 0x99, 0x2a, 0xbb, 0xca, 0xb5, 0x5c, 0xfb, 0x77, 0x3b, 0xc4, 0xd0, 0xa8, 0x8c,
 ];
 
 impl HsmSeedStore for UnoHsmPal {
@@ -83,7 +75,7 @@ impl HsmSeedStore for UnoHsmPal {
     }
 
     /// Unique Device Secret (device-global root).
-    fn uds(&self) -> &[u8] {
-        &UDS
+    fn uds(&self) -> HsmResult<&[u8]> {
+        UdsStore::uds()
     }
 }

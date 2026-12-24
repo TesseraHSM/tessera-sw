@@ -270,7 +270,7 @@ pub const fn part_id_prop_id() -> HsmPartPropId {
     HsmPartPropId::PART_ID
 }
 
-/// Unique Device Secret (32 B).  **Sensitive.**
+/// Device-rooted UDS seed (48 B).  **Sensitive.**
 ///
 /// Device-global (not per-partition); served by
 /// [`HsmSeedStore::uds`](tsra_fw_hsm_pal_traits::HsmSeedStore::uds).
@@ -278,7 +278,7 @@ pub const fn part_id_prop_id() -> HsmPartPropId {
 /// partition-bound derivations (the partition-distinguishing inputs are
 /// the KBKDF context); the returned borrow must not be logged or copied
 /// outside crypto primitives.
-pub fn part_uds(pal: &impl HsmSeedStore) -> &[u8] {
+pub fn part_uds(pal: &impl HsmSeedStore) -> HsmResult<&[u8]> {
     pal.uds()
 }
 
