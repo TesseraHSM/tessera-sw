@@ -270,7 +270,7 @@ fn expected(
     scenario: u8,
     authentic: bool,
 ) -> Expected {
-    if tsra_ddi::sock_selected() && req.data_len != 0 && buffers.iter().any(Vec::is_empty) {
+    if req.data_len != 0 && buffers.iter().any(Vec::is_empty) {
         return Expected::InvalidParameter;
     }
     let reject = Expected::Status;
