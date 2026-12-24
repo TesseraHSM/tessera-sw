@@ -7,6 +7,9 @@
 //! 'Unified GSRAM address map (2 MiB at 0x6100_0000).'
 
 pub const IO_GSRAM_BASE: u32 = 0x61000000;
+pub const LOGGER_LOCK_OFFSET: u32 = 0x1000;
+pub const ADMIN_RES_TABLE_CRC_OFFSET: u32 = 0x1108;
+pub const NEGATIVE_SELF_TEST_OFFSET: u32 = 0x110C;
 pub const FIPS_PROVISIONED_KEYS_FLAG_OFFSET: u32 = 0x135C;
 pub const BOOT_STATUS_OFFSET: u32 = 0x7000;
 pub const IPC_ADMIN_HSM_RX_PI_OFFSET: u32 = 0x7004;
@@ -17,7 +20,11 @@ pub const IPC_HSM_ADMIN_TX_CI_OFFSET: u32 = 0x7EA4;
 pub const IPC_HSM_ADMIN_TX_PI_OFFSET: u32 = 0x7EA8;
 pub const IPC_HSM_ADMIN_RX_CI_OFFSET: u32 = 0x7F2C;
 pub const IPC_HSM_ADMIN_RX_PI_OFFSET: u32 = 0x7F30;
+pub const ADMIN_IO_RX_PI_SHADOW_OFFSET: u32 = 0x9000;
+pub const ADMIN_IO_TX_PI_SHADOW_OFFSET: u32 = 0x9020;
 pub const ICQ_TAIL_SHADOW_OFFSET: u32 = 0xEF40;
+pub const ADMIN_GDMA_CQ_PI_SHADOW_OFFSET: u32 = 0xF000;
+pub const ADMIN_GDMA_DQ_CI_SHADOW_OFFSET: u32 = 0xF020;
 pub const OCQ_TAIL_SHADOW_OFFSET: u32 = 0x11E40;
 pub const GDMA_CQ_TAIL_SHADOW_OFFSET: u32 = 0x15040;
 pub const BULK_ICQ_TAIL_SHADOW_OFFSET: u32 = 0x17700;
@@ -122,6 +129,18 @@ pub const BCP_DFL_STRIDE: u32 = 0x80;
 pub const UPKA_TICKET_CMD_OFFSET: u32 = 0xAD800;
 pub const UPKA_TICKET_CMD_COUNT: u32 = 64;
 pub const UPKA_TICKET_CMD_STRIDE: u32 = 0x14;
+pub const FW_PACKAGE_VERSION_OFFSET: u32 = 0xAF0;
+pub const FW_PACKAGE_VERSION_COUNT: u32 = 1;
+pub const FW_PACKAGE_VERSION_STRIDE: u32 = 0x20;
+pub const FW_PACKAGE_VERSION_SIZE: u32 = 0x20;
+pub const SOC_ID_OFFSET: u32 = 0xB10;
+pub const SOC_ID_COUNT: u32 = 1;
+pub const SOC_ID_STRIDE: u32 = 0x20;
+pub const SOC_ID_SIZE: u32 = 0x20;
+pub const ADMIN_RES_TABLE_OFFSET: u32 = 0x1004;
+pub const ADMIN_RES_TABLE_COUNT: u32 = 65;
+pub const ADMIN_RES_TABLE_STRIDE: u32 = 0x04;
+pub const ADMIN_RES_TABLE_SIZE: u32 = 0x04;
 pub const BKS_TABLE_OFFSET: u32 = 0x1110;
 pub const BKS_TABLE_COUNT: u32 = 12;
 pub const BKS_TABLE_STRIDE: u32 = 0x29;
@@ -138,10 +157,82 @@ pub const HSM_SEED_TABLE_OFFSET: u32 = 0x1360;
 pub const HSM_SEED_TABLE_COUNT: u32 = 2;
 pub const HSM_SEED_TABLE_STRIDE: u32 = 0x30;
 pub const HSM_SEED_TABLE_SIZE: u32 = 0x30;
+pub const CP0_LOG_RING_DESC_OFFSET: u32 = 0x1FF0;
+pub const CP0_LOG_RING_DESC_COUNT: u32 = 1;
+pub const CP0_LOG_RING_DESC_STRIDE: u32 = 0x10;
+pub const CP0_LOG_RING_DESC_SIZE: u32 = 0x10;
+pub const CP0_LOG_RING_OFFSET: u32 = 0x2000;
+pub const CP0_LOG_RING_COUNT: u32 = 170;
+pub const CP0_LOG_RING_STRIDE: u32 = 0x0C;
+pub const CP0_LOG_RING_SIZE: u32 = 0x0C;
+pub const DOE_BUFFER_OFFSET: u32 = 0x6000;
+pub const DOE_BUFFER_COUNT: u32 = 1;
+pub const DOE_BUFFER_STRIDE: u32 = 0x1000;
+pub const DOE_BUFFER_SIZE: u32 = 0x1000;
+pub const IPC_ADMIN_HSP_REQ_OFFSET: u32 = 0x7114;
+pub const IPC_ADMIN_HSP_REQ_COUNT: u32 = 1;
+pub const IPC_ADMIN_HSP_REQ_STRIDE: u32 = 0x88;
+pub const IPC_ADMIN_HSP_REQ_SIZE: u32 = 0x88;
+pub const IPC_HSP_ADMIN_RSP_OFFSET: u32 = 0x719C;
+pub const IPC_HSP_ADMIN_RSP_COUNT: u32 = 1;
+pub const IPC_HSP_ADMIN_RSP_STRIDE: u32 = 0x88;
+pub const IPC_HSP_ADMIN_RSP_SIZE: u32 = 0x88;
+pub const IPC_HSP_ADMIN_REQ_OFFSET: u32 = 0x7334;
+pub const IPC_HSP_ADMIN_REQ_COUNT: u32 = 1;
+pub const IPC_HSP_ADMIN_REQ_STRIDE: u32 = 0x88;
+pub const IPC_HSP_ADMIN_REQ_SIZE: u32 = 0x88;
+pub const IPC_ADMIN_HSP_RSP_OFFSET: u32 = 0x73BC;
+pub const IPC_ADMIN_HSP_RSP_COUNT: u32 = 1;
+pub const IPC_ADMIN_HSP_RSP_STRIDE: u32 = 0x88;
+pub const IPC_ADMIN_HSP_RSP_SIZE: u32 = 0x88;
+pub const IPC_HSP_ADMIN_STOPIF_REQ_OFFSET: u32 = 0x7FB4;
+pub const IPC_HSP_ADMIN_STOPIF_REQ_COUNT: u32 = 1;
+pub const IPC_HSP_ADMIN_STOPIF_REQ_STRIDE: u32 = 0x88;
+pub const IPC_HSP_ADMIN_STOPIF_REQ_SIZE: u32 = 0x88;
+pub const IPC_ADMIN_HSP_STOPIF_RSP_OFFSET: u32 = 0x803C;
+pub const IPC_ADMIN_HSP_STOPIF_RSP_COUNT: u32 = 1;
+pub const IPC_ADMIN_HSP_STOPIF_RSP_STRIDE: u32 = 0x88;
+pub const IPC_ADMIN_HSP_STOPIF_RSP_SIZE: u32 = 0x88;
+pub const ADMIN_IO_IBCQ_OFFSET: u32 = 0x9040;
+pub const ADMIN_IO_IBCQ_COUNT: u32 = 128;
+pub const ADMIN_IO_IBCQ_STRIDE: u32 = 0x10;
+pub const ADMIN_IO_IBCQ_SIZE: u32 = 0x10;
+pub const ADMIN_IO_DFL_OFFSET: u32 = 0x9840;
+pub const ADMIN_IO_DFL_COUNT: u32 = 128;
+pub const ADMIN_IO_DFL_STRIDE: u32 = 0x08;
+pub const ADMIN_IO_DFL_SIZE: u32 = 0x08;
+pub const ADMIN_IO_SQE_POOL_OFFSET: u32 = 0x9C40;
+pub const ADMIN_IO_SQE_POOL_COUNT: u32 = 128;
+pub const ADMIN_IO_SQE_POOL_STRIDE: u32 = 0x40;
+pub const ADMIN_IO_SQE_POOL_SIZE: u32 = 0x40;
+pub const ADMIN_IO_OBCQ_OFFSET: u32 = 0xBC40;
+pub const ADMIN_IO_OBCQ_COUNT: u32 = 128;
+pub const ADMIN_IO_OBCQ_STRIDE: u32 = 0x10;
+pub const ADMIN_IO_OBCQ_SIZE: u32 = 0x10;
+pub const ADMIN_IO_OSL_OFFSET: u32 = 0xC440;
+pub const ADMIN_IO_OSL_COUNT: u32 = 128;
+pub const ADMIN_IO_OSL_STRIDE: u32 = 0x10;
+pub const ADMIN_IO_OSL_SIZE: u32 = 0x10;
+pub const ADMIN_IO_CQE_POOL_OFFSET: u32 = 0xCC40;
+pub const ADMIN_IO_CQE_POOL_COUNT: u32 = 128;
+pub const ADMIN_IO_CQE_POOL_STRIDE: u32 = 0x10;
+pub const ADMIN_IO_CQE_POOL_SIZE: u32 = 0x10;
+pub const ADMIN_GDMA_CQ_OFFSET: u32 = 0xF040;
+pub const ADMIN_GDMA_CQ_COUNT: u32 = 32;
+pub const ADMIN_GDMA_CQ_STRIDE: u32 = 0x10;
+pub const ADMIN_GDMA_CQ_SIZE: u32 = 0x10;
+pub const ADMIN_GDMA_DQ_OFFSET: u32 = 0xF240;
+pub const ADMIN_GDMA_DQ_COUNT: u32 = 32;
+pub const ADMIN_GDMA_DQ_STRIDE: u32 = 0x40;
+pub const ADMIN_GDMA_DQ_SIZE: u32 = 0x40;
 pub const BULK_SCRATCH_OFFSET: u32 = 0x19460;
 pub const BULK_SCRATCH_COUNT: u32 = 32;
 pub const BULK_SCRATCH_STRIDE: u32 = 0x80;
 pub const BULK_SCRATCH_SIZE: u32 = 0x80;
+pub const ADMIN_DMA_BUF_OFFSET: u32 = 0x1AC60;
+pub const ADMIN_DMA_BUF_COUNT: u32 = 1;
+pub const ADMIN_DMA_BUF_STRIDE: u32 = 0x4FE0;
+pub const ADMIN_DMA_BUF_SIZE: u32 = 0x4FE0;
 pub const SRAM_IO_BUF_OFFSET: u32 = 0x20D60;
 pub const SRAM_IO_BUF_COUNT: u32 = 34;
 pub const SRAM_IO_BUF_STRIDE: u32 = 0x4000;
@@ -160,6 +251,23 @@ pub const FP_DSA_CACHE_STRIDE: u32 = 0x30000;
 pub const FP_DSA_CACHE_SIZE: u32 = 0x30000;
 
 tock_registers::register_bitfields! [u32,
+    /// 'Cross-core UART logger spin-lock: 0 = free, 1 = held. Acquire with compare-exchange(0, 1), release by storing 0. Shared by the CP cores.'
+    pub LOGGER_LOCK [
+        VAL OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'CRC32 over the owner bytes of the 65 ADMIN_RES_TABLE entries.'
+    pub ADMIN_RES_TABLE_CRC [
+        VAL OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'Validation builds only. A pre-operational negative self-test request the SP stores before a reset; zero means none. The Admin consumes it at boot and selects the test in the HSM's NEGATIVE_SELF_TEST_ID word (hsm_dtcm).'
+    pub NEGATIVE_SELF_TEST [
+        /// 'Self-test ID.'
+        TEST_ID OFFSET(0) NUMBITS(16) [],
+        /// 'Health-test kind: 0 none, 1 RNG RCT, 2 RNG APT.'
+        NEG_KIND OFFSET(16) NUMBITS(3) [],
+        /// 'Core the request is for: 1 Admin.'
+        CORE_ID OFFSET(24) NUMBITS(3) [],
+    ],
     /// 'FIPS provisioned-keys flag (byte 0) plus 3 reserved bytes.'
     pub FIPS_PROVISIONED_KEYS_FLAG [
         FLAG OFFSET(0) NUMBITS(8) [],
@@ -202,7 +310,23 @@ tock_registers::register_bitfields! [u32,
         VAL OFFSET(0) NUMBITS(32) [],
     ],
     /// 'DMA shadow of a queue producer/consumer index.'
+    pub ADMIN_IO_RX_PI_SHADOW [
+        VAL OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'DMA shadow of a queue producer/consumer index.'
+    pub ADMIN_IO_TX_PI_SHADOW [
+        VAL OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'DMA shadow of a queue producer/consumer index.'
     pub ICQ_TAIL_SHADOW [
+        VAL OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'DMA shadow of a queue producer/consumer index.'
+    pub ADMIN_GDMA_CQ_PI_SHADOW [
+        VAL OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'DMA shadow of a queue producer/consumer index.'
+    pub ADMIN_GDMA_DQ_CI_SHADOW [
         VAL OFFSET(0) NUMBITS(32) [],
     ],
     /// 'DMA shadow of a queue producer/consumer index.'
@@ -562,12 +686,23 @@ pub mod regs {
     tock_registers::register_structs! {
         pub IoGsramRegs {
             (0x0 => _reserved0),
+            (0xaf0 => pub fw_package_version: [u8; 32]),
+            (0xb10 => pub soc_id: [u8; 32]),
+            (0xb30 => _reserved1),
+            (0x1000 => pub logger_lock: crate::RW<u32, super::LOGGER_LOCK::Register>),
+            (0x1004 => pub admin_res_table: [u8; 260]),
+            (0x1108 => pub admin_res_table_crc: crate::RW<u32, super::ADMIN_RES_TABLE_CRC::Register>),
+            (0x110c => pub negative_self_test: crate::RW<u32, super::NEGATIVE_SELF_TEST::Register>),
             (0x1110 => pub bks_table: [u8; 492]),
             (0x12fc => pub sp_fips_provisioned_keys: [u8; 48]),
             (0x132c => pub cp_fips_provisioned_keys: [u8; 48]),
             (0x135c => pub fips_provisioned_keys_flag: crate::RW<u32, super::FIPS_PROVISIONED_KEYS_FLAG::Register>),
             (0x1360 => pub hsm_seed_table: [u8; 96]),
-            (0x13c0 => _reserved1),
+            (0x13c0 => _reserved2),
+            (0x1ff0 => pub cp0_log_ring_desc: [u8; 16]),
+            (0x2000 => pub cp0_log_ring: [u8; 2040]),
+            (0x27f8 => _reserved3),
+            (0x6000 => pub doe_buffer: [u8; 4096]),
             (0x7000 => pub boot_status: crate::RW<u32, super::BOOT_STATUS::Register>),
             (0x7004 => pub ipc_admin_hsm_rx_pi: crate::RW<u32, super::IPC_ADMIN_HSM_RX_PI::Register>),
             (0x7008 => pub ipc_admin_hsm_rx_ci: crate::RW<u32, super::IPC_ADMIN_HSM_RX_CI::Register>),
@@ -575,67 +710,94 @@ pub mod regs {
             (0x7010 => pub ipc_admin_hsm_tx_ci: crate::RW<u32, super::IPC_ADMIN_HSM_TX_CI::Register>),
             (0x7014 => pub ipc_admin_hsm_rx_ring: [super::IpcMessage; 2]),
             (0x7094 => pub ipc_admin_hsm_tx_ring: [super::IpcMessage; 2]),
-            (0x7114 => _reserved2),
+            (0x7114 => pub ipc_admin_hsp_req: [u8; 136]),
+            (0x719c => pub ipc_hsp_admin_rsp: [u8; 136]),
+            (0x7224 => _reserved4),
+            (0x7334 => pub ipc_hsp_admin_req: [u8; 136]),
+            (0x73bc => pub ipc_admin_hsp_rsp: [u8; 136]),
+            (0x7444 => _reserved5),
             (0x7ea4 => pub ipc_hsm_admin_tx_ci: crate::RW<u32, super::IPC_HSM_ADMIN_TX_CI::Register>),
             (0x7ea8 => pub ipc_hsm_admin_tx_pi: crate::RW<u32, super::IPC_HSM_ADMIN_TX_PI::Register>),
             (0x7eac => pub ipc_hsm_admin_tx_ring: [super::IpcMessage; 2]),
             (0x7f2c => pub ipc_hsm_admin_rx_ci: crate::RW<u32, super::IPC_HSM_ADMIN_RX_CI::Register>),
             (0x7f30 => pub ipc_hsm_admin_rx_pi: crate::RW<u32, super::IPC_HSM_ADMIN_RX_PI::Register>),
             (0x7f34 => pub ipc_hsm_admin_rx_ring: [super::IpcMessage; 2]),
-            (0x7fb4 => _reserved3),
+            (0x7fb4 => pub ipc_hsp_admin_stopif_req: [u8; 136]),
+            (0x803c => pub ipc_admin_hsp_stopif_rsp: [u8; 136]),
+            (0x80c4 => _reserved6),
+            (0x9000 => pub admin_io_rx_pi_shadow: crate::RW<u32, super::ADMIN_IO_RX_PI_SHADOW::Register>),
+            (0x9004 => _reserved7),
+            (0x9020 => pub admin_io_tx_pi_shadow: crate::RW<u32, super::ADMIN_IO_TX_PI_SHADOW::Register>),
+            (0x9024 => _reserved8),
+            (0x9040 => pub admin_io_ibcq: [u8; 2048]),
+            (0x9840 => pub admin_io_dfl: [u8; 1024]),
+            (0x9c40 => pub admin_io_sqe_pool: [u8; 8192]),
+            (0xbc40 => pub admin_io_obcq: [u8; 2048]),
+            (0xc440 => pub admin_io_osl: [u8; 2048]),
+            (0xcc40 => pub admin_io_cqe_pool: [u8; 2048]),
+            (0xd440 => _reserved9),
             (0xe440 => pub isq: [super::IsqEntry; 32]),
             (0xe540 => pub icq: [super::IcqEntry; 32]),
             (0xe740 => pub io_sq: [super::IoSqEntry; 32]),
             (0xef40 => pub icq_tail_shadow: crate::RW<u32, super::ICQ_TAIL_SHADOW::Register>),
-            (0xef44 => _reserved4),
+            (0xef44 => _reserved10),
+            (0xf000 => pub admin_gdma_cq_pi_shadow: crate::RW<u32, super::ADMIN_GDMA_CQ_PI_SHADOW::Register>),
+            (0xf004 => _reserved11),
+            (0xf020 => pub admin_gdma_dq_ci_shadow: crate::RW<u32, super::ADMIN_GDMA_DQ_CI_SHADOW::Register>),
+            (0xf024 => _reserved12),
+            (0xf040 => pub admin_gdma_cq: [u8; 512]),
+            (0xf240 => pub admin_gdma_dq: [u8; 2048]),
+            (0xfa40 => _reserved13),
             (0x11840 => pub osq: [super::OsqEntry; 32]),
             (0x11a40 => pub ocq: [super::OcqEntry; 32]),
             (0x11c40 => pub io_cq: [super::IoCqEntry; 32]),
             (0x11e40 => pub ocq_tail_shadow: crate::RW<u32, super::OCQ_TAIL_SHADOW::Register>),
-            (0x11e44 => _reserved5),
+            (0x11e44 => _reserved14),
             (0x12840 => pub gdma_sq: [super::GdmaSqEntry; 128]),
             (0x14840 => pub gdma_cq: [super::GdmaCqEntry; 128]),
             (0x15040 => pub gdma_cq_tail_shadow: crate::RW<u32, super::GDMA_CQ_TAIL_SHADOW::Register>),
-            (0x15044 => _reserved6),
+            (0x15044 => _reserved15),
             (0x17400 => pub bulk_isq: [super::IsqEntry; 32]),
             (0x17500 => pub bulk_icq: [super::IcqEntry; 32]),
             (0x17700 => pub bulk_icq_tail_shadow: crate::RW<u32, super::BULK_ICQ_TAIL_SHADOW::Register>),
-            (0x17704 => _reserved7),
+            (0x17704 => _reserved16),
             (0x17720 => pub bulk_io_sq: [super::BulkIoSqEntry; 32]),
             (0x18720 => pub bulk_osq: [super::OsqEntry; 32]),
             (0x18920 => pub bulk_ocq: [super::OcqEntry; 32]),
             (0x18b20 => pub bulk_ocq_tail_shadow: crate::RW<u32, super::BULK_OCQ_TAIL_SHADOW::Register>),
-            (0x18b24 => _reserved8),
+            (0x18b24 => _reserved17),
             (0x18b60 => pub bulk_io_cq: [super::BulkIoCqEntry; 32]),
             (0x19360 => pub bulk_io_meta: [super::IoMetaEntry; 32]),
             (0x19460 => pub bulk_scratch: [u8; 4096]),
             (0x1a460 => pub bulk_fp2_isq: [super::IsqEntry; 32]),
             (0x1a560 => pub bulk_fp2_icq: [super::IcqEntry; 32]),
             (0x1a760 => pub bulk_fp2_icq_tail_shadow: crate::RW<u32, super::BULK_FP2_ICQ_TAIL_SHADOW::Register>),
-            (0x1a764 => _reserved9),
+            (0x1a764 => _reserved18),
             (0x1a780 => pub bulk_fp2_osq: [super::OsqEntry; 32]),
             (0x1a980 => pub bulk_fp2_ocq: [super::OcqEntry; 32]),
             (0x1ab80 => pub bulk_fp2_ocq_tail_shadow: crate::RW<u32, super::BULK_FP2_OCQ_TAIL_SHADOW::Register>),
-            (0x1ab84 => _reserved10),
+            (0x1ab84 => _reserved19),
+            (0x1ac60 => pub admin_dma_buf: [u8; 20448]),
+            (0x1fc40 => _reserved20),
             (0x20c58 => pub io_meta: [super::IoMetaEntry; 33]),
             (0x20d60 => pub sram_io_buf: [u8; 557056]),
-            (0xa8d60 => _reserved11),
+            (0xa8d60 => _reserved21),
             (0xa9000 => pub aes_cmd: [super::AesCmdEntry; 128]),
             (0xa9c00 => pub upka_engine_cmd: [super::UpkaCmdEntry; 16]),
             (0xa9d40 => pub sha_cmd: [super::ShaCmdEntry; 128]),
-            (0xaad40 => _reserved12),
+            (0xaad40 => _reserved22),
             (0xab000 => pub bcp_sq: [super::BcpSqe; 64]),
             (0xab400 => pub bcp_cq: [super::BcpCqe; 64]),
             (0xab600 => pub bcp_sq_ci_shadow: crate::RW<u32, super::BCP_SQ_CI_SHADOW::Register>),
             (0xab604 => pub bcp_cq_pi_shadow: crate::RW<u32, super::BCP_CQ_PI_SHADOW::Register>),
-            (0xab608 => _reserved13),
+            (0xab608 => _reserved23),
             (0xab610 => pub upka_wipe_cmd: [super::UpkaCmdEntry; 1]),
-            (0xab624 => _reserved14),
+            (0xab624 => _reserved24),
             (0xab800 => pub bcp_dfl: [super::BcpDflEntry; 64]),
             (0xad800 => pub upka_ticket_cmd: [super::UpkaCmdEntry; 64]),
-            (0xadd00 => _reserved15),
+            (0xadd00 => _reserved25),
             (0xb8000 => pub fp_slot_map: [u8; 65]),
-            (0xb8041 => _reserved16),
+            (0xb8041 => _reserved26),
             (0x16e000 => pub hsm_code: [u8; 401408]),
             (0x1d0000 => pub fp_dsa_cache: [u8; 196608]),
             (0x200000 => @END),

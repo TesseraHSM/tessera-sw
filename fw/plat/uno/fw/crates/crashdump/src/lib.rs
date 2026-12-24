@@ -1,20 +1,23 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! Persistent crash-dump capture for the Uno HSM (CP1) core.
+//! Persistent crash-dump capture for the Uno HSM and admin cores.
 //!
 //! On an unrecoverable fault the firmware serialises a compact register
-//! snapshot into a fixed, reserved slot of HSM DTCM
-//! (`0x2003_F400`, `0x400` bytes — see
-//! [`hsm_dtcm`](tsra_fw_uno_reg_soc::hsm_dtcm)). The SP later reads that slot
-//! and decodes it with the shared crash-dump format, so a CP crash is diagnosable
-//! post-mortem even though the CP core is wedged.
+//! snapshot into a fixed, reserved slot of its core's DTCM: the HSM's at
+//! `0x2003_F400` (see [`hsm_dtcm`](tsra_fw_uno_reg_soc::hsm_dtcm)), the
+//! admin core's at `0x2003_FB04` (see
+//! [`admin_dtcm`](tsra_fw_uno_reg_soc::admin_dtcm)), `0x400` bytes each.
+//! The SP later reads that slot and decodes it with the shared crash-dump
+//! format, so a CP crash is diagnosable post-mortem even though the CP core
+//! is wedged.
 //!
 //! The byte layout ([`crash_format`]) and the dirty→committed magic protocol
 //! ([`crash_mgr`]) are a faithful port of the reference `crashdump`
-//! crate; the SP parser is shared between the two firmwares. Uno is CP1/HSM
-//! only, so the `core_type` byte is the constant [`HSM_CORE_ID`] rather than a
-//! runtime CPU-id lookup.
+//! crate; the SP parser is shared between the firmwares. Each entry point
+//! writes its own core's slot, so the `core_type` byte is a constant
+//! ([`HSM_CORE_ID`] or [`ADMIN_CORE_ID`]) rather than a runtime CPU-id
+//! lookup.
 //!
 
 #![cfg_attr(not(test), no_std)]
@@ -32,6 +35,7 @@ use crash_format::RegisterBlockContext;
 use crash_mgr::CrashDump;
 use crash_mgr::CrashDumpManager;
 use failure_code::FailureCode;
+use tsra_fw_uno_reg_soc::admin_dtcm;
 use tsra_fw_uno_reg_soc::hsm_dtcm::CRASHDUMP_BASE_OFFSET;
 use tsra_fw_uno_reg_soc::hsm_dtcm::CRASHDUMP_BASE_SIZE;
 use tsra_fw_uno_reg_soc::hsm_dtcm::HSM_DTCM_BASE;
@@ -41,6 +45,9 @@ use tsra_fw_uno_reg_soc::hsm_dtcm::HSM_DTCM_BASE;
 /// Uno runs only the CP1/HSM core; the reference enumerates this as
 /// `CoreId::Hsm = 2`, and the SP parser expects `2` for an HSM dump.
 const HSM_CORE_ID: u8 = 2;
+
+/// Core-type byte of an admin-core dump (the SP's CP0 core type).
+const ADMIN_CORE_ID: u8 = 1;
 
 /// Borrow the reserved crash-dump slot in HSM DTCM as a mutable byte slice.
 fn crashdump_region() -> &'static mut [u8] {
@@ -115,5 +122,56 @@ pub fn crashdump_save_fmt(
         &register_block,
         HSM_CORE_ID,
         args,
+    );
+}
+
+/// Borrow the reserved crash-dump slot in the admin core's DTCM.
+///
+/// # Safety
+///
+/// Same as [`admin_crashdump_save`].
+unsafe fn admin_crashdump_region() -> &'static mut [u8] {
+    // Absolute base `0x2003_FB04`; length `0x400`.
+    const ADDR: u32 = admin_dtcm::ADMIN_DTCM_BASE + admin_dtcm::CRASHDUMP_BASE_OFFSET;
+    // SAFETY: the admin crash-dump slot is reserved at the top of the admin
+    // core's DTCM, outside its linked image, and always mapped there. The
+    // caller runs on that core, once and with interrupts masked, so no
+    // other reference to the slot is live.
+    unsafe {
+        core::slice::from_raw_parts_mut(ADDR as *mut u8, admin_dtcm::CRASHDUMP_BASE_SIZE as usize)
+    }
+}
+
+/// Capture a crash dump of the admin core into its reserved DTCM slot.
+///
+/// The admin-core counterpart of [`crashdump_save`]: same format, with the
+/// admin core type.
+///
+/// # Safety
+///
+/// Call it on the admin core only (the slot is in its DTCM), with
+/// interrupts masked, and at most once: the save borrows the slot mutably
+/// until it returns, and nothing else may borrow it.
+pub unsafe fn admin_crashdump_save(
+    cpu_register_context: &CpuRegisterContext,
+    failure_code: FailureCode,
+    additional_info: Option<&str>,
+) {
+    // SAFETY: the caller upholds this function's contract, which is
+    // `admin_crashdump_region`'s.
+    let mut mgr = CrashDumpManager::new(unsafe { admin_crashdump_region() });
+
+    // SAFETY: `SCB::PTR` is the fixed architectural System Control Block
+    // address, always mapped on ARMv7-M; the borrow is read-only and used
+    // immediately to snapshot the fault-status registers.
+    let register_block =
+        RegisterBlockContext::from_register_block(unsafe { &*cortex_m::peripheral::SCB::PTR });
+
+    mgr.create_dump(
+        failure_code as u32,
+        cpu_register_context,
+        &register_block,
+        ADMIN_CORE_ID,
+        additional_info.unwrap_or(""),
     );
 }

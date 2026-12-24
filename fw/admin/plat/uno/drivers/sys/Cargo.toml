@@ -1,0 +1,20 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+[package]
+edition = "2024"
+name = "tsra_fw_uno_admin_drivers_sys"
+version = "0.1.0"
+
+[lib]
+bench = false
+doctest = false
+test = false
+
+[dependencies]
+cortex-m = { workspace = true }
+tock-registers = { workspace = true }
+tsra_fw_static_ref = { workspace = true }
+tsra_fw_uno_reg_soc = { workspace = true }
+
+[lints]
+workspace = true

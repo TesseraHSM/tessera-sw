@@ -1,0 +1,128 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+//
+// PCIE_IDE — PCIe Integrity and Data Encryption (runtime interrupt subset)
+//
+// Keys, streams and IRQ_EN are programmed by the SP. The Admin only
+// services the IDE interrupt (IRQ 168): it mirrors a host-initiated RX
+// K-bit swap onto the TX side of link stream 0 / selective stream 0 and
+// reports "stream became insecure" to the SP.
+//
+// Base address: 0xB01E_0000 (id_ide_cfg)
+//
+// Internal layout:
+//   TX_LNK_KBIT_CFG       @ 0x01C
+//   TX_SLT_KBIT1_CFG      @ 0x020
+//   IRQ_EN                @ 0x2D8   (SP-owned)
+//   IO_IRQ_STATUS         @ 0x2E4   (W1C)
+//   RX_LNK_KBIT_TOGGLED   @ 0x30C   (W1C)
+//   RX_LNK_KBIT_CURRENT   @ 0x310   (RO)
+//   RX_SLT_KBIT_TOGGLED   @ 0x318   (W1C)
+//   RX_SLT_KBIT_CURRENT   @ 0x31C   (RO)
+//
+// K-bit fields: [0] posted (PR), [1] non-posted (NPR), [2] completion
+// (CPL), stream 0.
+//
+// Firmware flow (IRQ 168):
+//   st = IO_IRQ_STATUS; IO_IRQ_STATUS = st (every cause seen)
+//   [8] RX K-bit toggled: for each stream with RX_*_KBIT_TOGGLED bits set,
+//       write them back (W1C), then copy RX_*_KBIT_CURRENT to
+//       TX_LNK_KBIT_CFG / TX_SLT_KBIT1_CFG
+//   [12] insecure stream: notify the SP
+
+
+reg pcie_ide_tx_lnk_kbit_cfg_t {
+    desc = "TX K-bit configuration, link stream 0.";
+
+    field {
+        desc = "K-bits: [0] PR, [1] NPR, [2] CPL.";
+    } KBIT[2:0] = 0x0;
+};
+
+reg pcie_ide_tx_slt_kbit1_cfg_t {
+    desc = "TX K-bit configuration, selective stream 0.";
+
+    field {
+        desc = "K-bits: [0] PR, [1] NPR, [2] CPL.";
+    } KBIT[2:0] = 0x0;
+};
+
+reg pcie_ide_irq_en_t {
+    desc = "IDE interrupt enable (reset 0xFFFF_FFDF; SP-owned): [0] SRAM
+            ECC, [1] key security, [2] IDE counter overflow, [3] RX
+            misrouted, [4] RX check failed, [6] RX PCRC error, [7] TX K-bit
+            toggled, [8] RX K-bit toggled, [9] TX rekey request, [10] RX
+            rekey request, [11] datapath protection, [12] insecure stream,
+            [31] global enable.";
+
+    field {} VALUE[31:0] = 0xFFFFFFDF;
+};
+
+reg pcie_ide_io_irq_status_t {
+    desc = "IDE IO interrupt status (W1C): [0] RX misrouted, [1] RX2
+            misrouted, [2] RX check failed, [3] RX2 check failed, [5] RX
+            PCRC error, [6] RX2 PCRC error, [7] TX K-bit toggled, [8] RX
+            K-bit toggled, [10] TX rekey request, [11] RX rekey request,
+            [12] insecure stream. Note the bit positions differ from IRQ_EN
+            for some sources.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_ide_rx_lnk_kbit_toggled_t {
+    desc = "RX K-bit toggled, link stream 0 (W1C).";
+
+    field {
+        desc = "Toggled K-bits: [0] PR, [1] NPR, [2] CPL.";
+    } KBIT[2:0] = 0x0;
+};
+
+reg pcie_ide_rx_lnk_kbit_current_t {
+    sw = r;
+    desc = "Current RX K-bits, link stream 0 (read-only).";
+
+    field {
+        desc = "Current K-bits: [0] PR, [1] NPR, [2] CPL.";
+    } KBIT[2:0] = 0x0;
+};
+
+reg pcie_ide_rx_slt_kbit_toggled_t {
+    desc = "RX K-bit toggled, selective stream 0 (W1C).";
+
+    field {
+        desc = "Toggled K-bits: [0] PR, [1] NPR, [2] CPL.";
+    } KBIT[2:0] = 0x0;
+};
+
+reg pcie_ide_rx_slt_kbit_current_t {
+    sw = r;
+    desc = "Current RX K-bits, selective stream 0 (read-only).";
+
+    field {
+        desc = "Current K-bits: [0] PR, [1] NPR, [2] CPL.";
+    } KBIT[2:0] = 0x0;
+};
+
+
+// ── Top-level Address Map ──
+
+addrmap pcie_ide {
+    name = "PCIe IDE (runtime subset)";
+    desc = "PCIe IDE configuration, runtime interrupt subset: TX K-bit
+            configuration, interrupt status and RX K-bit toggle/current
+            status for link stream 0 and selective stream 0.
+
+            Base address: 0xB01E_0000.";
+
+    default hw = na;
+    default sw = rw;
+
+    pcie_ide_tx_lnk_kbit_cfg_t      TX_LNK_KBIT_CFG      @ 0x01C;
+    pcie_ide_tx_slt_kbit1_cfg_t     TX_SLT_KBIT1_CFG     @ 0x020;
+    pcie_ide_irq_en_t               IRQ_EN               @ 0x2D8;
+    pcie_ide_io_irq_status_t        IO_IRQ_STATUS        @ 0x2E4;
+    pcie_ide_rx_lnk_kbit_toggled_t  RX_LNK_KBIT_TOGGLED  @ 0x30C;
+    pcie_ide_rx_lnk_kbit_current_t  RX_LNK_KBIT_CURRENT  @ 0x310;
+    pcie_ide_rx_slt_kbit_toggled_t  RX_SLT_KBIT_TOGGLED  @ 0x318;
+    pcie_ide_rx_slt_kbit_current_t  RX_SLT_KBIT_CURRENT  @ 0x31C;
+};

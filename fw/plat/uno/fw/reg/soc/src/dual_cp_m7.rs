@@ -4,16 +4,62 @@
 
 //! Register definitions for dual_cp_m7.
 //!
-//! 'Dual Cortex-M7 control block. Exposes CP_ID for boot-time core identification by the dual-core trampoline.'
+//! 'Dual Cortex-M7 control block. Exposes CP_ID for boot-time core identification by the dual-core trampoline, and the TCM ECC controls used by the Admin core.'
 
 pub const DUAL_CP_M7_BASE: u32 = 0xB0200000;
 pub const CP_ID_OFFSET: u32 = 0x00;
+pub const CP0_CTL_ECC_OFFSET: u32 = 0x120;
+pub const CP0_STS_TCM_ERR_OFFSET: u32 = 0x124;
+pub const CP0_CTL_ITCM_UNCORR_OFFSET: u32 = 0x12C;
+pub const CP1_CTL_ECC_OFFSET: u32 = 0x220;
+pub const CP1_STS_TCM_ERR_OFFSET: u32 = 0x224;
 
 tock_registers::register_bitfields! [u32,
     /// 'Identifies the core (initiator) that issued the read. The value returned depends on the read initiator: HSP = 1, CP0 (Admin) = 2, CP1 (HSM) = 3.'
     pub CP_ID [
         /// 'Initiator ID of the core that performed the read.'
         INITIATOR_ID OFFSET(0) NUMBITS(6) [],
+    ],
+    /// 'TCM ECC interrupt/correction enables. Each field is a 4-bit enable nibble: [0] 1-bit threshold IRQ, [1] 2-bit IRQ, [2] 1-bit corrected write-back, [3] 1-bit every-time IRQ.'
+    pub CP0_CTL_ECC [
+        /// 'ITCM ECC enables (CP0 register only; the ITCM is shared).'
+        ITCM_ERR_EN OFFSET(0) NUMBITS(4) [],
+        /// 'D0TCM ECC enables.'
+        D0TCM_ERR_EN OFFSET(8) NUMBITS(4) [],
+        /// 'D1TCM ECC enables.'
+        D1TCM_ERR_EN OFFSET(16) NUMBITS(4) [],
+    ],
+    /// 'TCM ECC error status ([low] = 1-bit, [high] = 2-bit error); write 1 to clear.'
+    pub CP0_STS_TCM_ERR [
+        /// 'ITCM error status (W1C).'
+        ITCM_ERR OFFSET(0) NUMBITS(2) [],
+        /// 'D0TCM error status (W1C).'
+        D0TCM_ERR OFFSET(8) NUMBITS(2) [],
+        /// 'D1TCM error status (W1C).'
+        D1TCM_ERR OFFSET(16) NUMBITS(2) [],
+    ],
+    /// 'ITCM uncorrectable (2-bit) error counter. Must be cleared by writing 0 after TCM init.'
+    pub CP0_CTL_ITCM_UNCORR [
+        /// 'Uncorrectable error count.'
+        COUNT OFFSET(0) NUMBITS(16) [],
+    ],
+    /// 'TCM ECC interrupt/correction enables. Each field is a 4-bit enable nibble: [0] 1-bit threshold IRQ, [1] 2-bit IRQ, [2] 1-bit corrected write-back, [3] 1-bit every-time IRQ.'
+    pub CP1_CTL_ECC [
+        /// 'ITCM ECC enables (CP0 register only; the ITCM is shared).'
+        ITCM_ERR_EN OFFSET(0) NUMBITS(4) [],
+        /// 'D0TCM ECC enables.'
+        D0TCM_ERR_EN OFFSET(8) NUMBITS(4) [],
+        /// 'D1TCM ECC enables.'
+        D1TCM_ERR_EN OFFSET(16) NUMBITS(4) [],
+    ],
+    /// 'TCM ECC error status ([low] = 1-bit, [high] = 2-bit error); write 1 to clear.'
+    pub CP1_STS_TCM_ERR [
+        /// 'ITCM error status (W1C).'
+        ITCM_ERR OFFSET(0) NUMBITS(2) [],
+        /// 'D0TCM error status (W1C).'
+        D0TCM_ERR OFFSET(8) NUMBITS(2) [],
+        /// 'D1TCM error status (W1C).'
+        D1TCM_ERR OFFSET(16) NUMBITS(2) [],
     ]
 ];
 
@@ -22,7 +68,15 @@ pub mod regs {
     tock_registers::register_structs! {
         pub DualCpM7Regs {
             (0x0 => pub cp_id: crate::RO<u32, super::CP_ID::Register>),
-            (0x4 => @END),
+            (0x4 => _reserved0),
+            (0x120 => pub cp0_ctl_ecc: crate::RW<u32, super::CP0_CTL_ECC::Register>),
+            (0x124 => pub cp0_sts_tcm_err: crate::RW<u32, super::CP0_STS_TCM_ERR::Register>),
+            (0x128 => _reserved1),
+            (0x12c => pub cp0_ctl_itcm_uncorr: crate::RW<u32, super::CP0_CTL_ITCM_UNCORR::Register>),
+            (0x130 => _reserved2),
+            (0x220 => pub cp1_ctl_ecc: crate::RW<u32, super::CP1_CTL_ECC::Register>),
+            (0x224 => pub cp1_sts_tcm_err: crate::RW<u32, super::CP1_STS_TCM_ERR::Register>),
+            (0x228 => @END),
         }
     }
 }

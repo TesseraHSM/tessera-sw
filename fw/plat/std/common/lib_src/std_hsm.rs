@@ -774,7 +774,8 @@ impl StdHsm {
 
     /// Disable a partition: clear internal keys, nonce, vault, sessions.
     ///
-    /// Transitions `Enabled → Disabled`.
+    /// Transitions `Enabled → Disabled`; a partition that is not enabled is
+    /// left as it is.
     pub async fn part_disable(&self, pid: u8) -> HsmResult<()> {
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         let cmd = PartCommand::Disable {

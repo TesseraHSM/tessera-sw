@@ -1,0 +1,48 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+[package]
+edition = "2024"
+name = "tsra_fw_uno_admin_pal"
+version = "0.1.0"
+
+[lib]
+bench = false
+doctest = false
+test = false
+
+[dependencies]
+cortex-m = { workspace = true }
+embassy-futures = { workspace = true }
+embassy-sync = { workspace = true }
+embassy-time = { workspace = true }
+tock-registers = { workspace = true }
+tsra_fw_admin_pal_traits = { workspace = true }
+tsra_fw_static_ref = { workspace = true }
+tsra_fw_uno_admin_drivers_doe = { workspace = true }
+tsra_fw_uno_admin_drivers_ecc = { workspace = true }
+tsra_fw_uno_admin_drivers_gdma = { workspace = true }
+tsra_fw_uno_admin_drivers_ide = { workspace = true }
+tsra_fw_uno_admin_drivers_ipc = { workspace = true }
+tsra_fw_uno_admin_drivers_log = { workspace = true }
+tsra_fw_uno_admin_drivers_msix = { workspace = true }
+tsra_fw_uno_admin_drivers_nvic = { workspace = true }
+tsra_fw_uno_admin_drivers_pcie = { workspace = true }
+tsra_fw_uno_admin_drivers_sys = { workspace = true }
+tsra_fw_uno_admin_drivers_ucd = { workspace = true }
+tsra_fw_uno_admin_fault = { workspace = true }
+tsra_fw_uno_drivers_soc = { workspace = true }
+tsra_fw_uno_drivers_systick = { workspace = true }
+tsra_fw_uno_drivers_tcon = { workspace = true }
+tsra_fw_uno_reg_soc = { workspace = true }
+
+[features]
+# Validation builds only: select the HSM's pre-operational negative self-test
+# at start-up, from the SP's request. Enable it with the HSM's
+# fips_validation_hooks, never in a production build.
+fips_validation_hooks = []
+# Built with the HSM's bulk_crypto (xtask adds it): the HSM then does not run
+# the bulk AES self-tests, which the validation selector leaves out.
+bulk_crypto = []
+
+[lints]
+workspace = true

@@ -1,0 +1,50 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+//
+// POR — power-on-reset / soft-reset control
+//
+// Only Reset_Control is modeled, and only the two block resets the Admin
+// pulses (RMW 1 then RMW 0). All other bits are RW block resets that must
+// be preserved, so always use read-modify-write.
+//
+// Base address: 0xB000_4000
+//
+// Internal layout:
+//   RESET_CONTROL   @ 0x00
+//
+// Firmware flow (every boot): RESET_CONTROL.RST_GDMA = 1, then = 0.
+
+
+reg por_reset_control_t {
+    desc = "Soft reset control (reset 0; all bits RW, 1 = block held in
+            reset). Unmodeled bits: [0] RST_OSC, [2] RST_CPUCP, [3]
+            RST_CPU_JT, [5] RST_BCP, [6] RST_APB, [8] RST_GSRAM, [11]
+            RST_TRACE, [12] RST_MINIAXI, [13] RST_UART, [15] RST_TCON, [17]
+            RST_MCU, [18] RST_PCIE_MTX, [19] RST_CP0, [20] RST_CP1, [21]
+            RST_CP_2X, [22] RST_FP0, [23] RST_FP1, [24] RST_FP2, [25]
+            RST_SPI_TPM0, [26] RST_SPI_TPM1; [1], [10:9], [14], [16],
+            [31:27] reserved.";
+
+    field {
+        desc = "GDMA soft reset (pulsed by the Admin every boot).";
+    } RST_GDMA[4:4] = 0x0;
+
+    field {
+        desc = "NQM (UCD) soft reset.";
+    } RST_NQM[7:7] = 0x0;
+};
+
+
+// ── Top-level Address Map ──
+
+addrmap por {
+    name = "POR Reset Control";
+    desc = "Power-on-reset block soft-reset control (Reset_Control only).
+
+            Base address: 0xB000_4000.";
+
+    default hw = na;
+    default sw = rw;
+
+    por_reset_control_t  RESET_CONTROL  @ 0x00;
+};
