@@ -9,6 +9,8 @@ mod common;
 use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
+use tsra_crypto::aead_envelope::AeadAlg;
+use tsra_crypto::aead_envelope::HEADER_LEN;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::TestCtx;
@@ -60,8 +62,16 @@ pub fn fuzz_tbor_establish_credential(input: FuzzInput) {
         let mut mach_seed_envelope =
             encrypt_mach_seed_envelope(&session, &input.cmdreq_data.mach_seed)
                 .expect("mach_seed envelope should seal");
-        // Snapshot no-op-ness against the pre-mutation envelope.
-        let envelope_is_valid = input.envelope_mutation.is_noop(&mach_seed_envelope);
+        // Snapshot no-op-ness against the pre-mutation envelope. Opening
+        // ignores the stored IV suffix (only the first 12 IV bytes form the
+        // GCM nonce), so flips in that suffix still authenticate.
+        let envelope_is_valid = input.envelope_mutation.is_noop(&mach_seed_envelope)
+            || match &input.envelope_mutation {
+                common::EnvelopeMutation::FlipByte { offset, .. } => (HEADER_LEN + 12
+                    ..HEADER_LEN + AeadAlg::AesGcm256.iv_len())
+                    .contains(&(usize::from(*offset) % mach_seed_envelope.len())),
+                _ => false,
+            };
         input.envelope_mutation.apply(&mut mach_seed_envelope);
 
         let part_policy = input.cmdreq_data.part_policy.to_bytes();
