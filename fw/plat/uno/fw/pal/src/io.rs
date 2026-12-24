@@ -1449,6 +1449,8 @@ impl UnoHsmPal {
         match kind {
             HsmIoKind::Cmd => {
                 reset_io_alloc(self, index);
+                // The slot's MBOR undo records belong to its previous IO.
+                crate::mbor_ledger::clear_slot(index);
                 if (index as u32) < IO_SQ_COUNT {
                     // Nothing the slot's last IO left is this IO's: a request
                     // brought in that it ended without taking, or its request's
