@@ -141,7 +141,7 @@ impl Xtask for Coverage {
         log::info!("Building all tests and running them with coverage");
         cmd!(
             sh,
-            "cargo llvm-cov nextest --no-report --no-fail-fast {command_args...}"
+            "cargo llvm-cov nextest --continuous-mode --no-report --no-fail-fast {command_args...}"
         )
         .run()?;
 
