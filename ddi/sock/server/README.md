@@ -118,6 +118,48 @@ rejects MBOR and bulk requests with `UnsupportedEncoding`.
 Keep the process running for the lifetime of its clients; its emulator state
 is shared by every connection and is lost when the process exits.
 
+## Device UDS
+
+Both Uno and Duo emulators read `TSRA_EMU_ARGS`, using the same
+`;`-separated `key=value` syntax as `TSRA_DDI_ARGS` and `TSRA_TEST_ARGS`.
+The supported key is `uds_file`: a path to exactly **48 raw bytes**, generated
+once with a cryptographically secure RNG. An all-zero seed is rejected.
+Unknown/duplicate keys, empty paths, unreadable files, and invalid seeds fail
+startup; they never fall back to another identity.
+
+Linux:
+
+```bash
+TSRA_EMU_ARGS="uds_file=/private/device-a.uds" \
+  cargo run --release -p ddi_sock_server -- tcp://127.0.0.1:1234
+```
+
+Windows (PowerShell):
+
+```powershell
+$env:TSRA_EMU_ARGS = 'uds_file=C:\private\device-a.uds'
+cargo run --release -p ddi_sock_server -- tcp://127.0.0.1:1234
+```
+
+Set this on the **emulator/server process**, not just its clients. The setting
+also applies to in-process emulators started by tests. Paths are relative to
+that process's working directory; semicolons are reserved as setting separators.
+
+Without `uds_file`, each emulator instance generates an ephemeral UDS. The
+UDS stays unchanged across partition resets and is loaded only once at startup.
+Reusing a file across process restarts preserves UDS-derived partition identity
+for the same machine seed and policy; it does not persist the rest of the
+emulator state. Separate seed files represent separate devices.
+
+The emulator never writes the seed file or changes/enforces its permissions.
+Protect it using Unix file/directory permissions or Windows ACLs, and keep it
+out of source control and logs. Anyone who can read it can reproduce the
+device's UDS-derived identity; this does not provide hardware-backed protection.
+
+Device-rooted UDS support changes identities derived with earlier firmware.
+Existing UDS-derived partition state must be reinitialized. The boot masking
+seed and BKS behavior are unchanged.
+
 ## Testing against this server
 
 Connections are handled concurrently and a disconnect only cleans up that

@@ -309,7 +309,7 @@ async fn derive_part_root<'a, P: HsmPal>(
     mach_seed: &HsmDmaBuf,
     policy: &HsmDmaBuf,
 ) -> HsmResult<&'a mut HsmDmaBuf> {
-    let src = crate::part_state::part_uds(pal);
+    let src = crate::part_state::part_uds(pal)?;
 
     let root = alloc.dma_alloc(kdf::PART_ROOT_LEN)?;
     // Run the KBKDF in a nested allocator scope so its large transient
