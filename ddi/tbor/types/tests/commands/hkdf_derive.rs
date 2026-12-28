@@ -18,6 +18,7 @@
 //! covered by the MBOR `HkdfDerive` tests and the std-PAL KDF driver
 //! tests, which share the same `pal.hkdf_extract` / `pal.hkdf_expand`.
 
+use test_with_tracing::test;
 use tsra_crypto::aead_envelope;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::SessionSuite;
@@ -157,7 +158,7 @@ fn hkdf(
 }
 
 /// Derives every supported fixed and variable-length output key type.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_all_key_types() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -221,7 +222,7 @@ fn hkdf_derive_all_key_types() {
 }
 
 /// The same HMAC key type permits MACs only with sign/verify usage.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_hmac_usage_modes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -282,7 +283,7 @@ fn hkdf_derive_hmac_usage_modes() {
 }
 
 /// Derive-only usage does not change variable HMAC key-length validation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_hmac_derive_only_lengths_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -325,7 +326,7 @@ fn hkdf_derive_hmac_derive_only_lengths_rejected() {
 }
 
 /// Rejects empty, mixed, partial, unknown, and unsupported usage masks.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_invalid_usages_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -379,7 +380,7 @@ fn hkdf_derive_invalid_usages_rejected() {
 }
 
 /// Accepts ECDH shared secrets produced by all supported ECC curves.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_accepts_all_ecdh_secret_sizes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -404,7 +405,7 @@ fn hkdf_derive_accepts_all_ecdh_secret_sizes() {
 }
 
 /// Derives successfully with every supported hash algorithm and provisioned key scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_all_hashes_and_scopes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -437,7 +438,7 @@ fn hkdf_derive_all_hashes_and_scopes() {
 }
 
 /// Accepts all combinations of present and absent HKDF salt and info.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_optional_salt_info() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -470,7 +471,7 @@ fn hkdf_derive_optional_salt_info() {
 }
 
 /// Accepts salt and info at their maximum supported lengths.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_maximum_salt_and_info() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -491,7 +492,7 @@ fn hkdf_derive_maximum_salt_and_info() {
 }
 
 /// Identical inputs are stable while changing salt or info changes the derived key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_is_stable_and_salt_info_separate_outputs() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -542,7 +543,7 @@ fn hkdf_derive_is_stable_and_salt_info_separate_outputs() {
 }
 
 /// Rejects unsupported HKDF hash algorithms, including the SHAKE XOFs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_unknown_hash_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -568,7 +569,7 @@ fn hkdf_derive_unknown_hash_rejected() {
 }
 
 /// Rejects an unsupported derived-key type.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_unknown_key_type_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -593,7 +594,7 @@ fn hkdf_derive_unknown_key_type_rejected() {
 }
 
 /// Rejects an unsupported key scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_unsupported_scope_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -617,7 +618,7 @@ fn hkdf_derive_unsupported_scope_rejected() {
 }
 
 /// Rejects a variable-length HMAC key type when no explicit length is supplied.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_var_hmac_missing_length_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -644,7 +645,7 @@ fn hkdf_derive_var_hmac_missing_length_rejected() {
 }
 
 /// Rejects a variable-length HMAC output below its minimum supported length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_var_hmac_out_of_range_length_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -669,7 +670,7 @@ fn hkdf_derive_var_hmac_out_of_range_length_rejected() {
 }
 
 /// Rejects a masked ECC private key when an ECDH shared secret is required.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_non_secret_ikm_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -704,7 +705,7 @@ fn hkdf_derive_non_secret_ikm_rejected() {
 }
 
 /// Rejects a tampered masked ECDH shared secret whose authentication tag no longer matches.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_tampered_masked_secret_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -730,7 +731,7 @@ fn hkdf_derive_tampered_masked_secret_rejected() {
 }
 
 /// Fixed-size key types ignore `key_length` and derive their size from `key_type`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_fixed_key_type_key_length_is_ignored() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -758,7 +759,7 @@ fn hkdf_derive_fixed_key_type_key_length_is_ignored() {
 }
 
 /// Rejects an HKDF request carrying an unknown session ID.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_invalid_session_id_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -782,7 +783,7 @@ fn hkdf_derive_invalid_session_id_rejected() {
 }
 
 /// Different HKDF hash algorithms derive different key material from identical inputs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_different_hashes_produce_different_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -824,7 +825,7 @@ fn hkdf_derive_different_hashes_produce_different_keys() {
 }
 
 /// Different ECDH shared secrets derive different key material with identical HKDF parameters.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_different_ikm_produces_different_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -862,7 +863,7 @@ fn hkdf_derive_different_ikm_produces_different_keys() {
 }
 
 /// Rejects a variable-length HMAC output above its maximum supported length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_var_hmac_above_max_length_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -887,7 +888,7 @@ fn hkdf_derive_var_hmac_above_max_length_rejected() {
 }
 
 /// Allows a rotated Crypto-User session to derive HKDF keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_allowed_on_cu_session() {
     let ctx = TestCtx::new();
     let co_session = finalized_co_session(&ctx);
@@ -935,7 +936,7 @@ fn hkdf_derive_allowed_on_cu_session() {
 }
 
 /// Rejects HKDF derivation under a default-PSK Crypto-User session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_default_cu_psk_rejected() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -960,7 +961,7 @@ fn hkdf_derive_default_cu_psk_rejected() {
 }
 
 /// Rejects HKDF derivation with a mismatched Crypto-User session ID.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_cu_invalid_session_id_rejected() {
     let ctx = TestCtx::new();
     let co_session = finalized_co_session(&ctx);
@@ -988,7 +989,7 @@ fn hkdf_derive_cu_invalid_session_id_rejected() {
 }
 
 /// Verifies a Crypto-User session can use an HKDF-derived HMAC key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_cu_key_usable_for_hmac() {
     let ctx = TestCtx::new();
     let co_session = finalized_co_session(&ctx);
@@ -1049,7 +1050,7 @@ fn hkdf_derive_cu_key_usable_for_hmac() {
 }
 
 /// Allows a rotated Crypto-User session to derive keys under all provisioned scopes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_cu_all_output_scopes() {
     let ctx = TestCtx::new();
     let co_session = finalized_co_session(&ctx);
@@ -1085,7 +1086,7 @@ fn hkdf_derive_cu_all_output_scopes() {
 }
 
 /// Verifies a rejected HKDF request does not affect the active Crypto-User session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_cu_invalid_request_preserves_session() {
     let ctx = TestCtx::new();
     let co_session = finalized_co_session(&ctx);
@@ -1127,7 +1128,7 @@ fn hkdf_derive_cu_invalid_request_preserves_session() {
 }
 
 /// Rejects a misaligned masked secret and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hkdf_derive_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

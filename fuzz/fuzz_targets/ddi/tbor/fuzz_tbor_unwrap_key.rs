@@ -134,9 +134,7 @@ fn asymmetric_material(class: u8, size: usize) -> Material {
                 let mut public = vec![0; width * 2];
                 for (dest, source) in public.chunks_mut(width).zip([x, y]) {
                     assert!(source.len() <= width);
-                    for (dst, src) in dest.iter_mut().zip(source.iter().rev()) {
-                        *dst = *src;
-                    }
+                    dest[..source.len()].copy_from_slice(&dev_rev(&source));
                 }
                 Material {
                     bytes: key.to_vec().expect("ECC fixture DER"),
@@ -155,12 +153,12 @@ fn asymmetric_material(class: u8, size: usize) -> Material {
                 let key = RsaPrivateKey::generate([256, 384, 512][size]).expect("RSA fixture");
                 let public_key = key.public_key().expect("fixture RSA public key");
                 let mut public = public_key.n_vec().expect("fixture modulus");
-                public.reverse();
-                let mut exponent = public_key.e_vec().expect("fixture exponent");
+                dev_rev_in_place(&mut public);
+                let exponent = public_key.e_vec().expect("fixture exponent");
                 assert!(exponent.len() <= 4);
-                exponent.reverse();
-                exponent.resize(4, 0);
-                public.extend_from_slice(&exponent);
+                let mut padded_exponent = vec![0; 4 - exponent.len()];
+                padded_exponent.extend(exponent);
+                public.extend(dev_rev(&padded_exponent));
                 Material {
                     bytes: key.to_vec().expect("RSA fixture DER"),
                     kind: [
@@ -249,15 +247,11 @@ fn accepts_usage(class: u8, usage: u64) -> bool {
     }
 }
 
-/// Convert each LE public component independently before importing the host key.
+/// Convert each device-order public component before importing the host key.
 fn unwrapping_public(wire: &[u8]) -> RsaPublicKey {
     assert_eq!(wire.len(), UNWRAPPING_PUB_KEY_LEN);
-    let bytes: Vec<_> = wire[..RSA_SEGMENT_LEN]
-        .iter()
-        .rev()
-        .chain(wire[RSA_SEGMENT_LEN..].iter().rev())
-        .copied()
-        .collect();
+    let mut bytes = dev_rev(&wire[..RSA_SEGMENT_LEN]);
+    bytes.extend(dev_rev(&wire[RSA_SEGMENT_LEN..]));
     RsaPublicKey::from_hsm_bytes(&bytes).expect("unwrapping public key")
 }
 
@@ -276,7 +270,7 @@ fn wrap(
     )
     .expect("OAEP fixture encryption");
     assert_eq!(blob.len(), RSA_SEGMENT_LEN);
-    blob.reverse();
+    dev_rev_in_place(&mut blob);
     blob.extend(
         Encrypter::encrypt_vec(&mut AesKeyWrapPadAlgo::default(), kek, material)
             .expect("KWP fixture encryption"),

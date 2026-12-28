@@ -16,7 +16,6 @@
 /// each case proves the wiring of one entry point. The guard-page cases put a
 /// value at the very end of a readable page, so a read past it faults.
 
-#include <cstring>
 #include <gtest/gtest.h>
 #include <iterator>
 #include <sys/mman.h>
@@ -79,11 +78,6 @@ void expect_refused(
     CK_OBJECT_HANDLE h = CK_INVALID_HANDLE;
     EXPECT_CKR(want, create(s, std::move(tmpl), &h)) << why;
     EXPECT_EQ(CK_INVALID_HANDLE, h) << why << ": a refused template hands out no object";
-}
-
-CK_ATTRIBUTE label_attr(const char *label)
-{
-    return { CKA_LABEL, const_cast<char *>(label), static_cast<CK_ULONG>(std::strlen(label)) };
 }
 
 /// The handles of the objects `s` finds by `label`, drained in pages of `page`.

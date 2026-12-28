@@ -11,6 +11,7 @@
 
 use std::num::NonZeroUsize;
 
+use test_with_tracing::test;
 use tsra_crypto::HashAlgo as CryptoHashAlgo;
 use tsra_crypto::Hasher;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
@@ -85,7 +86,7 @@ fn digest_len(algo: u8) -> usize {
 }
 
 /// Verifies SHA-1, SHA-256, SHA-384, and SHA-512 digests match the host for varied inputs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_matches_host_all_algos() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -115,7 +116,7 @@ fn hash_matches_host_all_algos() {
 }
 
 /// Rejects an unsupported hash algorithm.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_unknown_algo_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -132,7 +133,7 @@ fn hash_unknown_algo_rejected() {
 }
 
 /// Rejects a Hash request that references a nonexistent session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_invalid_session_id_rejected() {
     let ctx = TestCtx::new();
 
@@ -151,7 +152,7 @@ fn hash_invalid_session_id_rejected() {
 }
 
 /// Rejects multiple invalid hash algorithm discriminants.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_invalid_algos_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -176,7 +177,7 @@ fn hash_invalid_algos_rejected() {
 }
 
 /// Verifies binary input containing arbitrary byte values hashes correctly.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_binary_message_matches_host() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -193,7 +194,7 @@ fn hash_binary_message_matches_host() {
 }
 
 /// Verifies different messages produce different digests for every supported algorithm.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_different_messages_produce_different_digests() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -210,7 +211,7 @@ fn hash_different_messages_produce_different_digests() {
 }
 
 /// Verifies hashing across SHA padding and compression-block boundaries.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_block_boundary_lengths_match_host() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -233,7 +234,7 @@ fn hash_block_boundary_lengths_match_host() {
 }
 
 /// Rejects a Hash request made with a previously closed session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_closed_session_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -253,7 +254,7 @@ fn hash_closed_session_rejected() {
 }
 
 /// Verifies the same message hashes correctly with every supported algorithm.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_same_message_different_algos() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -271,7 +272,7 @@ fn hash_same_message_different_algos() {
 }
 
 /// Verifies a one-bit input change produces a different digest.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_one_bit_message_change_changes_digest() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -295,7 +296,7 @@ fn hash_one_bit_message_change_changes_digest() {
 }
 
 /// Verifies a rotated Crypto-User session can hash with every supported algorithm.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_crypto_user_session_matches_host() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -314,7 +315,7 @@ fn hash_crypto_user_session_matches_host() {
 }
 
 /// Verifies SHA-1, SHA-256, SHA-384, and SHA-512 against known-answer vectors.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_known_answer_vectors() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -368,7 +369,7 @@ fn hash_known_answer_vectors() {
 }
 
 /// Rejects hashing from a Crypto-User session that still uses the default PSK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_default_psk_cu_rejected() {
     let ctx = TestCtx::new();
 
@@ -388,7 +389,7 @@ fn hash_default_psk_cu_rejected() {
 }
 
 /// Verifies repeated identical Hash requests return the same digest.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_same_request_is_deterministic() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -407,7 +408,7 @@ fn hash_same_request_is_deterministic() {
 }
 
 /// Hashing the full range of byte values must match the host implementation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_all_byte_values_matches_host() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -426,7 +427,7 @@ fn hash_all_byte_values_matches_host() {
 }
 
 /// A rejected Hash request must not invalidate or poison the session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_session_usable_after_invalid_algo() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -455,7 +456,7 @@ fn hash_session_usable_after_invalid_algo() {
 }
 
 /// Verifies consecutive requests of different lengths do not retain hash state.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_consecutive_different_length_messages_match_host() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -484,7 +485,7 @@ fn hash_consecutive_different_length_messages_match_host() {
 
 /// Verifies switching hash algorithms on the same session does not leak state
 /// between requests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_alternating_algorithms_match_host() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -514,7 +515,7 @@ fn hash_alternating_algorithms_match_host() {
 
 /// Verifies leading, embedded, and trailing zero bytes are treated as message
 /// data rather than terminators.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_zero_byte_positions_match_host() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -544,7 +545,7 @@ fn hash_zero_byte_positions_match_host() {
 /// Verifies CO and rotated-CU sessions produce the same digest for the same
 /// request. Sessions are exercised sequentially because authenticated CO and
 /// CU setup may consume the same limited session resource in the test fixture.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_matches_across_co_and_cu_sessions() {
     let ctx = TestCtx::new();
     let msg = b"same hash request across sessions".to_vec();
@@ -589,7 +590,7 @@ fn hash_matches_across_co_and_cu_sessions() {
 
 /// Verifies a request using an invalid session ID does not affect a separate
 /// valid session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_valid_session_usable_after_invalid_session_request() {
     let ctx = TestCtx::new();
     // Rotate and close CU before opening CO to avoid competing for a slot.
@@ -621,7 +622,7 @@ fn hash_valid_session_usable_after_invalid_session_request() {
 
 /// Verifies closing one session releases its slot and a subsequently opened CU
 /// session can execute Hash normally.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_new_session_works_after_previous_session_closed() {
     let ctx = TestCtx::new();
 
@@ -666,7 +667,7 @@ fn hash_new_session_works_after_previous_session_closed() {
 
 /// Verifies the protocol maximum Hash message length succeeds and matches the
 /// host implementation for every supported algorithm.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_max_message_length_matches_host() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -689,7 +690,7 @@ fn hash_max_message_length_matches_host() {
 /// Keep this assertion at the request boundary rather than pinning a firmware
 /// status: depending on where length validation occurs, the request may be
 /// rejected by TBOR encoding/decoding before the Hash handler executes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_over_max_message_length_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -737,7 +738,7 @@ fn host_shake(algo: u8, out_len: u16, msg: &[u8]) -> Vec<u8> {
 /// Verifies SHAKE128 and SHAKE256 match the host at output lengths from 1 to
 /// the 256-byte maximum (across the 136- and 168-byte sponge rates) for empty,
 /// short, long and maximum-length messages.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_shake_matches_host() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -762,7 +763,7 @@ fn hash_shake_matches_host() {
 
 /// Verifies the FIPS 202 "abc" known answers: 32 bytes of SHAKE128 and 64
 /// bytes of SHAKE256.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_shake_known_answer_vectors() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -804,7 +805,7 @@ fn hash_shake_known_answer_vectors() {
 
 /// Rejects a SHAKE request without `out_len`, or with an `out_len` of 0 or
 /// above the maximum.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_shake_invalid_out_len_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -827,7 +828,7 @@ fn hash_shake_invalid_out_len_rejected() {
 
 /// Rejects `out_len` on the fixed-length digests, even when it equals the
 /// digest length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn hash_fixed_length_algos_reject_out_len() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

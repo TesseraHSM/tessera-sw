@@ -30,6 +30,10 @@ fn profile_to_command(profile_name: &str) -> String {
             "TSRA_TEST_ARGS=\"transport=sock;resource_count=64\" cargo nextest run --no-fail-fast -p tsra_ddi_mbor_types --profile ci-sock-res-64"
                 .to_string()
         }
+        "ci-mbor-1-0" => {
+            "TSRA_TEST_ARGS=\"transport=sock;api_rev=1_0\" cargo nextest run --no-fail-fast -p tsra_ddi_mbor_types --profile ci-mbor-1-0"
+                .to_string()
+        }
         "ci-api" => "TSRA_TEST_ARGS=\"transport=sock;api_rev=1_0\" cargo nextest run --no-fail-fast -p tsra_api_tests --profile ci-api".to_string(),
         "ci-api-ex" => "TSRA_TEST_ARGS=\"transport=sock;api_rev=1_1\" cargo nextest run --no-fail-fast -p tsra_api_tests --profile ci-api-ex".to_string(),
         "ci-api-duo" => "TSRA_TEST_ARGS=\"transport=sock;api_rev=2_0\" cargo nextest run --no-fail-fast -p tsra_api_tests --profile ci-api-duo".to_string(),

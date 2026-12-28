@@ -3,6 +3,7 @@
 
 // Checking decoder for potential crashes by feeding random input data]
 #![no_main]
+#![allow(clippy::unwrap_used)]
 
 // Imports
 use arbitrary::Arbitrary;

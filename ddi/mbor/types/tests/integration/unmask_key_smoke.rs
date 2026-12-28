@@ -42,7 +42,7 @@ use super::common::*;
 /// (App-availability) key and encrypt a message, re-import the key from
 /// its masked envelope via `UnmaskKey`, then decrypt with the re-imported
 /// key and confirm the original plaintext is recovered.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_unmask_aes_app_key_roundtrip_smoke() {
     const MSG: [u8; 64] = [0x5a; 64];
 
@@ -50,7 +50,7 @@ fn test_unmask_aes_app_key_roundtrip_smoke() {
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            let rev = Some(DdiApiRev { major: 1, minor: 0 });
+            let rev = Some(selected_api_rev());
 
             let resp = helper_aes_generate(
                 dev,
@@ -136,13 +136,13 @@ fn test_unmask_aes_app_key_roundtrip_smoke() {
 /// re-imported private key.  Complements the AES/partition case by
 /// exercising the public-key re-derivation path and the session-scoped
 /// masking-key selection.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_unmask_ecc_session_key_roundtrip_smoke() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            let rev = Some(DdiApiRev { major: 1, minor: 0 });
+            let rev = Some(selected_api_rev());
 
             let resp = helper_ecc_generate_key_pair(
                 dev,
@@ -237,13 +237,13 @@ fn test_unmask_ecc_session_key_roundtrip_smoke() {
 /// round iff the private key survives unchanged, and the masked-key metadata
 /// (type, attributes, label, length) must be preserved through every mask /
 /// re-mask cycle.  Guards the DMA-tight in-place re-mask of the largest key.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_unmask_rsa_4k_crt_reunmask_roundtrip_smoke() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            let rev = Some(DdiApiRev { major: 1, minor: 0 });
+            let rev = Some(selected_api_rev());
             // Non-empty label to prove label preservation across re-masks.
             let label_bytes: &[u8] = b"rsa4k-crt-role";
 

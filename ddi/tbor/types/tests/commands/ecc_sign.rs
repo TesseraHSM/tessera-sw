@@ -19,6 +19,7 @@
 //! digest; ECDSA truncation retains its most significant curve-width bits
 //! when the digest is longer than the curve's order.
 
+use test_with_tracing::test;
 use tsra_crypto::EccCurve;
 use tsra_crypto::EccPrivateKey;
 use tsra_crypto::ExportableKey;
@@ -84,7 +85,7 @@ fn generate_in_scope(ctx: &TestCtx, session_id: u16, scope: u8, curve: u8) -> (V
 }
 
 /// Signs and verifies a curve-appropriate digest on every supported ECC curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_roundtrip_all_curves() {
     for (curve, digest_len) in [
         (ECC_CURVE_P256, 32usize),
@@ -98,7 +99,7 @@ fn ecc_sign_roundtrip_all_curves() {
 }
 
 /// Verifies every supported ECC curve and SHA-2 digest-length pairing.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_all_supported_curve_digest_pairs() {
     for (curve, digest_lens) in [
         (ECC_CURVE_P256, &[32usize, 48, 64][..]),
@@ -121,7 +122,7 @@ fn ecc_sign_all_supported_curve_digest_pairs() {
 }
 
 /// Confirms a signature authenticates only the digest that was actually signed.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_signature_rejects_different_digest() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, pub_key| {
@@ -139,7 +140,7 @@ fn ecc_sign_signature_rejects_different_digest() {
 }
 
 /// Confirms distinct digest request values produce signatures bound to each digest.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_distinct_digests_are_independently_verified() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, pub_key| {
@@ -173,7 +174,7 @@ fn ecc_sign_distinct_digests_are_independently_verified() {
 }
 
 /// Signs and verifies a digest containing zero-valued bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_digest_with_zero_bytes_roundtrip() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, pub_key| {
@@ -192,7 +193,7 @@ fn ecc_sign_digest_with_zero_bytes_roundtrip() {
 
 /// Verifies P-521 signatures zero-fill the lane padding after each
 /// component (2 bytes on a little-endian device, 6 on a big-endian one).
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_p521_signature_padding_is_zero() {
     with_generated_ecc_key(ECC_CURVE_P521, |ctx, session_id, masked_key, pub_key| {
         let digest = vec![0x43; 64];
@@ -213,7 +214,7 @@ fn ecc_sign_p521_signature_padding_is_zero() {
 
 /// Signs and verifies with a key masked under the partition-local scope.
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_local_scoped_key() {
     for curve in ECC_CURVES {
         let ctx = TestCtx::new();
@@ -226,7 +227,7 @@ fn ecc_sign_local_scoped_key() {
 }
 
 /// Confirms a Crypto-User (`PlainText`) session is authorized to sign.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_allowed_on_crypto_user_session() {
     for curve in ECC_CURVES {
         let ctx = TestCtx::new();
@@ -241,7 +242,7 @@ fn ecc_sign_allowed_on_crypto_user_session() {
 
 /// Signs and verifies with an ECC private key imported through `UnwrapKey`.
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_with_unwrapped_key() {
     for (curve, host_curve) in [
         (ECC_CURVE_P256, EccCurve::P256),
@@ -275,7 +276,7 @@ fn ecc_sign_with_unwrapped_key() {
 }
 
 /// Rejects hash algorithms other than SHA-256 / SHA-384 / SHA-512.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_unsupported_hash_algo_rejected() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, _pub_key| {
@@ -301,7 +302,7 @@ fn ecc_sign_unsupported_hash_algo_rejected() {
 }
 
 /// Rejects a packed input whose length does not match the curve and hash.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_input_length_mismatch_rejected() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, _pub_key| {
@@ -336,7 +337,7 @@ fn ecc_sign_input_length_mismatch_rejected() {
 }
 
 /// Rejects a non-zero byte in the digest lane's padding.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_nonzero_digest_lane_tail_rejected() {
     with_generated_ecc_key(ECC_CURVE_P521, |ctx, session_id, masked_key, _pub_key| {
         let mut req = sign_req(
@@ -351,7 +352,7 @@ fn ecc_sign_nonzero_digest_lane_tail_rejected() {
 }
 
 /// Verifies long digests retain their most significant curve-width bits.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_long_digests_use_most_significant_curve_bits() {
     for (curve, digest_len) in [
         (ECC_CURVE_P256, 48usize),
@@ -393,7 +394,7 @@ fn ecc_sign_long_digests_use_most_significant_curve_bits() {
 }
 
 /// Rejects a masked private key whose authenticated ciphertext was modified.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_tampered_masked_key_rejected() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, mut masked_key, _pub_key| {
@@ -412,7 +413,7 @@ fn ecc_sign_tampered_masked_key_rejected() {
 
 /// Rejects a valid masked key whose key class is AES rather than ECC private.
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_wrong_key_class_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -429,7 +430,7 @@ fn ecc_sign_wrong_key_class_rejected() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_mismatched_session_id_rejected() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, _pub_key| {
@@ -455,7 +456,7 @@ fn ecc_sign_mismatched_session_id_rejected() {
 
 /// Rejects `KeyScope::Unspecified` for a caller-generated ECC key.
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_unspecified_scope_rejected() {
     for curve in ECC_CURVES {
         let ctx = TestCtx::new();
@@ -476,7 +477,7 @@ fn ecc_generate_key_unspecified_scope_rejected() {
 
 /// Rejects the firmware-internal scope for a caller-generated ECC key.
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_generate_key_internal_scope_rejected() {
     for curve in ECC_CURVES {
         let ctx = TestCtx::new();
@@ -496,7 +497,7 @@ fn ecc_generate_key_internal_scope_rejected() {
 }
 
 /// Confirms a signature does not verify against a different public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_signature_rejects_different_public_key() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, pub_key| {
@@ -524,7 +525,7 @@ fn ecc_sign_signature_rejects_different_public_key() {
 }
 
 /// Rejects a session-scoped ECC private key from a replacement session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_session_scoped_key_rejected_in_different_session() {
     for curve in ECC_CURVES {
         let ctx = TestCtx::new();
@@ -553,7 +554,7 @@ fn ecc_sign_session_scoped_key_rejected_in_different_session() {
 }
 
 /// Confirms changing one bit of the digest invalidates the signature.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_signature_rejects_single_bit_digest_change() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, pub_key| {
@@ -575,7 +576,7 @@ fn ecc_sign_signature_rejects_single_bit_digest_change() {
 }
 
 /// Signs and verifies an all-zero SHA-256 digest.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_all_zero_digest_roundtrip() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, pub_key| {
@@ -590,7 +591,7 @@ fn ecc_sign_all_zero_digest_roundtrip() {
 }
 
 /// Signs and verifies a SHA-256 digest containing all 0xFF bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_all_ones_digest_roundtrip() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, pub_key| {
@@ -605,7 +606,7 @@ fn ecc_sign_all_ones_digest_roundtrip() {
 }
 
 /// Confirms the same masked ECC key can sign multiple digests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_masked_key_can_be_reused() {
     for curve in ECC_CURVES {
         with_generated_ecc_key(curve, |ctx, session_id, masked_key, pub_key| {
@@ -622,7 +623,7 @@ fn ecc_sign_masked_key_can_be_reused() {
 }
 
 /// Rejects signing with a derive-only ECC key on every curve.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_key_without_sign_usage_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -651,7 +652,7 @@ fn ecc_sign_key_without_sign_usage_rejected() {
 }
 
 /// Rejects a misaligned masked key and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_sign_rejects_bad_masked_key_layout() {
     with_generated_ecc_key(ECC_CURVE_P256, |ctx, session_id, masked_key, _| {
         assert_masked_key_layout_rejected(

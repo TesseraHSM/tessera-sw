@@ -32,7 +32,7 @@ pub fn ecc_sign_tsra(
     helper_ecc_sign(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         private_key_id,
         MborByteArray::new(digest, digest_len).expect("failed to create byte array"),
         digest_algo,
@@ -76,7 +76,7 @@ fn ecc_sign_verify_fips_aware(
     Ok(())
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_gen_key_sign_256_compat() {
     ddi_dev_test(
         common_setup,
@@ -110,7 +110,7 @@ fn test_ecc_gen_key_sign_256_compat() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_gen_key_sign_256_digest_32_compat() {
     ddi_dev_test(
         common_setup,
@@ -144,7 +144,7 @@ fn test_ecc_gen_key_sign_256_digest_32_compat() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_gen_key_sign_384_compat() {
     ddi_dev_test(
         common_setup,
@@ -178,7 +178,7 @@ fn test_ecc_gen_key_sign_384_compat() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_gen_key_sign_384_digest_32_compat() {
     ddi_dev_test(
         common_setup,
@@ -212,7 +212,7 @@ fn test_ecc_gen_key_sign_384_digest_32_compat() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_gen_key_sign_384_digest_48_compat() {
     ddi_dev_test(
         common_setup,
@@ -246,7 +246,7 @@ fn test_ecc_gen_key_sign_384_digest_48_compat() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_gen_key_sign_521_compat() {
     ddi_dev_test(
         common_setup,
@@ -280,7 +280,7 @@ fn test_ecc_gen_key_sign_521_compat() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_gen_key_sign_521_digest_32_compat() {
     ddi_dev_test(
         common_setup,
@@ -314,7 +314,7 @@ fn test_ecc_gen_key_sign_521_digest_32_compat() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_gen_key_sign_521_digest_48_compat() {
     ddi_dev_test(
         common_setup,
@@ -348,7 +348,7 @@ fn test_ecc_gen_key_sign_521_digest_48_compat() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_gen_key_sign_521_digest_64_compat() {
     ddi_dev_test(
         common_setup,

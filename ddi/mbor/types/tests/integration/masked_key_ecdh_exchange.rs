@@ -10,7 +10,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_ecdh_256_key_exchange() {
     ddi_dev_test(
         common_setup,
@@ -21,7 +21,7 @@ fn test_masked_key_ecdh_256_key_exchange() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_ecdh_384_key_exchange() {
     ddi_dev_test(
         common_setup,
@@ -32,7 +32,7 @@ fn test_masked_key_ecdh_384_key_exchange() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_ecdh_521_key_exchange() {
     ddi_dev_test(
         common_setup,
@@ -52,18 +52,13 @@ fn test_ecdh_key_exchange(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16, key_
     };
 
     let (priv_key_id1, _pub_key1, _pub_key1_len, _priv_key_id2, pub_key2, pub_key2_len) =
-        helper_create_ecc_key_pairs(
-            dev,
-            Some(session_id),
-            Some(DdiApiRev { major: 1, minor: 0 }),
-            curve,
-        );
+        helper_create_ecc_key_pairs(dev, Some(session_id), Some(selected_api_rev()), curve);
 
     let key_props = helper_key_properties(DdiKeyUsage::Derive, DdiKeyAvailability::App);
     let resp = helper_ecdh_key_exchange(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         priv_key_id1,
         MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
         key_type,
@@ -82,20 +77,10 @@ fn test_ecdh_key_exchange(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16, key_
         MaskedKeyAttributes::DERIVE | MaskedKeyAttributes::LOCAL
     ));
 
-    let del = helper_delete_key(
-        dev,
-        Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
-        key_id,
-    );
+    let del = helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id);
     assert!(del.is_ok(), "delete_key {:?}", del);
 
-    let resp = helper_unmask_key(
-        dev,
-        Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
-        masked_key,
-    );
+    let resp = helper_unmask_key(dev, Some(session_id), Some(selected_api_rev()), masked_key);
     assert!(resp.is_ok(), "unmask {:?}", resp);
     let resp = resp.unwrap();
     assert_eq!(

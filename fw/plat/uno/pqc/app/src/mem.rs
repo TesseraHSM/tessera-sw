@@ -14,6 +14,9 @@
 //! stores a word behind a compare and two branches; the big workspaces go
 //! through `pqc_ml::fast_zero`, eight words a store, regardless.
 
+#![allow(unsafe_code)]
+
+// SAFETY: These routines follow the C/AEABI calling conventions and access only the caller-supplied byte ranges.
 core::arch::global_asm!(
     ".syntax unified",
     ".thumb",

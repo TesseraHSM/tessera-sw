@@ -51,6 +51,10 @@ jobs:
           key: ${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.CACHE_KEY_ID }}
           fail-on-cache-miss: false # If the cache is missing, we can still proceed as copilot can always do cargo xtask precheck --setup.
       - name: Install nightly rustfmt
-        run: cargo xtask rustup-component-add --component rustfmt --toolchain nightly
+        env:
+          # Keep in sync with xtask\src\main.rs.
+          # defined at step-level so copilot-pull-request-reviewer can access it
+          NIGHTLY_TOOLCHAIN: nightly-2026-11-17
+        run: cargo xtask rustup-component-add --component rustfmt --toolchain "$NIGHTLY_TOOLCHAIN"
       - name: Install clippy
         run: cargo xtask rustup-component-add --component clippy

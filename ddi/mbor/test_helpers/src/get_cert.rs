@@ -9,12 +9,13 @@ pub const NUM_HSM_CALCULATED_CERT_HASHES: usize = 2;
 
 pub fn helper_get_cert_chain_info(
     dev: &<TsraDdi as Ddi>::Dev,
+    rev: Option<DdiApiRev>,
 ) -> Result<DdiGetCertChainInfoCmdResp, DdiError> {
     let req = DdiGetCertChainInfoCmdReq {
         hdr: DdiReqHdr {
             op: DdiOp::GetCertChainInfo,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev,
         },
         data: DdiGetCertChainInfoReq { slot_id: 0 },
         ext: None,
@@ -25,13 +26,14 @@ pub fn helper_get_cert_chain_info(
 
 pub fn helper_get_certificate(
     dev: &<TsraDdi as Ddi>::Dev,
+    rev: Option<DdiApiRev>,
     cert_id: u8,
 ) -> Result<DdiGetCertificateCmdResp, DdiError> {
     let req = DdiGetCertificateCmdReq {
         hdr: DdiReqHdr {
             op: DdiOp::GetCertificate,
             sess_id: None,
-            rev: Some(DdiApiRev { major: 1, minor: 0 }),
+            rev,
         },
         data: DdiGetCertificateReq {
             slot_id: 0,

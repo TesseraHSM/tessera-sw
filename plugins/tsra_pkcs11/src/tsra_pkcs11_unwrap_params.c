@@ -8,6 +8,8 @@
 
 #include "tsra_pkcs11_unwrap_params.h"
 
+#include "tsra_pkcs11_rsa_params.h"
+
 #include <limits.h>
 #include <stdint.h>
 #include <string.h>
@@ -18,8 +20,6 @@
 #define DER_NULL 0x05
 #define DER_OID 0x06
 #define DER_SEQUENCE 0x30
-/* A length byte with this bit set counts the length bytes that follow. */
-#define DER_LONG_FORM 0x80
 /* The most length bytes read: an RSA-2048 SubjectPublicKeyInfo is 294 bytes,
  * so every length here is below 64 KiB. */
 #define DER_MAX_LEN_BYTES 2
@@ -30,38 +30,19 @@
 static const CK_BYTE OID_RSA_ENCRYPTION[] = {
     0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01
 };
+_Static_assert(sizeof(OID_RSA_ENCRYPTION) == OID_RSA_ENCRYPTION_LEN, "the OID's content length");
 
-/* The usage attributes of a key pair; each half may carry only its own. */
-static const CK_ATTRIBUTE_TYPE USAGE_ATTRS[] = {
-    CKA_ENCRYPT,      CKA_DECRYPT, CKA_WRAP,   CKA_UNWRAP,         CKA_SIGN,
-    CKA_SIGN_RECOVER, CKA_VERIFY,  CKA_DERIVE, CKA_VERIFY_RECOVER,
-};
-
-/* The usages each half states as FALSE when the caller leaves them out. */
-static const CK_ATTRIBUTE_TYPE PRIV_OTHER_USAGES[] = { CKA_DECRYPT,
-                                                       CKA_SIGN,
-                                                       CKA_SIGN_RECOVER,
-                                                       CKA_DERIVE };
-static const CK_ATTRIBUTE_TYPE PUB_OTHER_USAGES[] = { CKA_ENCRYPT,
-                                                      CKA_VERIFY,
-                                                      CKA_VERIFY_RECOVER,
-                                                      CKA_DERIVE };
-
-_Static_assert(
-    (sizeof(PRIV_OTHER_USAGES) / sizeof(PRIV_OTHER_USAGES[0])) ==
-        (sizeof(PUB_OTHER_USAGES) / sizeof(PUB_OTHER_USAGES[0])),
-    "both halves append the same number of usage defaults"
-);
-
-/* The OAEP hashes the SDK unwraps with, each with its MGF1 twin. */
+/* The usages each half states as FALSE when the caller leaves them out: the
+ * private half's, each with the public half's counterpart. */
 static const struct
 {
-    CK_MECHANISM_TYPE hash;
-    CK_RSA_PKCS_MGF_TYPE mgf;
-} OAEP_HASHES[] = {
-    { CKM_SHA256, CKG_MGF1_SHA256 },
-    { CKM_SHA384, CKG_MGF1_SHA384 },
-    { CKM_SHA512, CKG_MGF1_SHA512 },
+    CK_ATTRIBUTE_TYPE priv;
+    CK_ATTRIBUTE_TYPE pub;
+} OTHER_USAGES[] = {
+    { CKA_DECRYPT, CKA_ENCRYPT },
+    { CKA_SIGN, CKA_VERIFY },
+    { CKA_SIGN_RECOVER, CKA_VERIFY_RECOVER },
+    { CKA_DERIVE, CKA_DERIVE },
 };
 
 CK_RV tsra_pkcs11_unwrap_params_check(const CK_MECHANISM *mech, tsra_pkcs11_rsa_aes_params *out)
@@ -90,22 +71,18 @@ CK_RV tsra_pkcs11_unwrap_params_check(const CK_MECHANISM *mech, tsra_pkcs11_rsa_
     {
         return CKR_MECHANISM_PARAM_INVALID;
     }
-    CK_RSA_PKCS_OAEP_PARAMS oaep;
-    memcpy(&oaep, p.pOAEPParams, sizeof(oaep));
-    if ((oaep.source != CKZ_DATA_SPECIFIED) || (oaep.ulSourceDataLen != 0))
+    /* The OAEP rules of CKM_RSA_PKCS_OAEP, without a label: the SDK's unwrap
+     * passes none to the device. */
+    tsra_pkcs11_oaep_params oaep;
+    if ((tsra_pkcs11_oaep_params_check(p.pOAEPParams, sizeof(CK_RSA_PKCS_OAEP_PARAMS), &oaep) !=
+         CKR_OK) ||
+        (oaep.label_len != 0))
     {
         return CKR_MECHANISM_PARAM_INVALID;
     }
-    for (size_t i = 0; i < (sizeof(OAEP_HASHES) / sizeof(OAEP_HASHES[0])); i++)
-    {
-        if ((oaep.hashAlg == OAEP_HASHES[i].hash) && (oaep.mgf == OAEP_HASHES[i].mgf))
-        {
-            out->hash = oaep.hashAlg;
-            out->aes_key_bits = p.ulAESKeyBits;
-            return CKR_OK;
-        }
-    }
-    return CKR_MECHANISM_PARAM_INVALID;
+    out->hash = oaep.hash;
+    out->aes_key_bits = p.ulAESKeyBits;
+    return CKR_OK;
 }
 
 /* How long the blob carrying a key of `key_len` bytes of family `p` is. */
@@ -242,19 +219,6 @@ CK_RV tsra_pkcs11_unwrapping_key_check(tsra_pkcs11_attr_reader read, void *ctx)
     return rv;
 }
 
-/* Whether `t` is one of the key pair usage attributes. */
-static bool is_usage(CK_ATTRIBUTE_TYPE t)
-{
-    for (size_t i = 0; i < (sizeof(USAGE_ATTRS) / sizeof(USAGE_ATTRS[0])); i++)
-    {
-        if (USAGE_ATTRS[i] == t)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 /* Read a CK_ULONG-wide attribute the shape check already passed. */
 static CK_ULONG ulong_value(const CK_ATTRIBUTE *a)
 {
@@ -294,7 +258,7 @@ static CK_RV half_check(bool priv, const CK_ATTRIBUTE *tmpl, CK_ULONG count, CK_
         {
             rv = CKR_TEMPLATE_INCONSISTENT;
         }
-        else if (is_usage(a->type))
+        else if (tsra_pkcs11_attr_is_usage(a->type))
         {
             /* The shape check left exactly one CK_BBOOL to read. */
             b = *(const CK_BBOOL *)a->pValue;
@@ -580,15 +544,11 @@ CK_RV tsra_pkcs11_unwrapping_half_build(
             return CKR_TEMPLATE_INCONSISTENT;
         }
     }
-    tsra_pkcs11_digest_op_t *sha1 = NULL;
-    CK_RV rv = tsra_pkcs11_digest_op_new(CKM_SHA_1, &sha1);
+    CK_RV rv = tsra_pkcs11_digest_oneshot(CKM_SHA_1, key->n, key->n_len, fill->id);
     if (rv != CKR_OK)
     {
         return rv;
     }
-    tsra_pkcs11_digest_op_update(sha1, key->n, key->n_len);
-    tsra_pkcs11_digest_op_final(sha1, fill->id);
-    tsra_pkcs11_digest_op_free(sha1);
     fill->cls = priv ? CKO_PRIVATE_KEY : CKO_PUBLIC_KEY;
     fill->kt = CKK_RSA;
     fill->btrue = CK_TRUE;
@@ -613,15 +573,15 @@ CK_RV tsra_pkcs11_unwrapping_half_build(
     {
         tsra_pkcs11_tmpl_append(full, &k, tmpl, count, defaults[i]);
     }
-    const CK_ATTRIBUTE_TYPE *others = priv ? PRIV_OTHER_USAGES : PUB_OTHER_USAGES;
-    for (size_t i = 0; i < (sizeof(PUB_OTHER_USAGES) / sizeof(PUB_OTHER_USAGES[0])); i++)
+    for (size_t i = 0; i < (sizeof(OTHER_USAGES) / sizeof(OTHER_USAGES[0])); i++)
     {
+        CK_ATTRIBUTE_TYPE other = priv ? OTHER_USAGES[i].priv : OTHER_USAGES[i].pub;
         tsra_pkcs11_tmpl_append(
             full,
             &k,
             tmpl,
             count,
-            (CK_ATTRIBUTE){ others[i], &fill->bfalse, sizeof(fill->bfalse) }
+            (CK_ATTRIBUTE){ other, &fill->bfalse, sizeof(fill->bfalse) }
         );
     }
     if (priv)

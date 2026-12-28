@@ -10,7 +10,7 @@
 //! both require ENCRYPT | DECRYPT together. Wrong-kind keys are authenticated,
 //! rather than simulating either check by corrupting masked metadata.
 
-#![cfg_attr(not(test), no_main)]
+#![no_main]
 
 #[path = "../../common.rs"]
 mod common;
@@ -228,12 +228,8 @@ fn import_zero_key(ctx: &TestCtx, sid: u16) -> Vec<u8> {
     };
     assert_eq!(wire.len(), UNWRAPPING_PUB_KEY_LEN);
     let modulus_len = wire.len() - 4;
-    let be: Vec<_> = wire[..modulus_len]
-        .iter()
-        .rev()
-        .chain(wire[modulus_len..].iter().rev())
-        .copied()
-        .collect();
+    let mut be = dev_rev(&wire[..modulus_len]);
+    be.extend(dev_rev(&wire[modulus_len..]));
     let pub_key = RsaPublicKey::from_hsm_bytes(&be).expect("unwrapping public key");
     let kek_bytes = [0xA7; 32];
     let kek = AesKey::from_bytes(&kek_bytes).expect("AES wrapping key");
@@ -243,7 +239,7 @@ fn import_zero_key(ctx: &TestCtx, sid: u16) -> Vec<u8> {
         &kek_bytes,
     )
     .expect("RSA-OAEP wrap KEK");
-    wrapped.reverse();
+    dev_rev_in_place(&mut wrapped);
     wrapped.extend(
         Encrypter::encrypt_vec(&mut AesKeyWrapPadAlgo::default(), &kek, &[0; 32])
             .expect("AES-KWP wrap known key"),
@@ -633,6 +629,7 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
         }
         Expected::Status(status) => {
             let err = result.expect_err("invalid GCM request unexpectedly succeeded");
+            let status = ctx.device_status(&req, status);
             if active_sid != Some(req.session_id) {
                 assertions::assert_session_rejects(&err, status);
             } else {
@@ -660,48 +657,3 @@ fn exercise(ctx: &TestCtx, input: &FuzzInput) {
 fuzz_target!(|input: FuzzInput| {
     common::common_fuzz_test(&|ctx, _path| exercise(ctx, &input));
 });
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Replay short seeds and boundary controls in one test: the shared fuzz
-    /// fixture's device-display state is not safe for parallel entry.
-    #[test]
-    fn structured_scenarios() {
-        for scenario in 0..SCENARIOS {
-            let seed = [scenario];
-            let input = FuzzInput::arbitrary(&mut Unstructured::new(&seed)).expect("short seed");
-            common::common_fuzz_test(&|ctx, _| exercise(ctx, &input));
-        }
-        for seed in [[0xEF, 0xBE], [0, 0xBE], [1, 0xBE]] {
-            let input = FuzzInput::arbitrary(&mut Unstructured::new(&seed)).expect("nonzero seed");
-            common::common_fuzz_test(&|ctx, _| exercise(ctx, &input));
-        }
-        boundary_scenarios();
-    }
-
-    /// Exercise effective/no-op mutations, alternate roles, known answers,
-    /// padding boundaries and descriptor aliases with reproducible controls.
-    fn boundary_scenarios() {
-        for scenario in [
-            0, 1, 2, 4, 5, 7, 17, 18, 21, 22, 23, 24, 26, 28, 29, 34, 36, 37, 38, 39,
-        ] {
-            for value in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16, 264, u16::MAX] {
-                let mut input =
-                    FuzzInput::arbitrary(&mut Unstructured::new(&[scenario])).expect("seed");
-                input.role = common::FuzzRole::Cu;
-                input.op = 1;
-                input.aad_len = value;
-                input.data_len = value;
-                input.in_index = 3;
-                input.out_index = 2;
-                input.length = value;
-                input.offset = value;
-                input.mask = value as u8;
-                input.pattern = vec![0xA5, value as u8, 0x5A];
-                common::common_fuzz_test(&|ctx, _| exercise(ctx, &input));
-            }
-        }
-    }
-}

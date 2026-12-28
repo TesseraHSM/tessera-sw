@@ -1,0 +1,723 @@
+{
+"time": 0,
+"results": [
+{
+	"test_id": "wait_test",
+	"result": "skip"
+},
+{
+	"test_id": "supported_mechanisms_test",
+	"data": [
+	[
+		"MECHANISM",
+		"MIN KEY",
+		"MAX KEY",
+		"FLAGS"
+	],
+	[
+		"SHA_1",
+		"0",
+		"0",
+		"CKF_DIGEST"
+	],
+	[
+		"SHA256",
+		"0",
+		"0",
+		"CKF_DIGEST"
+	],
+	[
+		"SHA384",
+		"0",
+		"0",
+		"CKF_DIGEST"
+	],
+	[
+		"SHA512",
+		"0",
+		"0",
+		"CKF_DIGEST"
+	],
+	[
+		"AES_KEY_GEN",
+		"16",
+		"32",
+		"CKF_GENERATE"
+	],
+	[
+		"0x00001072",
+		"64",
+		"64",
+		"CKF_GENERATE"
+	],
+	[
+		"AES_CBC",
+		"16",
+		"32",
+		"CKF_ENCRYPT,CKF_DECRYPT"
+	],
+	[
+		"AES_CBC_PAD",
+		"16",
+		"32",
+		"CKF_ENCRYPT,CKF_DECRYPT"
+	],
+	[
+		"AES_GCM",
+		"32",
+		"32",
+		"CKF_ENCRYPT,CKF_DECRYPT"
+	],
+	[
+		"0x00001071",
+		"64",
+		"64",
+		"CKF_ENCRYPT,CKF_DECRYPT"
+	],
+	[
+		"EC_KEY_PAIR_GEN",
+		"256",
+		"521",
+		"CKF_GENERATE_KEY_PAIR,CKF_EC_F_P,CKF_EC_NAMEDCURVE,CKF_EC_UNCOMPRESS"
+	],
+	[
+		"ECDSA",
+		"256",
+		"521",
+		"CKF_SIGN,CKF_VERIFY,CKF_EC_F_P,CKF_EC_NAMEDCURVE,CKF_EC_UNCOMPRESS"
+	],
+	[
+		"ECDSA_SHA1",
+		"256",
+		"521",
+		"CKF_SIGN,CKF_VERIFY,CKF_EC_F_P,CKF_EC_NAMEDCURVE,CKF_EC_UNCOMPRESS"
+	],
+	[
+		"ECDSA_SHA256",
+		"256",
+		"521",
+		"CKF_SIGN,CKF_VERIFY,CKF_EC_F_P,CKF_EC_NAMEDCURVE,CKF_EC_UNCOMPRESS"
+	],
+	[
+		"ECDSA_SHA384",
+		"256",
+		"521",
+		"CKF_SIGN,CKF_VERIFY,CKF_EC_F_P,CKF_EC_NAMEDCURVE,CKF_EC_UNCOMPRESS"
+	],
+	[
+		"ECDSA_SHA512",
+		"256",
+		"521",
+		"CKF_SIGN,CKF_VERIFY,CKF_EC_F_P,CKF_EC_NAMEDCURVE,CKF_EC_UNCOMPRESS"
+	],
+	[
+		"RSA_PKCS_KEY_PAIR_GEN",
+		"2048",
+		"2048",
+		"CKF_GENERATE_KEY_PAIR"
+	],
+	[
+		"0x00001054",
+		"2048",
+		"2048",
+		"CKF_UNWRAP"
+	],
+	[
+		"ECDH1_DERIVE",
+		"256",
+		"521",
+		"CKF_DERIVE,CKF_EC_F_P,CKF_EC_NAMEDCURVE,CKF_EC_UNCOMPRESS"
+	],
+	[
+		"0x0000402A",
+		"32",
+		"66",
+		"CKF_DERIVE"
+	],
+	[
+		"SHA1_RSA_PKCS",
+		"2048",
+		"4096",
+		"CKF_SIGN,CKF_VERIFY"
+	],
+	[
+		"SHA256_RSA_PKCS",
+		"2048",
+		"4096",
+		"CKF_SIGN,CKF_VERIFY"
+	],
+	[
+		"SHA384_RSA_PKCS",
+		"2048",
+		"4096",
+		"CKF_SIGN,CKF_VERIFY"
+	],
+	[
+		"SHA512_RSA_PKCS",
+		"2048",
+		"4096",
+		"CKF_SIGN,CKF_VERIFY"
+	],
+	[
+		"RSA_PKCS_PSS",
+		"2048",
+		"4096",
+		"CKF_SIGN,CKF_VERIFY"
+	],
+	[
+		"SHA1_RSA_PKCS_PSS",
+		"2048",
+		"4096",
+		"CKF_SIGN,CKF_VERIFY"
+	],
+	[
+		"SHA256_RSA_PKCS_PSS",
+		"2048",
+		"4096",
+		"CKF_SIGN,CKF_VERIFY"
+	],
+	[
+		"SHA384_RSA_PKCS_PSS",
+		"2048",
+		"4096",
+		"CKF_SIGN,CKF_VERIFY"
+	],
+	[
+		"SHA512_RSA_PKCS_PSS",
+		"2048",
+		"4096",
+		"CKF_SIGN,CKF_VERIFY"
+	],
+	[
+		"RSA_PKCS_OAEP",
+		"2048",
+		"4096",
+		"CKF_ENCRYPT,CKF_DECRYPT"
+	],
+	[
+		"SHA256_HMAC",
+		"32",
+		"32",
+		"CKF_SIGN,CKF_VERIFY"
+	],
+	[
+		"SHA384_HMAC",
+		"48",
+		"48",
+		"CKF_SIGN,CKF_VERIFY"
+	],
+	[
+		"SHA512_HMAC",
+		"64",
+		"64",
+		"CKF_SIGN,CKF_VERIFY"
+	]],
+	"result": "pass"
+},
+{
+	"test_id": "interface_test",
+	"result": "pass"
+},
+{
+	"test_id": "readonly_tests",
+	"data": [
+	[
+		"KEY ID",
+		"MECHANISM",
+		"SIGN&VERIFY WORKS",
+		"ENCRYPT&DECRYPT WORKS"
+	],
+	[
+		"01",
+		"ECDSA",
+		"YES",
+		""
+	],
+	[
+		"01",
+		"ECDSA_SHA1",
+		"YES",
+		""
+	],
+	[
+		"01",
+		"ECDSA_SHA256",
+		"YES",
+		""
+	],
+	[
+		"01",
+		"ECDSA_SHA384",
+		"YES",
+		""
+	],
+	[
+		"01",
+		"ECDSA_SHA512",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA1_RSA_PKCS",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA256_RSA_PKCS",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA384_RSA_PKCS",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA512_RSA_PKCS",
+		"YES",
+		""
+	]],
+	"result": "pass"
+},
+{
+	"test_id": "multipart_tests",
+	"data": [
+	[
+		"KEY ID",
+		"MECHANISM",
+		"MULTIPART SIGN&VERIFY WORKS"
+	],
+	[
+		"03",
+		"SHA1_RSA_PKCS",
+		"YES"
+	],
+	[
+		"03",
+		"SHA256_RSA_PKCS",
+		"YES"
+	],
+	[
+		"03",
+		"SHA384_RSA_PKCS",
+		"YES"
+	],
+	[
+		"03",
+		"SHA512_RSA_PKCS",
+		"YES"
+	]],
+	"result": "pass"
+},
+{
+	"test_id": "ec_sign_size_test",
+	"result": "pass"
+},
+{
+	"test_id": "usage_test",
+	"data": [
+	[
+		"KEY ID",
+		"LABEL",
+		"TYPE",
+		"BITS",
+		"VERIFY PUBKEY",
+		"SIGN",
+		"VERIFY",
+		"ENCRYPT",
+		"DECRYPT",
+		"WRAP",
+		"UNWRAP",
+		"ENCAPSULATE",
+		"DECAPSULATE",
+		"DERIVE PUBLIC",
+		"DERIVE PRIVATE",
+		"ALWAYS AUTH"
+	],
+	[
+		"01",
+		"ec-sign",
+		"EC",
+		"256",
+		"",
+		"YES",
+		"YES",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		""
+	],
+	[
+		"02",
+		"ec-derive",
+		"EC",
+		"384",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"YES",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"rsa-sign",
+		"RSA",
+		"2048",
+		"",
+		"YES",
+		"YES",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		""
+	],
+	[
+		"04",
+		"rsa-decrypt",
+		"RSA",
+		"2048",
+		"",
+		"",
+		"",
+		"YES",
+		"YES",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		""
+	],
+	[
+		"05",
+		"aes",
+		"AES",
+		"256",
+		"",
+		"",
+		"",
+		"YES",
+		"YES",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		""
+	]],
+	"result": "pass"
+},
+{
+	"test_id": "pss_oaep_test",
+	"data": [
+	[
+		"KEY ID",
+		"MECHANISM",
+		"HASH",
+		"MGF",
+		"SALT",
+		"SIGN&VERIFY WORKS",
+		"ENCRYPT&DECRYPT WORKS"
+	],
+	[
+		"03",
+		"RSA_PKCS_PSS",
+		"SHA_1",
+		"MGF1_SHA_1",
+		"-2",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"RSA_PKCS_PSS",
+		"SHA_1",
+		"MGF1_SHA_1",
+		"-1",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"RSA_PKCS_PSS",
+		"SHA_1",
+		"MGF1_SHA_1",
+		"0",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"RSA_PKCS_PSS",
+		"SHA256",
+		"MGF1_SHA256",
+		"-2",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"RSA_PKCS_PSS",
+		"SHA256",
+		"MGF1_SHA256",
+		"-1",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"RSA_PKCS_PSS",
+		"SHA256",
+		"MGF1_SHA256",
+		"0",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"RSA_PKCS_PSS",
+		"SHA384",
+		"MGF1_SHA384",
+		"-2",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"RSA_PKCS_PSS",
+		"SHA384",
+		"MGF1_SHA384",
+		"-1",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"RSA_PKCS_PSS",
+		"SHA384",
+		"MGF1_SHA384",
+		"0",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"RSA_PKCS_PSS",
+		"SHA512",
+		"MGF1_SHA512",
+		"-2",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"RSA_PKCS_PSS",
+		"SHA512",
+		"MGF1_SHA512",
+		"-1",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"RSA_PKCS_PSS",
+		"SHA512",
+		"MGF1_SHA512",
+		"0",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA1_RSA_PKCS_PSS",
+		"SHA_1",
+		"MGF1_SHA_1",
+		"-2",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA1_RSA_PKCS_PSS",
+		"SHA_1",
+		"MGF1_SHA_1",
+		"-1",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA1_RSA_PKCS_PSS",
+		"SHA_1",
+		"MGF1_SHA_1",
+		"0",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA256_RSA_PKCS_PSS",
+		"SHA256",
+		"MGF1_SHA256",
+		"-2",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA256_RSA_PKCS_PSS",
+		"SHA256",
+		"MGF1_SHA256",
+		"-1",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA256_RSA_PKCS_PSS",
+		"SHA256",
+		"MGF1_SHA256",
+		"0",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA384_RSA_PKCS_PSS",
+		"SHA384",
+		"MGF1_SHA384",
+		"-2",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA384_RSA_PKCS_PSS",
+		"SHA384",
+		"MGF1_SHA384",
+		"-1",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA384_RSA_PKCS_PSS",
+		"SHA384",
+		"MGF1_SHA384",
+		"0",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA512_RSA_PKCS_PSS",
+		"SHA512",
+		"MGF1_SHA512",
+		"-2",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA512_RSA_PKCS_PSS",
+		"SHA512",
+		"MGF1_SHA512",
+		"-1",
+		"YES",
+		""
+	],
+	[
+		"03",
+		"SHA512_RSA_PKCS_PSS",
+		"SHA512",
+		"MGF1_SHA512",
+		"0",
+		"YES",
+		""
+	],
+	[
+		"04",
+		"RSA_PKCS_OAEP",
+		"SHA256",
+		"MGF1_SHA256",
+		"0",
+		"",
+		"YES"
+	],
+	[
+		"04",
+		"RSA_PKCS_OAEP",
+		"SHA384",
+		"MGF1_SHA384",
+		"0",
+		"",
+		"YES"
+	],
+	[
+		"04",
+		"RSA_PKCS_OAEP",
+		"SHA512",
+		"MGF1_SHA512",
+		"0",
+		"",
+		"YES"
+	]],
+	"result": "pass"
+},
+{
+	"test_id": "derive_tests",
+	"data": [
+	[
+		"KEY ID",
+		"MECHANISM",
+		"DERIVE WORKS"
+	],
+	"fail_reason": "Not all the derive mechanisms worked."],
+	"result": "fail"
+},
+{
+	"test_id": "secret_tests",
+	"data": [
+	[
+		"KEY ID",
+		"MECHANISM",
+		"SIGN&VERIFY WORKS",
+		"ENCRYPT&DECRYPT WORKS"
+	]],
+	"result": "pass"
+},
+{
+	"test_id": "wrap_tests",
+	"data": [
+	[
+		"KEY ID",
+		"MECHANISM",
+		"WRAP WORKS",
+		"UNWRAP WORKS"
+	]],
+	"result": "pass"
+}]
+}

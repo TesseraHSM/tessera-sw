@@ -5,11 +5,10 @@
 
 use test_with_tracing::test;
 use tsra_ddi::*;
-use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_flush_app_session() {
     ddi_dev_test(
         common_setup,
@@ -26,7 +25,7 @@ fn test_flush_app_session() {
             let resp = helper_open_session(
                 &new_dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -38,7 +37,7 @@ fn test_flush_app_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 #[should_panic]
 fn test_flush_app_session_after_crash() {
     ddi_dev_test(
@@ -56,7 +55,7 @@ fn test_flush_app_session_after_crash() {
             let resp = helper_open_session(
                 &new_dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );

@@ -84,18 +84,14 @@ impl<'a> TokenIter<'a> {
                         // skip to the endif
                         while !matches!(self.lex.next(), Some(TokenKind::PreprocEndif)) {}
                     }
-                    continue;
                 }
                 Some(TokenKind::PreprocDefine) => {
                     let Some(TokenKind::Identifier(name)) = self.lex.next() else {
                         return Some(TokenKind::Error);
                     };
                     self.defines.insert(name.to_string());
-                    continue;
                 }
-                Some(TokenKind::PreprocEndif) => {
-                    continue;
-                }
+                Some(TokenKind::PreprocEndif) => {}
                 Some(TokenKind::PreprocInclude) => {
                     let Some(TokenKind::StringLiteral(filename)) = self.lex.next() else {
                         return Some(TokenKind::Error);
@@ -129,8 +125,6 @@ impl<'a> TokenIter<'a> {
                         file_contents: old_file_contents,
                     });
                     self.current_file_path = file_path;
-                    // Retry with new lexer
-                    continue;
                 }
                 None => {
                     let stack_entry = self.iter_stack.pop()?;
@@ -139,7 +133,6 @@ impl<'a> TokenIter<'a> {
                     self.lex = stack_entry.lex;
                     self.current_file_path = stack_entry.file_path;
                     self.current_file_contents = stack_entry.file_contents;
-                    continue;
                 }
                 token => return token,
             }
@@ -153,6 +146,7 @@ impl<'a> TokenIter<'a> {
         }
     }
 
+    #[allow(clippy::unwrap_used)]
     pub fn next(&mut self) -> TokenKind<'a> {
         let (next, span) = if self.fifo.is_empty() {
             self.next_token_raw()
