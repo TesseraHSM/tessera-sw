@@ -1,21 +1,20 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-# PKCS#11 module integration check.
-#
-# Runs on PRs into main that touch the module or this workflow, and on manual
-# dispatch. Changes elsewhere that could break the module (SDK, toolchain) are
-# caught by pkcs11-nightly.yml, which runs from main.
-# Unimplemented entry points return CKR_FUNCTION_NOT_SUPPORTED; the drive
-# covers init/login, host objects, the SHA digests, and AES keygen with CBC,
-# GCM and XTS. Build output goes to $RUNNER_TEMP, never into the checkout.
+# PKCS#11 module checks. The rule: every check that fits the budget of a pull
+# request runs here, on PRs into main that touch the module or this workflow;
+# pkcs11-nightly.yml runs this workflow from main every night, so changes
+# elsewhere (SDK, toolchain, the image's packages) meet the same checks, and
+# adds only the checks that do not fit that budget. What each check shows is
+# in the Testing section of plugins/tsra_pkcs11/README.md. Build output goes
+# to $RUNNER_TEMP, never into the checkout.
 #
 # The module's checks run in one job per Ubuntu release, 24.04 and 26.04, with
-# the same steps on both; a third job runs the interop checks in the Ubuntu
-# 26.04 container, as pkcs11-nightly.yml does (each takes well under two
-# minutes). So a run takes three runners. The steps that were jobs of their
-# own (the unit harnesses, the fuzzer and the ASan suite) run even after an
-# earlier step failed, so a red check does not hide them.
+# the same steps on both; a third job runs the checks that need the Ubuntu
+# 26.04 packages, in its container. So a run takes three runners. The steps
+# that were jobs of their own (the unit harnesses, the fuzzer and the ASan
+# suite) run even after an earlier step failed, so a red check does not hide
+# them.
 name: pkcs11
 
 on:
@@ -25,6 +24,7 @@ on:
       - 'plugins/tsra_pkcs11/**'
       - '.github/workflows/pkcs11.yml'
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   build-and-test:
@@ -72,63 +72,23 @@ jobs:
       - name: Start the simulator (ddi_sock_server)
         run: plugins/tsra_pkcs11/tests/start_sock_server.sh "$RUNNER_TEMP/target"
 
-      - name: Drive with pkcs11-tool (show-info, slots, login, digests)
-        run: |
-          set -euo pipefail
-          MOD="$TSRA_PKCS11_MODULE"
-          pkcs11-tool --module "$MOD" --show-info
-          pkcs11-tool --module "$MOD" --list-slots
-          pkcs11-tool --module "$MOD" --login --pin 1234 --list-objects
-          printf abc > "$RUNNER_TEMP/msg"
-          for pair in SHA-1:sha1sum SHA256:sha256sum SHA384:sha384sum SHA512:sha512sum; do
-            mech="${pair%%:*}"; sum="${pair##*:}"
-            pkcs11-tool --module "$MOD" --hash --mechanism "$mech" \
-              --input-file "$RUNNER_TEMP/msg" --output-file "$RUNNER_TEMP/dig"
-            got="$(xxd -p -c130 "$RUNNER_TEMP/dig")"
-            exp="$("$sum" < "$RUNNER_TEMP/msg" | cut -d' ' -f1)"
-            echo "$mech module=$got coreutils=$exp"
-            test "$got" = "$exp"
-          done
-
-      - name: AES keygen via pkcs11-tool
-        run: |
-          set -euo pipefail
-          # --sensitive and --private are required: the module refuses
-          # non-sensitive HSM keys and public token keys.
-          pkcs11-tool --module "$TSRA_PKCS11_MODULE" --login --pin 1234 --keygen \
-            --key-type aes:32 --label ci-aes --sensitive --private
-
-      # A private EC key signs or derives, never both, so the tool's default
-      # (both) is refused and a named usage works.
-      - name: EC key pair via pkcs11-tool
-        run: |
-          set -euo pipefail
-          pkcs11-tool --module "$TSRA_PKCS11_MODULE" --login --pin 1234 --keypairgen \
-            --key-type EC:prime256v1 --usage-sign --label ci-ec
-          pkcs11-tool --module "$TSRA_PKCS11_MODULE" --login --pin 1234 --keypairgen \
-            --key-type EC:prime256v1 --label ci-ec-both > "$RUNNER_TEMP/ec-both.log" 2>&1 || true
-          cat "$RUNNER_TEMP/ec-both.log"
-          grep -q CKR_TEMPLATE_INCONSISTENT "$RUNNER_TEMP/ec-both.log"
-
-      # Keys enter the token only by generation or unwrap.
-      - name: Plaintext key import via pkcs11-tool is refused
-        run: |
-          set -euo pipefail
-          printf '0123456789abcdef' > "$RUNNER_TEMP/import.key"
-          pkcs11-tool --module "$TSRA_PKCS11_MODULE" --login --pin 1234 \
-            --write-object "$RUNNER_TEMP/import.key" --type secrkey --key-type AES:16 \
-            --label ci-import > "$RUNNER_TEMP/import.log" 2>&1 || true
-          cat "$RUNNER_TEMP/import.log"
-          grep -q CKR_TEMPLATE_INCONSISTENT "$RUNNER_TEMP/import.log"
+      # The pkcs11-tool commands the README gives users. Its first login
+      # provisions the partition with the test PIN, which the import tool's
+      # test needs.
+      - name: pkcs11-tool with the README's commands
+        run: plugins/tsra_pkcs11/tests/pkcs11_tool.sh "$TSRA_PKCS11_MODULE"
 
       # Keys come from outside only by unwrap: the module's import tool wraps
       # host keys and the token uses them.
       - name: Key import tool
         run: plugins/tsra_pkcs11/tests/import_tool_test.sh "$TSRA_PKCS11_MODULE"
 
-      # GoogleTest suite driving the module ABI against the emulator build,
-      # one process per test case via gtest_discover_tests. It runs twice:
-      # on the memory object store and on the file store.
+      # GoogleTest suite driving the module ABI against the simulator, one
+      # process per test case via gtest_discover_tests. It runs three
+      # times: on the memory object store, on the file store, and against the
+      # ASan module below. The cases labelled slow (the reset storm and the
+      # failed recoveries) run in the ASan run only: each brings a simulator
+      # and a file store of its own.
       - name: Build the functional tests (GoogleTest suite)
         run: |
           set -euo pipefail
@@ -136,9 +96,17 @@ jobs:
             -B "$RUNNER_TEMP/pkcs11-cpp-tests" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/pkcs11-cpp-tests" --parallel
 
+      # Every case tests/RECOVERY.md names must exist, so a rename cannot drop
+      # a row of the recovery report that pkcs11-nightly.yml writes.
+      - name: The recovery catalogue names existing cases
+        run: |
+          plugins/tsra_pkcs11/tests/recovery_report.sh --check \
+            "$RUNNER_TEMP/pkcs11-cpp-tests/tsra_pkcs11_cpp_tests"
+
       - name: Functional tests, memory object store
         run: |
-          ctest --test-dir "$RUNNER_TEMP/pkcs11-cpp-tests" --output-on-failure --no-tests=error
+          ctest --test-dir "$RUNNER_TEMP/pkcs11-cpp-tests" --output-on-failure --no-tests=error \
+            -LE slow
 
       # The store directory is not created beforehand: the module must create
       # it, owner-only, on C_Initialize.
@@ -147,7 +115,8 @@ jobs:
           set -euo pipefail
           store="$RUNNER_TEMP/pkcs11-store"
           TSRA_PKCS11_PERSIST=1 TSRA_PKCS11_STORE_DIR="$store" \
-            ctest --test-dir "$RUNNER_TEMP/pkcs11-cpp-tests" --output-on-failure --no-tests=error
+            ctest --test-dir "$RUNNER_TEMP/pkcs11-cpp-tests" --output-on-failure --no-tests=error \
+            -LE slow
           mode="$(stat -c %a "$store")"
           echo "store directory mode: $mode"
           test "$mode" = 700
@@ -195,7 +164,7 @@ jobs:
       # build through cargo; the suite is built with ASan too, so the runtime is
       # loaded before the module. A fresh simulator, from the server binary the
       # first start built, serves it; the module path written here holds for
-      # the steps after it.
+      # the steps after it. This is the run with the cases labelled slow.
       - name: Build PKCS#11 module for hardware and the simulator, with ASan
         id: asan-module
         if: ${{ !cancelled() }}
@@ -225,10 +194,10 @@ jobs:
           cmake --build "$RUNNER_TEMP/pkcs11-cpp-tests-asan" --parallel
           ctest --test-dir "$RUNNER_TEMP/pkcs11-cpp-tests-asan" --output-on-failure --no-tests=error
 
-  # The interop checks in the Ubuntu 26.04 container: OpenSSL 3.5 with the
-  # distribution's pkcs11-provider, nginx, GnuTLS, NSS and p11-kit in front
-  # of the module, pkcs11-provider's own test suite and OpenSC's p11test.
-  # The same job runs nightly (pkcs11-nightly.yml).
+  # The checks that need the packages of Ubuntu 26.04, in its container:
+  # pkcs11-provider's own test suite and OpenSC's p11test, and OpenSSL 3.5
+  # with the distribution's pkcs11-provider, nginx, GnuTLS, NSS and p11-kit
+  # in front of the module.
   interop:
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
@@ -281,14 +250,10 @@ jobs:
       - name: Start the simulator (ddi_sock_server)
         run: plugins/tsra_pkcs11/tests/start_sock_server.sh "$RUNNER_TEMP/target"
 
-      - name: Token digests through pkcs11-provider
-        run: plugins/tsra_pkcs11/tests/interop/pkcs11_provider.sh "$TSRA_PKCS11_MODULE"
-
       # The suite's release at the package's version, with setup.sh in place of
       # its own token setup; include-list.txt must pass, offlist.md says why
       # the rest stays off.
       - name: pkcs11-provider's own test suite
-        if: ${{ !cancelled() }}
         run: |
           plugins/tsra_pkcs11/tests/pkcs11-provider/run.sh "$TSRA_PKCS11_MODULE" \
             "$RUNNER_TEMP/pkcs11-provider"

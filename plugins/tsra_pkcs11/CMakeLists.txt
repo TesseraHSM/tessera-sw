@@ -67,6 +67,7 @@ set(TSRA_PKCS11_SOURCES
     ./src/tsra_pkcs11_store_io.c
     ./src/tsra_pkcs11_store_record.c
     ./src/tsra_pkcs11_config.c
+    ./src/tsra_pkcs11_resiliency.c
     ./src/tsra_pkcs11_status.c
     ./src/tsra_pkcs11_hsm.c
     ./src/tsra_pkcs11_key.c
@@ -86,9 +87,6 @@ set(TSRA_PKCS11_SOURCES
 )
 
 add_library(tsra_pkcs11 SHARED ${TSRA_PKCS11_SOURCES})
-
-# The module talks to the TSRA SDK through tsra.h; enable the backend seam.
-target_compile_definitions(tsra_pkcs11 PRIVATE TSRA_WITH_HSM=1)
 
 # Vendored OASIS PKCS#11 v3.1 headers + our sources.
 target_include_directories(tsra_pkcs11 PRIVATE ./include/pkcs11-v3.1 ./src)

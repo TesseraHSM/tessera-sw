@@ -35,8 +35,8 @@ extern "C"
  * (fw part_store / key_vault, key-masking aead). The token.meta file ("P11M")
  * shares the same header discipline.
  *
- * This codec links no libcrypto (uses libc malloc/free) so it compiles in the
- * no-device smoke build; sealing goes through a callback.
+ * This codec links no libcrypto (uses libc malloc/free), so its unit harness
+ * needs a compiler alone; sealing goes through a callback.
  */
 
 #define P11_RECORD_VERSION 2

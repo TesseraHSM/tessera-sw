@@ -12,6 +12,8 @@
 /// with report(); they travel as name=value lines through a file named by
 /// TSRA_PKCS11_SUBPROCESS_OUT.
 
+#include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -20,8 +22,11 @@
 #include <map>
 #include <string>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
+
+#include "utils/deadline.hpp"
 
 extern char **environ;
 
@@ -35,8 +40,14 @@ class SubprocessModule
     };
 
     /// Run `test_case` (Suite.Name) in a child process with `env` (NAME=value
-    /// entries) added to this process's environment, and wait for it.
-    static Result run(const std::string &test_case, const std::vector<std::string> &env)
+    /// entries) added to this process's environment, and wait for it. A child
+    /// that still runs at `deadline` (a lock it waits for forever) is killed,
+    /// and the calling case fails.
+    static Result run(
+        const std::string &test_case,
+        const std::vector<std::string> &env,
+        std::chrono::seconds deadline = kHangDeadline
+    )
     {
         Result result;
         std::string out_tmpl =
@@ -85,7 +96,21 @@ class SubprocessModule
             _exit(127);
         }
         int status = 0;
-        if ((pid > 0) && (waitpid(pid, &status, 0) == pid))
+        pid_t ended = -1;
+        auto until = std::chrono::steady_clock::now() + deadline;
+        while ((pid > 0) && ((ended = waitpid(pid, &status, WNOHANG)) == 0))
+        {
+            if (std::chrono::steady_clock::now() >= until)
+            {
+                kill(pid, SIGKILL);
+                ended = waitpid(pid, &status, 0);
+                ADD_FAILURE() << test_case << " still ran after " << deadline.count()
+                              << " s and was killed";
+                break;
+            }
+            std::this_thread::sleep_for(kChildPoll);
+        }
+        if ((pid > 0) && (ended == pid))
         {
             result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : (128 + WTERMSIG(status));
         }
