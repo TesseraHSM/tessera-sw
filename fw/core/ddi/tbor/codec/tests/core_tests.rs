@@ -435,6 +435,50 @@ fn max_toc_entries() {
 // ── Error cases ────────────────────────────────────────────────────────
 
 #[test]
+fn from_head_reuses_a_parse_only_for_its_storage() {
+    let mut buf = [0u8; 256];
+    let msg = RequestEncoder::new(&mut buf, (1, 1), 0x0A)
+        .session_id(43)
+        .unwrap()
+        .buffer(b"Hello")
+        .unwrap()
+        .finish()
+        .unwrap();
+    let head = RequestView::parse(brand(msg)).unwrap().head();
+
+    let view = RequestView::from_head(brand(msg), &head).unwrap();
+    assert_eq!(view.opcode(), 0x0A);
+    assert!(matches!(view.toc_entry(1), TocEntry::Buffer(data) if data == b"Hello"));
+
+    // Any other storage is parsed in full: a copy elsewhere, or a prefix.
+    let mut copy = msg.to_vec();
+    copy[4] |= 0x1F;
+    let err = RequestView::from_head(brand(&copy), &head).unwrap_err();
+    assert_eq!(err, HsmError::TborMessageTruncated);
+    let err = RequestView::from_head(brand(&msg[..2]), &head).unwrap_err();
+    assert_eq!(err, HsmError::TborBufferTooShort);
+}
+
+#[test]
+fn from_head_revalidates_toc_entries_past_its_head() {
+    let mut buf = [0u8; 256];
+    let mut enc = RequestEncoder::new(&mut buf, (1, 1), 0x0A);
+    for i in 0..5u8 {
+        enc = enc.uint8(i).unwrap();
+    }
+    let len = enc.buffer(b"Hello").unwrap().finish().unwrap().len();
+    let head = RequestView::parse(brand(&buf[..len])).unwrap().head();
+
+    // The sixth TOC entry lies past the head, so a reuse of the parse reads
+    // it out of the message: changed since, it must be rejected, not used.
+    let at = toc::REQ_HEADER_LEN + 5 * 4;
+    let word = u32::from_be_bytes(buf[at..at + 4].try_into().unwrap()) | 0x1FFF;
+    buf[at..at + 4].copy_from_slice(&word.to_be_bytes());
+    let err = RequestView::from_head(brand(&buf[..len]), &head).unwrap_err();
+    assert_eq!(err, HsmError::TborOffsetLengthOutOfBounds);
+}
+
+#[test]
 fn decode_buffer_too_short() {
     let wire = [0x01, 0x00];
     let err = RequestView::parse(brand(&wire)).unwrap_err();

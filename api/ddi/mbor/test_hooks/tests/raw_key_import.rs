@@ -4,9 +4,9 @@
 //! Integration tests for the `TestAction::RawKeyImport` FIPS-validation hook.
 //!
 //! These drive raw key material into the device and read it back with
-//! `GetPrivKey`. They only run on a physical device whose firmware is
-//! built with `fips_validation_hooks`; otherwise they skip (either
-//! because the device is virtual or the op answers `UnsupportedCmd`).
+//! `GetPrivKey`. They only run on a device whose firmware is built with
+//! `fips_validation_hooks`; [`common::has_test_capabilities`] checks it
+//! first, on the setup session, and skips the case otherwise.
 //!
 #![allow(clippy::unwrap_used)]
 
@@ -20,25 +20,32 @@ use test_with_tracing::test;
 use tsra_crypto::Rng;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_test_hooks::helper_raw_key_import;
-use tsra_ddi_mbor_types::DdiApiRev;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_FIPS_VALIDATION_HOOKS;
 use tsra_ddi_mbor_types::DdiKeyAvailability;
 use tsra_ddi_mbor_types::DdiKeyType;
 use tsra_ddi_mbor_types::DdiKeyUsage;
 use tsra_ddi_mbor_types::DdiStatus;
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_invalid_session() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, _path, _session_id| {
-            if !require_physical_device(dev) {
+        |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
             let key = [0x5au8; 32];
             let properties = helper_key_properties(DdiKeyUsage::Derive, DdiKeyAvailability::App);
-            let resp = helper_raw_key_import(dev, Some(5), &key, DdiKeyType::Secret256, properties);
+            let resp = helper_raw_key_import(
+                dev,
+                Some(5),
+                Some(selected_api_rev()),
+                &key,
+                DdiKeyType::Secret256,
+                properties,
+            );
 
             assert!(matches!(
                 resp,
@@ -50,13 +57,13 @@ fn test_raw_key_import_invalid_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_secret256() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -73,13 +80,13 @@ fn test_raw_key_import_secret256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_secret384() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -96,13 +103,13 @@ fn test_raw_key_import_secret384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_secret521() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -119,13 +126,13 @@ fn test_raw_key_import_secret521() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_hmacsha256() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -142,13 +149,13 @@ fn test_raw_key_import_hmacsha256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_hmacsha384() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -165,13 +172,13 @@ fn test_raw_key_import_hmacsha384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_hmacsha512() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -188,13 +195,13 @@ fn test_raw_key_import_hmacsha512() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_var_hmacsha256() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -213,13 +220,13 @@ fn test_raw_key_import_var_hmacsha256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_var_hmacsha384() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -238,13 +245,13 @@ fn test_raw_key_import_var_hmacsha384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_var_hmacsha512() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -263,13 +270,13 @@ fn test_raw_key_import_var_hmacsha512() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_invalid_key_availability() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -285,13 +292,13 @@ fn test_raw_key_import_invalid_key_availability() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_invalid_key_type_aes_bulk_key() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -307,13 +314,13 @@ fn test_raw_key_import_invalid_key_type_aes_bulk_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_invalid_key_type_rsa3kprivate() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -329,13 +336,13 @@ fn test_raw_key_import_invalid_key_type_rsa3kprivate() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_unwrapping_key() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) || !require_raw_key_import(dev, session_id) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -344,6 +351,7 @@ fn test_raw_key_import_unwrapping_key() {
             let resp = helper_raw_key_import(
                 dev,
                 Some(session_id),
+                Some(selected_api_rev()),
                 &key,
                 DdiKeyType::Rsa2kPrivate,
                 properties,
@@ -357,13 +365,13 @@ fn test_raw_key_import_unwrapping_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_invalid_key_usage() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -377,13 +385,13 @@ fn test_raw_key_import_invalid_key_usage() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_rsa2k_decrypt_unsupported_key_usage() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -397,13 +405,13 @@ fn test_raw_key_import_rsa2k_decrypt_unsupported_key_usage() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_invalid_key_type_rsa4kprivate() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -419,13 +427,13 @@ fn test_raw_key_import_invalid_key_type_rsa4kprivate() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_aes256_unsupported_key() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -441,13 +449,13 @@ fn test_raw_key_import_aes256_unsupported_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_multiple_keys_and_validate() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -474,19 +482,26 @@ fn test_raw_key_import_multiple_keys_and_validate() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_no_session() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
-        |dev, _ddi, _path, _session_id| {
-            if !require_physical_device(dev) {
+        |dev, _ddi, _path, session_id| {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
             let key = [0x5au8; 32];
             let properties = helper_key_properties(DdiKeyUsage::Derive, DdiKeyAvailability::App);
-            let resp = helper_raw_key_import(dev, None, &key, DdiKeyType::Secret256, properties);
+            let resp = helper_raw_key_import(
+                dev,
+                None,
+                Some(selected_api_rev()),
+                &key,
+                DdiKeyType::Secret256,
+                properties,
+            );
 
             assert!(
                 matches!(
@@ -500,13 +515,13 @@ fn test_raw_key_import_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_fixed_hmac_rejects_derive() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -522,13 +537,13 @@ fn test_raw_key_import_fixed_hmac_rejects_derive() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_fixed_hmac_readback_normalizes_type_and_preserves_bytes() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -544,13 +559,13 @@ fn test_raw_key_import_fixed_hmac_readback_normalizes_type_and_preserves_bytes()
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_fixed_hmac_masked_key_round_trip_normalizes_type() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) || !require_raw_key_import(dev, session_id) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -560,6 +575,7 @@ fn test_raw_key_import_fixed_hmac_masked_key_round_trip_normalizes_type() {
             let imported = helper_raw_key_import(
                 dev,
                 Some(session_id),
+                Some(selected_api_rev()),
                 &key,
                 DdiKeyType::HmacSha256,
                 properties,
@@ -570,7 +586,7 @@ fn test_raw_key_import_fixed_hmac_masked_key_round_trip_normalizes_type() {
             let (key_id, bulk_key_id, public_key) = helper_get_new_key_id_from_unmask(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 imported.key_id,
                 imported.masked_key,
             )
@@ -579,23 +595,27 @@ fn test_raw_key_import_fixed_hmac_masked_key_round_trip_normalizes_type() {
             assert!(bulk_key_id.is_none());
             assert!(public_key.is_none());
 
-            let stored =
-                tsra_ddi_mbor_test_hooks::helper_get_priv_key(dev, Some(session_id), key_id)
-                    .unwrap()
-                    .data;
+            let stored = tsra_ddi_mbor_test_hooks::helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                key_id,
+            )
+            .unwrap()
+            .data;
             assert_eq!(stored.key_kind, DdiKeyType::VarHmac256);
             assert_eq!(stored.key_data.as_slice(), key);
         },
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_fixed_hmac_rejects_noncanonical_lengths() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) || !require_raw_key_import(dev, session_id) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -610,7 +630,14 @@ fn test_raw_key_import_fixed_hmac_rejects_noncanonical_lengths() {
                 (DdiKeyType::HmacSha512, 65),
             ] {
                 let key = vec![0x5au8; invalid_len];
-                let resp = helper_raw_key_import(dev, Some(session_id), &key, key_type, properties);
+                let resp = helper_raw_key_import(
+                    dev,
+                    Some(session_id),
+                    Some(selected_api_rev()),
+                    &key,
+                    key_type,
+                    properties,
+                );
                 assert!(
                     matches!(resp, Err(DdiError::DdiStatus(DdiStatus::InvalidArg))),
                     "{key_type:?} must reject {invalid_len}-byte input: {resp:?}",
@@ -620,13 +647,13 @@ fn test_raw_key_import_fixed_hmac_rejects_noncanonical_lengths() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_var_hmac_readback_preserves_type_and_bytes() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -642,13 +669,13 @@ fn test_raw_key_import_var_hmac_readback_preserves_type_and_bytes() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_raw_key_import_rsa2k_rejects_replacement() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if !require_physical_device(dev) || !require_raw_key_import(dev, session_id) {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -657,6 +684,7 @@ fn test_raw_key_import_rsa2k_rejects_replacement() {
             helper_raw_key_import(
                 dev,
                 Some(session_id),
+                Some(selected_api_rev()),
                 &key,
                 DdiKeyType::Rsa2kPrivate,
                 properties,
@@ -667,6 +695,7 @@ fn test_raw_key_import_rsa2k_rejects_replacement() {
             let resp = helper_raw_key_import(
                 dev,
                 Some(session_id),
+                Some(selected_api_rev()),
                 &key,
                 DdiKeyType::Rsa2kPrivate,
                 properties,

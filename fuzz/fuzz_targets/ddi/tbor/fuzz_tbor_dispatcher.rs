@@ -128,7 +128,7 @@ fuzz_target!(|input: FuzzInput| {
                 Err(err) if req.session_id != session.session_id => {
                     assertions::assert_session_rejects(
                         &err,
-                        TborStatus::FileHandleSessionIdDoesNotMatch,
+                        ctx.device_status(&req, TborStatus::FileHandleSessionIdDoesNotMatch),
                     );
                 }
                 Err(tsra_ddi_interface::DdiError::TborStatus(_)) => {}

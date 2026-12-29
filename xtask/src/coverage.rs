@@ -56,7 +56,7 @@ pub struct Coverage {
     #[clap(long, value_parser = crate::common::TRANSPORTS)]
     pub transport: Option<String>,
 
-    /// API revision for tsra_api_tests (set as `api_rev` in `TSRA_TEST_ARGS`)
+    /// API revision the API, MBOR and TBOR tests run at (set as `api_rev` in `TSRA_TEST_ARGS`)
     #[clap(long, value_parser = crate::common::API_REVS)]
     pub api_rev: Option<String>,
 }

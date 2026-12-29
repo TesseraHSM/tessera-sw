@@ -11,7 +11,7 @@ use tsra_ddi_mbor_types::*;
 use super::common::*;
 use super::invalid_ecc_pub_key_vectors::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_no_session() {
     ddi_dev_test(
         common_setup,
@@ -21,7 +21,7 @@ fn test_ecdh_256_key_exchange_no_session() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -29,7 +29,7 @@ fn test_ecdh_256_key_exchange_no_session() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -46,7 +46,7 @@ fn test_ecdh_256_key_exchange_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_incorrect_session_id() {
     ddi_dev_test(
         common_setup,
@@ -56,7 +56,7 @@ fn test_ecdh_256_key_exchange_incorrect_session_id() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -65,7 +65,7 @@ fn test_ecdh_256_key_exchange_incorrect_session_id() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -82,7 +82,7 @@ fn test_ecdh_256_key_exchange_incorrect_session_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_incorrect_private_key_num() {
     ddi_dev_test(
         common_setup,
@@ -92,7 +92,7 @@ fn test_ecdh_256_key_exchange_incorrect_private_key_num() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -100,7 +100,7 @@ fn test_ecdh_256_key_exchange_incorrect_private_key_num() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 0x0020,
                 MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -117,7 +117,7 @@ fn test_ecdh_256_key_exchange_incorrect_private_key_num() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_incorrect_public_key_size() {
     ddi_dev_test(
         common_setup,
@@ -127,7 +127,7 @@ fn test_ecdh_256_key_exchange_incorrect_public_key_size() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -135,7 +135,7 @@ fn test_ecdh_256_key_exchange_incorrect_public_key_size() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 MborByteArray::new(pub_key2, 1).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -148,7 +148,7 @@ fn test_ecdh_256_key_exchange_incorrect_public_key_size() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_incorrect_target_key_type() {
     ddi_dev_test(
         common_setup,
@@ -158,7 +158,7 @@ fn test_ecdh_256_key_exchange_incorrect_target_key_type() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -166,7 +166,7 @@ fn test_ecdh_256_key_exchange_incorrect_target_key_type() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
                 DdiKeyType::Ecc384Private,
@@ -179,7 +179,7 @@ fn test_ecdh_256_key_exchange_incorrect_target_key_type() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_incorrect_target_key_size() {
     ddi_dev_test(
         common_setup,
@@ -189,7 +189,7 @@ fn test_ecdh_256_key_exchange_incorrect_target_key_size() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -197,7 +197,7 @@ fn test_ecdh_256_key_exchange_incorrect_target_key_size() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
                 DdiKeyType::Secret521,
@@ -210,7 +210,7 @@ fn test_ecdh_256_key_exchange_incorrect_target_key_size() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_incorrect_target_key_usage() {
     ddi_dev_test(
         common_setup,
@@ -220,7 +220,7 @@ fn test_ecdh_256_key_exchange_incorrect_target_key_usage() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -228,7 +228,7 @@ fn test_ecdh_256_key_exchange_incorrect_target_key_usage() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -245,7 +245,7 @@ fn test_ecdh_256_key_exchange_incorrect_target_key_usage() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_incorrect_input_key_usage() {
     ddi_dev_test(
         common_setup,
@@ -255,7 +255,7 @@ fn test_ecdh_256_key_exchange_incorrect_input_key_usage() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -266,7 +266,7 @@ fn test_ecdh_256_key_exchange_incorrect_input_key_usage() {
             let resp = helper_ecc_generate_key_pair(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
                 key_props,
             );
@@ -284,7 +284,7 @@ fn test_ecdh_256_key_exchange_incorrect_input_key_usage() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id3,
                 MborByteArray::new(pub_key1, pub_key1_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -302,7 +302,7 @@ fn test_ecdh_256_key_exchange_incorrect_input_key_usage() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 MborByteArray::new(der3, der3_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -314,7 +314,7 @@ fn test_ecdh_256_key_exchange_incorrect_input_key_usage() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_521_mismatch_input_size() {
     ddi_dev_test(
         common_setup,
@@ -324,7 +324,7 @@ fn test_ecdh_256_key_exchange_521_mismatch_input_size() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -335,7 +335,7 @@ fn test_ecdh_256_key_exchange_521_mismatch_input_size() {
             let resp = helper_ecc_generate_key_pair(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P521,
                 key_props,
             );
@@ -354,7 +354,7 @@ fn test_ecdh_256_key_exchange_521_mismatch_input_size() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id3,
                 MborByteArray::new(pub_key1, pub_key1_len).expect("failed to create byte array"),
                 DdiKeyType::Secret521,
@@ -368,7 +368,7 @@ fn test_ecdh_256_key_exchange_521_mismatch_input_size() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 MborByteArray::new(der3, der3_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -381,7 +381,7 @@ fn test_ecdh_256_key_exchange_521_mismatch_input_size() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_384_mismatch_input_size() {
     ddi_dev_test(
         common_setup,
@@ -391,7 +391,7 @@ fn test_ecdh_256_key_exchange_384_mismatch_input_size() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -402,7 +402,7 @@ fn test_ecdh_256_key_exchange_384_mismatch_input_size() {
             let resp = helper_ecc_generate_key_pair(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P384,
                 key_props,
             );
@@ -421,7 +421,7 @@ fn test_ecdh_256_key_exchange_384_mismatch_input_size() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id3,
                 MborByteArray::new(pub_key1, pub_key1_len).expect("failed to create byte array"),
                 DdiKeyType::Secret384,
@@ -435,7 +435,7 @@ fn test_ecdh_256_key_exchange_384_mismatch_input_size() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 MborByteArray::new(der3, der3_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -448,7 +448,7 @@ fn test_ecdh_256_key_exchange_384_mismatch_input_size() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_invalid_public_key_y_as_prime() {
     ddi_dev_test(
         common_setup,
@@ -463,7 +463,7 @@ fn test_ecdh_256_key_exchange_invalid_public_key_y_as_prime() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -476,7 +476,7 @@ fn test_ecdh_256_key_exchange_invalid_public_key_y_as_prime() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 invalid_pub_key_der,
                 DdiKeyType::Secret256,
@@ -491,7 +491,7 @@ fn test_ecdh_256_key_exchange_invalid_public_key_y_as_prime() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_invalid_public_key_x_as_prime() {
     ddi_dev_test(
         common_setup,
@@ -506,7 +506,7 @@ fn test_ecdh_256_key_exchange_invalid_public_key_x_as_prime() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -519,7 +519,7 @@ fn test_ecdh_256_key_exchange_invalid_public_key_x_as_prime() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 invalid_pub_key_der,
                 DdiKeyType::Secret256,
@@ -534,7 +534,7 @@ fn test_ecdh_256_key_exchange_invalid_public_key_x_as_prime() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_invalid_public_key_not_on_curve() {
     ddi_dev_test(
         common_setup,
@@ -549,7 +549,7 @@ fn test_ecdh_256_key_exchange_invalid_public_key_not_on_curve() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -562,7 +562,7 @@ fn test_ecdh_256_key_exchange_invalid_public_key_not_on_curve() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 invalid_pub_key_der,
                 DdiKeyType::Secret256,
@@ -577,7 +577,7 @@ fn test_ecdh_256_key_exchange_invalid_public_key_not_on_curve() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange_invalid_public_key_point_at_infinity() {
     ddi_dev_test(
         common_setup,
@@ -592,7 +592,7 @@ fn test_ecdh_256_key_exchange_invalid_public_key_point_at_infinity() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -605,7 +605,7 @@ fn test_ecdh_256_key_exchange_invalid_public_key_point_at_infinity() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 invalid_pub_key_der,
                 DdiKeyType::Secret256,
@@ -620,7 +620,7 @@ fn test_ecdh_256_key_exchange_invalid_public_key_point_at_infinity() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecdh_256_key_exchange() {
     ddi_dev_test(
         common_setup,
@@ -630,7 +630,7 @@ fn test_ecdh_256_key_exchange() {
                 helper_create_ecc_key_pairs(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     DdiEccCurve::P256,
                 );
 
@@ -638,7 +638,7 @@ fn test_ecdh_256_key_exchange() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id1,
                 MborByteArray::new(pub_key2, pub_key2_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,
@@ -651,7 +651,7 @@ fn test_ecdh_256_key_exchange() {
             let resp = helper_ecdh_key_exchange(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 priv_key_id2,
                 MborByteArray::new(pub_key1, pub_key1_len).expect("failed to create byte array"),
                 DdiKeyType::Secret256,

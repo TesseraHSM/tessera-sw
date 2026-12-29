@@ -12,7 +12,6 @@
 /// of every family.
 
 #include <array>
-#include <cstring>
 #include <gtest/gtest.h>
 #include <memory>
 #include <utility>
@@ -58,9 +57,7 @@ class TokenKeys
         for (size_t i = 0; i < handles_.size(); i++)
         {
             const char *label = kFamilies[i].second;
-            CK_ATTRIBUTE by_label = { CKA_LABEL,
-                                      const_cast<char *>(label),
-                                      static_cast<CK_ULONG>(std::strlen(label)) };
+            CK_ATTRIBUTE by_label = label_attr(label);
             ASSERT_CKR_OK(p11()->C_FindObjectsInit(s, &by_label, 1));
             CK_OBJECT_HANDLE found[2] = {};
             CK_ULONG n = 0;

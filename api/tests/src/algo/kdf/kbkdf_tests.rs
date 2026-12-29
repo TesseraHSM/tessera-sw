@@ -313,14 +313,14 @@ fn run_kbkdf_matches_host(session: &HsmSession, curve: HsmEccCurve) {
 
     let mut kbkdf = kbkdf_counter_algo(HsmHashAlgo::Sha256, Some(label), Some(context));
     let device_key = derive_aes_key_from_shared_secret(session, &mut kbkdf, &device_secret, 256);
-    let iv = [0u8; 16];
+    let iv = test_iv(16);
     let plaintext = b"API 1.2 KBKDF standard ECDH input";
     let mut host_cipher = crypto::AesCbcAlgo::with_padding(&iv);
     let expected_ciphertext =
         crypto::Encrypter::encrypt_vec(&mut host_cipher, &host_key, plaintext)
             .expect("Failed to encrypt with host KBKDF key");
-    let mut device_cipher = HsmAesCbcAlgo::with_padding(iv.to_vec())
-        .expect("Failed to create device AES-CBC algorithm");
+    let mut device_cipher =
+        HsmAesCbcAlgo::with_padding(iv).expect("Failed to create device AES-CBC algorithm");
     let ciphertext = HsmEncrypter::encrypt_vec(&mut device_cipher, &device_key, plaintext)
         .expect("Failed to encrypt with device KBKDF key");
     assert_eq!(ciphertext, expected_ciphertext);

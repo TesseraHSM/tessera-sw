@@ -30,7 +30,7 @@ fn create_aes_key(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> u16 {
     helper_aes_generate(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         DdiAesKeySize::Aes128,
         key_props,
     )
@@ -40,16 +40,10 @@ fn create_aes_key(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> u16 {
 }
 
 fn delete(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16, key_id: u16) -> Result<(), DdiError> {
-    helper_delete_key(
-        dev,
-        Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
-        key_id,
-    )
-    .map(|_| ())
+    helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id).map(|_| ())
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_delete_key_then_reuse_smoke() {
     ddi_dev_test(
         common_setup,
@@ -57,13 +51,8 @@ fn test_delete_key_then_reuse_smoke() {
         |dev, _ddi, _path, session_id| {
             let key_id = create_aes_key(dev, session_id);
 
-            let resp = helper_delete_key(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-                key_id,
-            )
-            .expect("DeleteKey should succeed for an app key");
+            let resp = helper_delete_key(dev, Some(session_id), Some(selected_api_rev()), key_id)
+                .expect("DeleteKey should succeed for an app key");
             assert_eq!(resp.hdr.op, DdiOp::DeleteKey);
             assert_eq!(resp.hdr.status, DdiStatus::Success);
 
@@ -71,7 +60,7 @@ fn test_delete_key_then_reuse_smoke() {
             let err = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 key_id,
                 DdiAesOp::Encrypt,
                 MborByteArray::from_slice(&[0u8; 16]).unwrap(),
@@ -86,7 +75,7 @@ fn test_delete_key_then_reuse_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_delete_key_unknown_smoke() {
     ddi_dev_test(
         common_setup,
@@ -103,7 +92,7 @@ fn test_delete_key_unknown_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_delete_key_idempotent_smoke() {
     ddi_dev_test(
         common_setup,

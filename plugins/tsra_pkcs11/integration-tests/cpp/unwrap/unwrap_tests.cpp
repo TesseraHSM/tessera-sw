@@ -212,6 +212,12 @@ TEST_F(unwrap, template_rules)
           CKR_TEMPLATE_INCONSISTENT },
         { "a public session key", { cls, kt, { CKA_PRIVATE, &no, sizeof(no) } }, CKR_OK },
         { "local", { cls, kt, { CKA_LOCAL, &yes, sizeof(yes) } }, CKR_ATTRIBUTE_READ_ONLY },
+        { "always authenticate",
+          { cls, kt, { CKA_ALWAYS_AUTHENTICATE, &yes, sizeof(yes) } },
+          CKR_ATTRIBUTE_VALUE_INVALID },
+        { "not always authenticate",
+          { cls, kt, { CKA_ALWAYS_AUTHENTICATE, &no, sizeof(no) } },
+          CKR_OK },
         { "a length the blob does not have",
           { cls, kt, { CKA_VALUE_LEN, &len32, sizeof(len32) } },
           CKR_WRAPPED_KEY_LEN_RANGE },
@@ -389,6 +395,13 @@ TEST_F(unwrap, unwrapping_key_rules)
     ASSERT_CKR_OK(gen_aes_key(s_, 32, CK_TRUE, CK_TRUE, "not-an-unwrapping-key", &aes));
     refused(CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT, aes, "only an RSA private key unwraps");
 
+    CK_BBOOL yes = CK_TRUE;
+    CK_ATTRIBUTE sign_on = { CKA_SIGN, &yes, sizeof(yes) };
+    CK_ATTRIBUTE encrypt_on = { CKA_ENCRYPT, &yes, sizeof(yes) };
+    EXPECT_CKR(CKR_ATTRIBUTE_READ_ONLY, p11()->C_SetAttributeValue(s_, priv_, &sign_on, 1))
+        << "the device key's other usages are fixed";
+    EXPECT_CKR(CKR_ATTRIBUTE_READ_ONLY, p11()->C_SetAttributeValue(s_, pub_, &encrypt_on, 1))
+        << "on the public half too";
     CK_BBOOL no = CK_FALSE;
     CK_ATTRIBUTE off = { CKA_UNWRAP, &no, sizeof(no) };
     ASSERT_CKR_OK(p11()->C_SetAttributeValue(s_, priv_, &off, 1));

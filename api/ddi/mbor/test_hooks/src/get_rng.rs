@@ -8,6 +8,7 @@ use tsra_ddi::DdiDev;
 use tsra_ddi::DdiError;
 use tsra_ddi::DdiResult;
 use tsra_ddi::TsraDdi;
+use tsra_ddi_mbor_types::DdiApiRev;
 
 use crate::common::*;
 
@@ -18,12 +19,13 @@ use crate::common::*;
 pub fn helper_get_rng(
     dev: &<TsraDdi as Ddi>::Dev,
     session_id: Option<u16>,
+    rev: Option<DdiApiRev>,
     rng_len: u8,
 ) -> DdiResult<DdiGetRngCmdResp> {
     let data = DdiTestActionReq::encode(DdiTestAction::GetRng, &DdiGetRngReq { rng_len })
         .map_err(|_| DdiError::InvalidParameter)?;
     let req = DdiGetRngCmdReq {
-        hdr: test_action_header(session_id),
+        hdr: test_action_header(session_id, rev),
         data,
         ext: None,
     };
@@ -39,9 +41,11 @@ mod tests {
 
     #[test]
     fn get_rng_uses_nested_test_action_payload() {
+        let (major, minor) = ddi_sock_server::TestArgs::from_env().api_rev_or_default();
+        let rev = Some(DdiApiRev { major, minor });
         for rng_len in [0, 1, 32, 64, 65, u8::MAX] {
             let request = DdiGetRngCmdReq {
-                hdr: test_action_header(Some(7)),
+                hdr: test_action_header(Some(7), rev),
                 data: DdiTestActionReq::encode(DdiTestAction::GetRng, &DdiGetRngReq { rng_len })
                     .expect("RNG payload must encode"),
                 ext: None,

@@ -67,6 +67,7 @@ set(TSRA_PKCS11_SOURCES
     ./src/tsra_pkcs11_store_io.c
     ./src/tsra_pkcs11_store_record.c
     ./src/tsra_pkcs11_config.c
+    ./src/tsra_pkcs11_resiliency.c
     ./src/tsra_pkcs11_status.c
     ./src/tsra_pkcs11_hsm.c
     ./src/tsra_pkcs11_key.c
@@ -78,13 +79,14 @@ set(TSRA_PKCS11_SOURCES
     ./src/tsra_pkcs11_ec_template.c
     ./src/tsra_pkcs11_unwrap.c
     ./src/tsra_pkcs11_unwrap_params.c
+    ./src/tsra_pkcs11_derive.c
+    ./src/tsra_pkcs11_derive_params.c
+    ./src/tsra_pkcs11_rsa_params.c
+    ./src/tsra_pkcs11_unwrap_private.c
     ./src/tsra_pkcs11_stubs.c
 )
 
 add_library(tsra_pkcs11 SHARED ${TSRA_PKCS11_SOURCES})
-
-# The module talks to the TSRA SDK through tsra.h; enable the backend seam.
-target_compile_definitions(tsra_pkcs11 PRIVATE TSRA_WITH_HSM=1)
 
 # Vendored OASIS PKCS#11 v3.1 headers + our sources.
 target_include_directories(tsra_pkcs11 PRIVATE ./include/pkcs11-v3.1 ./src)
@@ -114,3 +116,25 @@ install(
     TARGETS tsra_pkcs11
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkcs11
 )
+
+# The key import tool (tools/tsra_pkcs11_import.c): it loads a module with
+# dlopen like any PKCS#11 application, so it links only libcrypto, for the
+# wrap, and the loader. It builds with the module's warning flags above
+# (-Werror too with ENABLE_WERROR), and the test scripts use this build.
+add_executable(tsra_pkcs11_import ./tools/tsra_pkcs11_import.c)
+target_include_directories(tsra_pkcs11_import PRIVATE ./include/pkcs11-v3.1 ./src)
+target_include_directories(tsra_pkcs11_import PRIVATE ${OPENSSL_INCLUDE_DIR})
+target_link_libraries(tsra_pkcs11_import PRIVATE ${OPENSSL_CRYPTO_LIBRARY} ${CMAKE_DL_LIBS})
+install(TARGETS tsra_pkcs11_import RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+if (DEFINED TSRA_TARGET_DIR)
+    add_custom_command(
+        TARGET tsra_pkcs11_import
+        POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy
+            "$<TARGET_FILE:tsra_pkcs11_import>"
+            "${TSRA_TARGET_DIR}/tsra_pkcs11_import"
+        COMMENT "Copying tsra_pkcs11_import to ${TSRA_TARGET_DIR}/"
+        VERBATIM
+    )
+endif()

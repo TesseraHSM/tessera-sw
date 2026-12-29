@@ -16,7 +16,7 @@ pub fn setup(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str) -> u16 
     25
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_open_session_simple() {
     ddi_dev_test(
         setup,
@@ -34,7 +34,7 @@ fn test_open_session_simple() {
             let resp = helper_open_session(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -47,15 +47,14 @@ fn test_open_session_simple() {
             assert_eq!(resp.hdr.status, DdiStatus::Success);
 
             let sess_id = resp.data.sess_id;
-            let resp =
-                helper_close_session(dev, Some(sess_id), Some(DdiApiRev { major: 1, minor: 0 }));
+            let resp = helper_close_session(dev, Some(sess_id), Some(selected_api_rev()));
 
             assert!(resp.is_ok(), "resp {:?}", resp);
         },
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_open_session_simple_repeat() {
     ddi_dev_test(
         setup,
@@ -73,7 +72,7 @@ fn test_open_session_simple_repeat() {
             let resp = helper_open_session(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -87,21 +86,20 @@ fn test_open_session_simple_repeat() {
 
             let sess_id = resp.data.sess_id;
 
-            let resp =
-                helper_close_session(dev, Some(sess_id), Some(DdiApiRev { major: 1, minor: 0 }));
+            let resp = helper_close_session(dev, Some(sess_id), Some(selected_api_rev()));
 
             assert!(resp.is_ok(), "resp {:?}", resp);
         },
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_close_session_no_session() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, _session_id| {
-            let resp = helper_close_session(dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+            let resp = helper_close_session(dev, None, Some(selected_api_rev()));
 
             assert!(resp.is_err(), "resp {:?}", resp);
 
@@ -113,18 +111,14 @@ fn test_close_session_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_close_session_incorrect_session_id() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, _session_id| {
             let session_id = 20;
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
 
             assert!(resp.is_err(), "resp {:?}", resp);
 
@@ -136,40 +130,28 @@ fn test_close_session_incorrect_session_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_close_session() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp {:?}", resp);
         },
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_close_session_multiple() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp {:?}", resp);
 
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_err(), "resp {:?}", resp);
 
             let expected = if tsra_ddi::sock_selected() {
@@ -185,7 +167,7 @@ fn test_close_session_multiple() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_close_session_middle_session() {
     ddi_dev_test(
         common_setup,
@@ -216,7 +198,7 @@ fn test_close_session_middle_session() {
                     let resp = helper_open_session(
                         file_handle,
                         None,
-                        Some(DdiApiRev { major: 1, minor: 0 }),
+                        Some(selected_api_rev()),
                         encrypted_credential,
                         pub_key,
                     );
@@ -233,7 +215,7 @@ fn test_close_session_middle_session() {
                 let resp = helper_close_session(
                     file_handle,
                     Some(session_to_close),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                 );
 
                 assert!(resp.is_ok(), "resp {:?}", resp);
@@ -250,7 +232,7 @@ fn test_close_session_middle_session() {
                 let resp = helper_open_session(
                     file_handle,
                     None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     encrypted_credential,
                     pub_key,
                 );
@@ -260,7 +242,7 @@ fn test_close_session_middle_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_close_session_after_lm() {
     ddi_dev_test(
         common_setup,
@@ -273,11 +255,7 @@ fn test_close_session_after_lm() {
                 result
             );
 
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp {:?}", resp);
         },
     );

@@ -19,6 +19,7 @@
 //! KDFs' byte-level correctness is covered by the `tsra_crypto`
 //! known-answer tests, which share the same primitive.
 
+use test_with_tracing::test;
 use tsra_crypto as crypto;
 use tsra_crypto::DeriveOp;
 use tsra_crypto::ExportableKey;
@@ -268,7 +269,7 @@ fn concat_kdf_matches_host(
 }
 
 /// Derives every supported output key type with both concatenation-KDF algorithms.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_all_key_types_both_algs() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -339,7 +340,7 @@ fn concat_kdf_api_1_2_matches_host() {
 }
 
 /// Derives successfully with every supported hash algorithm and key scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_all_hashes_and_scopes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -367,7 +368,7 @@ fn concat_kdf_all_hashes_and_scopes() {
 }
 
 /// Accepts ECDH shared secrets from every supported curve size.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_all_secret_sizes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -396,7 +397,7 @@ fn concat_kdf_all_secret_sizes() {
 }
 
 /// Accepts the maximum supported concatenation-KDF info length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_max_info_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -419,7 +420,7 @@ fn concat_kdf_max_info_length() {
 }
 
 /// Exercises the fixed-size HMAC-SHA384 output type directly.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_hmac_sha384() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -442,7 +443,7 @@ fn concat_kdf_hmac_sha384() {
 }
 
 /// Derives a fixed-size HMAC-SHA512 key successfully.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_hmac_sha512() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -465,7 +466,7 @@ fn concat_kdf_hmac_sha512() {
 }
 
 /// Accepts both empty and non-empty optional KDF info.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_optional_info() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -491,7 +492,7 @@ fn concat_kdf_optional_info() {
 }
 
 /// Accepts the minimum supported `VarHmac256` output length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac256_min_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -514,7 +515,7 @@ fn concat_kdf_var_hmac256_min_length() {
 }
 
 /// Accepts the maximum supported `VarHmac256` output length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac256_max_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -537,7 +538,7 @@ fn concat_kdf_var_hmac256_max_length() {
 }
 
 /// Rejects a `VarHmac256` output length immediately below the supported minimum.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac256_below_min_length_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -559,7 +560,7 @@ fn concat_kdf_var_hmac256_below_min_length_rejected() {
 }
 
 /// Rejects a `VarHmac256` output length immediately above the supported maximum.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac256_above_max_length_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -581,7 +582,7 @@ fn concat_kdf_var_hmac256_above_max_length_rejected() {
 }
 
 /// Rejects unsupported hash algorithms: SHA-1 and the SHAKE XOFs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_unknown_hash_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -605,7 +606,7 @@ fn concat_kdf_unknown_hash_rejected() {
 }
 
 /// Rejects an unsupported concatenation-KDF algorithm.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_unknown_alg_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -627,7 +628,7 @@ fn concat_kdf_unknown_alg_rejected() {
 }
 
 /// Rejects an unsupported derived-key type.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_unknown_key_type_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -649,7 +650,7 @@ fn concat_kdf_unknown_key_type_rejected() {
 }
 
 /// Rejects an unknown derived-key scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_unknown_scope_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -671,7 +672,7 @@ fn concat_kdf_unknown_scope_rejected() {
 }
 
 /// Rejects `VarHmac256` when its required output length is omitted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac_missing_length_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -693,7 +694,7 @@ fn concat_kdf_var_hmac_missing_length_rejected() {
 }
 
 /// Rejects a `VarHmac256` output length far above the supported range.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac_out_of_range_length_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -715,7 +716,7 @@ fn concat_kdf_var_hmac_out_of_range_length_rejected() {
 }
 
 /// Rejects a masked ECC private key when an ECDH shared secret is required.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_non_secret_ikm_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -746,7 +747,7 @@ fn concat_kdf_non_secret_ikm_rejected() {
 }
 
 /// Rejects a truncated masked ECDH shared-secret envelope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_truncated_masked_secret_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -770,7 +771,7 @@ fn concat_kdf_truncated_masked_secret_rejected() {
 }
 
 /// Rejects a masked ECDH shared secret whose authenticated envelope is corrupted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_tampered_masked_secret_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -797,7 +798,7 @@ fn concat_kdf_tampered_masked_secret_rejected() {
 }
 
 /// Accepts the minimum supported `VarHmac512` output length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac512_min_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -820,7 +821,7 @@ fn concat_kdf_var_hmac512_min_length() {
 }
 
 /// Accepts the maximum supported `VarHmac512` output length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac512_max_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -843,7 +844,7 @@ fn concat_kdf_var_hmac512_max_length() {
 }
 
 /// Rejects a `VarHmac512` length immediately below the supported minimum.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac512_below_min_length_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -865,7 +866,7 @@ fn concat_kdf_var_hmac512_below_min_length_rejected() {
 }
 
 /// Rejects a `VarHmac512` length immediately above the supported maximum.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac512_above_max_length_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -887,7 +888,7 @@ fn concat_kdf_var_hmac512_above_max_length_rejected() {
 }
 
 /// Rejects an empty masked ECDH shared secret.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_empty_masked_secret_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -908,7 +909,7 @@ fn concat_kdf_empty_masked_secret_rejected() {
 }
 
 /// Rejects arbitrary bytes that are not a valid masked-secret envelope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_garbage_masked_secret_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -937,7 +938,7 @@ fn concat_kdf_garbage_masked_secret_rejected() {
 }
 
 /// Rejects derivation when the request session ID differs from the active session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_session_id_mismatch_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -959,7 +960,7 @@ fn concat_kdf_session_id_mismatch_rejected() {
 }
 
 /// Ignores an explicit length for a fixed-size AES output type.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_fixed_key_type_ignores_explicit_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -982,7 +983,7 @@ fn concat_kdf_fixed_key_type_ignores_explicit_length() {
 }
 
 /// Accepts the minimum supported `VarHmac384` output length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac384_min_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1005,7 +1006,7 @@ fn concat_kdf_var_hmac384_min_length() {
 }
 
 /// Accepts the maximum supported `VarHmac384` output length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac384_max_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1028,7 +1029,7 @@ fn concat_kdf_var_hmac384_max_length() {
 }
 
 /// Rejects a `VarHmac384` length immediately below the supported minimum.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac384_below_min_length_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1050,7 +1051,7 @@ fn concat_kdf_var_hmac384_below_min_length_rejected() {
 }
 
 /// Rejects a `VarHmac384` length immediately above the supported maximum.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_var_hmac384_above_max_length_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1072,7 +1073,7 @@ fn concat_kdf_var_hmac384_above_max_length_rejected() {
 }
 
 /// Rejects a misaligned masked secret and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn concat_kdf_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

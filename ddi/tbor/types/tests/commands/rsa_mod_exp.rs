@@ -9,6 +9,7 @@
 //! tests import host-generated keys, exercise both CRT and non-CRT vault
 //! forms, and compare results with independent host operations.
 
+use test_with_tracing::test;
 use tsra_crypto::testvectors::rsa::RSA_PKCS1_TEST_VECTORS;
 use tsra_crypto::Encrypter;
 use tsra_crypto::ExportableKey;
@@ -162,18 +163,18 @@ fn non_default_exponent_matches_host(op_type: u8, usage: u64) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_encrypt_uses_non_default_exponent() {
     non_default_exponent_matches_host(RSA_OP_ENCRYPT, KEY_USAGE_ENCRYPT | KEY_USAGE_DECRYPT);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_verify_uses_non_default_exponent() {
     non_default_exponent_matches_host(RSA_OP_VERIFY, KEY_USAGE_SIGN | KEY_USAGE_VERIFY);
 }
 
 /// Verify raw RSA-2048 signing with a non-CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_sign_roundtrip_2k() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -181,7 +182,7 @@ fn rsa_mod_exp_sign_roundtrip_2k() {
 }
 
 /// Verify raw RSA-3072 signing with a non-CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_sign_roundtrip_3k() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -189,7 +190,7 @@ fn rsa_mod_exp_sign_roundtrip_3k() {
 }
 
 /// Verify raw RSA-4096 signing with a non-CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_sign_roundtrip_4k() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -197,7 +198,7 @@ fn rsa_mod_exp_sign_roundtrip_4k() {
 }
 
 /// Verify raw RSA-4096 signing with a CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_sign_roundtrip_4k_crt() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -205,7 +206,7 @@ fn rsa_mod_exp_sign_roundtrip_4k_crt() {
 }
 
 /// Verify raw RSA-4096 decryption with a non-CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_decrypt_roundtrip_4k() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -213,7 +214,7 @@ fn rsa_mod_exp_decrypt_roundtrip_4k() {
 }
 
 /// Verify raw RSA-2048 signing with a CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_sign_roundtrip_2k_crt() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -221,7 +222,7 @@ fn rsa_mod_exp_sign_roundtrip_2k_crt() {
 }
 
 /// Verify raw RSA-2048 decryption with a non-CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_decrypt_roundtrip_2k() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -229,7 +230,7 @@ fn rsa_mod_exp_decrypt_roundtrip_2k() {
 }
 
 /// Verify raw RSA-2048 decryption with a CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_decrypt_roundtrip_2k_crt() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -237,7 +238,7 @@ fn rsa_mod_exp_decrypt_roundtrip_2k_crt() {
 }
 
 /// CRT and non-CRT imports of the same key agree for both public operations.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_rsa_crt_public_operations_equivalent() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -270,7 +271,7 @@ fn rsa_mod_exp_rsa_crt_public_operations_equivalent() {
 }
 
 /// Reject a signing operand one byte shorter than the RSA modulus.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_wrong_y_len_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -295,7 +296,7 @@ fn rsa_mod_exp_wrong_y_len_rejected() {
 }
 
 /// Reject an AES masked key supplied to the RSA signing operation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_wrong_key_class_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -315,7 +316,7 @@ fn rsa_mod_exp_wrong_key_class_rejected() {
 }
 
 /// Verify raw RSA-3072 signing with a CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_sign_roundtrip_3k_crt() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -324,7 +325,7 @@ fn rsa_mod_exp_sign_roundtrip_3k_crt() {
 }
 
 /// Verify raw RSA-3072 decryption with a non-CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_decrypt_roundtrip_3k() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -333,7 +334,7 @@ fn rsa_mod_exp_decrypt_roundtrip_3k() {
 }
 
 /// Verify raw RSA-3072 decryption with a CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_decrypt_roundtrip_3k_crt() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -342,7 +343,7 @@ fn rsa_mod_exp_decrypt_roundtrip_3k_crt() {
 }
 
 /// Verify raw RSA-4096 decryption with a CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_decrypt_roundtrip_4k_crt() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -352,7 +353,7 @@ fn rsa_mod_exp_decrypt_roundtrip_4k_crt() {
 
 /// Compare device Encrypt with an independent host raw-RSA result at every
 /// supported size and for both private-key serialization classes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_encrypt_matches_host_reference_all_sizes_and_key_classes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -377,7 +378,7 @@ fn rsa_mod_exp_encrypt_matches_host_reference_all_sizes_and_key_classes() {
 
 /// Compare device Verify's recovered block with independent host public
 /// exponentiation at every size and for both private-key serialization classes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_verify_matches_host_reference_all_sizes_and_key_classes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -401,7 +402,7 @@ fn rsa_mod_exp_verify_matches_host_reference_all_sizes_and_key_classes() {
 }
 
 /// Device Encrypt followed by Decrypt recovers an admissible raw representative.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_encrypt_decrypt_roundtrip() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -433,7 +434,7 @@ fn rsa_mod_exp_encrypt_decrypt_roundtrip() {
 }
 
 /// Device Sign followed by Verify recovers the raw encoded block.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_sign_verify_roundtrip() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -465,7 +466,7 @@ fn rsa_mod_exp_sign_verify_roundtrip() {
 }
 
 /// Reject an empty signing operand.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_empty_y_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -490,7 +491,7 @@ fn rsa_mod_exp_empty_y_rejected() {
 }
 
 /// Reject a signing operand one byte longer than the RSA modulus.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_oversized_y_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -515,7 +516,7 @@ fn rsa_mod_exp_oversized_y_rejected() {
 }
 
 /// Reject a truncated decryption operand for an RSA-CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_decrypt_short_y_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -544,7 +545,7 @@ fn rsa_mod_exp_decrypt_short_y_rejected() {
 // ------------------------------------------------------------
 
 /// Verify RsaModExp rejects a zero-valued signing operand.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_sign_zero_operand_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -570,7 +571,7 @@ fn rsa_mod_exp_sign_zero_operand_rejected() {
 }
 
 /// Verify RsaModExp rejects a one-valued signing operand.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_sign_one_operand_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -600,7 +601,7 @@ fn rsa_mod_exp_sign_one_operand_rejected() {
 }
 
 /// Verify repeated signing of the same operand is deterministic.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_repeated_sign_stable() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -640,7 +641,7 @@ fn rsa_mod_exp_repeated_sign_stable() {
 }
 
 /// Verify distinct operands produce distinct valid raw RSA signatures.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_different_messages() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -693,7 +694,7 @@ fn rsa_mod_exp_different_messages() {
 }
 
 /// Verify repeated decryptions recover the same plaintext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_repeated_decrypt_stable() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -733,7 +734,7 @@ fn rsa_mod_exp_repeated_decrypt_stable() {
 
 /// Both imported key classes must compute the same private RSA operation
 /// when backed by the same RSA key material.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_rsa_crt_same_key_sign_equivalent() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -778,7 +779,7 @@ fn rsa_mod_exp_rsa_crt_same_key_sign_equivalent() {
 }
 
 /// RSA and RSA-CRT decryptions must agree for the same underlying private key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_rsa_crt_same_key_decrypt_equivalent() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -823,7 +824,7 @@ fn rsa_mod_exp_rsa_crt_same_key_decrypt_equivalent() {
 }
 
 /// Verify the emulator rejects all-zero decrypt operands for RSA and RSA-CRT.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_decrypt_zero_operand_both_classes_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -849,7 +850,7 @@ fn rsa_mod_exp_decrypt_zero_operand_both_classes_rejected() {
 }
 
 /// Verify the emulator rejects decrypt operand one for RSA and RSA-CRT.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_decrypt_one_operand_both_classes_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -878,7 +879,7 @@ fn rsa_mod_exp_decrypt_one_operand_both_classes_rejected() {
 }
 
 /// A low-valued non-palindromic operand verifies the wire endian convention.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_sign_little_endian_small_operand() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -907,7 +908,7 @@ fn rsa_mod_exp_sign_little_endian_small_operand() {
 }
 
 /// RSA-3072 / RSA-4096 and RSA-CRT must reject truncated operands.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_large_keys_short_y_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -933,7 +934,7 @@ fn rsa_mod_exp_large_keys_short_y_rejected() {
 }
 
 /// Verify oversized decrypt operands are rejected for RSA-3072/4096 and CRT.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_large_keys_oversized_y_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -962,7 +963,7 @@ fn rsa_mod_exp_large_keys_oversized_y_rejected() {
 }
 
 /// An AES masked key is invalid for the decrypt operation as well as sign.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_decrypt_wrong_key_class_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -980,7 +981,7 @@ fn rsa_mod_exp_decrypt_wrong_key_class_rejected() {
 }
 
 /// An unknown operation selector must not be interpreted as Sign or Decrypt.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_unknown_operation_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1004,7 +1005,7 @@ fn rsa_mod_exp_unknown_operation_rejected() {
 }
 
 /// A decrypt-only RSA key must not be accepted for a signing operation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_sign_with_decrypt_usage_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1030,7 +1031,7 @@ fn rsa_mod_exp_sign_with_decrypt_usage_rejected() {
 }
 
 /// A sign-only RSA key must not be accepted for decryption.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_decrypt_with_sign_usage_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1058,7 +1059,7 @@ fn rsa_mod_exp_decrypt_with_sign_usage_rejected() {
 
 /// Public selectors require their exact paired RSA usage group; neither
 /// operation accepts the other group or an unrelated private usage.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_public_operation_permissions_separated() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1089,7 +1090,7 @@ fn rsa_mod_exp_public_operation_permissions_separated() {
 
 /// Public operations accept every representative below n and reject n and
 /// larger values, independent of the platform's operand byte order.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_public_representative_boundaries() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1171,7 +1172,7 @@ fn add_one(value: &mut [u8]) {
 }
 
 /// Empty masked keys are never valid private RSA keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_empty_masked_key_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1188,7 +1189,7 @@ fn rsa_mod_exp_empty_masked_key_rejected() {
 }
 
 /// A truncated masked-key envelope must not be accepted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_truncated_masked_key_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1214,7 +1215,7 @@ fn rsa_mod_exp_truncated_masked_key_rejected() {
 }
 
 /// Corrupt the final byte of the masked-key envelope (normally its tag).
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_corrupted_masked_key_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1243,7 +1244,7 @@ fn rsa_mod_exp_corrupted_masked_key_rejected() {
 }
 
 /// An invalid session identifier must not authorize an RSA private operation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_invalid_session_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1269,7 +1270,7 @@ fn rsa_mod_exp_invalid_session_rejected() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_unknown_session_oversized_key_fails_host_encoding() {
     let ctx = TestCtx::new();
     let error = ctx
@@ -1288,7 +1289,7 @@ fn rsa_mod_exp_unknown_session_oversized_key_fails_host_encoding() {
 
 /// Rejects an otherwise valid request whose payload data starts after a
 /// non-canonical 4-byte gap.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_rejects_payload_gap() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1310,7 +1311,7 @@ fn rsa_mod_exp_rejects_payload_gap() {
 }
 
 /// Rejects a misaligned masked key and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn rsa_mod_exp_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

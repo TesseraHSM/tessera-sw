@@ -27,6 +27,7 @@
 //! * A non-canonical payload layout (gap before the data) is rejected.
 
 use rand::RngExt;
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_types::TborAesEncryptDecryptReq;
 use tsra_ddi_tbor_types::TborAesEncryptDecryptResp;
@@ -391,7 +392,7 @@ fn check_unwrapped_key_roundtrip(aes_key: &[u8]) {
 }
 
 /// Verifies AES-CBC encrypt/decrypt round-trips for AES-128, AES-192, and AES-256 keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_roundtrip_all_sizes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -424,190 +425,190 @@ fn aes_encrypt_decrypt_roundtrip_all_sizes() {
 }
 
 /// Verifies AES-128 encryption returns the final ciphertext block as the chaining IV.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_chaining_iv_128() {
     check_chaining_iv(AES_KEY_SIZE_128);
 }
 
 /// Verifies AES-192 encryption returns the final ciphertext block as the chaining IV.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_chaining_iv_192() {
     check_chaining_iv(AES_KEY_SIZE_192);
 }
 
 /// Verifies AES-256 encryption returns the final ciphertext block as the chaining IV.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_chaining_iv_256() {
     check_chaining_iv(AES_KEY_SIZE_256);
 }
 
 /// Verifies AES-128 single-block encryption and decryption round-trip successfully.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_single_block_roundtrip_128() {
     check_single_block_roundtrip(AES_KEY_SIZE_128);
 }
 
 /// Verifies AES-192 single-block encryption and decryption round-trip successfully.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_single_block_roundtrip_192() {
     check_single_block_roundtrip(AES_KEY_SIZE_192);
 }
 
 /// Verifies AES-256 single-block encryption and decryption round-trip successfully.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_single_block_roundtrip_256() {
     check_single_block_roundtrip(AES_KEY_SIZE_256);
 }
 
 /// Verifies identical AES-128 inputs produce identical AES-CBC output.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_same_inputs_are_deterministic_128() {
     check_deterministic_output(AES_KEY_SIZE_128);
 }
 
 /// Verifies identical AES-192 inputs produce identical AES-CBC output.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_same_inputs_are_deterministic_192() {
     check_deterministic_output(AES_KEY_SIZE_192);
 }
 
 /// Verifies identical AES-256 inputs produce identical AES-CBC output.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_same_inputs_are_deterministic_256() {
     check_deterministic_output(AES_KEY_SIZE_256);
 }
 
 /// Verifies changing the IV changes AES-128 ciphertext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_different_iv_changes_ciphertext_128() {
     check_different_iv_changes_ciphertext(AES_KEY_SIZE_128);
 }
 
 /// Verifies changing the IV changes AES-192 ciphertext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_different_iv_changes_ciphertext_192() {
     check_different_iv_changes_ciphertext(AES_KEY_SIZE_192);
 }
 
 /// Verifies changing the IV changes AES-256 ciphertext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_different_iv_changes_ciphertext_256() {
     check_different_iv_changes_ciphertext(AES_KEY_SIZE_256);
 }
 
 /// Verifies different AES-128 keys produce different ciphertext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_different_keys_change_ciphertext_128() {
     check_different_keys_change_ciphertext(AES_KEY_SIZE_128);
 }
 
 /// Verifies different AES-192 keys produce different ciphertext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_different_keys_change_ciphertext_192() {
     check_different_keys_change_ciphertext(AES_KEY_SIZE_192);
 }
 
 /// Verifies different AES-256 keys produce different ciphertext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_different_keys_change_ciphertext_256() {
     check_different_keys_change_ciphertext(AES_KEY_SIZE_256);
 }
 
 /// Verifies decrypting AES-128 ciphertext with the wrong IV does not recover the plaintext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_wrong_iv_changes_plaintext_128() {
     check_wrong_iv_changes_plaintext(AES_KEY_SIZE_128);
 }
 
 /// Verifies decrypting AES-192 ciphertext with the wrong IV does not recover the plaintext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_wrong_iv_changes_plaintext_192() {
     check_wrong_iv_changes_plaintext(AES_KEY_SIZE_192);
 }
 
 /// Verifies decrypting AES-256 ciphertext with the wrong IV does not recover the plaintext.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_wrong_iv_changes_plaintext_256() {
     check_wrong_iv_changes_plaintext(AES_KEY_SIZE_256);
 }
 
 /// Verifies the returned IV continues AES-128 CBC encryption correctly.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_returned_iv_supports_continued_encryption_128() {
     check_continued_encryption(AES_KEY_SIZE_128);
 }
 
 /// Verifies the returned IV continues AES-192 CBC encryption correctly.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_returned_iv_supports_continued_encryption_192() {
     check_continued_encryption(AES_KEY_SIZE_192);
 }
 
 /// Verifies the returned IV continues AES-256 CBC encryption correctly.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_returned_iv_supports_continued_encryption_256() {
     check_continued_encryption(AES_KEY_SIZE_256);
 }
 
 /// Verifies the returned IV continues AES-128 CBC decryption correctly.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_returned_iv_supports_continued_decryption_128() {
     check_continued_decryption(AES_KEY_SIZE_128);
 }
 
 /// Verifies the returned IV continues AES-192 CBC decryption correctly.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_returned_iv_supports_continued_decryption_192() {
     check_continued_decryption(AES_KEY_SIZE_192);
 }
 
 /// Verifies the returned IV continues AES-256 CBC decryption correctly.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_returned_iv_supports_continued_decryption_256() {
     check_continued_decryption(AES_KEY_SIZE_256);
 }
 
 /// Verifies a tampered AES-128 masked key is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_rejects_tampered_key_128() {
     check_tampered_key_rejected(AES_KEY_SIZE_128);
 }
 
 /// Verifies a tampered AES-192 masked key is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_rejects_tampered_key_192() {
     check_tampered_key_rejected(AES_KEY_SIZE_192);
 }
 
 /// Verifies a tampered AES-256 masked key is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_rejects_tampered_key_256() {
     check_tampered_key_rejected(AES_KEY_SIZE_256);
 }
 
 /// Verifies an imported AES-128 key encrypts and decrypts successfully.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_unwrapped_key_roundtrip_128() {
     let aes_key = rand::rng().random::<[u8; 16]>();
     check_unwrapped_key_roundtrip(&aes_key);
 }
 
 /// Verifies an imported AES-192 key encrypts and decrypts successfully.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_unwrapped_key_roundtrip_192() {
     let aes_key = rand::rng().random::<[u8; 24]>();
     check_unwrapped_key_roundtrip(&aes_key);
 }
 
 /// Verifies an imported AES-256 key encrypts and decrypts successfully.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_unwrapped_key_roundtrip_256() {
     let aes_key = rand::rng().random::<[u8; 32]>();
     check_unwrapped_key_roundtrip(&aes_key);
 }
 
 /// Verifies encryption rejects plaintext that is not an integral number of AES blocks.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_rejects_bad_msg_len() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -627,7 +628,7 @@ fn aes_encrypt_decrypt_rejects_bad_msg_len() {
 }
 
 /// Verifies decryption rejects ciphertext that is not an integral number of AES blocks.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_rejects_bad_decrypt_msg_len() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -647,7 +648,7 @@ fn aes_encrypt_decrypt_rejects_bad_decrypt_msg_len() {
 }
 
 /// Verifies encryption rejects an empty AES-CBC message.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_rejects_empty_encrypt_msg() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -666,7 +667,7 @@ fn aes_encrypt_decrypt_rejects_empty_encrypt_msg() {
 }
 
 /// Verifies decryption rejects an empty AES-CBC message.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_rejects_empty_decrypt_msg() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -685,7 +686,7 @@ fn aes_encrypt_decrypt_rejects_empty_decrypt_msg() {
 }
 
 /// Verifies unsupported AES operation discriminants are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_rejects_invalid_ops() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -707,7 +708,7 @@ fn aes_encrypt_decrypt_rejects_invalid_ops() {
 }
 
 /// Verifies an invalid AES operation is rejected before message-length validation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_invalid_op_precedes_bad_msg_len() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -726,7 +727,7 @@ fn aes_encrypt_decrypt_invalid_op_precedes_bad_msg_len() {
 }
 
 /// Verifies the encrypt operation independently produces ciphertext and the expected chaining IV.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_encrypt_op_semantics() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -756,7 +757,7 @@ fn aes_encrypt_decrypt_encrypt_op_semantics() {
 }
 
 /// Verifies the decrypt operation independently recovers plaintext and returns the consumed ciphertext block as the IV.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_decrypt_op_semantics() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -789,7 +790,7 @@ fn aes_encrypt_decrypt_decrypt_op_semantics() {
 }
 
 /// Verifies AES-CBC accepts and round-trips the maximum supported message length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_max_msg_len_roundtrip() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -834,7 +835,7 @@ fn aes_encrypt_decrypt_max_msg_len_roundtrip() {
 }
 
 /// Verifies the maximum-length decrypt operation returns the final ciphertext block as the chaining IV.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_max_msg_len_decrypt_iv() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -867,7 +868,7 @@ fn aes_encrypt_decrypt_max_msg_len_decrypt_iv() {
 }
 
 /// Verifies AES-CBC rejects a nonexistent session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_rejects_invalid_session() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -905,7 +906,7 @@ const SP800_38A_CTR: &str = "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff";
 
 /// Verifies every mode against NIST SP 800-38A F.1.1 / F.2.1 / F.3.13 /
 /// F.4.1 / F.5.1 (data and returned IV), in both directions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_all_modes_match_sp800_38a() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -974,7 +975,7 @@ fn aes_encrypt_decrypt_all_modes_match_sp800_38a() {
 
 /// Verifies CFB / OFB / CTR accept non-block-aligned messages and that
 /// block-aligned calls chain through the returned IV.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_stream_modes_partial_and_chained() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1034,7 +1035,7 @@ fn aes_encrypt_decrypt_stream_modes_partial_and_chained() {
 }
 
 /// Verifies unknown modes and per-mode IV / message length violations are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_rejects_bad_mode_and_iv() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1065,7 +1066,7 @@ fn aes_encrypt_decrypt_rejects_bad_mode_and_iv() {
 
 /// Rejects an otherwise valid request whose payload data starts after a
 /// non-canonical 4-byte gap.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_rejects_payload_gap() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -1083,7 +1084,7 @@ fn aes_encrypt_decrypt_rejects_payload_gap() {
 }
 
 /// Rejects a misaligned masked key and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_encrypt_decrypt_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

@@ -182,6 +182,7 @@ impl core::fmt::Debug for StdHsmPal {
 // scheduling model — sync trait methods create temporary borrows that are
 // dropped before the next yield point, and mutation only occurs in a
 // separate Embassy task between yield points.
+#[allow(unsafe_code)]
 unsafe impl Sync for StdHsmPal {}
 
 impl StdHsmPal {
@@ -230,6 +231,7 @@ impl StdHsmPal {
 /// end, so no real IO can flow. This is used for trait-bound satisfaction
 /// and testing scenarios where the full IO pipeline is not needed.
 impl Default for StdHsmPal {
+    #[allow(clippy::unwrap_used)]
     fn default() -> Self {
         let (_tx, rx) = async_channel::bounded(1);
         let rt = tokio::runtime::Builder::new_current_thread()

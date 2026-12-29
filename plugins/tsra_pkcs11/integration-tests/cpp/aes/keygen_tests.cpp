@@ -150,6 +150,17 @@ TEST_F(aes_keygen, rejects_extractable_and_non_sensitive)
     );
 }
 
+TEST_F(aes_keygen, rejects_always_authenticate)
+{
+    // Nothing would enforce it: the token has no context-specific login.
+    CK_OBJECT_HANDLE key = 0;
+    EXPECT_CKR(
+        CKR_ATTRIBUTE_VALUE_INVALID,
+        keygen_with(s_, { CKA_ALWAYS_AUTHENTICATE, &g_true, sizeof(g_true) }, &key)
+    );
+    EXPECT_CKR_OK(keygen_with(s_, { CKA_ALWAYS_AUTHENTICATE, &g_false, sizeof(g_false) }, &key));
+}
+
 TEST_F(aes_keygen, token_computed_attributes_are_read_only)
 {
     CK_OBJECT_HANDLE key = 0;

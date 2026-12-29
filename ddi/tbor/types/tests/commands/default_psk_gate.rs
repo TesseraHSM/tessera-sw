@@ -38,6 +38,7 @@
 //! [`TestCtx::new`](tsra_ddi_tbor_test_harness::TestCtx::new), so partition PSKs
 //! begin at their canonical defaults.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 use tsra_ddi_tbor_test_harness::SessionSuite;
@@ -85,7 +86,7 @@ impl<const OP: u8> TborOpReq for SessionCommandProbe<OP> {
 
 macro_rules! bootstrap_command_test {
     ($name:ident, $request:ty) => {
-        #[test]
+        #[test(api_rev_at_least(1, 1))]
         fn $name() {
             let ctx = TestCtx::new();
             let session = ctx
@@ -244,7 +245,7 @@ const GATE_WRONG_PSK: [u8; PSK_LEN] = [
 ];
 
 /// `ApiRev` is an out-of-session opcode and therefore never gated.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_api_rev_bypass() {
     let ctx = TestCtx::new();
 
@@ -260,7 +261,7 @@ fn default_psk_gate_api_rev_bypass() {
 ///
 /// * CO: Authenticated
 /// * CU: PlainText
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_session_open_init_bypass() {
     let ctx = TestCtx::new();
 
@@ -295,7 +296,7 @@ fn default_psk_gate_session_open_init_bypass() {
 
 /// `SessionClose` is on the bootstrap allow-list and must succeed
 /// while the calling role's PSK remains at its default.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_session_close_bypass() {
     let ctx = TestCtx::new();
 
@@ -318,7 +319,7 @@ fn default_psk_gate_session_close_bypass() {
 
 /// Repeatedly opening and closing sessions must not alter allow-list
 /// behavior.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_session_close_repeated_sessions() {
     let ctx = TestCtx::new();
 
@@ -361,7 +362,7 @@ fn default_psk_gate_session_close_repeated_sessions() {
 
 /// `PskChange` is on the bootstrap allow-list and must succeed while
 /// the CO PSK is still at its default.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_psk_change_bypass() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -374,7 +375,7 @@ fn default_psk_gate_psk_change_bypass() {
 
 /// Reopening with the rotated PSK proves that `PskChange` reached the
 /// actual handler and replaced the stored CO credential.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_psk_change_co_rotation_takes_effect() {
     let ctx = TestCtx::new();
 
@@ -406,7 +407,7 @@ fn default_psk_gate_psk_change_co_rotation_takes_effect() {
 
 /// The original default CO PSK must stop authenticating after a
 /// successful rotation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_old_co_psk_rejected_after_rotation() {
     let ctx = TestCtx::new();
 
@@ -456,7 +457,7 @@ fn default_psk_gate_old_co_psk_rejected_after_rotation() {
 /// A subsequent attempt using the correct rotated PSK must still
 /// succeed, proving that the failed attempt did not corrupt stored PSK
 /// state.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_wrong_rotated_psk_rejected() {
     let ctx = TestCtx::new();
 
@@ -500,7 +501,7 @@ fn default_psk_gate_wrong_rotated_psk_rejected() {
 
 /// CO must support a second PSK rotation after already moving away
 /// from the compiled-in default.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_co_can_rotate_twice() {
     let ctx = TestCtx::new();
 
@@ -549,7 +550,7 @@ fn default_psk_gate_co_can_rotate_twice() {
 
 /// After the second rotation, PSK A must be rejected and PSK B must
 /// authenticate successfully.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_previous_psk_rejected_after_second_rotation() {
     let ctx = TestCtx::new();
 
@@ -611,7 +612,7 @@ fn default_psk_gate_previous_psk_rejected_after_second_rotation() {
 }
 
 /// Rotating the CO PSK must not alter the CU PSK slot.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_co_rotation_does_not_change_cu_default() {
     let ctx = TestCtx::new();
 
@@ -641,7 +642,7 @@ fn default_psk_gate_co_rotation_does_not_change_cu_default() {
 }
 
 /// Opening and closing a CU session must not alter the CO default PSK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_cu_session_does_not_change_co_default() {
     let ctx = TestCtx::new();
 
@@ -664,7 +665,7 @@ fn default_psk_gate_cu_session_does_not_change_co_default() {
 }
 
 /// `ApiRev` must remain available after CO PSK rotation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_api_rev_bypass_after_co_rotation() {
     let ctx = TestCtx::new();
 
@@ -686,7 +687,7 @@ fn default_psk_gate_api_rev_bypass_after_co_rotation() {
 
 /// `ApiRev` is out-of-session and must remain callable while a
 /// default-PSK session is active.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_api_rev_bypass_while_session_active() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -704,7 +705,7 @@ fn default_psk_gate_api_rev_bypass_while_session_active() {
 
 /// Closing the same session twice must reject the second close without
 /// affecting subsequently opened sessions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_second_close_of_same_session_is_rejected() {
     let ctx = TestCtx::new();
 
@@ -735,7 +736,7 @@ fn default_psk_gate_second_close_of_same_session_is_rejected() {
 /// dispatch with `DefaultPskMustRotate`. The FW returns the gate
 /// error before any partition-state mutation, so this is safe to run
 /// on real silicon.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_part_init_rejected() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -756,7 +757,7 @@ fn default_psk_gate_part_init_rejected() {
 /// The two sessions intentionally use separate `TestCtx` handles bound
 /// to the same underlying device because hardware permits only one
 /// active session per file descriptor.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn default_psk_gate_co_and_cu_parallel_on_separate_devs_bypass() {
     let ctx_a = TestCtx::new();
 

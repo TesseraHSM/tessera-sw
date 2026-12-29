@@ -37,13 +37,13 @@ fn hmac_msg(
     helper_hmac(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         key_id,
         MborByteArray::from_slice(&[0xA5u8; 64]).unwrap(),
     )
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_fixed_key_sign_smoke() {
     ddi_dev_test(
         common_setup,
@@ -65,7 +65,7 @@ fn test_hmac_fixed_key_sign_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_var_hmac_key_sign_smoke() {
     ddi_dev_test(
         common_setup,
@@ -86,7 +86,7 @@ fn test_hmac_var_hmac_key_sign_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_unknown_key_smoke() {
     ddi_dev_test(
         common_setup,
@@ -105,7 +105,7 @@ fn test_hmac_unknown_key_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_requires_sign_permission_smoke() {
     ddi_dev_test(
         common_setup,
@@ -140,7 +140,7 @@ fn test_hmac_requires_sign_permission_smoke() {
             let derived = helper_hkdf_derive(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 secret_id,
                 DdiHashAlgorithm::Sha256,
                 None,

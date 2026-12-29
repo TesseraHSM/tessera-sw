@@ -27,6 +27,7 @@
 //! real chain on both backends. The gates that fire *before* the chain
 //! walk live in [`super::fw_rejects`].
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_pta_chain;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_pta_chain_constrained_root;
@@ -44,7 +45,7 @@ use crate::commands::part_init::part_policy_with_pota;
 /// A PTA chain that is not anchored to the policy `POTAPubKey` must be
 /// rejected: here the chain is rooted at a different CA than the policy's
 /// POTA key, so the anchor requirement is never met.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_reject_unanchored_chain() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -71,7 +72,7 @@ fn part_final_reject_unanchored_chain() {
 /// A POTA-anchored chain whose terminal (PTA) certificate carries a key
 /// other than the partition PTA key must be rejected
 /// (`PartFinalPtaMismatch`).
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_reject_pta_mismatch() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -97,7 +98,7 @@ fn part_final_reject_pta_mismatch() {
 /// single-`commonName(64)` profile, must be rejected: the firmware stamps
 /// that exact subject as the issuer of its on-demand slot-2 PID leaf, so a
 /// divergent subject would leave the PID leaf unable to chain to the PTA.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_reject_pta_wrong_subject() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -123,7 +124,7 @@ fn part_final_reject_pta_wrong_subject() {
 /// Identifier is not SHA-1 of the SEC1 PTA key, must be rejected: the
 /// firmware stamps that SKID as the slot-2 PID leaf's authority key
 /// identifier, so a divergent SKID breaks AKID↔SKID chaining.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_reject_pta_wrong_skid() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -149,7 +150,7 @@ fn part_final_reject_pta_wrong_skid() {
 /// forbids any further CA beneath it leaves no path-length budget for the
 /// PTA. Accepting it would finalize a partition whose eventual
 /// POTA→PTA→PID evidence chain could never validate.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_reject_pta_constrained_ancestor() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -178,7 +179,7 @@ fn part_final_reject_pta_constrained_ancestor() {
 /// certificate with `X509KeyUsageInvalid` before the PTA-profile check even
 /// runs. A PTA that may not sign certificates could never sign the
 /// on-demand slot-2 PID leaf.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_reject_pta_key_usage_without_key_cert_sign() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -204,7 +205,7 @@ fn part_final_reject_pta_key_usage_without_key_cert_sign() {
 /// explicit `keyCertSign` and rejects it with `PartFinalPtaMismatch`. The
 /// firmware will only anchor its slot-2 PID leaf to a PTA that explicitly
 /// advertises certificate-signing authority.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_reject_pta_missing_key_usage() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -234,7 +235,7 @@ fn part_final_reject_pta_missing_key_usage() {
 /// copy the 64-byte terminal snapshot into the 32-byte buffer and panic the
 /// firmware on host-controlled input. The guard rejects the duplicate
 /// descriptor table outright, before any `copy_from_slice`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_reject_duplicate_descriptor_index() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);

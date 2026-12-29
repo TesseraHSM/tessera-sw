@@ -29,6 +29,7 @@
 //! * IV/ciphertext tampering fails authentication; the original key still works.
 //! * Default-PSK gate → `DefaultPskMustRotate` (dispatcher, pre-handler).
 
+use test_with_tracing::test;
 use tsra_crypto::EccKeyOp;
 use tsra_crypto::EccPrivateKey;
 use tsra_crypto::ExportableKey;
@@ -80,18 +81,22 @@ fn rebound_caller_report(role: u8) {
     use tsra_session_ex_crypto::seal_key_report_auth;
 
     let ctx = TestCtx::new();
+    // Drivers allow one session per handle, so a CU caller needs its own.
+    let peer = TestCtx::new_with_path(ctx.path());
     let co = finalized_co_session(&ctx);
     let (masked_key, public_key) = masked_sealing_key(&ctx, co.session_id, SCOPE_LOCAL);
-    let caller = if role == CO_PSK_ID {
-        co
+    let (caller_ctx, caller) = if role == CO_PSK_ID {
+        (&ctx, co)
     } else {
-        let pending = ctx
+        let pending = peer
             .session_open_init(role, SessionSuite::EcdhP384)
             .expect("CU init");
-        ctx.session_open_finish(pending).expect("CU finish")
+        (&peer, peer.session_open_finish(pending).expect("CU finish"))
     };
     let new_psk = [0xD5; 32];
-    ctx.psk_change(&caller, &new_psk).expect("rotate caller");
+    caller_ctx
+        .psk_change(&caller, &new_psk)
+        .expect("rotate caller");
     let mut request = TborKeyReportReq {
         session_id: caller.session_id,
         masked_key,
@@ -100,20 +105,22 @@ fn rebound_caller_report(role: u8) {
     };
     request.auth_envelope =
         seal_key_report_auth(&caller.param_key, &request).expect("authenticate report");
-    let response = ctx
+    let response = caller_ctx
         .tbor(&request)
         .expect("same-session report after rotation");
     let decoded = verify_key_report(&ctx, &response.report, &public_key, &request.report_data);
     assert_eq!(&decoded.app_uuid[..], &new_psk[..16]);
-    ctx.session_close(caller.session_id).expect("close caller");
+    caller_ctx
+        .session_close(caller.session_id)
+        .expect("close caller");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_co_rotation_rebinds_calling_session_and_app_id() {
     rebound_caller_report(CO_PSK_ID);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_cu_rotation_rebinds_calling_session_and_app_id() {
     rebound_caller_report(CU_PSK_ID);
 }
@@ -392,19 +399,19 @@ fn report_roundtrip_for_scope(scope: u8) {
 }
 
 /// Verifies a signed key report for an ephemeral sealing key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_ephemeral_roundtrip() {
     report_roundtrip_for_scope(SCOPE_EPHEMERAL);
 }
 
 /// Verifies a signed key report for a local sealing key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_local_roundtrip() {
     report_roundtrip_for_scope(SCOPE_LOCAL);
 }
 
 /// Rejects a masked key with a tampered authentication tag.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_rejects_tampered_masked_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -426,7 +433,7 @@ fn key_report_rejects_tampered_masked_key() {
 }
 
 /// Rejects KeyReport requests before partition finalization.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_rejects_before_finalize() {
     let ctx = TestCtx::new();
     // Rotated CO session but no PartInit/PartFinal → the partition is not
@@ -444,7 +451,7 @@ fn key_report_rejects_before_finalize() {
 }
 
 /// Rejects Crypto-User KeyReport requests before partition finalization.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_cu_rejects_before_finalize() {
     let ctx = TestCtx::new();
 
@@ -463,7 +470,7 @@ fn key_report_cu_rejects_before_finalize() {
 }
 
 /// Rejects KeyReport requests while either role's default PSK is in use.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_rejected_on_default_psk() {
     for (psk_id, session_type) in [
         (CO_PSK_ID, SessionSuite::EcdhP384),
@@ -485,7 +492,7 @@ fn key_report_rejected_on_default_psk() {
 }
 
 /// Verifies report-data binding across patterns and repeated requests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_report_data_patterns() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -512,7 +519,7 @@ fn key_report_report_data_patterns() {
 }
 
 /// Attests generated ECC keys on all supported curves and persistent scopes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_generated_ecc_all_curves() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -545,7 +552,7 @@ fn key_report_generated_ecc_all_curves() {
 
 /// Rejects every supported symmetric key class because KeyReport only
 /// attests asymmetric keys that have a public component.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_rejects_all_symmetric_key_classes() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -574,7 +581,7 @@ fn key_report_rejects_all_symmetric_key_classes() {
 }
 
 /// Verifies a signed key report for a session-scoped P-384 ECC key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_session_scope_roundtrip() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -608,7 +615,7 @@ fn key_report_session_scope_roundtrip() {
 }
 
 /// Rejects masked keys exceeding the KeyReport maximum length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_rejects_oversized_masked_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -624,7 +631,7 @@ fn key_report_rejects_oversized_masked_key() {
 }
 
 /// Rejects KeyReport requests with an invalid session ID.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_rejects_invalid_session() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -641,7 +648,7 @@ fn key_report_rejects_invalid_session() {
 }
 
 /// Rejects tampered IVs and ciphertext while preserving the original key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_rejects_tampered_iv_and_ciphertext() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -683,7 +690,7 @@ fn key_report_rejects_tampered_iv_and_ciphertext() {
 
 /// Attests imported ECC keys across P-256, P-384, and P-521 using platform-appropriate key sizes.
 /// Verifies imported ECC key reports against independently generated host public keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_imported_ecc_all_curves() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -750,7 +757,7 @@ fn key_report_imported_ecc_all_curves() {
 }
 
 /// A CU can attest a Local-scoped key but cannot bypass its authentication.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_cu_attests_valid_key_after_finalize() {
     let ctx = TestCtx::new();
     let co = finalized_co_session(&ctx);
@@ -777,7 +784,7 @@ fn key_report_cu_attests_valid_key_after_finalize() {
     ctx.session_close(cu.session_id).expect("close CU session");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_cu_session_scope_roundtrip() {
     let ctx = TestCtx::new();
     let co = finalized_co_session(&ctx);
@@ -808,7 +815,7 @@ fn key_report_cu_session_scope_roundtrip() {
     ctx.session_close(cu.session_id).expect("close CU");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_cu_authentication_binds_key_data_and_session() {
     use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
     use tsra_session_ex_crypto::seal_key_report_auth;
@@ -869,7 +876,7 @@ fn key_report_cu_authentication_binds_key_data_and_session() {
     ctx.session_close(co.session_id).expect("close CO");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_cu_rejects_sessions_authenticated_before_psk_rotation() {
     use tsra_session_ex_crypto::seal_key_report_auth;
 
@@ -914,7 +921,7 @@ fn key_report_cu_rejects_sessions_authenticated_before_psk_rotation() {
     ctx.session_close(co.session_id).expect("close CO");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_concurrent_cu_rotations_have_one_winner() {
     use std::sync::Barrier;
 
@@ -971,7 +978,7 @@ fn key_report_concurrent_cu_rotations_have_one_winner() {
 }
 
 /// Attests a generated ECC key carrying a non-empty key label.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_generated_ecc_non_empty_label() {
     use tsra_ddi_tbor_types::TborEccGenerateKeyReq;
     use tsra_ddi_tbor_types::ECC_CURVE_P256;
@@ -1008,7 +1015,7 @@ fn key_report_generated_ecc_non_empty_label() {
 }
 
 /// Attests an ECC key carrying the maximum-length key label.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_generated_ecc_max_label() {
     use tsra_ddi_tbor_types::TborEccGenerateKeyReq;
     use tsra_ddi_tbor_types::ECC_CURVE_P256;
@@ -1045,7 +1052,7 @@ fn key_report_generated_ecc_max_label() {
 }
 
 /// Preserves DERIVE usage from generated-key metadata into KeyReport flags.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_generated_ecc_derive_usage() {
     use tsra_ddi_tbor_types::TborEccGenerateKeyReq;
     use tsra_ddi_tbor_types::ECC_CURVE_P256;
@@ -1082,7 +1089,7 @@ fn key_report_generated_ecc_derive_usage() {
 }
 
 /// Attests a DERIVE-only ECC key carrying a non-empty label.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_generated_ecc_derive_with_label() {
     use tsra_ddi_tbor_types::TborEccGenerateKeyReq;
     use tsra_ddi_tbor_types::ECC_CURVE_P256;
@@ -1119,7 +1126,7 @@ fn key_report_generated_ecc_derive_with_label() {
 }
 
 /// Attests a generated ECC key carrying a binary key label.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_generated_ecc_binary_label() {
     use tsra_ddi_tbor_types::TborEccGenerateKeyReq;
     use tsra_ddi_tbor_types::ECC_CURVE_P256;
@@ -1155,7 +1162,7 @@ fn key_report_generated_ecc_binary_label() {
 }
 
 /// Attests the largest supported ECC key with the maximum key-label length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_p521_with_max_label() {
     use tsra_ddi_tbor_types::TborEccGenerateKeyReq;
     use tsra_ddi_tbor_types::ECC_CURVE_P521;
@@ -1192,37 +1199,37 @@ fn key_report_p521_with_max_label() {
 }
 
 /// Verifies a signed report for an imported RSA-2048 private key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_imported_rsa_roundtrip() {
     imported_rsa_report_roundtrip(KEY_CLASS_RSA, 256);
 }
 
 /// Verifies a signed report for an imported RSA-CRT-2048 private key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_imported_rsa_crt_roundtrip() {
     imported_rsa_report_roundtrip(KEY_CLASS_RSA_CRT, 256);
 }
 
 /// Verifies a signed report for an imported RSA-3072 private key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_imported_rsa_3072_roundtrip() {
     imported_rsa_report_roundtrip(KEY_CLASS_RSA, 384);
 }
 
 /// Verifies a signed report for an imported RSA-4096 private key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_imported_rsa_4096_roundtrip() {
     imported_rsa_report_roundtrip(KEY_CLASS_RSA, 512);
 }
 
 /// Verifies a signed report for an imported RSA-CRT-3072 private key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_imported_rsa_crt_3072_roundtrip() {
     imported_rsa_report_roundtrip(KEY_CLASS_RSA_CRT, 384);
 }
 
 /// Verifies a signed report for an imported RSA-CRT-4096 private key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_imported_rsa_crt_4096_roundtrip() {
     imported_rsa_report_roundtrip(KEY_CLASS_RSA_CRT, 512);
 }
@@ -1280,13 +1287,13 @@ fn imported_rsa_tampering_rejected(class: u8) {
 }
 
 /// Rejects tampered imported RSA masked keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_imported_rsa_tampering_rejected() {
     imported_rsa_tampering_rejected(KEY_CLASS_RSA);
 }
 
 /// Rejects tampered imported RSA-CRT masked keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_imported_rsa_crt_tampering_rejected() {
     imported_rsa_tampering_rejected(KEY_CLASS_RSA_CRT);
 }
@@ -1338,13 +1345,13 @@ fn imported_rsa_metadata_tampering_rejected(class: u8) {
 }
 
 /// Rejects authenticated metadata tampering on an imported RSA key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_imported_rsa_metadata_tampering_rejected() {
     imported_rsa_metadata_tampering_rejected(KEY_CLASS_RSA);
 }
 
 /// Rejects authenticated metadata tampering on an imported RSA-CRT key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_imported_rsa_crt_metadata_tampering_rejected() {
     imported_rsa_metadata_tampering_rejected(KEY_CLASS_RSA_CRT);
 }
@@ -1387,19 +1394,19 @@ fn imported_rsa_invalid_session_rejected(class: u8) {
 }
 
 /// Rejects an imported RSA KeyReport request with an invalid session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_imported_rsa_invalid_session_rejected() {
     imported_rsa_invalid_session_rejected(KEY_CLASS_RSA);
 }
 
 /// Rejects an imported RSA-CRT KeyReport request with an invalid session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_imported_rsa_crt_invalid_session_rejected() {
     imported_rsa_invalid_session_rejected(KEY_CLASS_RSA_CRT);
 }
 
 /// Rejects a misaligned masked key and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn key_report_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

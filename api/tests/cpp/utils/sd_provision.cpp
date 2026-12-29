@@ -245,6 +245,9 @@ std::array<uint8_t, 20> sha1(const uint8_t *data, size_t len)
 {
     std::array<uint8_t, 20> out{};
     BCRYPT_ALG_HANDLE alg = nullptr;
+    // SHA-1 here is used only to derive an RFC 5280 Subject/Authority Key Identifier,
+    // not for signing or integrity protection.
+    // codeql[cpp/weak-cryptographic-algorithm]
     if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA1_ALGORITHM, nullptr, 0) != 0)
     {
         ADD_FAILURE() << "BCryptOpenAlgorithmProvider(SHA1) failed";
@@ -415,6 +418,9 @@ std::array<uint8_t, 20> sha1(const uint8_t *data, size_t len)
 {
     std::array<uint8_t, 20> out{};
     unsigned int out_len = 0;
+    // SHA-1 here is used only to derive an RFC 5280 Subject/Authority Key Identifier,
+    // not for signing or integrity protection.
+    // codeql[cpp/weak-cryptographic-algorithm]
     if (EVP_Digest(data, len, out.data(), &out_len, EVP_sha1(), nullptr) != 1 ||
         out_len != out.size())
     {

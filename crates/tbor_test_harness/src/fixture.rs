@@ -194,6 +194,16 @@ impl TestDev {
         selected_api_rev().unwrap_or_else(|| if self.is_duo() { (2, 0) } else { (1, 1) })
     }
 
+    /// [`Self::api_rev`] as the revision of the MBOR requests the harness
+    /// sends, such as the certificate chain reads.
+    pub fn mbor_api_rev(&self) -> Option<tsra_ddi_mbor_types::DdiApiRev> {
+        let (major, minor) = self.api_rev();
+        Some(tsra_ddi_mbor_types::DdiApiRev {
+            major: major.into(),
+            minor: minor.into(),
+        })
+    }
+
     /// Whether the device is a Duo (API revision 2.x).
     pub fn is_duo(&self) -> bool {
         self.model() == DdiDeviceModel::Duo

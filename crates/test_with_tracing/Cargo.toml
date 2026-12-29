@@ -17,6 +17,7 @@ tracing.workspace = true
 tracing-subscriber = { features = ["ansi"], workspace = true }
 
 [dev-dependencies]
+ddi_sock_server = { features = ["test-args"], workspace = true }
 log.workspace = true
 
 [lints]

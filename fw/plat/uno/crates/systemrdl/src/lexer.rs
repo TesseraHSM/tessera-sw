@@ -46,10 +46,10 @@ impl<'a> Iterator for Lexer<'a> {
                                 match iter.next() {
                                     Some('*') => match iter.next() {
                                         Some('/') => break Some(TokenKind::Skip),
-                                        Some(_) => continue,
+                                        Some(_) => {}
                                         None => break Some(TokenKind::Error),
                                     },
-                                    Some(_) => continue,
+                                    Some(_) => {}
                                     None => break Some(TokenKind::Error),
                                 }
                             }
@@ -57,7 +57,7 @@ impl<'a> Iterator for Lexer<'a> {
                         Some('/') => loop {
                             match iter.next() {
                                 Some('\n') => break Some(TokenKind::Skip),
-                                Some(_) => continue,
+                                Some(_) => {}
                                 None => break None,
                             }
                         },
@@ -70,10 +70,10 @@ impl<'a> Iterator for Lexer<'a> {
                             break Some(TokenKind::StringLiteral(str_between(&self.iter, &iter)));
                         }
                         Some('\\') => match iter.next() {
-                            Some(_) => continue,
+                            Some(_) => {}
                             None => break Some(TokenKind::Error),
                         },
-                        Some(_) => continue,
+                        Some(_) => {}
                         None => break Some(TokenKind::Error),
                     }
                 },
@@ -228,7 +228,6 @@ impl<'a> Iterator for Lexer<'a> {
             match result {
                 Some(TokenKind::Skip) => {
                     self.iter = iter.clone();
-                    continue;
                 }
                 Some(token) => {
                     self.token_start_ptr = self.iter.as_str().as_ptr();
@@ -241,13 +240,12 @@ impl<'a> Iterator for Lexer<'a> {
     }
 }
 
-fn next_while(iter: &mut Chars, mut f: impl FnMut(char) -> bool) {
+fn next_while(iter: &mut Chars<'_>, mut f: impl FnMut(char) -> bool) {
     loop {
         let mut peek = iter.clone();
         if let Some(ch) = peek.next() {
             if f(ch) {
                 *iter = peek;
-                continue;
             } else {
                 break;
             }
@@ -292,7 +290,7 @@ mod test {
 
     #[test]
     fn test_foo() {
-        let tokens: Vec<TokenKind> = Lexer::new("!= && ? __id external field 35\tiDentifier2_ 0x24\n\r 0xf00_bad 100_200 2'b01 5'o27 4'd9 16'h1caf 32'h3CAB_FFB0 /* ignore comment */ %= // line comment\n += \"string 1\" \"string\\\"2\" {}[]();:,.=@#reg field regfile addrmap signal enum mem constraint").take(42).collect();
+        let tokens: Vec<TokenKind<'_>> = Lexer::new("!= && ? __id external field 35\tiDentifier2_ 0x24\n\r 0xf00_bad 100_200 2'b01 5'o27 4'd9 16'h1caf 32'h3CAB_FFB0 /* ignore comment */ %= // line comment\n += \"string 1\" \"string\\\"2\" {}[]();:,.=@#reg field regfile addrmap signal enum mem constraint").take(42).collect();
         assert_eq!(
             tokens,
             vec![

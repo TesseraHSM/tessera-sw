@@ -47,7 +47,7 @@ pub fn cleanup(
 /// - If a sealed BK3 is already present, secure provisioning is one-shot and
 ///   persistent, so it's a no-op (idempotent on re-runs).
 /// - Otherwise securely provision, then seal the resulting masked BK3 (MOBK).
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secure_init_bk3_smoke() {
     ddi_dev_test(setup, cleanup, |dev, _ddi, _path, _| {
         // Provision + seal can only run on a genuinely fresh partition. Any
@@ -73,7 +73,7 @@ fn test_secure_init_bk3_smoke() {
 /// ordering guard, independent of any live-migration semantics. It fails
 /// cleanly without advancing the (process-global, monotonic) emu BK3 store, so
 /// it is kept as a separate test and run one-at-a-time via an exact filter.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secure_init_bk3_requires_pin() {
     ddi_dev_test(setup, cleanup, |dev, _ddi, _path, _| {
         // The negative check needs a genuinely fresh partition; any other known
@@ -90,7 +90,7 @@ fn test_secure_init_bk3_requires_pin() {
         let payload = build_secure_init_bk3_payload(dev, TEST_CRED_ID, TEST_CRED_PIN, &bk3);
         assert!(payload.is_ok(), "payload {payload:?}");
         let (eb, pk) = payload.unwrap();
-        let result = helper_secure_init_bk3(dev, eb, pk);
+        let result = helper_secure_init_bk3(dev, Some(selected_api_rev()), eb, pk);
         assert!(
             matches!(result, Err(DdiError::DdiStatus(DdiStatus::Bk3PinNotSet))),
             "secure_init before set_pin: {result:?}"
@@ -109,7 +109,7 @@ fn test_secure_init_bk3_requires_pin() {
 /// Phase-2 PIN without completing Phase 4, which on real HW persists until
 /// reboot (NSSR won't clear it) and would block the other PIN-setting tests.
 /// `transport=sock` alone is not enough, since `sock=` may front real hardware.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secure_init_bk3_transport_tag_mismatch() {
     if !ddi_sock_server::autostarted() {
         return;
@@ -126,7 +126,7 @@ fn test_secure_init_bk3_transport_tag_mismatch() {
         let (mut eb, pk) = build_secure_init_bk3_payload(dev, TEST_CRED_ID, TEST_CRED_PIN, &bk3)
             .expect("build payload");
         eb.tag_transport[0] ^= 1;
-        let result = helper_secure_init_bk3(dev, eb, pk);
+        let result = helper_secure_init_bk3(dev, Some(selected_api_rev()), eb, pk);
         assert!(
             matches!(
                 result,
@@ -145,7 +145,7 @@ fn test_secure_init_bk3_transport_tag_mismatch() {
 ///
 /// Auto-started simulator only: same one-shot Phase-2 PIN reason as
 /// `test_secure_init_bk3_transport_tag_mismatch`.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secure_init_bk3_pin_tag_mismatch() {
     if !ddi_sock_server::autostarted() {
         return;
@@ -162,7 +162,7 @@ fn test_secure_init_bk3_pin_tag_mismatch() {
         let (mut eb, pk) = build_secure_init_bk3_payload(dev, TEST_CRED_ID, TEST_CRED_PIN, &bk3)
             .expect("build payload");
         eb.tag_pin[0] ^= 1;
-        let result = helper_secure_init_bk3(dev, eb, pk);
+        let result = helper_secure_init_bk3(dev, Some(selected_api_rev()), eb, pk);
         assert!(
             matches!(
                 result,
@@ -180,7 +180,7 @@ fn test_secure_init_bk3_pin_tag_mismatch() {
 ///
 /// Auto-started simulator only: the first `set_init_bk3_pin` leaves a one-shot
 /// Phase-2 PIN that on real HW persists until reboot (NSSR won't clear it).
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_secure_init_bk3_pin_already_set() {
     if !ddi_sock_server::autostarted() {
         return;

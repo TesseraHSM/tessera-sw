@@ -11,6 +11,7 @@
 //! the SD anchors and that they are bound into the derived PTA key
 //! (the partition root is derived over the full policy bytes).
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
@@ -41,7 +42,7 @@ fn pta_pub_for(policy: &[u8]) -> Vec<u8> {
 }
 
 /// A policy carrying a SAPOTA thumbprint alongside SATA is accepted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_with_sapota() {
     let policy = known_good_test_policy().with_sapota(SAPOTA_TP).encode();
     pta_pub_for(&policy);
@@ -49,7 +50,7 @@ fn part_init_with_sapota() {
 
 /// The SATA thumbprint is bound into PTA-key derivation: changing only
 /// its last byte changes the PTA public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_sata_thumbprint_changes_pta_key() {
     let base = known_good_test_policy();
     let mut other = base.clone();
@@ -64,7 +65,7 @@ fn part_init_sata_thumbprint_changes_pta_key() {
 
 /// The optional SAPOTA thumbprint is bound into PTA-key derivation:
 /// adding it changes the PTA public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_sapota_presence_changes_pta_key() {
     let base = known_good_test_policy();
     let with_sapota = base.clone().with_sapota(SAPOTA_TP);
@@ -78,7 +79,7 @@ fn part_init_sapota_presence_changes_pta_key() {
 
 /// A session created before an NSSR cannot be used for PartInit until it is
 /// reopened.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_init_with_stale_session_after_erase_is_rejected() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);

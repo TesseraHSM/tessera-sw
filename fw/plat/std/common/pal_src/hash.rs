@@ -234,6 +234,8 @@ impl HsmHash for StdHsmPal {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use std::num::NonZeroU16;
     use std::num::NonZeroUsize;
 

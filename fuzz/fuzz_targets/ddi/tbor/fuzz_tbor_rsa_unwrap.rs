@@ -26,6 +26,8 @@ use tsra_ddi_interface::DdiError;
 use tsra_ddi_tbor_test_harness::ROTATED_CO_PSK;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
+use tsra_ddi_tbor_test_harness::dev_rev;
+use tsra_ddi_tbor_test_harness::dev_rev_in_place;
 use tsra_ddi_tbor_types::*;
 
 /// RSA modulus sizes (in bytes) supported by `UnwrapKey`'s `Rsa` /
@@ -262,16 +264,14 @@ fn seeded_bytes(seed: u64, len: usize) -> Vec<u8> {
 }
 
 /// RSA-AES-wrap `data` against the HSM-format unwrapping public key
-/// (`n_le ‖ e_le`) returned by `GetUnwrappingKey`: RSA-OAEP(SHA-256) an
+/// (device-order `n ‖ e`) returned by `GetUnwrappingKey`: RSA-OAEP(SHA-256) an
 /// ephemeral 32-byte KEK, then AES-KWP the data under it, and concatenate.
 fn rsa_aes_wrap(hsm_pub: &[u8], data: &[u8]) -> Vec<u8> {
-    // `GetUnwrappingKey` returns the modulus / exponent little-endian
-    // (`n_le(256) ‖ e_le(4)`), but `RsaPublicKey::from_hsm_bytes` parses
-    // each component big-endian — reverse them per-component.
+    // The host crypto backend expects each component in big-endian order.
     assert_eq!(hsm_pub.len(), 260, "RSA-2048 HSM pubkey is 260 bytes");
     let mut be = Vec::with_capacity(260);
-    be.extend(hsm_pub[..256].iter().rev());
-    be.extend(hsm_pub[256..260].iter().rev());
+    be.extend(dev_rev(&hsm_pub[..256]));
+    be.extend(dev_rev(&hsm_pub[256..260]));
 
     let ephemeral_kek = [0xA7u8; 32];
     let pub_key = RsaPublicKey::from_hsm_bytes(&be).expect("from_hsm_bytes");
@@ -281,10 +281,7 @@ fn rsa_aes_wrap(hsm_pub: &[u8], data: &[u8]) -> Vec<u8> {
         &ephemeral_kek,
     )
     .expect("RSA-OAEP wrap KEK");
-    // The device expects the OAEP ciphertext in wire-LE (it flips it to
-    // big-endian internally); OpenSSL emits big-endian, so reverse the
-    // modulus-sized RSA ciphertext.
-    enc_kek.reverse();
+    dev_rev_in_place(&mut enc_kek);
 
     let kek = AesKey::from_bytes(&ephemeral_kek).expect("AES KEK");
     let mut enc_data = Encrypter::encrypt_vec(&mut AesKeyWrapPadAlgo::default(), &kek, data)

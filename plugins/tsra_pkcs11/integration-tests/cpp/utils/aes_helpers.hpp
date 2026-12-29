@@ -37,7 +37,7 @@ inline CK_RV gen_aes_key(
         { CKA_ENCRYPT, &enc, sizeof(enc) },
         { CKA_DECRYPT, &dec, sizeof(dec) },
         { CKA_PRIVATE, &no, sizeof(no) },
-        { CKA_LABEL, const_cast<char *>(label), static_cast<CK_ULONG>(std::strlen(label)) },
+        label_attr(label),
     };
     return p11()->C_GenerateKey(s, &mech, tmpl, sizeof(tmpl) / sizeof(tmpl[0]), out);
 }
@@ -54,7 +54,7 @@ inline CK_RV gen_gcm_key(CK_SESSION_HANDLE s, const char *label, CK_OBJECT_HANDL
         { CKA_VALUE_LEN, &bytes, sizeof(bytes) },
         { CKA_ALLOWED_MECHANISMS, allowed, sizeof(allowed) },
         { CKA_PRIVATE, &no, sizeof(no) },
-        { CKA_LABEL, const_cast<char *>(label), static_cast<CK_ULONG>(std::strlen(label)) },
+        label_attr(label),
     };
     return p11()->C_GenerateKey(s, &mech, tmpl, sizeof(tmpl) / sizeof(tmpl[0]), out);
 }
@@ -70,7 +70,7 @@ inline CK_RV gen_xts_key(CK_SESSION_HANDLE s, const char *label, CK_OBJECT_HANDL
         { CKA_KEY_TYPE, &kt, sizeof(kt) },
         { CKA_VALUE_LEN, &bytes, sizeof(bytes) },
         { CKA_PRIVATE, &no, sizeof(no) },
-        { CKA_LABEL, const_cast<char *>(label), static_cast<CK_ULONG>(std::strlen(label)) },
+        label_attr(label),
     };
     return p11()->C_GenerateKey(s, &mech, tmpl, sizeof(tmpl) / sizeof(tmpl[0]), out);
 }
@@ -93,10 +93,8 @@ inline CK_RV gen_family_key(
     CK_ULONG bytes = (mech == CKM_AES_XTS) ? 64 : 32;
     CK_MECHANISM_TYPE gcm = CKM_AES_GCM;
     CK_ATTRIBUTE tmpl[] = {
-        { CKA_VALUE_LEN, &bytes, sizeof(bytes) },
-        { CKA_TOKEN, &token, sizeof(token) },
-        { CKA_PRIVATE, &priv, sizeof(priv) },
-        { CKA_LABEL, const_cast<char *>(label), static_cast<CK_ULONG>(std::strlen(label)) },
+        { CKA_VALUE_LEN, &bytes, sizeof(bytes) },      { CKA_TOKEN, &token, sizeof(token) },
+        { CKA_PRIVATE, &priv, sizeof(priv) },          label_attr(label),
         { CKA_ALLOWED_MECHANISMS, &gcm, sizeof(gcm) }, /* GCM keys only (see gen_gcm_key) */
     };
     CK_ULONG n = (sizeof(tmpl) / sizeof(tmpl[0])) - ((mech == CKM_AES_GCM) ? 0 : 1);

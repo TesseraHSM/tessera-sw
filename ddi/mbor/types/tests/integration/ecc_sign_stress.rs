@@ -17,17 +17,13 @@ const DIGEST: [u8; 96] = [100u8; 96];
 const DIGEST_LEN: usize = 20;
 const NUM_SECS: u64 = 5;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_sign_multi_threaded_stress() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp {:?}", resp);
 
             let thread_count = MAX_SESSIONS - 1;
@@ -67,7 +63,7 @@ fn test_thread_fn(_thread_id: u8, device_path: String, max_attempts: usize) {
         let resp = helper_open_session(
             &dev,
             None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             encrypted_credential,
             pub_key,
         );
@@ -101,7 +97,7 @@ fn test_thread_fn(_thread_id: u8, device_path: String, max_attempts: usize) {
     let resp = helper_ecc_generate_key_pair(
         &dev,
         Some(app_sess_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         DdiEccCurve::P256,
         key_props,
     );
@@ -118,7 +114,7 @@ fn test_thread_fn(_thread_id: u8, device_path: String, max_attempts: usize) {
         let resp = helper_ecc_sign(
             &dev,
             Some(app_sess_id),
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             resp.data.private_key_id,
             MborByteArray::new(DIGEST, DIGEST_LEN).expect("failed to create byte array"),
             DdiHashAlgorithm::Sha256,

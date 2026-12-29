@@ -134,6 +134,77 @@ inline CK_RV sign_oneshot(
     return rv;
 }
 
+/// Parts of `chunk` bytes covering `n` bytes (none for an empty message).
+inline std::vector<size_t> chunks(size_t n, size_t chunk)
+{
+    std::vector<size_t> out;
+    for (size_t off = 0; off < n; off += chunk)
+    {
+        out.push_back(std::min(chunk, n - off));
+    }
+    return out;
+}
+
+/// Feed `in` to an initialised sign (`sign`) or verify operation in parts of
+/// the sizes in `parts`, empty parts included, then finish it: a sign probes
+/// the length and fills `sig`, a verify checks `sig`. The parts must cover
+/// `in`.
+inline CK_RV run_parts(
+    CK_SESSION_HANDLE s,
+    bool sign,
+    const std::vector<CK_BYTE> &in,
+    const std::vector<size_t> &parts,
+    std::vector<CK_BYTE> &sig
+)
+{
+    size_t off = 0;
+    CK_RV rv = CKR_OK;
+    for (size_t n : parts)
+    {
+        CK_BYTE_PTR p = const_cast<CK_BYTE_PTR>(in.data()) + off;
+        rv = sign ? p11()->C_SignUpdate(s, p, static_cast<CK_ULONG>(n))
+                  : p11()->C_VerifyUpdate(s, p, static_cast<CK_ULONG>(n));
+        if (rv != CKR_OK)
+        {
+            return rv;
+        }
+        off += n;
+    }
+    if (off != in.size())
+    {
+        return CKR_GENERAL_ERROR; /* a test bug: the parts miss bytes */
+    }
+    if (!sign)
+    {
+        return p11()->C_VerifyFinal(s, sig.data(), static_cast<CK_ULONG>(sig.size()));
+    }
+    CK_ULONG need = 0;
+    rv = p11()->C_SignFinal(s, nullptr, &need);
+    if (rv != CKR_OK)
+    {
+        return rv;
+    }
+    sig.assign(need, 0);
+    rv = p11()->C_SignFinal(s, sig.data(), &need);
+    sig.resize((rv == CKR_OK) ? need : 0);
+    return rv;
+}
+
+/// Multi-part sign of `in` in `parts`.
+inline CK_RV sign_parts(
+    CK_SESSION_HANDLE s,
+    CK_MECHANISM_TYPE mech,
+    CK_OBJECT_HANDLE key,
+    const std::vector<CK_BYTE> &in,
+    const std::vector<size_t> &parts,
+    std::vector<CK_BYTE> &sig
+)
+{
+    CK_MECHANISM m = { mech, nullptr, 0 };
+    CK_RV rv = p11()->C_SignInit(s, &m, key);
+    return (rv == CKR_OK) ? run_parts(s, true, in, parts, sig) : rv;
+}
+
 /// Multi-part sign: init, `in` fed in parts of `chunk` bytes (none at all
 /// for an empty message), then the final call, probed first.
 inline CK_RV sign_multipart(
@@ -145,27 +216,7 @@ inline CK_RV sign_multipart(
     std::vector<CK_BYTE> &sig
 )
 {
-    CK_MECHANISM m = { mech, nullptr, 0 };
-    CK_RV rv = p11()->C_SignInit(s, &m, key);
-    for (size_t off = 0; (rv == CKR_OK) && (off < in.size()); off += chunk)
-    {
-        CK_ULONG n = static_cast<CK_ULONG>(std::min(chunk, in.size() - off));
-        rv = p11()->C_SignUpdate(s, const_cast<CK_BYTE_PTR>(in.data()) + off, n);
-    }
-    CK_ULONG need = 0;
-    if (rv == CKR_OK)
-    {
-        rv = p11()->C_SignFinal(s, nullptr, &need);
-    }
-    if (rv != CKR_OK)
-    {
-        return rv;
-    }
-    sig.assign(need, 0);
-    CK_ULONG len = need;
-    rv = p11()->C_SignFinal(s, sig.data(), &len);
-    sig.resize((rv == CKR_OK) ? len : 0);
-    return rv;
+    return sign_parts(s, mech, key, in, chunks(in.size(), chunk), sig);
 }
 
 /// One-shot verify.
@@ -192,6 +243,21 @@ inline CK_RV verify_oneshot(
     );
 }
 
+/// Multi-part verify of `sig` over `in` in `parts`.
+inline CK_RV verify_parts(
+    CK_SESSION_HANDLE s,
+    CK_MECHANISM_TYPE mech,
+    CK_OBJECT_HANDLE key,
+    const std::vector<CK_BYTE> &in,
+    const std::vector<size_t> &parts,
+    std::vector<CK_BYTE> sig
+)
+{
+    CK_MECHANISM m = { mech, nullptr, 0 };
+    CK_RV rv = p11()->C_VerifyInit(s, &m, key);
+    return (rv == CKR_OK) ? run_parts(s, false, in, parts, sig) : rv;
+}
+
 /// Multi-part verify in parts of `chunk` bytes.
 inline CK_RV verify_multipart(
     CK_SESSION_HANDLE s,
@@ -202,19 +268,7 @@ inline CK_RV verify_multipart(
     const std::vector<CK_BYTE> &sig
 )
 {
-    CK_MECHANISM m = { mech, nullptr, 0 };
-    CK_RV rv = p11()->C_VerifyInit(s, &m, key);
-    for (size_t off = 0; (rv == CKR_OK) && (off < in.size()); off += chunk)
-    {
-        CK_ULONG n = static_cast<CK_ULONG>(std::min(chunk, in.size() - off));
-        rv = p11()->C_VerifyUpdate(s, const_cast<CK_BYTE_PTR>(in.data()) + off, n);
-    }
-    if (rv != CKR_OK)
-    {
-        return rv;
-    }
-    return p11()
-        ->C_VerifyFinal(s, const_cast<CK_BYTE_PTR>(sig.data()), static_cast<CK_ULONG>(sig.size()));
+    return verify_parts(s, mech, key, in, chunks(in.size(), chunk), sig);
 }
 
 /// The OpenSSL digest of a hashing ECDSA mechanism; nullptr for CKM_ECDSA.
