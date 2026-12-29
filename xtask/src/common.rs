@@ -57,7 +57,7 @@ pub fn target_dir() -> anyhow::Result<PathBuf> {
 pub const TEST_ARGS_ENV: &str = "TSRA_TEST_ARGS";
 
 /// Returns the value of `key` in the `TSRA_TEST_ARGS` string `args`.
-fn test_arg(args: &str, key: &str) -> Option<String> {
+pub(crate) fn test_arg(args: &str, key: &str) -> Option<String> {
     args.split(';').find_map(|pair| {
         let (k, v) = pair.split_once('=')?;
         (k.trim() == key).then(|| v.trim().to_owned())

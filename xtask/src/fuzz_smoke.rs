@@ -11,7 +11,12 @@ use xshell::cmd;
 use xshell::Shell;
 
 use crate::common::resolve_fuzz_toolchain;
+use crate::common::test_arg;
+use crate::common::with_test_arg;
+use crate::common::API_REV_1_0;
+use crate::common::API_REV_1_1;
 use crate::common::API_REV_2_0;
+use crate::common::TEST_ARGS_ENV;
 use crate::Xtask;
 use crate::XtaskCtx;
 
@@ -23,7 +28,7 @@ pub struct FuzzSmoke {
     #[clap(long, value_parser = crate::common::TRANSPORTS)]
     pub transport: Option<String>,
 
-    /// API revision to test against (set as `api_rev` in `TSRA_TEST_ARGS`)
+    /// API revision to test against (TBOR targets use at least 1.1)
     #[clap(long, value_parser = crate::common::API_REVS)]
     pub api_rev: Option<String>,
 
@@ -65,18 +70,23 @@ impl Xtask for FuzzSmoke {
 
         println!("Found fuzz targets:\n{targets}\n");
 
-        let args = sh.var(crate::common::TEST_ARGS_ENV).unwrap_or_default();
-        let api_rev = args.split(';').find_map(|pair| {
-            let (key, value) = pair.split_once('=')?;
-            (key.trim() == "api_rev").then(|| value.trim())
-        });
+        let args = sh.var(TEST_ARGS_ENV).unwrap_or_default();
+        let api_rev = test_arg(&args, "api_rev");
 
         for (index, target) in targets.split_whitespace().enumerate() {
             // Skip MBOR targets for the effective device revision.
-            if api_rev == Some(API_REV_2_0) && target.starts_with("fuzz_mbor_") {
+            if api_rev.as_deref() == Some(API_REV_2_0) && target.starts_with("fuzz_mbor_") {
                 println!("Skipping {target} for API revision {API_REV_2_0}: MBOR targets are not supported on duo firmware");
                 continue;
             }
+
+            let target_args = target_test_args(target, &args);
+            if target_args != args {
+                println!(
+                    "Using API revision {API_REV_1_1} for {target}: TBOR requires API 1.1 or later"
+                );
+            }
+            let _test_args = sh.push_env(TEST_ARGS_ENV, target_args);
 
             let seed = (index + 1).to_string();
             println!("[{seed}] Fuzzing {target} for {fuzz_time} seconds...");
@@ -91,5 +101,53 @@ impl Xtask for FuzzSmoke {
 
         log::trace!("done fuzz smoke tests");
         Ok(())
+    }
+}
+
+fn target_test_args(target: &str, args: &str) -> String {
+    if target.starts_with("fuzz_tbor_") && test_arg(args, "api_rev").as_deref() == Some(API_REV_1_0)
+    {
+        with_test_arg(args, "api_rev", API_REV_1_1, true)
+    } else {
+        args.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::target_test_args;
+
+    #[test]
+    fn tbor_targets_raise_uno_revision_to_1_1() {
+        let args = "transport=sock;api_rev=1_0;server_bin=simulator";
+        assert_eq!(
+            target_test_args("fuzz_tbor_aes_encrypt_decrypt", args),
+            "transport=sock;api_rev=1_1;server_bin=simulator",
+        );
+    }
+
+    #[test]
+    fn other_target_revisions_are_preserved() {
+        for (target, args) in [
+            (
+                "fuzz_mbor_aes_encrypt_decrypt",
+                "transport=sock;api_rev=1_0",
+            ),
+            (
+                "fuzz_tbor_aes_encrypt_decrypt",
+                "transport=sock;api_rev=1_1",
+            ),
+            (
+                "fuzz_tbor_aes_encrypt_decrypt",
+                "transport=sock;api_rev=1_2",
+            ),
+            (
+                "fuzz_tbor_aes_encrypt_decrypt",
+                "transport=sock;api_rev=2_0",
+            ),
+            ("fuzz_tbor_aes_encrypt_decrypt", "transport=sock"),
+        ] {
+            assert_eq!(target_test_args(target, args), args, "{target}: {args}");
+        }
     }
 }
