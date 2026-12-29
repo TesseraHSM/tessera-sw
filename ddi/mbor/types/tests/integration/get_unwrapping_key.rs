@@ -5,12 +5,13 @@
 
 use std::thread;
 
+use test_with_tracing::test;
 use tsra_ddi::*;
 use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_unwrapping_key_no_session() {
     ddi_dev_test(
         common_setup,
@@ -28,7 +29,7 @@ fn test_get_unwrapping_key_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_unwrapping_key_incorrect_session_id() {
     ddi_dev_test(
         common_setup,
@@ -47,7 +48,7 @@ fn test_get_unwrapping_key_incorrect_session_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_unwrapping_key() {
     ddi_dev_test(
         common_setup,
@@ -58,17 +59,13 @@ fn test_get_unwrapping_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_unwrapping_key_multi_threaded_stress() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp: {:?}", resp);
 
             let thread_count = MAX_SESSIONS;
@@ -119,7 +116,7 @@ fn test_get_unwrapping_key_thread_fn(
         let resp = helper_open_session(
             &dev,
             None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             encrypted_credential,
             pub_key,
         );

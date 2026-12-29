@@ -8,6 +8,8 @@
 
 use tsra_ddi_mbor_codec::MborEncode;
 use tsra_ddi_mbor_codec::MborEncodeError;
+use tsra_ddi_mbor_types::DdiApiRev;
+use tsra_ddi_mbor_types::MborError;
 
 use crate::common::*;
 
@@ -38,6 +40,7 @@ pub enum TestActionRequest {
     ClearBk3,
     TriggerStackValidation(DdiTestActionStackValidationReqInfo),
     TriggerUcdError(DdiTestActionUCDErrorType),
+    TestCapabilities,
 }
 
 /// Restricts semantic TestAction conversion to the defined payload maps.
@@ -153,6 +156,7 @@ impl TryFrom<TestActionRequest> for DdiTestActionReq {
                     ucd_error_type: value,
                 })?),
             ),
+            TestActionRequest::TestCapabilities => (DdiTestAction::TestCapabilities, None),
         };
 
         match payload {
@@ -164,8 +168,9 @@ impl TryFrom<TestActionRequest> for DdiTestActionReq {
 
 /// Execute a typed TestAction request against validation firmware.
 pub fn helper_test_action_cmd(
-    dev: &mut <tsra_ddi::TsraDdi as tsra_ddi::Ddi>::Dev,
+    dev: &<tsra_ddi::TsraDdi as tsra_ddi::Ddi>::Dev,
     session_id: u16,
+    rev: Option<DdiApiRev>,
     request: TestActionRequest,
 ) -> tsra_ddi::DdiResult<DdiTestActionCmdResp> {
     use tsra_ddi::DdiDev;
@@ -173,11 +178,35 @@ pub fn helper_test_action_cmd(
 
     let data = DdiTestActionReq::try_from(request).map_err(|_| DdiError::InvalidParameter)?;
     let req = DdiTestActionCmdReq {
-        hdr: test_action_header(Some(session_id)),
+        hdr: test_action_header(Some(session_id), rev),
         data,
         ext: None,
     };
     dev.exec_op_mbor(&req, &mut None)
+}
+
+/// Firmware built with Tessera test hooks (`tsra_test_hooks`): `TestAction`
+/// crash, ECC, GDMA and credential actions.
+pub const TEST_CAP_TSRA_TEST_HOOKS: u32 = 1 << 0;
+
+/// Firmware built with FIPS validation hooks (`fips_validation_hooks`):
+/// `GetPrivKey`, `RawKeyImport` and `GetRng`.
+pub const TEST_CAP_FIPS_VALIDATION_HOOKS: u32 = 1 << 1;
+
+/// Query the test capabilities of the firmware on `dev`, on the open session
+/// `session_id`, with the [`DdiTestAction::TestCapabilities`] action. Returns
+/// the `TEST_CAP_*` bitmap that firmware built with either hook feature
+/// answers; a production image has no `TestAction` and answers
+/// `UnsupportedCmd`.
+pub fn helper_test_capabilities(
+    dev: &<tsra_ddi::TsraDdi as tsra_ddi::Ddi>::Dev,
+    session_id: u16,
+    rev: Option<DdiApiRev>,
+) -> tsra_ddi::DdiResult<u32> {
+    let resp = helper_test_action_cmd(dev, session_id, rev, TestActionRequest::TestCapabilities)?;
+    resp.data
+        .result
+        .ok_or(tsra_ddi::DdiError::MborError(MborError::DecodeError))
 }
 
 #[cfg(test)]
@@ -231,11 +260,26 @@ mod tests {
         let requests = [
             TestActionRequest::ClearUserCredentials,
             TestActionRequest::ForcePkaInstance(None),
+            TestActionRequest::TestCapabilities,
         ];
 
         for request in requests {
             let wire = DdiTestActionReq::try_from(request).expect("request must encode");
             assert!(wire.payload.is_empty());
+        }
+    }
+
+    #[test]
+    fn negative_test_id_round_trips_through_the_action_payload() {
+        for id in [0, 5, 6, 8, 9, 72, 73, 74, 75, 76] {
+            let wire = DdiTestActionReq::try_from(TestActionRequest::ExecuteNegativeSelfTest(id))
+                .expect("negative self-test must encode");
+            assert_eq!(wire.action, DdiTestAction::ExecuteNegativeSelfTest);
+            let mut decoder = MborDecoder::new(wire.payload.as_slice(), false);
+            let payload = DdiTestActionNegativeSelfTestReqInfo::mbor_decode(&mut decoder)
+                .expect("negative self-test payload must decode");
+            assert_eq!(payload.neg_test_id, id);
+            assert_eq!(decoder.position(), wire.payload.len());
         }
     }
 }

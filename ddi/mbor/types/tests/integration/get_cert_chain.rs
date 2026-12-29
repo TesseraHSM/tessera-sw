@@ -7,7 +7,6 @@ use std::thread;
 
 use test_with_tracing::test;
 use tsra_ddi::*;
-use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
@@ -37,7 +36,7 @@ fn helper_get_certificate_chain(dev: &mut <DdiTest as Ddi>::Dev) -> (u8, [u8; 32
 
     // Every advertised certificate must be fetchable and non-empty.
     for cert_id in 0..num_certs {
-        let result = helper_get_certificate(dev, cert_id);
+        let result = helper_get_certificate(dev, Some(selected_api_rev()), cert_id);
         assert!(result.is_ok(), "result {:?}", result);
 
         let resp = result.unwrap();
@@ -65,7 +64,7 @@ fn helper_get_certificate_chain(dev: &mut <DdiTest as Ddi>::Dev) -> (u8, [u8; 32
 }
 
 // Test certificate chain info, then get each certificate and verify the thumbprint
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_certificate_chain() {
     ddi_dev_test(
         common_setup,
@@ -78,7 +77,7 @@ fn test_get_certificate_chain() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_cert_chain_length_multiple_times() {
     ddi_dev_test(
         common_setup,
@@ -91,7 +90,7 @@ fn test_get_cert_chain_length_multiple_times() {
             let mut previous_thumbprint = [0u8; 32];
 
             for i in 0..loop_count {
-                let result = helper_get_cert_chain_info(dev);
+                let result = helper_get_cert_chain_info(dev, Some(selected_api_rev()));
                 assert!(result.is_ok(), "result {:?}", result);
                 let resp = result.unwrap();
                 let num_certs = resp.data.num_certs;
@@ -116,17 +115,13 @@ fn test_get_cert_chain_length_multiple_times() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_cert_chain_multithread() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp: {:?}", resp);
 
             let mut threads = Vec::new();
@@ -174,17 +169,13 @@ fn test_get_cert_chain_multithread() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_cert_chain_info_multithread() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, path, session_id| {
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp: {:?}", resp);
 
             let mut threads = Vec::new();
@@ -200,7 +191,7 @@ fn test_get_cert_chain_info_multithread() {
                     let ddi = DdiTest::default();
                     let dev = ddi.open_dev(device_path.as_str()).unwrap();
 
-                    let result = helper_get_cert_chain_info(&dev);
+                    let result = helper_get_cert_chain_info(&dev, Some(selected_api_rev()));
                     assert!(result.is_ok(), "result {:?}", result);
                     let resp = result.unwrap();
                     let num_certs = resp.data.num_certs;

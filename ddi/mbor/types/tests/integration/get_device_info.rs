@@ -16,14 +16,13 @@ pub fn setup(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str) -> u16 
     25
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_device_info() {
     ddi_dev_test(
         setup,
         common_cleanup,
         |dev, _ddi, _path, _incorrect_session_id| {
-            let resp =
-                helper_get_device_info(dev, None, Some(DdiApiRev { major: 1, minor: 0 })).unwrap();
+            let resp = helper_get_device_info(dev, None, Some(selected_api_rev())).unwrap();
             assert_eq!(resp.hdr.op, DdiOp::GetDeviceInfo);
             assert!(resp.hdr.rev.is_some());
             assert!(resp.hdr.sess_id.is_none());
@@ -32,7 +31,7 @@ fn test_get_device_info() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_device_info_with_session() {
     ddi_dev_test(
         setup,
@@ -52,7 +51,7 @@ fn test_get_device_info_with_session() {
             let resp = helper_open_session(
                 &app_dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -60,11 +59,8 @@ fn test_get_device_info_with_session() {
 
             let resp = resp.unwrap();
 
-            let resp = helper_get_device_info(
-                dev,
-                Some(resp.data.sess_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp =
+                helper_get_device_info(dev, Some(resp.data.sess_id), Some(selected_api_rev()));
             assert!(resp.is_err(), "resp {:?}", resp);
 
             assert!(matches!(
@@ -75,7 +71,7 @@ fn test_get_device_info_with_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_device_info_with_invalid_session() {
     ddi_dev_test(
         setup,
@@ -92,7 +88,7 @@ fn test_get_device_info_with_invalid_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_device_info_with_invalid_rev() {
     ddi_dev_test(
         setup,

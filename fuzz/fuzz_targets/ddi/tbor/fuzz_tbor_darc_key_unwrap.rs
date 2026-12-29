@@ -509,7 +509,7 @@ fn check(ctx: &TestCtx, req: &TborDarcKeyUnwrapReq, expected: Expected, key: &Ho
         }
         Expected::Reject(status) => {
             let err = ctx.tbor(req).expect_err("invalid DarcKeyUnwrap must fail");
-            assert_session_rejects(&err, status);
+            assert_session_rejects(&err, ctx.device_status(req, status));
         }
     }
 }

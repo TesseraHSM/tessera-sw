@@ -32,7 +32,7 @@ pub fn setup(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str) -> u16 
     0
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_open_session_smoke() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
@@ -47,7 +47,7 @@ fn test_open_session_smoke() {
         let resp = helper_open_session(
             dev,
             None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             encrypted_credential,
             pub_key,
         )
@@ -66,7 +66,7 @@ fn test_open_session_smoke() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_open_session_incorrect_id_smoke() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
@@ -77,7 +77,7 @@ fn test_open_session_incorrect_id_smoke() {
         let err = helper_open_session(
             dev,
             None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             encrypted_credential,
             pub_key,
         )
@@ -91,7 +91,7 @@ fn test_open_session_incorrect_id_smoke() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_open_session_incorrect_pin_smoke() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
@@ -102,7 +102,7 @@ fn test_open_session_incorrect_pin_smoke() {
         let err = helper_open_session(
             dev,
             None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             encrypted_credential,
             pub_key,
         )
@@ -116,7 +116,7 @@ fn test_open_session_incorrect_pin_smoke() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_open_session_without_establish_cred_smoke() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _| {
         // Without an established credential we cannot call
@@ -131,7 +131,7 @@ fn test_open_session_without_establish_cred_smoke() {
         let err = helper_open_session(
             dev,
             None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             encrypted_credential,
             pub_key,
         )
@@ -155,11 +155,11 @@ fn test_open_session_without_establish_cred_smoke() {
 /// Each `OpenSession` uses its own device handle: a handle rejects a
 /// second `OpenSession` while it already owns a session, so distinct
 /// handles are needed to hold `MAX_SESSIONS` sessions open at once.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_open_session_limit_reached_smoke() {
     ddi_dev_test(setup, common_cleanup, |dev, ddi, path, _| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
-        let rev = Some(DdiApiRev { major: 1, minor: 0 });
+        let rev = Some(selected_api_rev());
 
         let open_on_new_handle = |ddi: &DdiTest| {
             let handle = ddi.open_dev(path).unwrap();
@@ -218,11 +218,11 @@ fn test_open_session_limit_reached_smoke() {
 /// This exercises the close-on-drop path: `DdiEmuDev::drop` issues a
 /// best-effort `CloseSession` for the handle's live session, so releasing
 /// a handle must free its slot just like an explicit `CloseSession`.
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_open_session_freed_by_handle_drop_smoke() {
     ddi_dev_test(setup, common_cleanup, |dev, ddi, path, _| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
-        let rev = Some(DdiApiRev { major: 1, minor: 0 });
+        let rev = Some(selected_api_rev());
 
         let open_on_new_handle = |ddi: &DdiTest| {
             let handle = ddi.open_dev(path).unwrap();

@@ -29,6 +29,7 @@
 //! * Mismatched `y` and `d`, wrong wrapping TMK, ciphertext corruption at
 //!   multiple offsets, and two distinct keys sharing one imported TMK.
 
+use test_with_tracing::test;
 use tsra_crypto::AesKey;
 use tsra_crypto::AesKeyWrapPadAlgo;
 use tsra_crypto::EccCurve;
@@ -201,7 +202,7 @@ fn expected_wire_pub(key: &HostEcKey) -> Vec<u8> {
 }
 
 /// Imports a P-256 key into Local scope and verifies its public key and fresh masking.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_roundtrip_local() {
     let ready = sd_initialized_session();
     let (req, key) = build_valid_unwrap(
@@ -239,7 +240,7 @@ fn darc_key_unwrap_roundtrip_local() {
 }
 
 /// Imports a P-256 key into Ephemeral scope and verifies the returned key material.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_roundtrip_ephemeral() {
     let ready = sd_initialized_session();
     let (req, key) = build_valid_unwrap(
@@ -285,19 +286,19 @@ fn assert_roundtrip_on(curve: EccCurve) {
 }
 
 /// Imports a P-384 key and checks its re-derived public coordinates.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_roundtrip_p384() {
     assert_roundtrip_on(EccCurve::P384);
 }
 
 /// Imports a P-521 key and validates padded wire-format public coordinates.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_roundtrip_p521() {
     assert_roundtrip_on(EccCurve::P521);
 }
 
 /// Imports a derive-only P-256 private key with matching COSE permissions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_roundtrip_derive_usage() {
     let ready = sd_initialized_session();
     // A derive-only key: the COSE `key_ops` grants derivation and the
@@ -321,7 +322,7 @@ fn darc_key_unwrap_roundtrip_derive_usage() {
 }
 
 /// Rejects a COSE key whose x coordinate disagrees with its private scalar.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_mismatched_public_key() {
     let ready = sd_initialized_session();
     // A COSE key whose `x` coordinate does not correspond to `d·G`. The
@@ -341,7 +342,7 @@ fn darc_key_unwrap_rejects_mismatched_public_key() {
 }
 
 /// Rejects AES-KWP ciphertext corrupted at the final byte.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_tampered_wrapped_key() {
     let ready = sd_initialized_session();
     let (mut req, _) = build_valid_unwrap(
@@ -362,7 +363,7 @@ fn darc_key_unwrap_rejects_tampered_wrapped_key() {
 }
 
 /// Rejects requested derivation when COSE permissions grant signing only.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_usage_not_granted() {
     let ready = sd_initialized_session();
     // Request `derive` but the COSE key only grants signing → the
@@ -381,7 +382,7 @@ fn darc_key_unwrap_rejects_usage_not_granted() {
 }
 
 /// Rejects SecurityDomain as an unsupported destination scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_unsupported_scope() {
     let ready = sd_initialized_session();
     // `SecurityDomain` (0b100) is not a permitted output scope for an
@@ -420,7 +421,7 @@ fn alloc_wrapped_stub() -> Vec<u8> {
 }
 
 /// Rejects key unwrapping before partition finalization.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_before_finalize() {
     // A rotated CO session but no PartInit/PartFinal → the partition is
     // not Initialized, so the command is rejected at the lifecycle gate
@@ -431,7 +432,7 @@ fn darc_key_unwrap_rejects_before_finalize() {
 }
 
 /// Rejects a Crypto-User session for this Crypto-Officer-only command.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejected_on_cu_session() {
     // DarcKeyUnwrap is Crypto-Officer-only: a CU session is rejected at
     // the role gate before any crypto work.
@@ -444,7 +445,7 @@ fn darc_key_unwrap_rejected_on_cu_session() {
 }
 
 /// Rejects unwrapping while the default CO PSK is still in use.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejected_on_default_psk() {
     // A CO session on the still-default PSK is rejected by the
     // dispatcher's default-PSK gate before the handler runs.
@@ -458,7 +459,7 @@ fn darc_key_unwrap_rejected_on_default_psk() {
 }
 
 /// Rejects a misaligned masked TMK and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_bad_masked_key_layout() {
     let ready = sd_initialized_session();
     let (req, _) = build_valid_unwrap(
@@ -498,20 +499,20 @@ fn assert_unwrap_roundtrip_for_scope(curve: EccCurve, scope: u8) {
 }
 
 /// Imports P-384 into Ephemeral scope and verifies the returned public key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_roundtrip_ephemeral_p384() {
     assert_unwrap_roundtrip_for_scope(EccCurve::P384, KEY_SCOPE_EPHEMERAL);
 }
 
 /// Imports P-521 into Ephemeral scope and checks padded public coordinates.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_roundtrip_ephemeral_p521() {
     // Also checks the 66-byte P-521 coordinates in the 68-byte wire slots.
     assert_unwrap_roundtrip_for_scope(EccCurve::P521, KEY_SCOPE_EPHEMERAL);
 }
 
 /// Rejects a COSE key whose y coordinate disagrees with its private scalar.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_mismatched_y_coordinate() {
     let ready = sd_initialized_session();
     let mut key = host_ec_key(EccCurve::P256);
@@ -528,7 +529,7 @@ fn darc_key_unwrap_rejects_mismatched_y_coordinate() {
 }
 
 /// Rejects a valid private scalar inconsistent with the supplied public point.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_mismatched_private_scalar() {
     let ready = sd_initialized_session();
     let mut key = host_ec_key(EccCurve::P256);
@@ -547,7 +548,7 @@ fn darc_key_unwrap_rejects_mismatched_private_scalar() {
 }
 
 /// Rejects a COSE key wrapped under a different TMK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_wrong_wrapping_tmk() {
     let ready = sd_initialized_session();
     let (mut req, _) = build_valid_unwrap(
@@ -571,7 +572,7 @@ fn darc_key_unwrap_rejects_wrong_wrapping_tmk() {
 }
 
 /// Rejects AES-KWP ciphertext corrupted at the first byte.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_tampered_wrapped_key_first_byte() {
     let ready = sd_initialized_session();
     let (mut req, _) = build_valid_unwrap(
@@ -588,7 +589,7 @@ fn darc_key_unwrap_rejects_tampered_wrapped_key_first_byte() {
 }
 
 /// Rejects AES-KWP ciphertext corrupted in the middle.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_tampered_wrapped_key_middle() {
     let ready = sd_initialized_session();
     let (mut req, _) = build_valid_unwrap(
@@ -606,7 +607,7 @@ fn darc_key_unwrap_rejects_tampered_wrapped_key_middle() {
 }
 
 /// Imports two distinct EC keys using the same masked TMK envelope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_two_distinct_keys_same_tmk() {
     let ready = sd_initialized_session();
     let (req1, key1) = build_valid_unwrap(
@@ -652,7 +653,7 @@ fn darc_key_unwrap_two_distinct_keys_same_tmk() {
 // -----------------------------------------------------------------------------
 
 /// Rejects importing a signing-only P-256 private key under current firmware rules.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_sign_only() {
     let ready = sd_initialized_session();
     let (req, _) = build_valid_unwrap(
@@ -669,7 +670,7 @@ fn darc_key_unwrap_rejects_sign_only() {
 }
 
 /// Rejects importing a verification-only P-256 private key under current firmware rules.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_verify_only() {
     let ready = sd_initialized_session();
     let (req, _) = build_valid_unwrap(
@@ -686,7 +687,7 @@ fn darc_key_unwrap_rejects_verify_only() {
 }
 
 /// Rejects signing-only requested usage even when COSE grants signing and verification.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_rejects_requested_usage_subset() {
     let ready = sd_initialized_session();
     let (req, _) = build_valid_unwrap(
@@ -703,7 +704,7 @@ fn darc_key_unwrap_rejects_requested_usage_subset() {
 }
 
 /// Reuses one imported TMK to unwrap the same EC key into both permitted scopes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_key_unwrap_same_tmk_local_and_ephemeral() {
     let ready = sd_initialized_session();
     let (local_req, key) = build_valid_unwrap(

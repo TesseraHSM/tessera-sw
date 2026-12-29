@@ -19,3 +19,6 @@ asm = []
 [lib]
 name = "pqc_ml"
 path = "src/lib.rs"
+
+[lints]
+workspace = true

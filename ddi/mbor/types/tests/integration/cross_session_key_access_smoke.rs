@@ -27,8 +27,6 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-const REV: Option<DdiApiRev> = Some(DdiApiRev { major: 1, minor: 0 });
-
 /// Open a second, independent session (fresh device handle) on the
 /// already-provisioned partition and return its handle + session id.
 fn open_second_session(ddi: &DdiTest, path: &str) -> (<DdiTest as Ddi>::Dev, u16) {
@@ -39,7 +37,7 @@ fn open_second_session(ddi: &DdiTest, path: &str) -> (<DdiTest as Ddi>::Dev, u16
         TEST_CRED_PIN,
         TEST_SESSION_SEED,
     );
-    let resp = helper_open_session(&handle, None, REV, cred, pub_key)
+    let resp = helper_open_session(&handle, None, Some(selected_api_rev()), cred, pub_key)
         .expect("second OpenSession must succeed");
     let sid = resp.hdr.sess_id.expect("second session must have an id");
     (handle, sid)
@@ -53,8 +51,14 @@ fn create_aes_key(
     availability: DdiKeyAvailability,
 ) -> u16 {
     let key_props = helper_key_properties(DdiKeyUsage::EncryptDecrypt, availability);
-    let resp = helper_aes_generate(dev, Some(sess_id), REV, DdiAesKeySize::Aes256, key_props)
-        .expect("AES key gen must succeed");
+    let resp = helper_aes_generate(
+        dev,
+        Some(sess_id),
+        Some(selected_api_rev()),
+        DdiAesKeySize::Aes256,
+        key_props,
+    )
+    .expect("AES key gen must succeed");
     resp.data.key_id
 }
 
@@ -68,7 +72,7 @@ fn use_key(
     helper_aes_encrypt_decrypt(
         dev,
         Some(sess_id),
-        REV,
+        Some(selected_api_rev()),
         key_id,
         DdiAesOp::Encrypt,
         MborByteArray::from_slice(&[0xA5u8; 32]).expect("msg byte array"),
@@ -76,7 +80,7 @@ fn use_key(
     )
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_app_key_usable_across_sessions() {
     ddi_dev_test(
         common_setup,
@@ -102,7 +106,7 @@ fn test_app_key_usable_across_sessions() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_session_key_not_usable_across_sessions() {
     ddi_dev_test(
         common_setup,
@@ -144,7 +148,7 @@ fn rsa_unwrap_aes_key(
     let resp = helper_rsa_unwrap(
         dev,
         Some(sess_id),
-        REV,
+        Some(selected_api_rev()),
         unwrap_key_id,
         MborByteArray::from_slice(&wrapped).expect("wrapped blob byte array"),
         DdiKeyClass::Aes,
@@ -156,7 +160,7 @@ fn rsa_unwrap_aes_key(
     resp.data.key_id
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrapped_app_key_usable_across_sessions() {
     ddi_dev_test(
         common_setup,
@@ -182,7 +186,7 @@ fn test_rsa_unwrapped_app_key_usable_across_sessions() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrapped_session_key_not_usable_across_sessions() {
     ddi_dev_test(
         common_setup,
@@ -228,8 +232,8 @@ fn open_session_with_seed(
     let handle = ddi.open_dev(path).unwrap();
     let (cred, pub_key) =
         encrypt_userid_pin_for_open_session(&handle, TEST_CRED_ID, TEST_CRED_PIN, seed);
-    let resp =
-        helper_open_session(&handle, None, REV, cred, pub_key).expect("OpenSession must succeed");
+    let resp = helper_open_session(&handle, None, Some(selected_api_rev()), cred, pub_key)
+        .expect("OpenSession must succeed");
     (handle, resp.hdr.sess_id.expect("session id"))
 }
 
@@ -249,10 +253,16 @@ fn create_aes_masked(
     availability: DdiKeyAvailability,
 ) -> MborByteArray<3072> {
     let key_props = helper_key_properties(DdiKeyUsage::EncryptDecrypt, availability);
-    helper_aes_generate(dev, Some(sess_id), REV, DdiAesKeySize::Aes256, key_props)
-        .expect("AES key gen must succeed")
-        .data
-        .masked_key
+    helper_aes_generate(
+        dev,
+        Some(sess_id),
+        Some(selected_api_rev()),
+        DdiAesKeySize::Aes256,
+        key_props,
+    )
+    .expect("AES key gen must succeed")
+    .data
+    .masked_key
 }
 
 /// Try to re-import (`UnmaskKey`) a masked blob in `sess_id`.
@@ -261,10 +271,10 @@ fn unmask_in(
     sess_id: u16,
     blob: MborByteArray<3072>,
 ) -> Result<DdiUnmaskKeyCmdResp, DdiError> {
-    helper_unmask_key(dev, Some(sess_id), REV, blob)
+    helper_unmask_key(dev, Some(sess_id), Some(selected_api_rev()), blob)
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_app_key_unmaskable_across_sessions() {
     ddi_dev_test(
         common_setup,
@@ -290,7 +300,7 @@ fn test_app_key_unmaskable_across_sessions() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_session_key_not_unmaskable_across_sessions() {
     ddi_dev_test(
         common_setup,
@@ -332,10 +342,16 @@ fn create_ecc_key(
     availability: DdiKeyAvailability,
 ) -> u16 {
     let key_props = helper_key_properties(DdiKeyUsage::SignVerify, availability);
-    helper_ecc_generate_key_pair(dev, Some(sess_id), REV, DdiEccCurve::P256, key_props)
-        .expect("ECC key gen must succeed")
-        .data
-        .private_key_id
+    helper_ecc_generate_key_pair(
+        dev,
+        Some(sess_id),
+        Some(selected_api_rev()),
+        DdiEccCurve::P256,
+        key_props,
+    )
+    .expect("ECC key gen must succeed")
+    .data
+    .private_key_id
 }
 
 /// Sign a fixed digest with `key_id` in `sess_id` — the "use the key by
@@ -348,14 +364,14 @@ fn ecc_sign_with(
     helper_ecc_sign(
         dev,
         Some(sess_id),
-        REV,
+        Some(selected_api_rev()),
         key_id,
         MborByteArray::from_slice(&[1u8; 32]).expect("digest byte array"),
         DdiHashAlgorithm::Sha256,
     )
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_session_key_not_deletable_across_sessions() {
     ddi_dev_test(
         common_setup,
@@ -368,7 +384,13 @@ fn test_session_key_not_deletable_across_sessions() {
             // vault path, so cross-session delete is rejected).
             let (handle_b, session_id_b) = open_second_session(ddi, path);
             assert!(
-                helper_delete_key(&handle_b, Some(session_id_b), REV, key_id).is_err(),
+                helper_delete_key(
+                    &handle_b,
+                    Some(session_id_b),
+                    Some(selected_api_rev()),
+                    key_id
+                )
+                .is_err(),
                 "Session key must NOT be deletable from another session"
             );
 
@@ -381,7 +403,7 @@ fn test_session_key_not_deletable_across_sessions() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_app_key_deletable_across_sessions() {
     ddi_dev_test(
         common_setup,
@@ -394,7 +416,13 @@ fn test_app_key_deletable_across_sessions() {
             // regardless of which session issues it.
             let (handle_b, session_id_b) = open_second_session(ddi, path);
             assert!(
-                helper_delete_key(&handle_b, Some(session_id_b), REV, key_id).is_ok(),
+                helper_delete_key(
+                    &handle_b,
+                    Some(session_id_b),
+                    Some(selected_api_rev()),
+                    key_id
+                )
+                .is_ok(),
                 "App key must be deletable from another session"
             );
 
@@ -407,7 +435,7 @@ fn test_app_key_deletable_across_sessions() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_key_availability_across_sessions() {
     ddi_dev_test(
         common_setup,

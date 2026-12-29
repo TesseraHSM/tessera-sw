@@ -39,13 +39,13 @@ pub fn cleanup(
 }
 
 fn ensure_bk3_provisioned(dev: &<DdiTest as Ddi>::Dev) {
-    match helper_init_bk3(dev, vec![0u8; 48]) {
+    match helper_init_bk3(dev, Some(selected_api_rev()), vec![0u8; 48]) {
         Ok(_) | Err(DdiError::DdiStatus(DdiStatus::Bk3AlreadyInitialized)) => {}
         Err(err) => panic!("InitBk3 must provision BK3 or report it already initialized: {err:?}"),
     }
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_set_then_get_sealed_bk3() {
     if !fresh_partition_available() {
         return;
@@ -54,17 +54,17 @@ fn test_set_then_get_sealed_bk3() {
         ensure_bk3_provisioned(dev);
         let blob: Vec<u8> = (10..73u8).collect();
 
-        let set_resp = helper_set_sealed_bk3(dev, blob.clone()).unwrap();
+        let set_resp = helper_set_sealed_bk3(dev, Some(selected_api_rev()), blob.clone()).unwrap();
         assert_eq!(set_resp.hdr.op, DdiOp::SetSealedBk3);
         assert_eq!(set_resp.hdr.status, DdiStatus::Success);
 
-        let get_resp = helper_get_sealed_bk3(dev).unwrap();
+        let get_resp = helper_get_sealed_bk3(dev, Some(selected_api_rev())).unwrap();
         assert_eq!(get_resp.hdr.op, DdiOp::GetSealedBk3);
         assert_eq!(get_resp.data.sealed_bk3.as_slice(), blob.as_slice());
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_set_sealed_bk3_twice_fails() {
     if !fresh_partition_available() {
         return;
@@ -73,10 +73,10 @@ fn test_set_sealed_bk3_twice_fails() {
         ensure_bk3_provisioned(dev);
         let blob: Vec<u8> = (10..73u8).collect();
 
-        let set_resp = helper_set_sealed_bk3(dev, blob.clone()).unwrap();
+        let set_resp = helper_set_sealed_bk3(dev, Some(selected_api_rev()), blob.clone()).unwrap();
         assert_eq!(set_resp.hdr.status, DdiStatus::Success);
 
-        let err = helper_set_sealed_bk3(dev, blob).unwrap_err();
+        let err = helper_set_sealed_bk3(dev, Some(selected_api_rev()), blob).unwrap_err();
         assert!(
             matches!(err, DdiError::DdiStatus(DdiStatus::SealedBk3AlreadySet)),
             "expected SealedBk3AlreadySet, got {:?}",
@@ -85,14 +85,14 @@ fn test_set_sealed_bk3_twice_fails() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_sealed_bk3_before_set_fails() {
     if !fresh_partition_available() {
         return;
     }
     ddi_dev_test(setup, cleanup, |dev, _ddi, _path, _| {
         ensure_bk3_provisioned(dev);
-        let err = helper_get_sealed_bk3(dev).unwrap_err();
+        let err = helper_get_sealed_bk3(dev, Some(selected_api_rev())).unwrap_err();
         assert!(matches!(
             err,
             DdiError::DdiStatus(DdiStatus::SealedBk3NotPresent)

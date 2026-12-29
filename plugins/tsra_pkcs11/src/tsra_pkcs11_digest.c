@@ -556,3 +556,22 @@ void tsra_pkcs11_digest_op_free(tsra_pkcs11_digest_op_t *op)
     tsra_pkcs11_wipe(op, sizeof(*op));
     free(op);
 }
+
+CK_RV tsra_pkcs11_digest_oneshot(
+    CK_MECHANISM_TYPE mech,
+    const CK_BYTE *data,
+    CK_ULONG len,
+    CK_BYTE *out
+)
+{
+    tsra_pkcs11_digest_op_t *op = NULL;
+    CK_RV rv = tsra_pkcs11_digest_op_new(mech, &op);
+    if (rv != CKR_OK)
+    {
+        return rv;
+    }
+    tsra_pkcs11_digest_op_update(op, data, len);
+    tsra_pkcs11_digest_op_final(op, out);
+    tsra_pkcs11_digest_op_free(op);
+    return CKR_OK;
+}

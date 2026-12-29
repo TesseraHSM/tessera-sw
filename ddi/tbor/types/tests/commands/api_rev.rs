@@ -11,6 +11,7 @@
 //! Backend is selected at compile time by
 //! [`tsra_ddi::TsraDdi::default`].
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_test_harness::CO_PSK_ID;
@@ -30,7 +31,7 @@ fn expected(ctx: &TestCtx) -> tsra_ddi_tbor_types::TborApiRevResp {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn round_trip() {
     let ctx = TestCtx::new();
     let resp = ctx
@@ -48,7 +49,7 @@ fn round_trip() {
 /// that would silently introduce per-call state (e.g. a version
 /// negotiation cache, a session-dependent code path) in the
 /// dispatcher's only out-of-session in-band handler.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn api_rev_repeated_stable() {
     let ctx = TestCtx::new();
     let baseline = ctx.tbor(&TborApiRevReq::new()).expect("baseline ApiRev");
@@ -65,7 +66,7 @@ fn api_rev_repeated_stable() {
 /// to Active. Together with the gate test in `default_psk_gate.rs`
 /// this proves the dispatcher never lets session state leak into the
 /// out-of-session handler.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn api_rev_independent_of_session_state() {
     let ctx = TestCtx::new();
 
@@ -122,7 +123,7 @@ fn assert_expected_api_rev(
 ///
 /// This catches accidental initialization-order dependencies or
 /// process-global mutable state in the emulator/backend.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn api_rev_consistent_across_fresh_contexts() {
     let ctx = TestCtx::new();
     let first = ctx
@@ -149,7 +150,7 @@ fn api_rev_consistent_across_fresh_contexts() {
 ///
 /// This exercises several allocations and releases of session slots
 /// rather than checking only a single session lifecycle.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn api_rev_stable_across_repeated_session_lifecycles() {
     let ctx = TestCtx::new();
 
@@ -220,7 +221,7 @@ fn api_rev_stable_across_repeated_session_lifecycles() {
 ///
 /// This guards against request-instance identity or mutation leaking
 /// into command handling.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn api_rev_fresh_request_each_call() {
     let ctx = TestCtx::new();
 
@@ -248,7 +249,7 @@ fn api_rev_fresh_request_each_call() {
 /// Session-state manipulation is intentionally restricted to the
 /// emulator tests, but basic transport-independent statelessness is
 /// still verified for `sock`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn api_rev_repeated_stable_sock() {
     let ctx = TestCtx::new();
 
@@ -277,7 +278,7 @@ fn api_rev_repeated_stable_sock() {
 ///
 /// `ApiRev` is a firmware capability query and must remain available with
 /// the same response before and after persistent device state is erased.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn api_rev_stable_across_erase() {
     let ctx = TestCtx::new();
 
@@ -298,7 +299,7 @@ fn api_rev_stable_across_erase() {
 ///
 /// Closing an impossible session ID exercises an error path before verifying
 /// that the stateless out-of-session handler remains usable.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn api_rev_works_after_failed_session_operation() {
     let ctx = TestCtx::new();
 
@@ -324,7 +325,7 @@ fn api_rev_works_after_failed_session_operation() {
 ///
 /// This complements A5, which constructs a fresh request for each call, and
 /// guards against accidental mutation or consumption of request state.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn api_rev_request_can_be_reused() {
     let ctx = TestCtx::new();
     let req = TborApiRevReq::new();

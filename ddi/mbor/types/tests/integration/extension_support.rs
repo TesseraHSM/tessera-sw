@@ -8,7 +8,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_extension_support_virtual() {
     ddi_dev_test(
         common_setup,

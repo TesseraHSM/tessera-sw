@@ -31,3 +31,17 @@ query-filters:
         # deterministic IVs to make negative-path tests reproducible.
         - "ddi/**/tests/**"
         - "ddi/tbor/test_helpers/**"
+
+  # NOTE: the "Use of a broken or risky cryptographic algorithm" query
+  # (`cpp/weak-cryptographic-algorithm`) findings in
+  # `plugins/ossl_prov/src/tsra_ossl_signature_rsa.c` and
+  # `api/tests/cpp/utils/sd_provision.cpp` are accepted-risk / false
+  # positives (customer-selectable digest for backward compatibility,
+  # and RFC 5280 key-identifier derivation, respectively). Unlike the
+  # `rust/hard-coded-cryptographic-value` filter above, `query-filters`
+  # `exclude`/`include` blocks only match query metadata (id, tags,
+  # precision, severity) — the `paths` key is NOT a per-query path
+  # scope and cannot be used here to suppress findings in specific
+  # files while preserving detection elsewhere. These two findings are
+  # instead suppressed with inline `// codeql[cpp/weak-cryptographic-algorithm]`
+  # alert-suppression comments at each flagged call site.

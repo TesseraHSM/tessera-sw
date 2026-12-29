@@ -44,6 +44,7 @@ use winapi::um::setupapi::SP_DEVICE_INTERFACE_DATA;
 use winapi::um::setupapi::SP_DEVICE_INTERFACE_DETAIL_DATA_A;
 use winapi::um::setupapi::SP_DEVINFO_DATA;
 use winapi::um::winioctl::CTL_CODE;
+use winapi::um::winioctl::FILE_DEVICE_CRYPT_PROVIDER;
 use winapi::um::winioctl::FILE_READ_ACCESS;
 use winapi::um::winioctl::FILE_WRITE_ACCESS;
 use winapi::um::winioctl::METHOD_BUFFERED;
@@ -53,6 +54,7 @@ use winapi::um::winnt::REG_MULTI_SZ;
 use winapi::DEFINE_GUID;
 
 use crate::dev::DdiWinDev;
+use crate::dev::TSRA_IOCTL_QUERY_DEVICE_INFO;
 
 const MAX_MC_DEVICES_SUPPORTED: u32 = 10;
 
@@ -261,11 +263,12 @@ fn pci_location(pci_info: &[u8]) -> DdiResult<(u32, u32, u32)> {
             .parse::<u32>()
             .map_err(|_| DdiError::DeviceInfoIoctlInvalidData)
     };
-    let location = (parse(bus)?, parse(device)?, parse(function)?);
-    if location.0 > 255 || location.1 > 31 || location.2 > 7 {
-        return Err(DdiError::DeviceInfoIoctlInvalidData);
-    }
-    Ok(location)
+    // No range checks here: `bus`/`device`/`function` are just an opaque
+    // locator matched against this device's own bus/address properties
+    // below. PCI enforces 8-bit bus / 5-bit device / 3-bit function limits,
+    // but devices on a non-PCI (e.g. VMBus) virtual bus aren't bound by
+    // those widths, so don't assume them.
+    Ok((parse(bus)?, parse(device)?, parse(function)?))
 }
 
 fn pci_ids(hardware_ids: &[u8]) -> DdiResult<(u16, u16)> {
@@ -425,8 +428,8 @@ pub(crate) fn pci_identity(pci_info: &[u8]) -> DdiResult<(u16, u16)> {
 /// * Option<DevInfo> Information about the device
 fn query_device_info(path: &str) -> DdiResult<DevInfo> {
     let ioctl_code: DWORD = CTL_CODE(
-        0x3F,
-        0x400,
+        FILE_DEVICE_CRYPT_PROVIDER,
+        TSRA_IOCTL_QUERY_DEVICE_INFO,
         METHOD_BUFFERED,
         FILE_READ_ACCESS | FILE_WRITE_ACCESS,
     );
@@ -563,12 +566,15 @@ mod tests {
             pci_location(b"MCR:0:4:0\0").expect("PCI location"),
             (0, 4, 0)
         );
+        // Values outside PCI's BDF bit widths (bus/device/function) are not
+        // rejected: non-PCI (e.g. VMBus) virtual buses aren't bound by them.
+        assert_eq!(
+            pci_location(b"MCR:256:32:8\0").expect("non-PCI location"),
+            (256, 32, 8)
+        );
         for invalid in [
             &b"MCR:0:4:0"[..],
             &b"MCR:0:4\0"[..],
-            &b"MCR:256:4:0\0"[..],
-            &b"MCR:0:32:0\0"[..],
-            &b"MCR:0:4:8\0"[..],
             &b"MCR:0:4:0:1\0"[..],
             &b"MCR:x:4:0\0"[..],
             &b"0:4:0\0"[..],

@@ -24,6 +24,7 @@
 //! * Invalid session requests do not disrupt the live CO session.
 //! * Alternating import and generation preserves metadata and generation freshness.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
@@ -70,7 +71,7 @@ fn import_tmk(ready: &SdReady) -> Vec<u8> {
 }
 
 /// Generates a correctly sized, nonzero masked TMK envelope that changes on the next call.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_roundtrip() {
     let ready = sd_initialized_session();
 
@@ -94,7 +95,7 @@ fn darc_tmk_gen_roundtrip() {
 }
 
 /// Checks that generated and imported TMKs share the same 192-byte metadata.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_envelope_matches_import() {
     let ready = sd_initialized_session();
 
@@ -112,7 +113,7 @@ fn darc_tmk_gen_envelope_matches_import() {
 }
 
 /// Rejects TMK generation when the partition security domain is not initialized.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_rejects_before_sd_init() {
     // The partition is finalized (`Initialized`) but its security domain
     // is not set up, so the SDMK the output would be masked under does
@@ -126,7 +127,7 @@ fn darc_tmk_gen_rejects_before_sd_init() {
 }
 
 /// Rejects TMK generation from a Crypto-User session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_rejected_on_cu_session() {
     // DarcTmkGen is Crypto-Officer-only: a CU session is rejected at
     // the role gate before any crypto work.
@@ -139,7 +140,7 @@ fn darc_tmk_gen_rejected_on_cu_session() {
 }
 
 /// Rejects TMK generation before partition finalization.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_rejects_before_finalize() {
     // A rotated CO session but no PartInit/PartFinal → the partition is
     // not `Initialized`, so the command is rejected at the lifecycle gate.
@@ -152,7 +153,7 @@ fn darc_tmk_gen_rejects_before_finalize() {
 }
 
 /// Rejects TMK generation when the Crypto-Officer PSK is not rotated.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_rejected_on_default_psk() {
     // A CO session on the still-default PSK is rejected by the
     // dispatcher's default-PSK gate before the handler runs.
@@ -167,7 +168,7 @@ fn darc_tmk_gen_rejected_on_default_psk() {
 }
 
 /// Ensures ten successive TMK generations produce distinct valid envelopes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_repeated_generation_produces_unique_envelopes() {
     let ready = sd_initialized_session();
     let mut previous = Vec::new();
@@ -196,7 +197,7 @@ fn darc_tmk_gen_repeated_generation_produces_unique_envelopes() {
 }
 
 /// Ensures every generated TMK envelope uses a fresh initialization vector.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_uses_fresh_iv_for_each_generation() {
     let ready = sd_initialized_session();
 
@@ -221,7 +222,7 @@ fn darc_tmk_gen_uses_fresh_iv_for_each_generation() {
 }
 
 /// Ensures generated TMK metadata stays stable across repeated calls.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_metadata_stable_across_generations() {
     let ready = sd_initialized_session();
 
@@ -244,7 +245,7 @@ fn darc_tmk_gen_metadata_stable_across_generations() {
 }
 
 /// Verifies generated TMK metadata repeatedly matches imported TMK metadata.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_metadata_matches_import_across_repeated_calls() {
     let ready = sd_initialized_session();
 
@@ -267,7 +268,7 @@ fn darc_tmk_gen_metadata_matches_import_across_repeated_calls() {
 }
 
 /// Verifies TMK generation still works with unchanged metadata after an import.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_still_works_after_import() {
     let ready = sd_initialized_session();
 
@@ -299,7 +300,7 @@ fn darc_tmk_gen_still_works_after_import() {
 }
 
 /// Rejects the maximum session ID when it does not identify the current session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_rejects_max_session_id() {
     let ready = sd_initialized_session();
 
@@ -313,7 +314,7 @@ fn darc_tmk_gen_rejects_max_session_id() {
 }
 
 /// Rejects a session ID different from the active Crypto-Officer session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_rejects_unknown_session_id() {
     let ready = sd_initialized_session();
 
@@ -340,7 +341,7 @@ fn darc_tmk_gen_rejects_unknown_session_id() {
 }
 
 /// Preserves the masked-key header across fresh TMKs generated in one security domain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_header_stable_across_generations() {
     let ready = sd_initialized_session();
     const HEADER_END: usize = 8;
@@ -360,7 +361,7 @@ fn darc_tmk_gen_header_stable_across_generations() {
 }
 
 /// Keeps the valid CO session usable after requests with unknown session IDs are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_invalid_session_does_not_disrupt_valid_session() {
     let ready = sd_initialized_session();
     let valid_id = ready.session.session_id;
@@ -393,7 +394,7 @@ fn darc_tmk_gen_invalid_session_does_not_disrupt_valid_session() {
 }
 
 /// Maintains fresh generated envelopes and stable metadata when import and generation alternate.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_gen_interleaved_with_imports() {
     let ready = sd_initialized_session();
     let first = key_gen(&ready);

@@ -35,6 +35,7 @@
 //! * Rearranged or repeated copies of the device's own certificates →
 //!   `X509NotSelfSigned`, `X509IssuerMismatch`, or `X509NotEndEntity`.
 
+use test_with_tracing::test;
 use tsra_crypto::seal_vec;
 use tsra_crypto::EccCurve;
 use tsra_crypto::EccKeyOp;
@@ -213,7 +214,7 @@ fn seal_tmk(pk_r: &EccPublicKey, sk_s: &EccPrivateKey, tmk: &[u8]) -> [u8; SEALE
 }
 
 /// A valid authenticated TMK import succeeds and produces fresh masked envelopes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_roundtrip() {
     let ready = sd_initialized_session();
     let ctx = &ready.ctx;
@@ -341,7 +342,7 @@ fn resign_sealed_tmk(
 /// so it routes to — and unmasks successfully under — the same masking
 /// key: the handler's `key_kind == DarcKex` gate is what rejects it, not
 /// an unmask (AEAD) failure.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_wrong_key_kind() {
     let ready = sd_initialized_session();
     let ctx = &ready.ctx;
@@ -363,7 +364,7 @@ fn darc_tmk_import_rejects_wrong_key_kind() {
 }
 
 /// A flipped ciphertext byte fails the signed envelope digest before opening.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_tampered_sealed_tmk() {
     let ready = sd_initialized_session();
     let ctx = &ready.ctx;
@@ -376,7 +377,7 @@ fn darc_tmk_import_rejects_tampered_sealed_tmk() {
     ctx.expect_fw_reject_oob(&req, &chain.der_items(), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_report_and_recipient_substitution() {
     let ready = sd_initialized_session();
     let (mut req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
@@ -403,7 +404,7 @@ fn darc_tmk_import_rejects_report_and_recipient_substitution() {
         .expect_fw_reject_oob(&req, &chain.der_items(), TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_public_key_report_bytes_and_zero_envelope() {
     let ready = sd_initialized_session();
     let (mut req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
@@ -424,7 +425,7 @@ fn darc_tmk_import_rejects_public_key_report_bytes_and_zero_envelope() {
 /// A `policy` whose SHA-384 digest does not match the partition's bound
 /// `policy_hash` is rejected with `InvalidArg`, before the POTA anchor it
 /// carries is ever trusted.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_policy_hash_mismatch() {
     let ready = sd_initialized_session();
     let ctx = &ready.ctx;
@@ -441,7 +442,7 @@ fn darc_tmk_import_rejects_policy_hash_mismatch() {
 /// rejected with `InvalidArg`.  The chain here is anchored to an unrelated
 /// CA while the policy (and thus the on-device anchor) is unchanged, so
 /// `verify_policy_hash` passes and validation fails at the anchor check.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_unanchored_cert_chain() {
     let ready = sd_initialized_session();
     let ctx = &ready.ctx;
@@ -472,7 +473,7 @@ fn dummy_req(session_id: u16) -> TborDarcTmkImportReq {
 }
 
 /// Import is rejected before the partition is finalized.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_before_finalize() {
     // A rotated CO session but no PartInit/PartFinal → the partition is
     // not Initialized, so the command is rejected at the lifecycle gate
@@ -483,7 +484,7 @@ fn darc_tmk_import_rejects_before_finalize() {
 }
 
 /// Crypto-User sessions cannot import a DARC TMK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejected_on_cu_session() {
     // DarcTmkImport is Crypto-Officer-only: the handler's role gate
     // (checked before the state/crypto gates) rejects a CU session.
@@ -496,7 +497,7 @@ fn darc_tmk_import_rejected_on_cu_session() {
 }
 
 /// A default-PSK CO session cannot import a DARC TMK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejected_on_default_psk() {
     // A CO session on the still-default PSK is rejected by the
     // dispatcher's default-PSK gate before the handler runs.
@@ -511,7 +512,7 @@ fn darc_tmk_import_rejected_on_default_psk() {
 
 /// Rejects a misaligned masked key-exchange key and one without its
 /// padding entry; the decoder rejects before the OOB chain is read.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_bad_masked_key_layout() {
     let ready = sd_initialized_session();
     let (req, _chain) = build_valid_import(&ready, &ready.pota, &[0x5Au8; TMK_LEN]);
@@ -520,7 +521,7 @@ fn darc_tmk_import_rejects_bad_masked_key_layout() {
 
 /// A finalized partition without an initialized security domain cannot
 /// import a TMK because the SDMK required for output masking is absent.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_before_sd_init() {
     let ctx = TestCtx::new();
     let session = crate::commands::sd_sealing_key_gen::finalized_co_session(&ctx);
@@ -530,7 +531,7 @@ fn darc_tmk_import_rejects_before_sd_init() {
 
 /// An unallocated session identifier must not authorize the import.
 /// Do not treat session ID zero as invalid: valid CO sessions may use zero.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_max_session_id() {
     let ready = sd_initialized_session();
 
@@ -546,7 +547,7 @@ fn darc_tmk_import_rejects_max_session_id() {
 
 /// Altering the authenticated masked KEX envelope must prevent the
 /// receiver private key from being recovered.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_corrupted_masked_kex_key() {
     let ready = sd_initialized_session();
 
@@ -562,7 +563,7 @@ fn darc_tmk_import_rejects_corrupted_masked_kex_key() {
 }
 
 /// A zero-filled buffer is not a valid masked DARC KEX key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_zeroed_masked_kex_key() {
     let ready = sd_initialized_session();
 
@@ -580,7 +581,7 @@ fn darc_tmk_import_rejects_zeroed_masked_kex_key() {
 /// unauthenticated TMK to be imported. Each mutation is re-signed, so it
 /// reaches the envelope parser or HPKE decapsulation instead of failing the
 /// outer signature.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_tampered_hpke_encapsulation() {
     let ready = sd_initialized_session();
     let (req, chain, signer) =
@@ -607,7 +608,7 @@ fn darc_tmk_import_rejects_tampered_hpke_encapsulation() {
 /// A sealed TMK is cryptographically bound to the receiver key.
 /// Replacing the masked receiver key with another valid DARC KEX key
 /// must make HPKE opening fail.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_different_receiver_key() {
     let ready = sd_initialized_session();
 
@@ -636,7 +637,7 @@ fn darc_tmk_import_rejects_different_receiver_key() {
 /// Both sender chains are trusted by the same POTA, but only the
 /// original sender's private key authenticated the HPKE seal.
 /// A different trusted sender must not be able to import it.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_sender_key_mismatch() {
     let ready = sd_initialized_session();
 
@@ -658,7 +659,7 @@ fn darc_tmk_import_rejects_sender_key_mismatch() {
 }
 
 /// The import requires a sender certificate chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_empty_cert_chain() {
     let ready = sd_initialized_session();
 
@@ -673,7 +674,7 @@ fn darc_tmk_import_rejects_empty_cert_chain() {
 }
 
 /// A certificate descriptor must reference an actual OOB data block.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_invalid_cert_index() {
     let ready = sd_initialized_session();
 
@@ -691,7 +692,7 @@ fn darc_tmk_import_rejects_invalid_cert_index() {
 /// certificate bytes.
 /// The claimed DER certificate length must agree with the actual OOB
 /// certificate bytes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_cert_length_mismatch() {
     let ready = sd_initialized_session();
 
@@ -713,7 +714,7 @@ fn darc_tmk_import_rejects_cert_length_mismatch() {
 
 /// A failed authenticated import must not corrupt the session or
 /// prevent a subsequent valid import.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_recovers_after_failed_import() {
     let ready = sd_initialized_session();
 
@@ -741,7 +742,7 @@ fn darc_tmk_import_recovers_after_failed_import() {
 /// Verify that the import command accepts varied valid TMK values,
 /// not just a single repeated-byte fixture.
 /// Verify that the import command accepts varied valid TMK values.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_accepts_multiple_tmk_patterns() {
     let ready = sd_initialized_session();
 
@@ -785,7 +786,7 @@ fn darc_tmk_import_accepts_multiple_tmk_patterns() {
 }
 
 /// Missing OOB certificate material must reject an otherwise valid import.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_missing_oob_certificate() {
     let ready = sd_initialized_session();
     let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
@@ -802,7 +803,7 @@ fn darc_tmk_import_rejects_missing_oob_certificate() {
 }
 
 /// Zero-length certificate descriptors must not authenticate a sender chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_zero_length_cert_descriptors() {
     let ready = sd_initialized_session();
     let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
@@ -819,7 +820,7 @@ fn darc_tmk_import_rejects_zero_length_cert_descriptors() {
 }
 
 /// Oversized certificate descriptors must not read beyond their OOB payloads.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_oversized_cert_descriptors() {
     let ready = sd_initialized_session();
     let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
@@ -837,7 +838,7 @@ fn darc_tmk_import_rejects_oversized_cert_descriptors() {
 }
 
 /// Corrupting either sender certificate must prevent authenticated import.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_corrupted_certificate_der() {
     let ready = sd_initialized_session();
     let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
@@ -857,7 +858,7 @@ fn darc_tmk_import_rejects_corrupted_certificate_der() {
 /// Any mutated HPKE ciphertext or authentication tag must fail import. Each
 /// mutation is re-signed, so it reaches AES-GCM opening instead of failing
 /// the outer signature.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_ciphertext_and_tag_mutations() {
     let ready = sd_initialized_session();
     let (req, chain, signer) =
@@ -882,7 +883,7 @@ fn darc_tmk_import_rejects_ciphertext_and_tag_mutations() {
 }
 
 /// A malformed certificate attempt must not prevent a later valid import.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_recovers_after_bad_certificate() {
     let ready = sd_initialized_session();
     let (req, chain) = build_valid_import(&ready, &ready.pota, &[0x5A; TMK_LEN]);
@@ -954,7 +955,7 @@ impl SelfExport {
 /// A TMK the device exported to its own KEX key imports back under the
 /// device's own PID chain, and every import, including a repeat of the same
 /// envelope, recovers the original TMK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_self_export_recovers_original_tmk() {
     let export = self_export();
     let ctx = &export.ready.ctx;
@@ -1007,7 +1008,7 @@ fn darc_tmk_import_self_export_recovers_original_tmk() {
 
 /// Slot 2 re-issues the PID certificate on every read; a re-issued copy still
 /// authorizes the same PID signer.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_accepts_reissued_pid_certificate() {
     let export = self_export();
     let ctx = &export.ready.ctx;
@@ -1029,7 +1030,7 @@ fn darc_tmk_import_accepts_reissued_pid_certificate() {
 
 /// Rearranged or repeated copies of the device's own certificates cannot
 /// authorize the sender.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_import_rejects_rearranged_own_chain() {
     let export = self_export();
     let [root, pta, pid] = export.own_chain();

@@ -30,6 +30,7 @@
 //! `PartFinal`, whose PTA chain travels out of band, so the tests that
 //! need a finalized partition also need the driver's data-transfer path.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::SessionSuite;
@@ -88,19 +89,19 @@ fn roundtrip_for_scope(scope: u8) {
 }
 
 /// Generates distinct, nonzero keypairs using the Ephemeral masking scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_ephemeral_roundtrip() {
     roundtrip_for_scope(SCOPE_EPHEMERAL);
 }
 
 /// Generates distinct, nonzero keypairs using the Local masking scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_local_roundtrip() {
     roundtrip_for_scope(SCOPE_LOCAL);
 }
 
 /// Rejects Session and SecurityDomain scopes after partition finalization.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_rejects_unsupported_scope() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -118,7 +119,7 @@ fn darc_kex_key_gen_rejects_unsupported_scope() {
 }
 
 /// Rejects Ephemeral key generation before partition finalization.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_rejects_before_finalize() {
     let ctx = TestCtx::new();
     // Rotated CO session but no PartInit/PartFinal → the partition is not
@@ -133,7 +134,7 @@ fn darc_kex_key_gen_rejects_before_finalize() {
 }
 
 /// Rejects an Ephemeral key-generation request from a Crypto-User session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_rejected_on_cu_session() {
     let ctx = TestCtx::new();
 
@@ -153,7 +154,7 @@ fn darc_kex_key_gen_rejected_on_cu_session() {
 }
 
 /// Requires PSK rotation before Crypto-Officer key generation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_rejected_on_default_psk() {
     let ctx = TestCtx::new();
     // Open a CO session WITHOUT rotating the PSK (still the public
@@ -171,7 +172,7 @@ fn darc_kex_key_gen_rejected_on_default_psk() {
 }
 
 /// Rejects both supported scopes until the partition is finalized.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_rejects_both_scopes_before_finalize() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -188,7 +189,7 @@ fn darc_kex_key_gen_rejects_both_scopes_before_finalize() {
 }
 
 /// Enforces Crypto-Officer authorization for both supported scopes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_rejects_both_scopes_on_cu_session() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -205,7 +206,7 @@ fn darc_kex_key_gen_rejects_both_scopes_on_cu_session() {
 }
 
 /// Enforces the default-PSK gate for both supported scopes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_rejects_both_scopes_on_default_psk() {
     let ctx = TestCtx::new();
 
@@ -225,7 +226,7 @@ fn darc_kex_key_gen_rejects_both_scopes_on_default_psk() {
 }
 
 /// Produces eight distinct keypairs for each supported scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_multiple_generations_are_unique() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -282,7 +283,7 @@ fn darc_kex_key_gen_multiple_generations_are_unique() {
 }
 
 /// Keeps public keys unique across interleaved scope requests.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_interleaved_scopes_generate_unique_keys() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -319,7 +320,7 @@ fn darc_kex_key_gen_interleaved_scopes_generate_unique_keys() {
 }
 
 /// Keeps the session usable after unsupported-scope errors.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_unsupported_scope_does_not_break_session() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -348,7 +349,7 @@ fn darc_kex_key_gen_unsupported_scope_does_not_break_session() {
 }
 
 /// Allows Local key generation after repeated unsupported-scope errors.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_valid_requests_survive_repeated_rejections() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -382,7 +383,7 @@ fn darc_kex_key_gen_valid_requests_survive_repeated_rejections() {
 }
 
 /// Checks that failed scope requests do not disrupt alternating valid scopes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_alternating_valid_scopes_survive_invalid_requests() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -427,7 +428,7 @@ fn darc_kex_key_gen_alternating_valid_scopes_survive_invalid_requests() {
 }
 
 /// Checks that the Crypto-User permission gate precedes scope validation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_cu_permission_gate_precedes_scope_validation() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -442,7 +443,7 @@ fn darc_kex_key_gen_cu_permission_gate_precedes_scope_validation() {
 }
 
 /// Checks that default-PSK rejection precedes unsupported-scope validation.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_kex_key_gen_default_psk_gate_precedes_scope_validation() {
     let ctx = TestCtx::new();
     let session = ctx

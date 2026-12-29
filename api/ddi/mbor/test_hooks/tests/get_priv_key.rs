@@ -4,8 +4,9 @@
 //! Integration tests for the `TestAction::GetPrivKey` FIPS-validation hook.
 //!
 //! These generate a key on the device and read its private material back
-//! with `GetPrivKey`. They only run on a physical device whose firmware
-//! is built with `fips_validation_hooks`; otherwise they skip.
+//! with `GetPrivKey`. They only run on a device whose firmware is built
+//! with `fips_validation_hooks`; [`common::has_test_capabilities`] checks
+//! it first, on the setup session, and skips the case otherwise.
 //!
 #![allow(clippy::unwrap_used)]
 
@@ -20,26 +21,23 @@ use tsra_crypto::EccCurve;
 use tsra_crypto::HashAlgo;
 use tsra_ddi::DdiError;
 use tsra_ddi_mbor_test_hooks::helper_get_priv_key;
+use tsra_ddi_mbor_test_hooks::TEST_CAP_FIPS_VALIDATION_HOOKS;
 use tsra_ddi_mbor_types::DdiAesKeySize;
-use tsra_ddi_mbor_types::DdiApiRev;
-use tsra_ddi_mbor_types::DdiDeviceKind;
 use tsra_ddi_mbor_types::DdiKeyType;
 use tsra_ddi_mbor_types::DdiStatus;
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_aes_get_and_validate_key() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if get_device_kind(dev) != DdiDeviceKind::Physical {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
             let key_id = create_aes_key(dev, session_id);
-            let Some((key_type, raw_key)) = retrieve_private_key(dev, session_id, key_id) else {
-                return;
-            };
+            let (key_type, raw_key) = retrieve_private_key(dev, session_id, key_id);
             assert_eq!(key_type, DdiKeyType::Aes128);
             assert_eq!(raw_key.len(), 16);
 
@@ -50,13 +48,13 @@ fn test_aes_get_and_validate_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_aes_bulk_get_and_validate_key() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if get_device_kind(dev) != DdiDeviceKind::Physical {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -77,12 +75,12 @@ fn test_aes_bulk_get_and_validate_key() {
             );
             let resp = resp.unwrap();
 
-            let get_resp = helper_get_priv_key(dev, Some(session_id), resp.data.key_id);
-            if let Err(err) = &get_resp {
-                if is_unsupported_cmd(err) {
-                    return;
-                }
-            }
+            let get_resp = helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                resp.data.key_id,
+            );
             assert!(matches!(
                 get_resp,
                 Err(DdiError::DdiStatus(DdiStatus::InvalidKeyType))
@@ -91,24 +89,20 @@ fn test_aes_bulk_get_and_validate_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_secret_get_and_validate_key() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if get_device_kind(dev) != DdiDeviceKind::Physical {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
             let (secret_key_id1, secret_key_id2) =
                 create_ecdh_secrets(session_id, dev, DdiKeyType::Secret256);
-            let Some((key_type1, secret1)) = retrieve_private_key(dev, session_id, secret_key_id1)
-            else {
-                return;
-            };
-            let (key_type2, secret2) =
-                retrieve_private_key(dev, session_id, secret_key_id2).unwrap();
+            let (key_type1, secret1) = retrieve_private_key(dev, session_id, secret_key_id1);
+            let (key_type2, secret2) = retrieve_private_key(dev, session_id, secret_key_id2);
 
             assert_eq!(key_type1, DdiKeyType::Secret256);
             assert_eq!(key_type2, DdiKeyType::Secret256);
@@ -117,22 +111,18 @@ fn test_secret_get_and_validate_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if get_device_kind(dev) != DdiDeviceKind::Physical {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
             let (private_key_id, public_key) = generate_ecc_key(dev, session_id);
-            let Some((key_type, mut private_key)) =
-                retrieve_private_key(dev, session_id, private_key_id)
-            else {
-                return;
-            };
+            let (key_type, mut private_key) = retrieve_private_key(dev, session_id, private_key_id);
             assert_eq!(key_type, DdiKeyType::Ecc256Private);
             assert_eq!(private_key.len(), 32);
 
@@ -143,25 +133,21 @@ fn test_ecc_get_privkey() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_key_not_found() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if get_device_kind(dev) != DdiDeviceKind::Physical {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
             let probe_key = generate_ecc_key(dev, session_id).0;
-            if let Err(err) = helper_get_priv_key(dev, Some(session_id), probe_key) {
-                if is_unsupported_cmd(&err) {
-                    return;
-                }
-                panic!("Unexpected GetPrivKey probe error: {err:?}");
-            }
+            helper_get_priv_key(dev, Some(session_id), Some(selected_api_rev()), probe_key)
+                .unwrap();
 
-            let resp = helper_get_priv_key(dev, Some(session_id), 9999);
+            let resp = helper_get_priv_key(dev, Some(session_id), Some(selected_api_rev()), 9999);
             assert!(matches!(
                 resp,
                 Err(DdiError::DdiStatus(DdiStatus::KeyNotFound))
@@ -170,33 +156,38 @@ fn test_ecc_get_privkey_key_not_found() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_deleted_key() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if get_device_kind(dev) != DdiDeviceKind::Physical {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
             let private_key_id = generate_ecc_key(dev, session_id).0;
-            let probe = helper_get_priv_key(dev, Some(session_id), private_key_id);
-            if let Err(err) = &probe {
-                if is_unsupported_cmd(err) {
-                    return;
-                }
-            }
-            probe.unwrap();
+            helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                private_key_id,
+            )
+            .unwrap();
 
             helper_delete_key(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id,
             )
             .unwrap();
-            let resp = helper_get_priv_key(dev, Some(session_id), private_key_id);
+            let resp = helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                private_key_id,
+            );
             assert!(matches!(
                 resp,
                 Err(DdiError::DdiStatus(DdiStatus::KeyNotFound))
@@ -205,27 +196,26 @@ fn test_ecc_get_privkey_deleted_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_no_session() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if get_device_kind(dev) != DdiDeviceKind::Physical {
-                println!("Physical device NOT found. Test only supported on physical device.");
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
             let private_key_id = generate_ecc_key(dev, session_id).0;
-            let probe = helper_get_priv_key(dev, Some(session_id), private_key_id);
-            if let Err(err) = &probe {
-                if is_unsupported_cmd(err) {
-                    return;
-                }
-            }
-            probe.unwrap();
+            helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                private_key_id,
+            )
+            .unwrap();
 
-            let resp = helper_get_priv_key(dev, None, private_key_id);
+            let resp = helper_get_priv_key(dev, None, Some(selected_api_rev()), private_key_id);
 
             assert!(resp.is_err(), "resp {:?}", resp);
             assert!(
@@ -240,26 +230,26 @@ fn test_ecc_get_privkey_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_incorrect_session() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if get_device_kind(dev) != DdiDeviceKind::Physical {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
             let private_key_id = generate_ecc_key(dev, session_id).0;
-            let probe = helper_get_priv_key(dev, Some(session_id), private_key_id);
-            if let Err(err) = &probe {
-                if is_unsupported_cmd(err) {
-                    return;
-                }
-            }
-            probe.unwrap();
+            helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                private_key_id,
+            )
+            .unwrap();
 
-            let resp = helper_get_priv_key(dev, Some(20), private_key_id);
+            let resp = helper_get_priv_key(dev, Some(20), Some(selected_api_rev()), private_key_id);
             assert!(matches!(
                 resp,
                 Err(DdiError::DdiStatus(
@@ -270,13 +260,13 @@ fn test_ecc_get_privkey_incorrect_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_var_hmac_sha256() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if get_device_kind(dev) != DdiDeviceKind::Physical {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -292,13 +282,13 @@ fn test_var_hmac_sha256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_var_hmac_sha384() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if get_device_kind(dev) != DdiDeviceKind::Physical {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 
@@ -314,13 +304,13 @@ fn test_var_hmac_sha384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_var_hmac_sha512() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            if get_device_kind(dev) != DdiDeviceKind::Physical {
+            if !has_test_capabilities(dev, session_id, TEST_CAP_FIPS_VALIDATION_HOOKS) {
                 return;
             }
 

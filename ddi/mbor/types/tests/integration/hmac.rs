@@ -11,7 +11,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_invalid_key_type() {
     ddi_dev_test(
         common_setup,
@@ -24,7 +24,7 @@ fn test_hmac_invalid_key_type() {
             let resp = helper_ecc_generate_key_pair(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
                 key_props,
             );
@@ -37,7 +37,7 @@ fn test_hmac_invalid_key_type() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 ecc_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -51,7 +51,7 @@ fn test_hmac_invalid_key_type() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_invalid_key() {
     ddi_dev_test(
         common_setup,
@@ -63,7 +63,7 @@ fn test_hmac_invalid_key() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 invalid_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -77,7 +77,7 @@ fn test_hmac_invalid_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_no_session() {
     ddi_dev_test(
         common_setup,
@@ -91,7 +91,7 @@ fn test_hmac_no_session() {
             let resp = helper_hmac(
                 dev,
                 invalid_session,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -105,7 +105,7 @@ fn test_hmac_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_invalid_session() {
     ddi_dev_test(
         common_setup,
@@ -119,7 +119,7 @@ fn test_hmac_invalid_session() {
             let resp = helper_hmac(
                 dev,
                 Some(invalid_session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -133,7 +133,7 @@ fn test_hmac_invalid_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_sha256() {
     ddi_dev_test(
         common_setup,
@@ -146,7 +146,7 @@ fn test_hmac_sha256() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -159,7 +159,7 @@ fn test_hmac_sha256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_sha384() {
     ddi_dev_test(
         common_setup,
@@ -172,7 +172,7 @@ fn test_hmac_sha384() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -185,7 +185,7 @@ fn test_hmac_sha384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_sha512() {
     ddi_dev_test(
         common_setup,
@@ -198,7 +198,7 @@ fn test_hmac_sha512() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -211,7 +211,7 @@ fn test_hmac_sha512() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_var_hmac_sha256() {
     ddi_dev_test(
         common_setup,
@@ -227,7 +227,7 @@ fn test_var_hmac_sha256() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -240,7 +240,7 @@ fn test_var_hmac_sha256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_var_hmac_sha384() {
     ddi_dev_test(
         common_setup,
@@ -256,7 +256,7 @@ fn test_var_hmac_sha384() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -269,7 +269,7 @@ fn test_var_hmac_sha384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_var_hmac_sha512() {
     ddi_dev_test(
         common_setup,
@@ -285,7 +285,7 @@ fn test_var_hmac_sha512() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -298,7 +298,7 @@ fn test_var_hmac_sha512() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_sha256_kbkdf() {
     ddi_dev_test(
         common_setup,
@@ -311,7 +311,7 @@ fn test_hmac_sha256_kbkdf() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -324,7 +324,7 @@ fn test_hmac_sha256_kbkdf() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_sha384_kbkdf() {
     ddi_dev_test(
         common_setup,
@@ -337,7 +337,7 @@ fn test_hmac_sha384_kbkdf() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -350,7 +350,7 @@ fn test_hmac_sha384_kbkdf() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_hmac_sha512_kbkdf() {
     ddi_dev_test(
         common_setup,
@@ -363,7 +363,7 @@ fn test_hmac_sha512_kbkdf() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -376,7 +376,7 @@ fn test_hmac_sha512_kbkdf() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_var_hmac_sha256_kbkdf() {
     ddi_dev_test(
         common_setup,
@@ -392,7 +392,7 @@ fn test_var_hmac_sha256_kbkdf() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -405,7 +405,7 @@ fn test_var_hmac_sha256_kbkdf() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_var_hmac_sha384_kbkdf() {
     ddi_dev_test(
         common_setup,
@@ -421,7 +421,7 @@ fn test_var_hmac_sha384_kbkdf() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -434,7 +434,7 @@ fn test_var_hmac_sha384_kbkdf() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_var_hmac_sha512_kbkdf() {
     ddi_dev_test(
         common_setup,
@@ -450,7 +450,7 @@ fn test_var_hmac_sha512_kbkdf() {
             let resp = helper_hmac(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 hmac_key_id,
                 MborByteArray::from_slice(&[0u8; 64]).expect("failed to create byte array"),
             );
@@ -463,7 +463,7 @@ fn test_var_hmac_sha512_kbkdf() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_invalid_var_hmac_key() {
     ddi_dev_test(
         common_setup,

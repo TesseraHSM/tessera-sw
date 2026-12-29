@@ -21,10 +21,11 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_cert_chain_info_smoke() {
     ddi_dev_test(common_setup, common_cleanup, |dev, _ddi, _path, _| {
-        let resp = helper_get_cert_chain_info(dev).expect("GetCertChainInfo must succeed");
+        let resp = helper_get_cert_chain_info(dev, Some(selected_api_rev()))
+            .expect("GetCertChainInfo must succeed");
 
         assert_eq!(resp.hdr.op, DdiOp::GetCertChainInfo);
         assert!(resp.hdr.sess_id.is_none());
@@ -41,7 +42,7 @@ fn test_get_cert_chain_info_smoke() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_cert_chain_fetch_and_stability_smoke() {
     ddi_dev_test(common_setup, common_cleanup, |dev, _ddi, _path, _| {
         let (num_certs, thumbprint) = helper_get_cert_chain_info_data(dev);
@@ -49,7 +50,7 @@ fn test_get_cert_chain_fetch_and_stability_smoke() {
 
         // Every advertised certificate must be fetchable and non-empty.
         for cert_id in 0..num_certs {
-            let resp = helper_get_certificate(dev, cert_id)
+            let resp = helper_get_certificate(dev, Some(selected_api_rev()), cert_id)
                 .unwrap_or_else(|e| panic!("GetCertificate({}) must succeed: {:?}", cert_id, e));
             assert!(
                 !resp.data.certificate.as_slice().is_empty(),

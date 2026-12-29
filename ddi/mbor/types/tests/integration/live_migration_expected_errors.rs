@@ -18,7 +18,7 @@ pub fn setup(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str) -> u16 
     25
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_establish_cred_encryption_key_after_lm() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _session_id| {
         let (_signature, _pota_pub_key) = helper_get_pota_endorsement(dev);
@@ -32,17 +32,13 @@ fn test_get_establish_cred_encryption_key_after_lm() {
         );
 
         // Confirm this is successful
-        let resp = helper_get_establish_cred_encryption_key(
-            dev,
-            None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
-        );
+        let resp = helper_get_establish_cred_encryption_key(dev, None, Some(selected_api_rev()));
 
         assert!(resp.is_ok(), "resp {:?}", resp);
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_after_lm() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _session_id| {
         let (signature, pota_pub_key) = helper_get_pota_endorsement(dev);
@@ -58,13 +54,13 @@ fn test_establish_credential_after_lm() {
             result
         );
 
-        let masked_bk3 = helper_get_or_init_bk3(dev);
+        let masked_bk3 = helper_get_or_init_bk3(dev, Some(selected_api_rev()));
 
         // Confirm fails with NonceMismatch
         let resp = helper_establish_credential(
             dev,
             None,
-            Some(DdiApiRev { major: 1, minor: 0 }),
+            Some(selected_api_rev()),
             encrypted_credential,
             pub_key,
             masked_bk3,
@@ -92,7 +88,7 @@ fn test_establish_credential_after_lm() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_after_lm() {
     ddi_dev_test(
         common_setup,
@@ -107,11 +103,7 @@ fn test_get_session_encryption_key_after_lm() {
             );
 
             // Confirm fails with CredentialsNotEstablished
-            let resp = helper_get_session_encryption_key(
-                dev,
-                None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_get_session_encryption_key(dev, None, Some(selected_api_rev()));
 
             assert!(resp.is_err(), "resp {:?}", resp);
 
@@ -127,17 +119,13 @@ fn test_get_session_encryption_key_after_lm() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_open_session_after_lm() {
     ddi_dev_test(
         common_setup,
         common_cleanup,
         |dev, _ddi, _path, session_id| {
-            let resp = helper_close_session(
-                dev,
-                Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            );
+            let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
             assert!(resp.is_ok(), "resp {:?}", resp);
 
             let (encrypted_credential, pub_key) = encrypt_userid_pin_for_open_session(
@@ -159,7 +147,7 @@ fn test_open_session_after_lm() {
             let resp = helper_open_session(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -178,7 +166,7 @@ fn test_open_session_after_lm() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_reopen_session_after_lm() {
     ddi_dev_test(
         common_setup,
@@ -202,7 +190,7 @@ fn test_reopen_session_after_lm() {
             let resp = helper_reopen_session(
                 dev,
                 session_id,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
                 MborByteArray::from_slice(&[]).expect("Failed to create empty BMK array"),
@@ -222,7 +210,7 @@ fn test_reopen_session_after_lm() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_cert_info_after_lm() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _session_id| {
         // Execute NSSR to simulate live migration
@@ -233,16 +221,16 @@ fn test_get_cert_info_after_lm() {
             result
         );
 
-        let resp = helper_get_cert_chain_info(dev);
+        let resp = helper_get_cert_chain_info(dev, Some(selected_api_rev()));
 
         assert!(resp.is_ok(), "resp {:?}", resp);
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_cert_after_lm() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _session_id| {
-        let cert_info = helper_get_cert_chain_info(dev).unwrap();
+        let cert_info = helper_get_cert_chain_info(dev, Some(selected_api_rev())).unwrap();
 
         // Execute NSSR to simulate live migration
         let result = dev.erase();
@@ -252,13 +240,14 @@ fn test_get_cert_after_lm() {
             result
         );
 
-        let resp = helper_get_certificate(dev, cert_info.data.num_certs - 1);
+        let resp =
+            helper_get_certificate(dev, Some(selected_api_rev()), cert_info.data.num_certs - 1);
 
         assert!(resp.is_ok(), "resp {:?}", resp);
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_establish_credential_before_after_lm() {
     ddi_dev_test(setup, common_cleanup, |_dev, ddi, path, _session_id| {
         let mut test_dev = ddi.open_dev(path).unwrap();

@@ -3,6 +3,7 @@
 
 //! DARC Base-mode export, PID authorization, and unchanged command gates.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_chain;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_pta_chain;
 use tsra_ddi_tbor_test_harness::x509_fixture::pta_pub_from_csr;
@@ -163,7 +164,7 @@ pub(crate) fn reimport(
 }
 
 /// Exports a TMK and re-imports it with the intended target key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_lifecycle() {
     let ready = sd_initialized_session_with_data();
     let receiver = mint_kex(&ready);
@@ -194,7 +195,7 @@ fn darc_tmk_export_lifecycle() {
 }
 
 /// Repeated exports of identical inputs produce distinct HPKE envelopes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_yields_fresh_seal() {
     let ready = sd_initialized_session_with_data();
     let receiver = mint_kex(&ready);
@@ -216,7 +217,7 @@ fn darc_tmk_export_yields_fresh_seal() {
 }
 
 /// Rejects a sender KEX certificate chain in place of the PID authorization chain.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_report_does_not_authenticate_a_sender_kex_identity() {
     let ready = sd_initialized_session_with_data();
     let receiver = mint_kex(&ready);
@@ -245,7 +246,7 @@ fn darc_tmk_export_report_does_not_authenticate_a_sender_kex_identity() {
 }
 
 /// Rejects a policy whose hash differs from the initialized partition policy.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_policy_hash_mismatch() {
     let ready = sd_initialized_session_with_data();
     let receiver = mint_kex(&ready);
@@ -265,7 +266,7 @@ fn darc_tmk_export_rejects_policy_hash_mismatch() {
 }
 
 /// Rejects a target certificate chain not anchored to the policy DATA CA.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_unanchored_cert_chain() {
     let ready = sd_initialized_session_with_data();
     let receiver = mint_kex(&ready);
@@ -293,7 +294,7 @@ fn dummy_req(session_id: u16) -> TborDarcTmkExportReq {
 }
 
 /// Rejects export when the partition is finalized but the SD is not initialized.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_before_sd_init() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -301,7 +302,7 @@ fn darc_tmk_export_rejects_before_sd_init() {
 }
 
 /// Rejects export before partition finalization.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_before_finalize() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_co(&ctx, &ROTATED_CO_PSK);
@@ -309,7 +310,7 @@ fn darc_tmk_export_rejects_before_finalize() {
 }
 
 /// Rejects a Crypto-User session for the CO-only export command.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejected_on_cu_session() {
     let ctx = TestCtx::new();
     let session = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);
@@ -320,7 +321,7 @@ fn darc_tmk_export_rejected_on_cu_session() {
 }
 
 /// Rejects export while the CO session still uses the default PSK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejected_on_default_psk() {
     let ctx = TestCtx::new();
     let session = ctx
@@ -332,7 +333,7 @@ fn darc_tmk_export_rejected_on_default_psk() {
 }
 
 /// Rejects malformed masked TMK wire layouts.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_bad_masked_key_layout() {
     let ready = sd_initialized_session_with_data();
     let receiver = mint_kex(&ready);
@@ -346,7 +347,7 @@ fn darc_tmk_export_rejects_bad_masked_key_layout() {
 }
 
 /// Rejects a tampered masked TMK without breaking subsequent exports.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_corrupted_masked_tmk() {
     let ready = sd_initialized_session_with_data();
     let masked_tmk = gen_masked_tmk(&ready);
@@ -369,7 +370,7 @@ fn darc_tmk_export_rejects_corrupted_masked_tmk() {
 }
 
 /// Rejects a zero-filled masked TMK and accepts the restored valid TMK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_zeroed_masked_inputs() {
     let ready = sd_initialized_session_with_data();
     let masked_tmk = gen_masked_tmk(&ready);
@@ -392,7 +393,7 @@ fn darc_tmk_export_rejects_zeroed_masked_inputs() {
 }
 
 /// Rejects a certificate descriptor referring to an absent OOB item.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_out_of_range_cert_index() {
     let ready = sd_initialized_session_with_data();
     let masked_tmk = gen_masked_tmk(&ready);
@@ -410,7 +411,7 @@ fn darc_tmk_export_rejects_out_of_range_cert_index() {
 }
 
 /// Rejects a certificate descriptor that misstates the DER length.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_incorrect_cert_length() {
     let ready = sd_initialized_session_with_data();
     let masked_tmk = gen_masked_tmk(&ready);
@@ -428,7 +429,7 @@ fn darc_tmk_export_rejects_incorrect_cert_length() {
 }
 
 /// Rejects a target chain missing a required certificate descriptor.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_incomplete_target_cert_chain() {
     let ready = sd_initialized_session_with_data();
     let masked_tmk = gen_masked_tmk(&ready);
@@ -446,7 +447,7 @@ fn darc_tmk_export_rejects_incomplete_target_cert_chain() {
 }
 
 /// Exports one TMK to two independent targets and re-imports both envelopes.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_multiple_targets_roundtrip() {
     let ready = sd_initialized_session_with_data();
     let masked_tmk = gen_masked_tmk(&ready);
@@ -481,7 +482,7 @@ fn darc_tmk_export_multiple_targets_roundtrip() {
 
 /// Rejects a duplicated root descriptor that would make the DATA trust
 /// anchor the HPKE recipient.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_duplicate_cert_descriptors() {
     let ready = sd_initialized_session_with_data();
     let target = mint_kex(&ready);
@@ -499,7 +500,7 @@ fn darc_tmk_export_rejects_duplicate_cert_descriptors() {
 
 /// Rejects the DATA root supplied twice under distinct OOB indexes, so
 /// unique indexes alone cannot make the trust anchor the HPKE recipient.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_trust_anchor_as_recipient() {
     let ready = sd_initialized_session_with_data();
     let target = mint_kex(&ready);
@@ -515,7 +516,7 @@ fn darc_tmk_export_rejects_trust_anchor_as_recipient() {
 }
 
 /// Rejects a target chain with reversed certificate order.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_swapped_cert_descriptors() {
     let ready = sd_initialized_session_with_data();
     let target = mint_kex(&ready);
@@ -532,7 +533,7 @@ fn darc_tmk_export_rejects_swapped_cert_descriptors() {
 }
 
 /// Rejects an export request with no target certificate descriptors.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_empty_target_cert_chain() {
     let ready = sd_initialized_session_with_data();
     let target = mint_kex(&ready);
@@ -547,7 +548,7 @@ fn darc_tmk_export_rejects_empty_target_cert_chain() {
 }
 
 /// Rejects an otherwise valid target chain containing corrupted DER.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_tampered_target_der() {
     let ready = sd_initialized_session_with_data();
     let target = mint_kex(&ready);
@@ -566,7 +567,7 @@ fn darc_tmk_export_rejects_tampered_target_der() {
 }
 
 /// Exports distinct TMKs to the same target and re-imports both.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_distinct_tmks_roundtrip_to_same_target() {
     let ready = sd_initialized_session_with_data();
     let target = mint_kex(&ready);
@@ -597,7 +598,7 @@ fn darc_tmk_export_distinct_tmks_roundtrip_to_same_target() {
 }
 
 /// Prevents a different target private key from importing the sealed TMK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_sealed_tmk_is_bound_to_target_receiver() {
     let ready = sd_initialized_session_with_data();
     let target_a = mint_kex(&ready);
@@ -635,7 +636,7 @@ fn darc_tmk_export_sealed_tmk_is_bound_to_target_receiver() {
 }
 
 /// Rejects the maximum session ID without disrupting the active CO session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_max_session_id_and_recovers() {
     let ready = sd_initialized_session_with_data();
     let target = mint_kex(&ready);
@@ -658,7 +659,7 @@ fn darc_tmk_export_rejects_max_session_id_and_recovers() {
 }
 
 /// Rejects missing out-of-band target certificates even with valid descriptors.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_missing_oob_certificates() {
     let ready = sd_initialized_session_with_data();
     let target = mint_kex(&ready);
@@ -677,7 +678,7 @@ fn darc_tmk_export_rejects_missing_oob_certificates() {
 }
 
 /// Rejects a corrupted second target-chain certificate and accepts the original.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_tampered_second_target_der() {
     let ready = sd_initialized_session_with_data();
     let target = mint_kex(&ready);
@@ -700,7 +701,7 @@ fn darc_tmk_export_rejects_tampered_second_target_der() {
 }
 
 /// Rejects a bad length for the second certificate without poisoning the session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_second_cert_length_mismatch() {
     let ready = sd_initialized_session_with_data();
     let target = mint_kex(&ready);
@@ -722,7 +723,7 @@ fn darc_tmk_export_rejects_second_cert_length_mismatch() {
 }
 
 /// Detects tampering at both ends of the authenticated masked TMK.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn darc_tmk_export_rejects_tmk_boundary_tampering() {
     let ready = sd_initialized_session_with_data();
     let target = mint_kex(&ready);

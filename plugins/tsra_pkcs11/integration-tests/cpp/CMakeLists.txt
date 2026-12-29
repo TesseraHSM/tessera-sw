@@ -7,18 +7,14 @@
 # output) and talks to the device behind it, so it needs the simulator or
 # hardware-backed build. The same build reaches a running ddi_sock_server
 # named by TSRA_DDI_ARGS; cases that need an unprovisioned device start their
-# own from server_bin= in TSRA_TEST_ARGS (and skip without it). The module
-# also needs a partition ID and an owner backup key file to provision the
-# device, as plugins/tsra_pkcs11/tests/start_sock_server.sh sets up in CI:
+# own from server_bin= in TSRA_TEST_ARGS. Without it they skip, except the
+# recovery cases in resiliency/, which fail on the emulator. The module
+# also needs a partition ID, an owner backup key file to provision the device
+# and a recovery directory of that device's own, as
+# plugins/tsra_pkcs11/tests/start_sock_server.sh sets up:
 #
 #   cargo build -p tsra_pkcs11
-#   cargo build -p ddi_sock_server
-#   target/debug/ddi_sock_server tcp://127.0.0.1:23456 &
-#   export TSRA_DDI_ARGS="transport=sock;sock=tcp://127.0.0.1:23456"
-#   export TSRA_TEST_ARGS="$TSRA_DDI_ARGS;server_bin=$PWD/target/debug/ddi_sock_server"
-#   export TSRA_PKCS11_ID=01010101010101010101010101010101
-#   (umask 077; head -c 48 /dev/urandom > target/owner-backup-key.bin)
-#   export TSRA_PKCS11_OBK_PATH="$PWD/target/owner-backup-key.bin"
+#   eval "$(plugins/tsra_pkcs11/tests/start_sock_server.sh target)"
 #   cmake -S plugins/tsra_pkcs11/integration-tests/cpp -B target/pkcs11-cpp-tests
 #   cmake --build target/pkcs11-cpp-tests
 #   ctest --test-dir target/pkcs11-cpp-tests --output-on-failure --no-tests=error
@@ -68,6 +64,7 @@ get_filename_component(TSRA_REPO_ROOT "${TSRA_PKCS11_ROOT}/../.." ABSOLUTE)
 set(SOURCE
     main.cpp
     smoke_tests.cpp
+    library_tests.cpp
     config_tests.cpp
     interface_tests.cpp
     host_crypto_tests.cpp
@@ -83,12 +80,24 @@ set(SOURCE
     session/login_tests.cpp
     session/op_lifecycle_tests.cpp
     session/logout_tests.cpp
+    session/session_tests.cpp
+    session/thread_tests.cpp
+    session/fork_tests.cpp
+    resiliency/material_tests.cpp
+    resiliency/reset_tests.cpp
+    resiliency/fault_tests.cpp
     object/attr_tests.cpp
     object/persist_tests.cpp
     object/policy_tests.cpp
+    object/data_object_tests.cpp
     unwrap/pair_tests.cpp
     unwrap/unwrap_tests.cpp
     unwrap/kat_tests.cpp
+    derive/derive_tests.cpp
+    unwrap/private_tests.cpp
+    rsa/sign_tests.cpp
+    rsa/oaep_tests.cpp
+    hmac/hmac_tests.cpp
 )
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -97,6 +106,9 @@ set(WYCHEPROOF_INC
     ${WYCHEPROOF_OUT}/aes_kwp.inc
     ${WYCHEPROOF_OUT}/aes_cbc_pkcs5.inc
     ${WYCHEPROOF_OUT}/aes_gcm.inc
+    ${WYCHEPROOF_OUT}/ecdh_ecpoint.inc
+    ${WYCHEPROOF_OUT}/ecdh_shared.inc
+    ${WYCHEPROOF_OUT}/rsa_oaep.inc
 )
 add_custom_command(
     OUTPUT ${WYCHEPROOF_INC}
@@ -107,6 +119,16 @@ add_custom_command(
         ${WYCHEPROOF_VECTORS}/aes_kwp_test.json
         ${WYCHEPROOF_VECTORS}/aes_cbc_pkcs5_test.json
         ${WYCHEPROOF_VECTORS}/aes_gcm_test.json
+        ${WYCHEPROOF_VECTORS}/ecdh_secp256r1_ecpoint_test.json
+        ${WYCHEPROOF_VECTORS}/ecdh_secp384r1_ecpoint_test.json
+        ${WYCHEPROOF_VECTORS}/ecdh_secp521r1_ecpoint_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_2048_sha256_mgf1sha256_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_2048_sha384_mgf1sha384_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_2048_sha512_mgf1sha512_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_3072_sha256_mgf1sha256_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_3072_sha512_mgf1sha512_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_4096_sha256_mgf1sha256_test.json
+        ${WYCHEPROOF_VECTORS}/rsa_oaep_4096_sha512_mgf1sha512_test.json
     COMMENT "Converting the Wycheproof vectors"
     VERBATIM
 )
@@ -139,5 +161,24 @@ target_link_libraries(
         ${CMAKE_DL_LIBS}
 )
 
+# The reset storm and the cases that wait out the SDK's retries after a failed
+# recovery (about 13 s each) carry the label slow, so a CI run can leave them
+# to another run of the same suite (ctest -LE slow). Each runs on a simulator
+# and file store of its own, which the store a run selects does not change.
+# TEST_FILTER needs CMake 3.22; an older one labels nothing.
+set(SLOW_TESTS
+    reset.older_logins_end_when_a_new_process_provisions_first_today
+    reset.a_failed_key_recovery_is_user_not_logged_in_and_the_login_stays
+    reset_storm.workers_of_two_processes_keep_working_through_resets
+    store_fault.a_restore_that_cannot_write_needs_a_new_login
+    store_fault.an_inaccessible_resiliency_dir_fails_recovery_until_access_returns
+)
+list(JOIN SLOW_TESTS ":" SLOW_FILTER)
+
 include(GoogleTest)
-gtest_discover_tests(tsra_pkcs11_cpp_tests)
+if (CMAKE_VERSION VERSION_GREATER_EQUAL "3.22")
+    gtest_discover_tests(tsra_pkcs11_cpp_tests TEST_FILTER "-${SLOW_FILTER}")
+    gtest_discover_tests(tsra_pkcs11_cpp_tests TEST_FILTER "${SLOW_FILTER}" PROPERTIES LABELS slow)
+else()
+    gtest_discover_tests(tsra_pkcs11_cpp_tests)
+endif()

@@ -20,7 +20,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_sign_smoke() {
     ddi_dev_test(
         common_setup,
@@ -31,7 +31,7 @@ fn test_ecc_sign_smoke() {
             let gen_resp = helper_ecc_generate_key_pair(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiEccCurve::P256,
                 key_props,
             )
@@ -42,7 +42,7 @@ fn test_ecc_sign_smoke() {
             let sign_resp = helper_ecc_sign(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 gen_resp.data.private_key_id,
                 MborByteArray::from_slice(&digest).unwrap(),
                 DdiHashAlgorithm::Sha256,
@@ -79,7 +79,7 @@ fn test_ecc_sign_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_ecc_sign_unknown_key_smoke() {
     ddi_dev_test(
         common_setup,
@@ -89,7 +89,7 @@ fn test_ecc_sign_unknown_key_smoke() {
             let err = helper_ecc_sign(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 0xFFFF, /* unknown key id */
                 MborByteArray::from_slice(&digest).unwrap(),
                 DdiHashAlgorithm::Sha256,

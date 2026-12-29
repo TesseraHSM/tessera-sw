@@ -124,7 +124,9 @@ fuzz_target!(|input: FuzzInput| {
                 Expected::Success => {
                     panic!("valid SdSealingKeyGen request failed: {err:?}");
                 }
-                Expected::Reject(expected_status) => assert_session_rejects(&err, expected_status),
+                Expected::Reject(expected_status) => {
+                    assert_session_rejects(&err, ctx.device_status(&req, expected_status));
+                }
             },
         }
 

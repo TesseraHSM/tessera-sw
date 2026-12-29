@@ -544,6 +544,15 @@ static void test_check_reject(void)
         check_with((CK_ATTRIBUTE)BOOL_ATTR(CKA_TRUSTED, g_false)) == CKR_OK,
         "CKA_TRUSTED=FALSE, the default -> CKR_OK"
     );
+    CHECK(
+        check_with((CK_ATTRIBUTE)BOOL_ATTR(CKA_ALWAYS_AUTHENTICATE, g_true)) ==
+            CKR_ATTRIBUTE_VALUE_INVALID,
+        "CKA_ALWAYS_AUTHENTICATE=TRUE -> CKR_ATTRIBUTE_VALUE_INVALID (no context-specific login)"
+    );
+    CHECK(
+        check_with((CK_ATTRIBUTE)BOOL_ATTR(CKA_ALWAYS_AUTHENTICATE, g_false)) == CKR_OK,
+        "CKA_ALWAYS_AUTHENTICATE=FALSE -> CKR_OK"
+    );
 
     /* Key material cannot be supplied to a generator. */
     CK_BYTE material[AES256_KEY_BYTES] = { 0 };
@@ -770,6 +779,13 @@ static void test_build(void)
             CKR_ARGUMENTS_BAD,
         "policy above KEYGEN_MAX_KEY_MECHS -> CKR_ARGUMENTS_BAD"
     );
+    bad = *pol;
+    bad.usage_count = KEYGEN_MAX_KEY_USAGES + 1;
+    CHECK(
+        tsra_pkcs11_keygen_build_template(&bad, NULL, 0, true, &fill, full, &n) ==
+            CKR_ARGUMENTS_BAD,
+        "policy above KEYGEN_MAX_KEY_USAGES -> CKR_ARGUMENTS_BAD"
+    );
 
     /* Empty caller template: every default is appended. */
     CK_OBJECT_CLASS secret = CKO_SECRET_KEY;
@@ -987,13 +1003,16 @@ static void test_status_maps(void)
         { -17, CKR_ATTRIBUTE_TYPE_INVALID, "-17 UNSUPPORTED_PROPERTY" },
         { -19, CKR_MECHANISM_PARAM_INVALID, "-19 INVALID_TWEAK" },
         { -20, CKR_OBJECT_HANDLE_INVALID, "-20 NOT_FOUND" },
+        { -21, CKR_DEVICE_ERROR, "-21 IO_ABORTED: a recovery that failed" },
+        { -22, CKR_DEVICE_ERROR, "-22 IO_ABORT_IN_PROGRESS: a recovery that failed" },
         { -23, CKR_USER_NOT_LOGGED_IN, "-23 CREDENTIALS_NOT_ESTABLISHED" },
+        { -24, CKR_DEVICE_ERROR, "-24 NONCE_MISMATCH: a recovery that failed" },
         { -25, CKR_USER_NOT_LOGGED_IN, "-25 PARTITION_NOT_PROVISIONED" },
         { -26, CKR_KEY_HANDLE_INVALID, "-26 MASKED_KEY_DECODE_FAILED" },
         { -27, CKR_SIGNATURE_INVALID, "-27 ECC_VERIFY_FAILED" },
         { -29, CKR_USER_NOT_LOGGED_IN, "-29 SESSION_NEEDS_RENEGOTIATION" },
-        { -30, CKR_FUNCTION_FAILED, "-30 PENDING_KEY_GENERATION" },
-        { -31, CKR_OBJECT_HANDLE_INVALID, "-31 KEY_NOT_FOUND" },
+        { -30, CKR_DEVICE_ERROR, "-30 PENDING_KEY_GENERATION: a recovery that failed" },
+        { -31, CKR_DEVICE_ERROR, "-31 KEY_NOT_FOUND: a recovery that failed" },
         { -34, CKR_PIN_LOCKED, "-34 VAULT_APP_LIMIT_REACHED" },
         { -35, CKR_DEVICE_ERROR, "-35 RETRY_EXHAUSTED" },
         { -36, CKR_DEVICE_ERROR, "-36 DEVICE_NOT_READY" },
@@ -1001,14 +1020,11 @@ static void test_status_maps(void)
         { -38, CKR_DEVICE_ERROR, "-38 UNSUPPORTED_API_REVISION" },
         { -39, CKR_DEVICE_ERROR, "-39 DEVICE_NOT_ACCESSIBLE" },
         { -40, CKR_OPERATION_NOT_INITIALIZED, "-40 INVALID_CONTEXT_STATE" },
-        { -42, CKR_USER_NOT_LOGGED_IN, "-42 INVALID_SESSION" },
+        { -42, CKR_USER_NOT_LOGGED_IN, "-42 INVALID_SESSION: closed under the module, no retry" },
         { -45, CKR_KEY_FUNCTION_NOT_PERMITTED, "-45 UNSUPPORTED_KEY_OPERATION" },
         { -78, CKR_KEY_HANDLE_INVALID, "-78 MASKED_KEY_AUTHENTICATION_FAILED" },
         /* Real statuses that deliberately have no arm stay on the fallback. */
         { -18, CKR_FUNCTION_FAILED, "-18 CERT_CHAIN_CHANGED (no arm)" },
-        { -21, CKR_FUNCTION_FAILED, "-21 IO_ABORTED (no arm)" },
-        { -22, CKR_FUNCTION_FAILED, "-22 IO_ABORT_IN_PROGRESS (no arm)" },
-        { -24, CKR_FUNCTION_FAILED, "-24 NONCE_MISMATCH (no arm)" },
         { -33, CKR_FUNCTION_FAILED, "-33 PARTITION_ALREADY_PROVISIONED stays the fallback" },
         { -41, CKR_FUNCTION_FAILED, "-41 BK3_ALREADY_INITIALIZED (no arm)" },
         { -999, CKR_FUNCTION_FAILED, "unknown negative -> FUNCTION_FAILED" },

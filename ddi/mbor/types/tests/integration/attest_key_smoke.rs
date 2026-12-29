@@ -22,7 +22,7 @@ use super::attest_key::verify_report;
 use super::attest_key::CoseKey;
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_attest_ecc_key_smoke() {
     ddi_dev_test(
         common_setup,
@@ -47,7 +47,7 @@ fn test_attest_ecc_key_smoke() {
             let resp = helper_attest_key_cmd(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 report_data,
                 private_key_id,
             )

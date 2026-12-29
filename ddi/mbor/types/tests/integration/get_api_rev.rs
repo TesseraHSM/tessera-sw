@@ -16,7 +16,7 @@ pub fn setup(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str) -> u16 
     25
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_api_rev() {
     ddi_dev_test(
         setup,
@@ -43,7 +43,7 @@ fn test_api_rev() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_api_rev_with_session() {
     ddi_dev_test(
         setup,
@@ -62,7 +62,7 @@ fn test_api_rev_with_session() {
             let resp = helper_open_session(
                 &app_dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -83,7 +83,7 @@ fn test_api_rev_with_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_api_rev_with_invalid_session() {
     ddi_dev_test(
         setup,
@@ -101,13 +101,13 @@ fn test_api_rev_with_invalid_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_api_rev_with_invalid_rev() {
     ddi_dev_test(
         setup,
         common_cleanup,
         |dev, _ddi, _path, _incorrect_session_id| {
-            let resp = helper_get_api_rev(dev, None, Some(DdiApiRev { major: 1, minor: 0 }));
+            let resp = helper_get_api_rev(dev, None, Some(selected_api_rev()));
 
             assert!(resp.is_err(), "resp {:?}", resp);
 

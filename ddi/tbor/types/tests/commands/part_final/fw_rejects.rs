@@ -25,6 +25,7 @@
 //! Only after those does `validate_pta_chain` touch the OOB page, so
 //! everything above is testable on silicon.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::assertions::assert_fw_rejects;
 use tsra_ddi_tbor_types::TborStatus;
 use tsra_ddi_tbor_types::LOCAL_MK_BACKUP_LEN;
@@ -38,7 +39,7 @@ use super::*;
 /// partition is `Initializing` — that way the rejection comes from the
 /// length check in `parse_request` rather than the lifecycle gate, which
 /// also surfaces `InvalidArg`.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn part_final_reject_bad_prev_backup_len() {
     let ctx = TestCtx::new();
 

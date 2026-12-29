@@ -45,7 +45,7 @@ fn check_digest(
     let resp = helper_sha_digest(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         sha_msg(input),
         sha_mode,
     );
@@ -66,7 +66,7 @@ fn check_digest(
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_sha_digest_kat_smoke() {
     ddi_dev_test(
         common_setup,
@@ -151,7 +151,7 @@ fn test_sha_digest_kat_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_sha_digest_multiblock_smoke() {
     ddi_dev_test(
         common_setup,
@@ -210,7 +210,7 @@ fn test_sha_digest_multiblock_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_sha_digest_no_session_smoke() {
     ddi_dev_test(
         common_setup,
@@ -219,7 +219,7 @@ fn test_sha_digest_no_session_smoke() {
             let err = helper_sha_digest(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 sha_msg(&[1u8; 10]),
                 DdiHashAlgorithm::Sha512,
             )
@@ -236,7 +236,7 @@ fn test_sha_digest_no_session_smoke() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_sha_digest_invalid_session_smoke() {
     ddi_dev_test(
         common_setup,
@@ -245,7 +245,7 @@ fn test_sha_digest_invalid_session_smoke() {
             let err = helper_sha_digest(
                 dev,
                 Some(0x5),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 sha_msg(&[1u8; 10]),
                 DdiHashAlgorithm::Sha512,
             )
