@@ -120,8 +120,6 @@ fn test_trigger_ecc_error_rejected_types() {
     );
 }
 
-const REV: DdiApiRev = DdiApiRev { major: 1, minor: 0 };
-
 /// GCM round trips per injected key.
 const CDMA_IO_CYCLES: u32 = 5;
 
@@ -236,7 +234,7 @@ fn trigger_ecc_error(
 /// bulk key, then run several GCM round trips on it. The fast path reports the
 /// error and the HSM reloads the key vault once, which fixes it, so the
 /// reload count rises by exactly one however many IOs run.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_cdma_ecc_corr_error_aes_gcm_single_key() {
     ddi_dev_test(
         common_setup,
@@ -259,7 +257,7 @@ fn test_trigger_cdma_ecc_corr_error_aes_gcm_single_key() {
 
 /// As [`test_trigger_cdma_ecc_corr_error_aes_gcm_single_key`], once per key
 /// for several keys: each injected key costs exactly one reload.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_cdma_ecc_corr_error_aes_gcm_multiple_keys() {
     const KEYS: u32 = 5;
 
@@ -286,7 +284,7 @@ fn test_trigger_cdma_ecc_corr_error_aes_gcm_multiple_keys() {
 
 /// Inject a correctable CDMA key-vault ECC error before each of the two
 /// AES-XTS bulk keys, then run one XTS round trip: one reload fixes both.
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_trigger_cdma_ecc_corr_error_aes_xts() {
     ddi_dev_test(
         common_setup,
@@ -338,14 +336,20 @@ fn reopen_setup_session(dev: &<DdiTest as Ddi>::Dev, setup_session_id: u16) -> (
     close_session(dev, setup_session_id);
     let (encrypted_credential, pub_key) =
         encrypt_userid_pin_for_open_session(dev, TEST_CRED_ID, TEST_CRED_PIN, TEST_SESSION_SEED);
-    let resp = helper_open_session(dev, None, Some(REV), encrypted_credential, pub_key);
+    let resp = helper_open_session(
+        dev,
+        None,
+        Some(selected_api_rev()),
+        encrypted_credential,
+        pub_key,
+    );
     assert!(resp.is_ok(), "open session failed: {resp:?}");
     let resp = resp.unwrap();
     (resp.data.sess_id, resp.data.short_app_id)
 }
 
 fn close_session(dev: &<DdiTest as Ddi>::Dev, session_id: u16) {
-    let resp = helper_close_session(dev, Some(session_id), Some(REV));
+    let resp = helper_close_session(dev, Some(session_id), Some(selected_api_rev()));
     assert!(resp.is_ok(), "close session failed: {resp:?}");
 }
 
@@ -354,6 +358,7 @@ fn inject_cdma_corr_ecc_error(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) 
     let resp = helper_test_action_cmd(
         dev,
         session_id,
+        Some(selected_api_rev()),
         TestActionRequest::TriggerEccError(DdiTestActionEccErrorInfo {
             ecc_error_type: DdiTestActionEccErrorType::CdmaSingleBit,
             cpu_id: DdiTestActionSocCpuId::Hsm,
@@ -367,6 +372,7 @@ fn cdma_reload_count(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16) -> u32 {
     let resp = helper_test_action_cmd(
         dev,
         session_id,
+        Some(selected_api_rev()),
         TestActionRequest::TriggerEccError(DdiTestActionEccErrorInfo {
             ecc_error_type: DdiTestActionEccErrorType::CdmaEccErrIntrCount,
             cpu_id: DdiTestActionSocCpuId::Hsm,
@@ -396,7 +402,13 @@ fn assert_cdma_reloads(
 /// Generate an AES bulk key of `key_size`; returns its bulk key ID.
 fn generate_bulk_key(dev: &<DdiTest as Ddi>::Dev, session_id: u16, key_size: DdiAesKeySize) -> u32 {
     let key_props = helper_key_properties(DdiKeyUsage::EncryptDecrypt, DdiKeyAvailability::App);
-    let resp = helper_aes_generate(dev, Some(session_id), Some(REV), key_size, key_props);
+    let resp = helper_aes_generate(
+        dev,
+        Some(session_id),
+        Some(selected_api_rev()),
+        key_size,
+        key_props,
+    );
     assert!(resp.is_ok(), "bulk key generation failed: {resp:?}");
     let key_id = resp.unwrap().data.bulk_key_id;
     assert!(key_id.is_some(), "no bulk key ID returned");
