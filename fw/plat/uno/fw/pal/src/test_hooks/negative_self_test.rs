@@ -53,7 +53,6 @@ pub(super) async fn dispatch<'p>(
             if pal.negative_cast.try_send(test).is_err() {
                 tsra_fw_uno_fault::enter_self_test_error_state(
                     request.neg_test_id,
-                    0,
                     HsmError::PendingIo,
                 );
             }
@@ -72,7 +71,6 @@ pub(super) async fn dispatch<'p>(
             {
                 tsra_fw_uno_fault::enter_self_test_error_state(
                     request.neg_test_id,
-                    0,
                     HsmError::CryptoTimeout,
                 );
             }
@@ -80,7 +78,6 @@ pub(super) async fn dispatch<'p>(
                 .unwrap_or_else(|_| {
                     tsra_fw_uno_fault::enter_self_test_error_state(
                         request.neg_test_id,
-                        0,
                         HsmError::IpcResponseDecodeError,
                     )
                 });

@@ -6,7 +6,12 @@
 //! Implements the FIPS pre-operational and periodic self-tests for
 //! the HSM-core cryptographic algorithms. Each test runs a fixed known-answer
 //! vector through the PAL crypto path and compares the result against the
-//! expected output.
+//! expected output. The vectors and the engine-independent tests (AES-CBC,
+//! AES-ECB, AES-KWP, AES-GCM, HKDF and KBKDF) come from
+//! [`tsra_fw_core_self_test`]; this module adds the tests pinned to Uno
+//! engines (BCP XTS, per-engine PKA, RNG) and owns the timing and failure
+//! handling. The pre-operational suite and the periodic cycle both run the
+//! tests in the shared [`Schedule`] order.
 //!
 //! # Memory
 //!
@@ -24,20 +29,13 @@
 //! (standard and CRT), ECDH-P384, ECDSA-P384, and the RNG/DRBG FW-mode KAT
 //! are implemented, pre-operationally and periodically (the periodic RNG
 //! KAT runs only while Admin holds host IO quiesced; see
-//! [`run_rng_periodic`]). Further tests are appended to [`run_pre_op`] as they
-//! are added — each is a direct call, with per-PKA-engine tests wrapped in a
-//! `for engine in 0..PKA_ENGINES` loop.
+//! [`run_rng_periodic`]).
 
-mod aes_cbc;
-mod aes_ecb;
-mod aes_kwp;
 #[cfg(not(feature = "bulk_crypto"))]
 mod bulk;
-mod kdf;
 #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 pub(crate) mod negative;
 mod pka;
-mod vectors;
 
 #[cfg(feature = "tsra_test_hooks")]
 use embassy_futures::select::Either;
@@ -47,7 +45,11 @@ use embassy_time::Duration;
 use embassy_time::Instant;
 use embassy_time::Timer;
 use embassy_time::with_timeout;
-use tsra_fw_hsm_pal_traits::HsmDmaBuf;
+use tsra_fw_core_self_test::ids::NO_NEGATIVE_SELF_TEST;
+use tsra_fw_core_self_test::ids::NegativeSelfTest;
+use tsra_fw_core_self_test::schedule::Schedule;
+use tsra_fw_core_self_test::schedule::ScheduledTest;
+use tsra_fw_core_self_test::schedule::SelfTestKind;
 use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_uno_drivers_aes::AesError;
@@ -55,6 +57,7 @@ use tsra_fw_uno_drivers_aes::AesError;
 use tsra_fw_uno_drivers_bcp::BcpError;
 use tsra_fw_uno_drivers_sha::ShaError;
 use tsra_fw_uno_drivers_upka::UpkaError;
+use tsra_fw_uno_trace::tracing::error;
 
 use crate::IpcChannel;
 use crate::UnoHsmIo;
@@ -179,27 +182,25 @@ pub(crate) enum SelfTest {
     Rng,
 }
 
-/// Tests without a per-engine instance, in execution order.
-const FIXED_TESTS: &[SelfTest] = &[
-    SelfTest::AesCbc,
-    SelfTest::AesEcb,
-    SelfTest::AesKwp,
-    SelfTest::Hkdf,
-    SelfTest::Kbkdf,
-    #[cfg(not(feature = "bulk_crypto"))]
-    SelfTest::BulkAesGcm,
-    #[cfg(not(feature = "bulk_crypto"))]
-    SelfTest::BulkAesXts,
-];
+/// Uno self-test order: every PKA engine runs the per-engine tests, and the
+/// bulk tests run only when the HSM owns the BCP.
+const SCHEDULE: Schedule = Schedule {
+    engines: pka::PKA_ENGINES,
+    bulk: cfg!(not(feature = "bulk_crypto")),
+};
 
-/// PKA tests per engine.
-const PKA_TESTS_PER_ENGINE: usize = 4;
+/// Number of tests in the pre-operational suite and in one periodic cycle.
+const TEST_COUNT: usize = SCHEDULE.test_count();
 
-/// Number of tests in one periodic cycle: the fixed tests, the per-engine PKA
-/// tests, and the RNG test last. The RNG test is state-destructive and runs
-/// under the Admin quiesce ([`run_rng_periodic`]).
-const PERIODIC_TEST_COUNT: usize =
-    FIXED_TESTS.len() + PKA_TESTS_PER_ENGINE * pka::PKA_ENGINES as usize + 1;
+// Every position of the schedule maps to a test this build runs, so
+// `SelfTest::scheduled` never fails for an index below `TEST_COUNT`.
+const _: () = {
+    let mut index = 0;
+    while index < TEST_COUNT {
+        assert!(SelfTest::scheduled(index).is_ok());
+        index += 1;
+    }
+};
 
 /// Bound on one Admin RNG request: Admin's iDFU Ready wait may occupy its
 /// event loop for up to 25 seconds (drain time clamped by Admin).
@@ -229,23 +230,51 @@ const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(1);
 const BULK_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl SelfTest {
-    /// Returns `(test kind, engine)` for periodic failure attribution.
-    fn id(self) -> (u32, u32) {
+    /// Returns the test at `index` of [`SCHEDULE`].
+    ///
+    /// Returns [`HsmError::InternalError`] past the end of the schedule, or
+    /// for a test this build does not run.
+    const fn scheduled(index: usize) -> HsmResult<Self> {
+        let Some(ScheduledTest { kind, engine }) = SCHEDULE.test(index) else {
+            return Err(HsmError::InternalError);
+        };
+        Ok(match kind {
+            SelfTestKind::AesCbc => Self::AesCbc,
+            SelfTestKind::AesEcb => Self::AesEcb,
+            SelfTestKind::AesKwp => Self::AesKwp,
+            SelfTestKind::Hkdf => Self::Hkdf,
+            SelfTestKind::Kbkdf => Self::Kbkdf,
+            #[cfg(not(feature = "bulk_crypto"))]
+            SelfTestKind::AesGcm => Self::BulkAesGcm,
+            #[cfg(not(feature = "bulk_crypto"))]
+            SelfTestKind::AesXts => Self::BulkAesXts,
+            #[cfg(feature = "bulk_crypto")]
+            SelfTestKind::AesGcm | SelfTestKind::AesXts => return Err(HsmError::InternalError),
+            SelfTestKind::RsaModExp => Self::RsaModExp(engine),
+            SelfTestKind::RsaModExpCrt => Self::RsaModExpCrt(engine),
+            SelfTestKind::Ecdh => Self::Ecdh(engine),
+            SelfTestKind::Ecdsa => Self::Ecdsa(engine),
+            SelfTestKind::Rng => Self::Rng,
+        })
+    }
+
+    /// Returns the negative self-test that selects this test.
+    pub(crate) fn negative_test(self) -> NegativeSelfTest {
         match self {
-            Self::AesCbc => (1, 0),
-            Self::AesEcb => (2, 0),
-            Self::AesKwp => (3, 0),
-            Self::Hkdf => (4, 0),
-            Self::Kbkdf => (5, 0),
-            Self::RsaModExp(e) => (6, e as u32),
-            Self::RsaModExpCrt(e) => (7, e as u32),
-            Self::Ecdh(e) => (8, e as u32),
-            Self::Ecdsa(e) => (9, e as u32),
-            Self::Rng => (10, 0),
+            Self::AesCbc => NegativeSelfTest::AesCbc,
+            Self::AesEcb => NegativeSelfTest::AesEcb,
+            Self::AesKwp => NegativeSelfTest::AesKwp,
+            Self::Hkdf => NegativeSelfTest::Hkdf,
+            Self::Kbkdf => NegativeSelfTest::Kbkdf,
             #[cfg(not(feature = "bulk_crypto"))]
-            Self::BulkAesGcm => (11, 0),
+            Self::BulkAesGcm => NegativeSelfTest::AesGcm,
             #[cfg(not(feature = "bulk_crypto"))]
-            Self::BulkAesXts => (12, 0),
+            Self::BulkAesXts => NegativeSelfTest::AesXts,
+            Self::RsaModExp(n) => NegativeSelfTest::RsaModExp(n),
+            Self::RsaModExpCrt(n) => NegativeSelfTest::RsaModExpCrt(n),
+            Self::Ecdh(n) => NegativeSelfTest::Ecdh(n),
+            Self::Ecdsa(n) => NegativeSelfTest::Ecdsa(n),
+            Self::Rng => NegativeSelfTest::Rng,
         }
     }
 
@@ -292,13 +321,13 @@ impl SelfTest {
             false
         };
         match self {
-            Self::AesCbc => aes_cbc::run_aes_cbc(pal, io, inject).await,
-            Self::AesEcb => aes_ecb::run_aes_ecb(pal, io, inject).await,
-            Self::AesKwp => aes_kwp::run_aes_kwp(pal, io, inject).await,
-            Self::Hkdf => kdf::run_hkdf(pal, io, inject).await,
-            Self::Kbkdf => kdf::run_kbkdf(pal, io, inject).await,
+            Self::AesCbc => tsra_fw_core_self_test::run_aes_cbc(pal, io, inject).await,
+            Self::AesEcb => tsra_fw_core_self_test::run_aes_ecb(pal, io, inject).await,
+            Self::AesKwp => tsra_fw_core_self_test::run_aes_kwp(pal, io, inject).await,
+            Self::Hkdf => tsra_fw_core_self_test::run_hkdf(pal, io, inject).await,
+            Self::Kbkdf => tsra_fw_core_self_test::run_kbkdf(pal, io, inject).await,
             #[cfg(not(feature = "bulk_crypto"))]
-            Self::BulkAesGcm => bulk::run_aes_gcm(pal, io, inject).await,
+            Self::BulkAesGcm => tsra_fw_core_self_test::run_aes_gcm(pal, io, inject).await,
             #[cfg(not(feature = "bulk_crypto"))]
             Self::BulkAesXts => bulk::run_aes_xts(pal, io, inject).await,
             Self::RsaModExp(e) => pka::run_rsa_mod_exp_on_engine(pal, io, e, inject).await,
@@ -316,88 +345,41 @@ impl SelfTest {
     }
 }
 
-/// Corrupt one public KAT result only when explicitly selected for validation.
-fn corrupt_kat_output(out: &mut HsmDmaBuf, negative: bool) -> HsmResult<()> {
-    #[cfg(not(feature = "fips_validation_hooks"))]
-    let _ = out;
-    if negative {
-        #[cfg(feature = "fips_validation_hooks")]
-        {
-            *out.first_mut().ok_or(HsmError::InternalError)? ^= 1;
-        }
-        #[cfg(not(feature = "fips_validation_hooks"))]
-        return Err(HsmError::UnsupportedCmd);
-    }
-    Ok(())
-}
-/// Returns the `index`-th test of the periodic cycle.
-///
-/// Fixed tests come first, then each engine in turn runs ECDH, ECDSA,
-/// RSA mod-exp and RSA mod-exp CRT (the reference firmware's order).
-fn periodic_test(index: usize) -> SelfTest {
-    if let Some(test) = FIXED_TESTS.get(index) {
-        return *test;
-    }
-
-    let n = index - FIXED_TESTS.len();
-    if n == PKA_TESTS_PER_ENGINE * pka::PKA_ENGINES as usize {
-        return SelfTest::Rng;
-    }
-    let engine = (n / PKA_TESTS_PER_ENGINE) as u8;
-    match n % PKA_TESTS_PER_ENGINE {
-        0 => SelfTest::Ecdh(engine),
-        1 => SelfTest::Ecdsa(engine),
-        2 => SelfTest::RsaModExp(engine),
-        _ => SelfTest::RsaModExpCrt(engine),
-    }
-}
-
 /// Reports a failed periodic self-test, like the reference firmware's
 /// `notify_self_test_failure` (periodic failures only; a pre-operational
 /// failure is propagated as `Err` and the boot gate panics, as in the
 /// reference `HsmEnv::new`).
 ///
-/// Saves an attributed crash dump, notifies the peer and enters the FIPS
-/// error state through Mailbox0.
+/// Logs the failed test, saves an attributed crash dump, notifies the peer
+/// and enters the FIPS error state through Mailbox0.
 fn notify_self_test_failure(test: SelfTest, err: HsmError) -> ! {
-    let (kind, engine) = test.id();
-    tsra_fw_uno_fault::enter_self_test_error_state(kind, engine, err)
+    let neg = test.negative_test();
+    let id = neg.id().unwrap_or(NO_NEGATIVE_SELF_TEST);
+    error!("selftest", err, "self-test {:?} (id {}) failed", neg, id);
+    tsra_fw_uno_fault::enter_self_test_error_state(id, err)
 }
 
 /// Runs the full pre-operational self-test suite.
 ///
+/// Runs every test in the shared [`Schedule`] order (the same order as the
+/// periodic self-tests): the fixed AES/KDF tests, then each PKA engine in
+/// turn, then RNG last. The DRBG FW-mode KAT is state-destructive (it saves
+/// and restores the production DRBG registers), so it runs last, matching
+/// the reference `preops_cast`, and before any live RNG consumer exists.
+/// Positive known-answer tests only, unless a negative self-test is staged.
+///
 /// Returns `Err` on the first failing test; the caller (the boot gate) panics,
-/// as the reference firmware does when `preops_cast` fails. Mirrors
-/// the reference firmware's `preops_cast` — positive known-answer tests only.
+/// as the reference firmware does when `preops_cast` fails.
 pub(crate) async fn run_pre_op(pal: &UnoHsmPal, io: &UnoHsmIo) -> HsmResult<()> {
     #[cfg(feature = "fips_validation_hooks")]
     let selected = negative::selected_hsm_test()?;
     #[cfg(not(feature = "fips_validation_hooks"))]
     let selected: Option<SelfTest> = None;
 
-    for &test in FIXED_TESTS {
+    for index in 0..TEST_COUNT {
+        let test = SelfTest::scheduled(index)?;
         run_pre_op_test(pal, io, test, selected == Some(test)).await?;
     }
-    for engine in 0..pka::PKA_ENGINES {
-        let test = SelfTest::RsaModExp(engine);
-        run_pre_op_test(pal, io, test, selected == Some(test)).await?;
-    }
-    for engine in 0..pka::PKA_ENGINES {
-        let test = SelfTest::RsaModExpCrt(engine);
-        run_pre_op_test(pal, io, test, selected == Some(test)).await?;
-    }
-    for engine in 0..pka::PKA_ENGINES {
-        let test = SelfTest::Ecdh(engine);
-        run_pre_op_test(pal, io, test, selected == Some(test)).await?;
-    }
-    for engine in 0..pka::PKA_ENGINES {
-        let test = SelfTest::Ecdsa(engine);
-        run_pre_op_test(pal, io, test, selected == Some(test)).await?;
-    }
-    // The DRBG FW-mode KAT is state-destructive; it saves and restores the
-    // production DRBG registers internally. Run it last (matching the reference
-    // `preops_cast` ordering) and before any live RNG consumer exists.
-    run_pre_op_test(pal, io, SelfTest::Rng, selected == Some(SelfTest::Rng)).await?;
     if selected.is_some() {
         return Err(HsmError::InternalError);
     }
@@ -556,7 +538,10 @@ pub(crate) async fn run_periodic(pal: &UnoHsmPal) -> ! {
             continue;
         }
 
-        let test = periodic_test(index);
+        let test = match SelfTest::scheduled(index) {
+            Ok(test) => test,
+            Err(e) => tsra_fw_uno_fault::enter_self_test_error_state(NO_NEGATIVE_SELF_TEST, e),
+        };
         match test {
             SelfTest::Rng => {
                 if rng_retry_at.is_none() && !rng_ran_this_turn {
@@ -567,7 +552,7 @@ pub(crate) async fn run_periodic(pal: &UnoHsmPal) -> ! {
         }
 
         index += 1;
-        if index == PERIODIC_TEST_COUNT {
+        if index == TEST_COUNT {
             index = 0;
         }
         next_test_at = Instant::now() + Duration::from_secs(PERIODIC_INTERVAL_SECS);

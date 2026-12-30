@@ -53,5 +53,5 @@ INSERT BEFORE .text;
 
 ASSERT(SIZEOF(.gsram_text) > 0, "No self-test sections selected for GSRAM");
 /* KAT vectors reach .gsram_rodata only through the `kat!` macro
-   (pal/src/self_test/vectors.rs); plain literals land in ITCM .rodata. */
+   (fw/core/self-test/src/vectors.rs); plain literals land in ITCM .rodata. */
 ASSERT(SIZEOF(.gsram_rodata) > 0, "No self-test KAT vectors selected for GSRAM");

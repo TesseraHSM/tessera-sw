@@ -70,6 +70,7 @@ members = [
   "fw/core/key-decode",
   "fw/core/key-unwrap",
   "fw/core/lib",
+  "fw/core/self-test",
   "fw/core/tracing",
   "fw/core/undo",
   "fw/pal/traits",
@@ -171,6 +172,7 @@ tsra_fw_core_crypto_key_report = { path = "fw/core/crypto/key-report" }
 tsra_fw_core_crypto_x509_builder = { path = "fw/core/crypto/x509-builder" }
 tsra_fw_core_crypto_x509_chain = { path = "fw/core/crypto/x509-chain" }
 tsra_fw_core_evidence = { path = "fw/core/evidence" }
+tsra_fw_core_self_test = { path = "fw/core/self-test" }
 
 # Firmware crates — common
 tsra_fw_hsm_bulk = { path = "fw/plat/crates/bulk" }

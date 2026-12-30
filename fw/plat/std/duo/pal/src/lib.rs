@@ -93,6 +93,11 @@ mod rng;
 mod rsa;
 #[path = "../../../common/pal_src/seed.rs"]
 mod seed;
+#[path = "../../../common/pal_src/self_test.rs"]
+mod self_test;
+#[cfg(test)]
+#[path = "../../../common/pal_src/self_test_kat_tests.rs"]
+mod self_test_kat_tests;
 mod session;
 mod transport;
 #[path = "../../../common/pal_src/vault.rs"]
@@ -120,6 +125,7 @@ pub use io::StdHsmIo;
 pub use pal::StdHsmPal;
 pub use part::HsmPartId;
 pub use part::PartCommand;
+pub use self_test::SelfTestKind;
 pub use tsra_fw_hsm_bulk::RawBulkCqe;
 pub use tsra_fw_hsm_bulk::RawBulkSqe;
 use tsra_fw_hsm_pal_traits::*;
