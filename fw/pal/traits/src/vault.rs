@@ -319,6 +319,22 @@ pub enum HsmVaultKeyKind {
     AesXts512 = 64,
 }
 
+impl HsmVaultKeyKind {
+    /// Returns the inclusive `(min, max)` key length in bytes for a
+    /// variable-length HMAC kind, or `None` for any other kind.
+    ///
+    /// This is the single source of the bounds; every path that creates or
+    /// validates a `VarLenHmacSha*` key must use it.
+    pub const fn var_hmac_len_range(self) -> Option<(usize, usize)> {
+        match self {
+            Self::VarLenHmacSha256 => Some((32, 64)),
+            Self::VarLenHmacSha384 => Some((48, 128)),
+            Self::VarLenHmacSha512 => Some((64, 128)),
+            _ => None,
+        }
+    }
+}
+
 /// Key scope: the lifecycle / visibility domain a vault key belongs
 /// to.
 ///

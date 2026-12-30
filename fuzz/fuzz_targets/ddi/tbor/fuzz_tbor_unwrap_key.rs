@@ -181,6 +181,23 @@ fn asymmetric_material(class: u8, size: usize) -> Material {
     }
 }
 
+/// Valid key lengths for an HMAC `class`; `None` for non-HMAC classes.
+fn hmac_key_len_range(class: u8) -> Option<std::ops::RangeInclusive<usize>> {
+    match class {
+        KEY_CLASS_HMAC_SHA256 => Some(32..=64),
+        KEY_CLASS_HMAC_SHA384 => Some(48..=128),
+        KEY_CLASS_HMAC_SHA512 => Some(64..=128),
+        _ => None,
+    }
+}
+
+/// Plaintext outside an HMAC `class`'s length range; `None` for non-HMAC classes.
+fn out_of_range_hmac(input: &Input<'_>, class: u8) -> Option<Vec<u8>> {
+    let range = hmac_key_len_range(class)?;
+    let len = [1, range.start() - 1, range.end() + 1, 256][usize::from(input.byte(21) % 4)];
+    Some(input.bytes(len))
+}
+
 /// Build valid imported plaintext, varying every supported class and key size.
 fn valid_material(input: &Input<'_>, class: u8) -> Material {
     let size = usize::from(input.byte(2) % 3);
@@ -189,14 +206,18 @@ fn valid_material(input: &Input<'_>, class: u8) -> Material {
             return asymmetric_material(class, size);
         }
         KEY_CLASS_AES_XTS512 => (64, KEY_KIND_AES_XTS512),
-        KEY_CLASS_HMAC_SHA256 | KEY_CLASS_HMAC_SHA384 | KEY_CLASS_HMAC_SHA512 => (
-            [1, 16, 31, 32, 48, 64, 65, 128, 129, 256][usize::from(input.byte(2) % 10)],
-            [
-                KEY_KIND_VAR_LEN_HMAC_SHA256,
-                KEY_KIND_VAR_LEN_HMAC_SHA384,
-                KEY_KIND_VAR_LEN_HMAC_SHA512,
-            ][usize::from(class - KEY_CLASS_HMAC_SHA256)],
-        ),
+        KEY_CLASS_HMAC_SHA256 | KEY_CLASS_HMAC_SHA384 | KEY_CLASS_HMAC_SHA512 => {
+            let range = hmac_key_len_range(class).expect("HMAC class has a length range");
+            let (min, max) = (*range.start(), *range.end());
+            (
+                [min, min + 1, (min + max) / 2, max - 1, max][usize::from(input.byte(2) % 5)],
+                [
+                    KEY_KIND_VAR_LEN_HMAC_SHA256,
+                    KEY_KIND_VAR_LEN_HMAC_SHA384,
+                    KEY_KIND_VAR_LEN_HMAC_SHA512,
+                ][usize::from(class - KEY_CLASS_HMAC_SHA256)],
+            )
+        }
         _ => (
             [16, 24, 32][size],
             [KEY_KIND_AES128, KEY_KIND_AES192, KEY_KIND_AES256][size],
@@ -353,7 +374,18 @@ fn build_case(input: &Input<'_>, session_id: u16, public: &RsaPublicKey) -> Case
                 material.bytes[0] = 0;
                 crypto = Err(TborStatus::InvalidArg);
             }
+            KEY_CLASS_HMAC_SHA256 | KEY_CLASS_HMAC_SHA384 | KEY_CLASS_HMAC_SHA512 => {
+                material.bytes = out_of_range_hmac(input, class).expect("HMAC class");
+                crypto = Err(TborStatus::InvalidKeyLength);
+            }
             _ => {}
+        }
+    }
+    // A valid KEK must still reach the HMAC length check.
+    if scenario == Scenario::Kek && input.byte(23) & 1 == 1 {
+        if let Some(bytes) = out_of_range_hmac(input, class) {
+            material.bytes = bytes;
+            crypto = Err(TborStatus::InvalidKeyLength);
         }
     }
     let hash = input.byte(3) % 4;
@@ -367,7 +399,7 @@ fn build_case(input: &Input<'_>, session_id: u16, public: &RsaPublicKey) -> Case
         } else if !matches!(len, 16 | 24 | 32) {
             Err(TborStatus::AesInvalidKeyLength)
         } else {
-            Ok(())
+            crypto
         };
     }
     let payload_kek = if matches!(kek_bytes.len(), 16 | 24 | 32) {
@@ -437,6 +469,10 @@ fn build_case(input: &Input<'_>, session_id: u16, public: &RsaPublicKey) -> Case
             }
         }
         Scenario::Cleanup => [0, 5, 6, u8::MAX][usize::from(input.byte(6) % 4)],
+        // Mixed fault: an out-of-range HMAC length is rejected before the scope.
+        Scenario::Material if hmac_key_len_range(class).is_some() && input.byte(23) & 1 == 1 => {
+            [0, 5, 6, u8::MAX][usize::from(input.byte(6) % 4)]
+        }
         _ => match partition {
             0 => common::KEY_SCOPE_SESSION,
             1 => [
@@ -600,12 +636,6 @@ fn assert_success(ctx: &TestCtx, case: &Case) {
             masked_key: resp.masked_key,
             msg: req.key_label.clone(),
         };
-        // Unwrap accepts nonempty HMAC material beyond Hmac's envelope bounds.
-        if !(MASKED_HMAC_KEY_MIN_LEN..=MASKED_HMAC_KEY_MAX_LEN).contains(&mac_req.masked_key.len())
-        {
-            ctx.expect_fw_reject(&mac_req, TborStatus::TborInvalidFixedLength);
-            return;
-        }
         let actual = ctx
             .tbor(&mac_req)
             .expect("imported HMAC key must be usable");

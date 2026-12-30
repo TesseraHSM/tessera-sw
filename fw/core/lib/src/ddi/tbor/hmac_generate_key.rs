@@ -44,41 +44,25 @@ use super::resolve_masking_key;
 use super::validate_active_session;
 use crate::part_state;
 
-/// Map the wire [`HashAlgo`] onto the firmware hash algorithm, the
+/// Map the wire [`HashAlgo`] onto the firmware hash algorithm and the
 /// variable-length HMAC vault kind stamped into the masked blob's
-/// metadata, and the `[min, max]` key-length range for the variant
-/// (matching the reference firmware's `VarLenHmacSha*` bounds:
-/// SHA-256 → 32..=64, SHA-384 → 48..=128, SHA-512 → 64..=128).  An
-/// unrecognized `HashAlgo` discriminant is rejected with
+/// metadata.  An unrecognized `HashAlgo` discriminant is rejected with
 /// [`HsmError::InvalidArg`].
-fn hmac_variant(algo: HashAlgo) -> HsmResult<(HsmHashAlgo, HsmVaultKeyKind, usize, usize)> {
+fn hmac_variant(algo: HashAlgo) -> HsmResult<(HsmHashAlgo, HsmVaultKeyKind)> {
     match algo {
-        HashAlgo::Sha256 => Ok((
-            HsmHashAlgo::Sha256,
-            HsmVaultKeyKind::VarLenHmacSha256,
-            32,
-            64,
-        )),
-        HashAlgo::Sha384 => Ok((
-            HsmHashAlgo::Sha384,
-            HsmVaultKeyKind::VarLenHmacSha384,
-            48,
-            128,
-        )),
-        HashAlgo::Sha512 => Ok((
-            HsmHashAlgo::Sha512,
-            HsmVaultKeyKind::VarLenHmacSha512,
-            64,
-            128,
-        )),
+        HashAlgo::Sha256 => Ok((HsmHashAlgo::Sha256, HsmVaultKeyKind::VarLenHmacSha256)),
+        HashAlgo::Sha384 => Ok((HsmHashAlgo::Sha384, HsmVaultKeyKind::VarLenHmacSha384)),
+        HashAlgo::Sha512 => Ok((HsmHashAlgo::Sha512, HsmVaultKeyKind::VarLenHmacSha512)),
         _ => Err(HsmError::InvalidArg),
     }
 }
 
-/// Validate the caller-requested key length against the variant's
-/// `[min, max]` range, returning it as a `usize`.  Out-of-range lengths
-/// (including `0`) are rejected with [`HsmError::InvalidKeyLength`].
-fn validate_key_len(key_length: u8, min: usize, max: usize) -> HsmResult<usize> {
+/// Validate the caller-requested key length against `kind`'s
+/// [`var_hmac_len_range`](HsmVaultKeyKind::var_hmac_len_range), returning
+/// it as a `usize`.  Out-of-range lengths (including `0`) are rejected with
+/// [`HsmError::InvalidKeyLength`].
+fn validate_key_len(key_length: u8, kind: HsmVaultKeyKind) -> HsmResult<usize> {
+    let (min, max) = kind.var_hmac_len_range().ok_or(HsmError::InvalidArg)?;
     let len = usize::from(key_length);
     if len < min || len > max {
         return Err(HsmError::InvalidKeyLength);
@@ -131,8 +115,8 @@ pub(crate) async fn handle<P: HsmPal>(
             return Err(HsmError::InvalidArg);
         }
 
-        let (algo, kind, min_len, max_len) = hmac_variant(req.hash_algo())?;
-        let key_len = validate_key_len(req.key_length(), min_len, max_len)?;
+        let (algo, kind) = hmac_variant(req.hash_algo())?;
+        let key_len = validate_key_len(req.key_length(), kind)?;
         // Caller-supplied label stamped into the masked metadata (≤ 128 B,
         // bounded by the wire `max_len`); empty for an unlabeled key.
         let caller_label = req.key_label();

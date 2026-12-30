@@ -1419,6 +1419,8 @@ fn test_hmac_unwrap_wrong_key_length(session: HsmSession) {
 
     for key_kind in hmac_test_key_kinds() {
         let key_bytes = hmac_key_kind_to_bits(key_kind) as usize / 8;
+        // `key_bytes` is the minimum length the device accepts for the kind,
+        // so shorter keys fail the device's length check.
         for wrong_length in [1, key_bytes - 1, key_bytes + 1] {
             let raw_key = test_message_bytes(0x29, wrong_length);
             let wrapped_key = wrap_hmac_key(&wrapping_key, HsmHashAlgo::Sha256, &raw_key);
@@ -1428,10 +1430,18 @@ fn test_hmac_unwrap_wrong_key_length(session: HsmSession) {
                 &wrapped_key,
                 hmac_unwrap_props(key_kind).build().expect("HMAC props"),
             );
-            assert!(
-                result.is_err(),
-                "HMAC material must match the requested size"
-            );
+            if wrong_length < key_bytes {
+                assert_eq!(
+                    result.err(),
+                    Some(HsmError::InvalidKeySize),
+                    "{key_kind:?} with a {wrong_length}-byte key"
+                );
+            } else {
+                assert!(
+                    result.is_err(),
+                    "HMAC material must match the requested size"
+                );
+            }
         }
     }
 }
