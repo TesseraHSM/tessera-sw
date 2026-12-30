@@ -26,7 +26,6 @@ use tsra_fw_hsm_pal_traits::HsmPartState;
 use tsra_fw_hsm_pal_traits::HsmPartitionManager;
 use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_hsm_pal_traits::HsmScopedAlloc;
-use tsra_fw_hsm_pal_traits::HsmSessId;
 use tsra_fw_hsm_pal_traits::HsmVault;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyAttrs;
 use tsra_fw_hsm_pal_traits::HsmVaultKeyKind;
@@ -672,12 +671,12 @@ impl UnoHsmPal {
     /// Disables partition `pid`: `Enabled | Initializing | Initialized` →
     /// `Disabled`.
     ///
-    /// Deletes session-owned keys before clearing the vault copy of the
+    /// Wipes every vault key before clearing the vault copy of the
     /// identity key, enable-time keys, TBOR provisioning keys, and session
     /// mappings; the stored identity is kept. A TBOR-provisioned
     /// partition is accepted so a host Disable/Enable cycle returns it to
     /// `Enabled`, from which the host repeats `PartInit`/`PartFinal`. If
-    /// session-key cleanup fails, mappings are kept so the operation can be
+    /// the vault wipe fails, mappings are kept so the operation can be
     /// retried.
     ///
     /// Returns [`HsmError::InvalidArg`] for an illegal transition.
@@ -686,16 +685,7 @@ impl UnoHsmPal {
         match part.state()? {
             HsmPartState::Enabled | HsmPartState::Initializing | HsmPartState::Initialized => {
                 self.with_admin_io(pid, async |admin_io, _alloc| -> HsmResult<()> {
-                    let sessions = SessionStore::partition(pid)?;
-                    for (slot, key_id) in sessions.occupied_physical_ids().into_iter().enumerate() {
-                        if key_id.is_some() {
-                            self.vault_key_delete_by_session(
-                                admin_io,
-                                HsmSessId::from(slot as u16),
-                            )
-                            .await?;
-                        }
-                    }
+                    self.vault_clear(admin_io).await?;
                     self.clear_enabled_state(admin_io, pid).await;
                     Ok(())
                 })

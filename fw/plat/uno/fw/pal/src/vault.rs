@@ -363,13 +363,15 @@ impl HsmVault for UnoHsmPal {
     }
 
     async fn vault_clear(&self, io: &UnoHsmIo) -> HsmResult<()> {
-        // Partition reset (`part_migrate` for Migrate / NSSR, `part_free` for
-        // SetResource(0)).  The engine-side keys are removed by the engine
-        // itself: the admin core sends it a PFN disable for the function
+        // Partition reset (`part_disable` for Disable / controller reset,
+        // `part_migrate` for Migrate / NSSR, `part_free` for SetResource(0)).
+        // The engine-side keys are removed by the engine itself: the admin
+        // core also sends it a PFN disable or migrate for the function
         // (drained of HSM IO), whose teardown zeroes every bulk key the
-        // function owns (as in the reference firmware, which also only resets
-        // the slot bitmap on reset).  Clear the vault first, then free the
-        // slot bitmap so the bits stay reserved across the vault await.
+        // function owns. The admin core does not wait for the engine's reply
+        // before messaging this core, so that teardown may still be running;
+        // only the slot bitmap is reset here. Clear the vault first, then free
+        // the slot bitmap so the bits stay reserved across the vault await.
         // Holding `fp_bulk_lock` keeps any bulk-key create from interleaving.
         let _guard = self.fp_bulk_lock.lock().await;
         let res_mask = PartStore::partition(io.pid()).map_or(0, |p| p.res_mask());

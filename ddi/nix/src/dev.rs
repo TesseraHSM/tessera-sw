@@ -836,6 +836,47 @@ impl DdiNixDev {
         .map(|_| ())
     }
 
+    /// Disable and re-enable the device controller.
+    ///
+    /// Issues an application-initiated level-two abort that disables the
+    /// controller and brings it back up, which the firmware observes as a
+    /// partition Disable followed by an Enable, as on a driver reload.
+    /// Unlike [`erase`](DdiDev::erase) (NSSR, a live migration), this is not
+    /// a migration.
+    ///
+    /// # Returns
+    /// * `Ok(())` - The controller was disabled and re-enabled
+    /// * `Err(DdiError)` - Error occurred while executing the command
+    pub fn ctrl_reset(&self) -> DdiResult<()> {
+        self.reset_device(AbortType::AppLevelTwoCtrlReset)
+    }
+
+    fn reset_device(&self, abort_type: AbortType) -> DdiResult<()> {
+        let mut cmd = ResetDeviceData::default();
+
+        cmd.hdr.ioctl_data_size = mem::size_of::<ResetDeviceData>() as u32;
+        cmd.hdr.app_cmd_id = APP_CMD_ID;
+        cmd.hdr.timeout = TSRA_IOCTL_TIMEOUT_MS;
+
+        cmd.rst_in_data = ResetDeviceIoctlInData {
+            abort_type: abort_type as u32,
+            ..Default::default()
+        };
+
+        // SAFETY: IOCTL call requires unsafe call.
+        let resp = unsafe { tsra_reset_device(self.file.read().as_raw_fd(), &mut cmd) };
+
+        if resp.is_err() {
+            resp.map_err(DdiError::NixError)?;
+        }
+
+        if cmd.rst_out_data.abort_sts != 0 {
+            Err(DdiError::ResetDeviceError(cmd.rst_out_data.abort_sts))?
+        }
+
+        Ok(())
+    }
+
     /// Wrap an existing open file description without reopening the device.
     ///
     /// This preserves the driver's file ownership and per-file session state.
@@ -1848,28 +1889,6 @@ impl DdiDev for DdiNixDev {
     /// * `Ok(())` - Successfully erased the device
     /// * `Err(DdiError)` - Error occurred while executing the command
     fn erase(&self) -> Result<(), DdiError> {
-        let mut cmd = ResetDeviceData::default();
-
-        cmd.hdr.ioctl_data_size = mem::size_of::<ResetDeviceData>() as u32;
-        cmd.hdr.app_cmd_id = APP_CMD_ID;
-        cmd.hdr.timeout = TSRA_IOCTL_TIMEOUT_MS;
-
-        cmd.rst_in_data = ResetDeviceIoctlInData {
-            abort_type: AbortType::AppLevelTwoNssr as u32,
-            ..Default::default()
-        };
-
-        // SAFETY: IOCTL call requires unsafe call.
-        let resp = unsafe { tsra_reset_device(self.file.read().as_raw_fd(), &mut cmd) };
-
-        if resp.is_err() {
-            resp.map_err(DdiError::NixError)?;
-        }
-
-        if cmd.rst_out_data.abort_sts != 0 {
-            Err(DdiError::ResetDeviceError(cmd.rst_out_data.abort_sts))?
-        }
-
-        Ok(())
+        self.reset_device(AbortType::AppLevelTwoNssr)
     }
 }

@@ -1862,6 +1862,118 @@ fn test_reopen_session_multi_threaded_single_winner() {
     );
 }
 
+/// A session must be reopenable after a controller reset.
+///
+/// The firmware sees a controller reset (driver reload) as a partition
+/// Disable followed by an Enable. Like an NSSR, Disable keeps established
+/// sessions reserved for renegotiation while it wipes the vault, session
+/// keys included; the other tests here cover the NSSR path only.
+///
+/// The test checks that after the reset:
+///
+/// 1. An in-session command on the old session is refused with
+///    `SessionNeedsRenegotiation`. `GetUnwrappingKey` is used because it
+///    creates no key.
+/// 2. After the credential is re-established with the partition BMK,
+///    `ReopenSession` with the session BMK succeeds under the same session ID.
+/// 3. The reopened session is usable: a Session-scoped P-256 key can be
+///    created and signs.
+///
+/// Skipped when `TSRA_USE_TPM` is set (see [`controller_reset`]).
+#[test(api_rev_at_most(1, 1))]
+fn test_reopen_session_after_ctrl_reset() {
+    if skip_controller_reset_with_tpm() {
+        return;
+    }
+    ddi_dev_test(
+        |_, _, _| 0,
+        common_cleanup,
+        |dev, ddi, path, _session_id| {
+            let rev = Some(selected_api_rev());
+            let setup = common_setup_for_lm(dev, ddi, path);
+
+            let resp = controller_reset(dev);
+            assert!(resp.is_ok(), "controller reset failed: {resp:?}");
+
+            let resp = helper_get_unwrapping_key(dev, Some(setup.session_id), rev);
+            assert!(
+                matches!(
+                    &resp,
+                    Err(DdiError::DdiStatus(DdiStatus::SessionNeedsRenegotiation))
+                ),
+                "an in-session command after the controller reset must fail with \
+                 SessionNeedsRenegotiation, got {:?}",
+                resp.as_ref().map(|_| ())
+            );
+
+            let _ = helper_common_establish_credential_with_bmk(
+                dev,
+                TEST_CRED_ID,
+                TEST_CRED_PIN,
+                setup.masked_bk3,
+                setup.partition_bmk,
+                MborByteArray::from_slice(&[]).expect("empty masked unwrapping key"),
+            );
+            let (encrypted_credential, pub_key) = encrypt_userid_pin_for_open_session(
+                dev,
+                TEST_CRED_ID,
+                TEST_CRED_PIN,
+                setup.random_seed,
+            );
+            let resp = helper_reopen_session(
+                dev,
+                setup.session_id,
+                rev,
+                encrypted_credential,
+                pub_key,
+                setup.session_bmk,
+            );
+            assert!(
+                resp.is_ok(),
+                "ReopenSession after the controller reset failed: {resp:?}"
+            );
+            assert_eq!(
+                resp.unwrap().data.sess_id,
+                setup.session_id,
+                "ReopenSession must reuse the session ID"
+            );
+
+            let resp = helper_ecc_generate_key_pair(
+                dev,
+                Some(setup.session_id),
+                rev,
+                DdiEccCurve::P256,
+                helper_key_properties(DdiKeyUsage::SignVerify, DdiKeyAvailability::Session),
+            );
+            assert!(
+                resp.is_ok(),
+                "creating a key in the reopened session failed: {resp:?}"
+            );
+            let key_id = resp.unwrap().data.private_key_id;
+            // SHA-256-sized digest with a different byte in every position.
+            let digest: [u8; 32] = core::array::from_fn(|i| i as u8 + 1);
+            let resp = helper_ecc_sign(
+                dev,
+                Some(setup.session_id),
+                rev,
+                key_id,
+                MborByteArray::from_slice(&digest).unwrap(),
+                DdiHashAlgorithm::Sha256,
+            );
+            assert!(
+                resp.is_ok(),
+                "signing in the reopened session failed: {resp:?}"
+            );
+
+            let resp = helper_close_session(dev, Some(setup.session_id), rev);
+            assert!(
+                resp.is_ok(),
+                "closing the reopened session failed: {resp:?}"
+            );
+        },
+    );
+}
+
 fn test_thread_fn_open_session_single_winner(
     dev: &<DdiTest as Ddi>::Dev,
     session_id: u16,

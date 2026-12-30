@@ -449,6 +449,13 @@ impl DdiSockDev {
         self.reset_partition(RequestFrame::FactoryReset)
     }
 
+    /// Disable and re-enable the emulator partition, as a controller reset
+    /// or driver reload does. Unlike `erase` (NSSR), this is not live
+    /// migration.
+    pub fn ctrl_reset(&self) -> DdiResult<()> {
+        self.reset_partition(RequestFrame::CtrlReset)
+    }
+
     fn reset_partition(&self, request: RequestFrame) -> DdiResult<()> {
         if self.retired.load(Ordering::Acquire) {
             return Err(self.retired_err());
