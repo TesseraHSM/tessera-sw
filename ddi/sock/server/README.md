@@ -18,10 +18,9 @@ environments, not a production HSM service.
 `ddi_sock_server` accepts connections concurrently on every transport: each
 accepted connection is handled in its own `tokio` task. A `SocketHsm` tracks
 which connection owns each session (`SessionOwner`); a connection may only
-submit TBOR/bulk operations against sessions it itself opened, so other
-clients' concurrent sessions are unaffected. An operation against a session
-owned by a different connection fails with `TRANSPORT_SESSION_NOT_OWNED`
-rather than succeeding or corrupting that session.
+submit in-session MBOR, TBOR, or bulk operations against sessions it opened,
+so other clients' concurrent sessions are unaffected. An operation against
+another connection's session fails with `TRANSPORT_SESSION_NOT_OWNED`.
 
 When a connection disconnects, only *its own* sessions are cleaned up (each is
 flush-closed), not the whole partition. An in-band `RequestFrame::Reset`
@@ -109,6 +108,9 @@ Revision 1.x selects Uno (64-byte command SQEs plus the 128-byte bulk queue);
 the connection whose `SessionOpenInit` created them; `TborSecure` and
 `FlushSession` submissions from other connections fail with
 `TRANSPORT_SESSION_NOT_OWNED`. An unsupported revision fails startup.
+
+Uno accepts input out-of-band buffers on in-session MBOR commands, as used
+by the legacy `DATA_XFER` IOCTL. Output buffers remain TBOR-only.
 
 Clients identify the hosted device with an in-band `RequestFrame::Discover`,
 answered with its model and supported API revision range. `DdiSockDev` sends

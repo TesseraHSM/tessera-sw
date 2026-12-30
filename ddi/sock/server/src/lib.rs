@@ -742,6 +742,27 @@ fn oob_items_valid(items: &[OobItem], oob_len: u32) -> bool {
         && oob_len as usize == items.len() * 16
 }
 
+fn normal_oob_valid(sqe: &[u32; 16], items: &[OobItem]) -> bool {
+    if !oob_items_valid(items, sqe[15]) {
+        return false;
+    }
+    if items.is_empty() {
+        return true;
+    }
+
+    match CmdDword::from(sqe[0]).op() {
+        OP_TBOR => true,
+        OP_MBOR => {
+            // Legacy DATA_XFER supplies input-only buffers on an owned session.
+            let flags = SessionFlags::from(sqe[11]);
+            flags.ctrl() == u8::from(SessionControlKind::InSession)
+                && flags.id_valid()
+                && items.iter().all(|item| matches!(item, OobItem::In(_)))
+        }
+        _ => false,
+    }
+}
+
 async fn execute_normal(server: &SocketHsm, request: Request) -> Response {
     let Ok(mut sqe) = <[u32; 16]>::try_from(request.sqe.as_slice()) else {
         return transport_error(TRANSPORT_INVALID_REQUEST);
@@ -751,8 +772,7 @@ async fn execute_normal(server: &SocketHsm, request: Request) -> Response {
     if sqe[2..6].iter().any(|&word| word != 0)
         || sqe[7..11].iter().any(|&word| word != 0)
         || sqe[13..15].iter().any(|&word| word != 0)
-        || !oob_items_valid(&request.oob_items, sqe[15])
-        || (!request.oob_items.is_empty() && sqe[0] & 0x3ff != 2)
+        || !normal_oob_valid(&sqe, &request.oob_items)
         || src_len != request.payload.len()
         || src_len > DMA_BUF_SIZE
         || dst_cap > DMA_BUF_SIZE
@@ -1594,6 +1614,32 @@ mod tests {
     use tokio::io::AsyncWriteExt;
 
     use super::*;
+
+    #[test]
+    fn legacy_in_session_oob_accepts_input_only() {
+        let flags = SessionFlags::new()
+            .with_ctrl(u8::from(SessionControlKind::InSession))
+            .with_id_valid(true);
+        let sqe = SqeBuilder::new()
+            .cmd(CmdDword::new().with_op(OP_MBOR))
+            .session_flags(flags)
+            .session_id(1)
+            .oob_len(16)
+            .build();
+
+        assert!(normal_oob_valid(&sqe, &[OobItem::In(vec![1; 16])]));
+        assert!(!normal_oob_valid(&sqe, &[OobItem::Out(16)]));
+    }
+
+    #[test]
+    fn sessionless_mbor_still_rejects_oob() {
+        let sqe = SqeBuilder::new()
+            .cmd(CmdDword::new().with_op(OP_MBOR))
+            .oob_len(16)
+            .build();
+
+        assert!(!normal_oob_valid(&sqe, &[OobItem::In(vec![1; 16])]));
+    }
 
     #[test]
     fn part_res_mask_starts_at_partition_and_wraps() {
