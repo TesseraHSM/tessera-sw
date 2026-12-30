@@ -60,6 +60,8 @@ pub mod xts_err {
     pub const INVALID_KEY1: u16 = 0x1;
     /// Key not owned by the queue's function.
     pub const INVALID_VFID: u16 = 0x3;
+    /// One key is session-scoped and the other is app-scoped.
+    pub const DIFFERENT_EPHEMERAL_FLAGS: u16 = 0x4;
     /// Same key passed as key 1 and key 2.
     pub const SAME_KEYS_PASSED: u16 = 0x5;
     /// Invalid key 1 session id.
@@ -141,6 +143,10 @@ impl BulkStatus {
                 err: engine_err::TAG_MISMATCH,
             },
             HsmError::KeyNotFound => field_err(gcm_err::INVALID_KEY, xts_err::INVALID_KEY1),
+            HsmError::SessionNotExpected if cipher == BulkCipher::Xts => Self {
+                sts: field,
+                err: xts_err::DIFFERENT_EPHEMERAL_FLAGS,
+            },
             HsmError::InvalidKeyType | HsmError::UnsupportedKeyType => {
                 field_err(gcm_err::INVALID_KEY_TYPE, xts_err::INVALID_KEY1_TYPE)
             }
