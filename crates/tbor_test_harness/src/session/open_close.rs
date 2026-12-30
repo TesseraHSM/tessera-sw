@@ -51,7 +51,7 @@ pub fn session_close(dev: &TestDev, session_id: u16) -> Result<(), DdiError> {
     // A failed close leaves the session alive, so keep its transport keys
     // for a retry.
     if result.is_ok() {
-        dev.remove_session_transport(session_id);
+        dev.release_session(session_id)?;
     }
     result
 }

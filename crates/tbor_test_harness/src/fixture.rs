@@ -226,6 +226,14 @@ impl TestDev {
         self.transports.lock().remove(&session_id);
     }
 
+    pub(crate) fn release_session(&self, session_id: u16) -> Result<(), DdiError> {
+        self.remove_session_transport(session_id);
+        if self.is_duo() {
+            self.dev.flush_session(session_id)?;
+        }
+        Ok(())
+    }
+
     /// Whether `req` is an in-session or close command that the device
     /// receives without transport protection, because this handle holds
     /// no transport keys for its session (an unknown or closed session,
