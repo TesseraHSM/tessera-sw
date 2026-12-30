@@ -12,6 +12,8 @@ use std::path::PathBuf;
 use xshell::cmd;
 use xshell::Shell;
 
+use crate::NIGHTLY_TOOLCHAIN;
+
 /// Return files tracked by git (excluding those from .gitignore), including
 /// those which have not yet been staged / committed.
 pub fn git_ls_files() -> anyhow::Result<Vec<PathBuf>> {
@@ -91,8 +93,17 @@ fn set_test_arg(sh: &Shell, key: &str, value: &str, overwrite: bool) {
 /// Transport values accepted by `--transport`.
 pub const TRANSPORTS: [&str; 2] = ["sock", "ioctl"];
 
+/// API revision 1.0 value accepted by `--api-rev`.
+pub const API_REV_1_0: &str = "1_0";
+
+/// API revision 1.1 value accepted by `--api-rev`.
+pub const API_REV_1_1: &str = "1_1";
+
+/// API revision 2.0 value accepted by `--api-rev`.
+pub const API_REV_2_0: &str = "2_0";
+
 /// API revision values accepted by `--api-rev`.
-pub const API_REVS: [&str; 3] = ["1_0", "1_1", "2_0"];
+pub const API_REVS: [&str; 3] = [API_REV_1_0, API_REV_1_1, API_REV_2_0];
 
 /// Add the requested transport/API revision selection to `TSRA_TEST_ARGS` for the
 /// test processes and, when the effective transport is `sock` (the
@@ -152,4 +163,11 @@ fn prepare_ddi_sock_server(sh: &Shell, toolchain: &Option<String>) -> anyhow::Re
     );
     set_test_arg(sh, "server_bin", bin, false);
     Ok(())
+}
+
+/// Resolve the fuzz toolchain to use, preferring an explicit value, then the environment, and falling back to the pinned nightly.
+pub fn resolve_fuzz_toolchain(explicit: Option<String>, environment: Option<String>) -> String {
+    explicit
+        .or(environment)
+        .unwrap_or_else(|| NIGHTLY_TOOLCHAIN.to_string())
 }

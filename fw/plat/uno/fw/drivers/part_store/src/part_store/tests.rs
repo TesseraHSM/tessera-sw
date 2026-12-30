@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+#![allow(clippy::unwrap_used)]
+
 //! Host unit tests for the GSRAM-backed partition store.
 //!
 //! These run on the host target (`--target x86_64-unknown-linux-gnu`). The

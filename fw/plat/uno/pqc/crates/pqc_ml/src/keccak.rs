@@ -37,6 +37,7 @@ extern "C" {
 impl KeccakState {
     // A hardware sponge state has no meaningful `Default`; `new` zeroes it
     // explicitly for the callers that want a fresh sponge.
+    #[allow(unsafe_code)]
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         // `KeccakF1600_Initialize` is `bx lr` in this port -- the zeroing was
@@ -44,19 +45,20 @@ impl KeccakState {
         // four instructions per word. Signing builds about sixty-eight
         // sponges, so the 200 bytes are cleared eight words at a time
         // instead and the no-op call is gone.
-        //
-        // SAFETY: written in full by `fast_zero` before any read.
         let mut s = core::mem::MaybeUninit::<KeccakState>::uninit();
+        // SAFETY: s is word aligned and fast_zero initializes every byte before assume_init.
         unsafe {
             crate::fast_zero(s.as_mut_ptr().cast(), core::mem::size_of::<KeccakState>());
             s.assume_init()
         }
     }
 
+    #[allow(unsafe_code)]
     pub fn xor_bytes(&mut self, data: &[u8], offset: usize) {
         if data.is_empty() {
             return;
         }
+        // SAFETY: Assumes callers keep offset + data.len() within the aligned 200-byte state; bounds are unchecked.
         unsafe {
             KeccakF1600_StateXORBytes(
                 self.state.as_mut_ptr(),
@@ -67,10 +69,12 @@ impl KeccakState {
         }
     }
 
+    #[allow(unsafe_code)]
     pub fn extract_bytes(&self, out: &mut [u8], offset: usize) {
         if out.is_empty() {
             return;
         }
+        // SAFETY: Assumes callers keep offset + out.len() within the aligned 200-byte state; bounds are unchecked.
         unsafe {
             KeccakF1600_StateExtractBytes(
                 self.state.as_ptr(),
@@ -81,7 +85,9 @@ impl KeccakState {
         }
     }
 
+    #[allow(unsafe_code)]
     pub fn permute(&mut self) {
+        // SAFETY: self.state is an initialized, word-aligned 200-byte state exclusively borrowed for permutation.
         unsafe { KeccakF1600_StatePermute(self.state.as_mut_ptr()) };
     }
 }
@@ -267,6 +273,7 @@ impl ShakeCtx {
     /// [`squeeze`](Self::squeeze) into words, the output bytes in order: on
     /// a little-endian target each word holds the next four bytes, so a
     /// sampler can pick fields out with shifts rather than byte loads.
+    #[allow(unsafe_code)]
     pub fn squeeze_words(&mut self, out: &mut [u32]) {
         // SAFETY: the bytes of an initialised `u32` slice are a valid,
         // initialised `u8` slice four times as long, and nothing else

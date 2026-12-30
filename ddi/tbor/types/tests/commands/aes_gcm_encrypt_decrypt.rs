@@ -22,6 +22,7 @@
 //! * Non-AES-256 key, oversize data, inconsistent lengths, missing OOB
 //!   and an invalid session are rejected.
 
+use test_with_tracing::test;
 use tsra_crypto::Rng;
 use tsra_ddi_interface::TborOobItem;
 use tsra_ddi_tbor_test_harness::TestCtx;
@@ -194,7 +195,7 @@ fn random(len: usize) -> Vec<u8> {
 
 /// McGrew–Viega test cases 13 (empty), 14 (one zero block) and 16
 /// (60-byte plaintext + 20-byte AAD) with AES-256.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_known_answers() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -239,7 +240,7 @@ fn aes_gcm_known_answers() {
 
 /// Round trips across AAD lengths covering every padding branch and
 /// several text lengths, with Session and Local scoped keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_roundtrip_aad_and_text_lengths() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -267,7 +268,7 @@ fn aes_gcm_roundtrip_aad_and_text_lengths() {
 
 /// `data_len` at [`GCM_DATA_MAX_LEN`] round trips (text only and with
 /// AAD).
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_roundtrip_max_data_len() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -288,7 +289,7 @@ fn aes_gcm_roundtrip_max_data_len() {
 /// Text and AAD lengths span several device streaming chunks (2048 bytes)
 /// with partial final blocks, both AAD placements, and AAD itself longer
 /// than one chunk.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_multi_chunk_matches_host() {
     use tsra_crypto::AesGcmAlgo;
     use tsra_crypto::AesKey;
@@ -331,7 +332,7 @@ fn aes_gcm_multi_chunk_matches_host() {
 
 /// A device-generated IV is returned on encrypt and decrypts with a host
 /// IV; two encryptions draw distinct IVs.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_device_iv_roundtrip() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -363,7 +364,7 @@ fn aes_gcm_device_iv_roundtrip() {
 }
 
 /// A device-generated IV is rejected on decrypt.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_device_iv_on_decrypt() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -390,7 +391,7 @@ fn aes_gcm_rejects_device_iv_on_decrypt() {
 }
 
 /// Tampering with the tag, AAD, ciphertext or IV fails authentication.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_tampered_inputs() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -425,7 +426,7 @@ fn aes_gcm_rejects_tampered_inputs() {
 
 /// Multi-chunk data authenticates only when intact: tampering the
 /// ciphertext or AAD in a chunk after the first fails authentication.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_tamper_in_later_chunk() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -448,7 +449,7 @@ fn aes_gcm_rejects_tamper_in_later_chunk() {
 }
 
 /// A masked key whose authentication tag was altered is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_tampered_key() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -473,7 +474,7 @@ fn aes_gcm_rejects_tampered_key() {
 }
 
 /// A same-sized masked key that is not AES-256 is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_non_aes256_key() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -497,7 +498,7 @@ fn aes_gcm_rejects_non_aes256_key() {
 }
 
 /// Inconsistent or oversize lengths and missing OOB blocks are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_invalid_lengths_and_missing_oob() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -545,7 +546,7 @@ fn aes_gcm_rejects_invalid_lengths_and_missing_oob() {
 }
 
 /// A request bound to an unknown session id is rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_invalid_session() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -566,7 +567,7 @@ fn aes_gcm_rejects_invalid_session() {
 }
 
 /// Rejects a misaligned masked key and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -588,7 +589,7 @@ fn aes_gcm_rejects_bad_masked_key_layout() {
 
 /// AAD-only messages must produce a valid authentication tag even when
 /// the plaintext and ciphertext are empty.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_aad_only_roundtrip() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -612,7 +613,7 @@ fn aes_gcm_aad_only_roundtrip() {
 }
 
 /// Exercise AAD padding transitions with both empty and nonempty text.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_aad_padding_boundaries() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -639,7 +640,7 @@ fn aes_gcm_aad_padding_boundaries() {
 }
 
 /// Changing any selected ciphertext byte must invalidate the tag.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_ciphertext_bit_flips() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -659,7 +660,7 @@ fn aes_gcm_rejects_ciphertext_bit_flips() {
 }
 
 /// Changing selected authentication-tag bytes must be rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_tag_bit_flips() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -680,7 +681,7 @@ fn aes_gcm_rejects_tag_bit_flips() {
 
 /// A ciphertext authenticated with one AES-256 key must not decrypt
 /// successfully with another valid AES-256 key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_wrong_valid_aes_key() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -701,7 +702,7 @@ fn aes_gcm_rejects_wrong_valid_aes_key() {
 
 /// Reinterpreting the same AAD bytes with a different AAD length
 /// must invalidate the authentication tag.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_changed_aad_length() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -724,7 +725,7 @@ fn aes_gcm_rejects_changed_aad_length() {
 
 /// AES-GCM is deterministic for identical key, IV, AAD and plaintext.
 /// This verifies command behavior, not safe IV-reuse practice.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_same_inputs_produce_same_output() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -742,7 +743,7 @@ fn aes_gcm_same_inputs_produce_same_output() {
 }
 
 /// Verify the maximum OOB data length with AAD padding boundaries.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_max_data_len_with_aad_boundaries() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -768,7 +769,7 @@ fn aes_gcm_max_data_len_with_aad_boundaries() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_ciphertext_truncation() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -787,7 +788,7 @@ fn aes_gcm_rejects_ciphertext_truncation() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_ciphertext_extension() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -807,7 +808,7 @@ fn aes_gcm_rejects_ciphertext_extension() {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_different_aad_changes_tag() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -827,7 +828,7 @@ fn aes_gcm_different_aad_changes_tag() {
     assert_ne!(tag1, tag2);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_different_plaintext_changes_ciphertext() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -847,7 +848,7 @@ fn aes_gcm_different_plaintext_changes_ciphertext() {
     assert_ne!(tag1, tag2);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_empty_masked_key() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;
@@ -872,7 +873,7 @@ fn aes_gcm_rejects_empty_masked_key() {
     assert!(result.is_err(), "empty masked key must be rejected");
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn aes_gcm_rejects_truncated_masked_key() {
     let ctx = TestCtx::new();
     let sid = finalized_co_session(&ctx).session_id;

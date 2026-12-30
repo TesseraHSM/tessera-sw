@@ -764,6 +764,7 @@ fn extract_post_prop_woclr(pa: &ast::PropertyAssignment) -> Option<String> {
     None
 }
 
+#[allow(clippy::unwrap_used)]
 fn to_snake_case(s: &str) -> String {
     let mut result = String::new();
     for (i, ch) in s.chars().enumerate() {

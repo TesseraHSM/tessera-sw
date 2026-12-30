@@ -16,6 +16,7 @@
 //! cannot compare them directly; it asserts a well-formed decapsulation
 //! instead.  Agreement is checked once unmasking is available.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_codec::RequestView;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::pqc::assert_not_truncated_at_page;
@@ -134,23 +135,23 @@ fn decapsulate_case(p: &MlKemParams, key_scope: u8, scope: u8) {
     assert_derive_only_secret(&resp.masked_shared_secret, scope);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_smoke_512() {
     decapsulate_case(&ML_KEM_512, SCOPE_LOCAL, SCOPE_LOCAL);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_smoke_768() {
     decapsulate_case(&ML_KEM_768, SCOPE_LOCAL, SCOPE_LOCAL);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_smoke_1024() {
     decapsulate_case(&ML_KEM_1024, SCOPE_LOCAL, SCOPE_LOCAL);
 }
 
 /// Output scope is independent of the Local-scoped decapsulation key.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_output_scopes() {
     for params in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
         for scope in [SCOPE_SESSION, SCOPE_EPHEMERAL] {
@@ -160,7 +161,7 @@ fn mlkem_decapsulate_output_scopes() {
 }
 
 /// The input key's Session/Ephemeral scope does not override Local output scope.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_key_scopes() {
     for params in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
         for key_scope in [SCOPE_SESSION, SCOPE_EPHEMERAL] {
@@ -170,7 +171,7 @@ fn mlkem_decapsulate_key_scopes() {
 }
 
 /// Unknown scopes and an unprovisioned SecurityDomain scope are rejected.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_unsupported_scopes() {
     for params in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
         let ctx = TestCtx::new();
@@ -211,7 +212,7 @@ fn mlkem_decapsulate_unsupported_scopes() {
 }
 
 /// Only Session output is available before partition finalization.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_unprovisioned_scopes() {
     for params in [&ML_KEM_512, &ML_KEM_768, &ML_KEM_1024] {
         let ctx = TestCtx::new();
@@ -323,17 +324,17 @@ fn masking_case(p: &MlKemParams) {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_rejects_a_tampered_masked_key_512() {
     masking_case(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_rejects_a_tampered_masked_key_768() {
     masking_case(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_rejects_a_tampered_masked_key_1024() {
     masking_case(&ML_KEM_1024);
 }
@@ -343,7 +344,7 @@ fn mlkem_decapsulate_rejects_a_tampered_masked_key_1024() {
 /// The key is an ML-DSA key, which may not derive either, so this also
 /// checks that the key type is checked before the key's permissions, as
 /// `EcdhDerive` does.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_wrong_key_class_rejected() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -367,7 +368,7 @@ fn mlkem_decapsulate_wrong_key_class_rejected() {
 }
 
 /// Rejects a misaligned masked key and one without its padding entry.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_decapsulate_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);

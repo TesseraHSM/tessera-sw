@@ -13,6 +13,7 @@ use crate::common::*;
 pub fn helper_raw_key_import(
     dev: &mut <tsra_ddi::TsraDdi as tsra_ddi::Ddi>::Dev,
     session_id: Option<u16>,
+    rev: Option<DdiApiRev>,
     raw_key: &[u8],
     key_kind: DdiKeyType,
     key_properties: DdiKeyProperties,
@@ -34,7 +35,7 @@ pub fn helper_raw_key_import(
     let data = data.map_err(|_| DdiError::InvalidParameter)?;
 
     let mut req = DdiRawKeyImportCmdReq {
-        hdr: test_action_header(session_id),
+        hdr: test_action_header(session_id, rev),
         data,
         ext: None,
     };
@@ -47,11 +48,12 @@ pub fn helper_raw_key_import(
 pub fn retrieve_shared_raw_key<const N: usize>(
     dev: &mut <tsra_ddi::TsraDdi as tsra_ddi::Ddi>::Dev,
     session_id: u16,
+    rev: Option<DdiApiRev>,
     secret_key_id: u16,
 ) -> tsra_ddi::DdiResult<[u8; N]> {
     use tsra_ddi::DdiError;
 
-    let resp = crate::helper_get_priv_key(dev, Some(session_id), secret_key_id)?;
+    let resp = crate::helper_get_priv_key(dev, Some(session_id), rev, secret_key_id)?;
     let key_data = resp.data.key_data.as_slice();
     if key_data.len() != N {
         return Err(DdiError::InvalidParameter);
@@ -66,12 +68,13 @@ pub fn retrieve_shared_raw_key<const N: usize>(
 pub fn retrieve_shared_raw_key_var(
     dev: &mut <tsra_ddi::TsraDdi as tsra_ddi::Ddi>::Dev,
     session_id: u16,
+    rev: Option<DdiApiRev>,
     secret_key_id: u16,
     expected_len: usize,
 ) -> tsra_ddi::DdiResult<std::vec::Vec<u8>> {
     use tsra_ddi::DdiError;
 
-    let resp = crate::helper_get_priv_key(dev, Some(session_id), secret_key_id)?;
+    let resp = crate::helper_get_priv_key(dev, Some(session_id), rev, secret_key_id)?;
     let key_data = resp.data.key_data.as_slice();
     if key_data.len() != expected_len {
         return Err(DdiError::InvalidParameter);

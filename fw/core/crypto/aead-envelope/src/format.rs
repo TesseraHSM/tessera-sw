@@ -119,6 +119,8 @@ pub fn write_header(buf: &mut [u8], alg: AeadAlg, aad_len: usize) -> Result<()> 
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]

@@ -29,14 +29,12 @@ pub fn setup(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str) -> u16 
     0
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_smoke() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _| {
         helper_common_establish_credential(dev, TEST_CRED_ID, TEST_CRED_PIN);
 
-        let resp =
-            helper_get_session_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }))
-                .unwrap();
+        let resp = helper_get_session_encryption_key(dev, None, Some(selected_api_rev())).unwrap();
 
         assert!(resp.hdr.sess_id.is_none());
         assert_eq!(resp.hdr.op, DdiOp::GetSessionEncryptionKey);
@@ -61,12 +59,11 @@ fn test_get_session_encryption_key_smoke() {
     });
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_get_session_encryption_key_without_establish_cred_smoke() {
     ddi_dev_test(setup, common_cleanup, |dev, _ddi, _path, _| {
-        let err =
-            helper_get_session_encryption_key(dev, None, Some(DdiApiRev { major: 1, minor: 0 }))
-                .expect_err("must be rejected before EstablishCredential");
+        let err = helper_get_session_encryption_key(dev, None, Some(selected_api_rev()))
+            .expect_err("must be rejected before EstablishCredential");
 
         assert!(
             matches!(

@@ -23,11 +23,10 @@ use tsra_ddi::DdiError;
 use tsra_ddi_mbor_test_hooks::helper_get_priv_key;
 use tsra_ddi_mbor_test_hooks::TEST_CAP_FIPS_VALIDATION_HOOKS;
 use tsra_ddi_mbor_types::DdiAesKeySize;
-use tsra_ddi_mbor_types::DdiApiRev;
 use tsra_ddi_mbor_types::DdiKeyType;
 use tsra_ddi_mbor_types::DdiStatus;
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_aes_get_and_validate_key() {
     ddi_dev_test(
         common_setup,
@@ -49,7 +48,7 @@ fn test_aes_get_and_validate_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_aes_bulk_get_and_validate_key() {
     ddi_dev_test(
         common_setup,
@@ -76,7 +75,12 @@ fn test_aes_bulk_get_and_validate_key() {
             );
             let resp = resp.unwrap();
 
-            let get_resp = helper_get_priv_key(dev, Some(session_id), resp.data.key_id);
+            let get_resp = helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                resp.data.key_id,
+            );
             assert!(matches!(
                 get_resp,
                 Err(DdiError::DdiStatus(DdiStatus::InvalidKeyType))
@@ -85,7 +89,7 @@ fn test_aes_bulk_get_and_validate_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_secret_get_and_validate_key() {
     ddi_dev_test(
         common_setup,
@@ -107,7 +111,7 @@ fn test_secret_get_and_validate_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey() {
     ddi_dev_test(
         common_setup,
@@ -129,7 +133,7 @@ fn test_ecc_get_privkey() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_key_not_found() {
     ddi_dev_test(
         common_setup,
@@ -140,9 +144,10 @@ fn test_ecc_get_privkey_key_not_found() {
             }
 
             let probe_key = generate_ecc_key(dev, session_id).0;
-            helper_get_priv_key(dev, Some(session_id), probe_key).unwrap();
+            helper_get_priv_key(dev, Some(session_id), Some(selected_api_rev()), probe_key)
+                .unwrap();
 
-            let resp = helper_get_priv_key(dev, Some(session_id), 9999);
+            let resp = helper_get_priv_key(dev, Some(session_id), Some(selected_api_rev()), 9999);
             assert!(matches!(
                 resp,
                 Err(DdiError::DdiStatus(DdiStatus::KeyNotFound))
@@ -151,7 +156,7 @@ fn test_ecc_get_privkey_key_not_found() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_deleted_key() {
     ddi_dev_test(
         common_setup,
@@ -162,16 +167,27 @@ fn test_ecc_get_privkey_deleted_key() {
             }
 
             let private_key_id = generate_ecc_key(dev, session_id).0;
-            helper_get_priv_key(dev, Some(session_id), private_key_id).unwrap();
+            helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                private_key_id,
+            )
+            .unwrap();
 
             helper_delete_key(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 private_key_id,
             )
             .unwrap();
-            let resp = helper_get_priv_key(dev, Some(session_id), private_key_id);
+            let resp = helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                private_key_id,
+            );
             assert!(matches!(
                 resp,
                 Err(DdiError::DdiStatus(DdiStatus::KeyNotFound))
@@ -180,7 +196,7 @@ fn test_ecc_get_privkey_deleted_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_no_session() {
     ddi_dev_test(
         common_setup,
@@ -191,9 +207,15 @@ fn test_ecc_get_privkey_no_session() {
             }
 
             let private_key_id = generate_ecc_key(dev, session_id).0;
-            helper_get_priv_key(dev, Some(session_id), private_key_id).unwrap();
+            helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                private_key_id,
+            )
+            .unwrap();
 
-            let resp = helper_get_priv_key(dev, None, private_key_id);
+            let resp = helper_get_priv_key(dev, None, Some(selected_api_rev()), private_key_id);
 
             assert!(resp.is_err(), "resp {:?}", resp);
             assert!(
@@ -208,7 +230,7 @@ fn test_ecc_get_privkey_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_ecc_get_privkey_incorrect_session() {
     ddi_dev_test(
         common_setup,
@@ -219,9 +241,15 @@ fn test_ecc_get_privkey_incorrect_session() {
             }
 
             let private_key_id = generate_ecc_key(dev, session_id).0;
-            helper_get_priv_key(dev, Some(session_id), private_key_id).unwrap();
+            helper_get_priv_key(
+                dev,
+                Some(session_id),
+                Some(selected_api_rev()),
+                private_key_id,
+            )
+            .unwrap();
 
-            let resp = helper_get_priv_key(dev, Some(20), private_key_id);
+            let resp = helper_get_priv_key(dev, Some(20), Some(selected_api_rev()), private_key_id);
             assert!(matches!(
                 resp,
                 Err(DdiError::DdiStatus(
@@ -232,7 +260,7 @@ fn test_ecc_get_privkey_incorrect_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_var_hmac_sha256() {
     ddi_dev_test(
         common_setup,
@@ -254,7 +282,7 @@ fn test_var_hmac_sha256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_var_hmac_sha384() {
     ddi_dev_test(
         common_setup,
@@ -276,7 +304,7 @@ fn test_var_hmac_sha384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_var_hmac_sha512() {
     ddi_dev_test(
         common_setup,

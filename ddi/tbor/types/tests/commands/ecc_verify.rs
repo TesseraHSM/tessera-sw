@@ -3,6 +3,7 @@
 
 //! Integration tests for the TBOR `EccVerify` command.
 
+use test_with_tracing::test;
 use tsra_crypto::aead_envelope::AeadAlg;
 use tsra_crypto::aead_envelope::HEADER_LEN;
 use tsra_crypto::testvectors::ecc::ECC_P256_TEST_VECTORS;
@@ -120,7 +121,7 @@ fn sign_digest(
 }
 
 /// Verify fixed NIST signatures, independently of device signing.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_known_answer_vectors() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -178,7 +179,7 @@ fn ecc_verify_known_answer_vectors() {
 }
 
 /// Exercises all curve and SHA-2 combinations with generated sign-only keys.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_all_curve_hash_pairs() {
     for curve in [ECC_CURVE_P256, ECC_CURVE_P384, ECC_CURVE_P521] {
         for (hash_algo, digest_len) in [
@@ -234,7 +235,7 @@ fn ecc_verify_all_curve_hash_pairs() {
 }
 
 /// Stored IV suffix changes are ignored, but nonce and ciphertext/tag changes fail.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_masked_key_iv_suffix() {
     const GCM_NONCE_LEN: usize = 12;
 
@@ -283,7 +284,7 @@ fn ecc_verify_masked_key_iv_suffix() {
 }
 
 /// Aligned masked-key fields reject misalignment and noncanonical layouts.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_rejects_bad_masked_key_layout() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -315,7 +316,7 @@ fn ecc_verify_rejects_bad_masked_key_layout() {
 
 /// Invalid signatures produce `EccVerifyFailed`, and a later valid request
 /// succeeds in the same session.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_invalid_signature_then_recovers() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -360,7 +361,7 @@ fn ecc_verify_invalid_signature_then_recovers() {
 
 /// Verifies an independently generated host signature using an imported
 /// private key, then rejects nonzero P-521 component padding.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_host_signature_and_p521_padding() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -451,7 +452,7 @@ fn ecc_verify_host_signature_and_p521_padding() {
 
 /// Unsupported hashes and malformed packed lengths are rejected before
 /// entering the backend.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_rejects_unsupported_hash_and_input_length() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -497,7 +498,7 @@ fn ecc_verify_rejects_unsupported_hash_and_input_length() {
 }
 
 /// Derive-only private keys cannot be used for verification.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_rejects_derive_only_key() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -523,7 +524,7 @@ fn ecc_verify_rejects_derive_only_key() {
 }
 
 /// Non-ECC key kinds are rejected before usage permission checks.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_rejects_non_ecc_key_kind() {
     let ctx = TestCtx::new();
     let session = finalized_co_session(&ctx);
@@ -549,7 +550,7 @@ fn ecc_verify_rejects_non_ecc_key_kind() {
 }
 
 /// The request is available to CO and CU sessions.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn ecc_verify_crypto_user_session() {
     let ctx = TestCtx::new();
     let cu = bootstrap_rotated_cu(&ctx, &ROTATED_CU_PSK);

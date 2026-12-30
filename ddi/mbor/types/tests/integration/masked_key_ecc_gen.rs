@@ -10,7 +10,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_ecc_session_only_256() {
     ddi_dev_test(
         common_setup,
@@ -21,7 +21,7 @@ fn test_masked_key_ecc_session_only_256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_ecc_session_only_384() {
     ddi_dev_test(
         common_setup,
@@ -32,7 +32,7 @@ fn test_masked_key_ecc_session_only_384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_ecc_session_only_521() {
     ddi_dev_test(
         common_setup,
@@ -43,7 +43,7 @@ fn test_masked_key_ecc_session_only_521() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_ecc_256() {
     ddi_dev_test(
         common_setup,
@@ -54,7 +54,7 @@ fn test_masked_key_ecc_256() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_ecc_384() {
     ddi_dev_test(
         common_setup,
@@ -65,7 +65,7 @@ fn test_masked_key_ecc_384() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_masked_key_ecc_521() {
     ddi_dev_test(
         common_setup,
@@ -89,7 +89,7 @@ fn test_ecc_session_only_key_gen(ddi: &DdiTest, path: &str, curve: DdiEccCurve) 
     let resp = helper_open_session(
         &session_only_key_dev,
         None,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         encrypted_credential,
         pub_key,
     );
@@ -102,7 +102,7 @@ fn test_ecc_session_only_key_gen(ddi: &DdiTest, path: &str, curve: DdiEccCurve) 
     let resp = helper_ecc_generate_key_pair(
         &session_only_key_dev,
         session_only_key_session,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         curve,
         helper_key_properties(DdiKeyUsage::SignVerify, DdiKeyAvailability::Session),
     );
@@ -126,7 +126,7 @@ fn test_ecc_session_only_key_gen(ddi: &DdiTest, path: &str, curve: DdiEccCurve) 
     let resp = helper_get_new_key_id_from_unmask(
         &session_only_key_dev,
         session_only_key_session,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         private_key_id,
         masked_key,
     );
@@ -144,7 +144,7 @@ fn test_ecc_session_only_key_gen(ddi: &DdiTest, path: &str, curve: DdiEccCurve) 
     let resp = helper_ecc_sign(
         &session_only_key_dev,
         session_only_key_session,
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         new_key_id,
         MborByteArray::new(digest, digest_len).expect("failed to create byte array"),
         DdiHashAlgorithm::Sha256,
@@ -188,7 +188,7 @@ fn test_ecc_key_gen(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16, curve: Ddi
     let resp = helper_get_new_key_id_from_unmask(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         private_key_id,
         masked_key,
     );
@@ -206,7 +206,7 @@ fn test_ecc_key_gen(dev: &mut <DdiTest as Ddi>::Dev, session_id: u16, curve: Ddi
     let resp = helper_ecc_sign(
         dev,
         Some(session_id),
-        Some(DdiApiRev { major: 1, minor: 0 }),
+        Some(selected_api_rev()),
         new_key_id,
         MborByteArray::new(digest, digest_len).expect("failed to create byte array"),
         DdiHashAlgorithm::Sha256,

@@ -3,6 +3,7 @@
 
 #![cfg(test)]
 
+use test_with_tracing::test;
 use tsra_crypto::AesCbcAlgo;
 use tsra_crypto::AesKey;
 use tsra_crypto::Decrypter;
@@ -13,7 +14,7 @@ use tsra_ddi_mbor_types::*;
 
 use super::common::*;
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_no_session() {
     ddi_dev_test(
         common_setup,
@@ -35,7 +36,7 @@ fn test_rsa_unwrap_no_session() {
             let resp = helper_rsa_unwrap(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::Rsa,
@@ -54,7 +55,7 @@ fn test_rsa_unwrap_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_incorrect_session_id() {
     ddi_dev_test(
         common_setup,
@@ -78,7 +79,7 @@ fn test_rsa_unwrap_incorrect_session_id() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::Rsa,
@@ -97,7 +98,7 @@ fn test_rsa_unwrap_incorrect_session_id() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_incorrect_key_num_table() {
     ddi_dev_test(
         common_setup,
@@ -119,7 +120,7 @@ fn test_rsa_unwrap_incorrect_key_num_table() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id.wrapping_add(0x0300),
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::Rsa,
@@ -133,7 +134,7 @@ fn test_rsa_unwrap_incorrect_key_num_table() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_incorrect_key_num_entry() {
     ddi_dev_test(
         common_setup,
@@ -155,7 +156,7 @@ fn test_rsa_unwrap_incorrect_key_num_entry() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id.wrapping_add(0x0020),
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::Rsa,
@@ -174,7 +175,7 @@ fn test_rsa_unwrap_incorrect_key_num_entry() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_incorrect_der_len() {
     ddi_dev_test(
         common_setup,
@@ -196,7 +197,7 @@ fn test_rsa_unwrap_incorrect_der_len() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::Rsa,
@@ -210,7 +211,7 @@ fn test_rsa_unwrap_incorrect_der_len() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_incorrect_key_type() {
     ddi_dev_test(
         common_setup,
@@ -232,7 +233,7 @@ fn test_rsa_unwrap_incorrect_key_type() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::Ecc,
@@ -246,7 +247,7 @@ fn test_rsa_unwrap_incorrect_key_type() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_incorrect_hash() {
     ddi_dev_test(
         common_setup,
@@ -268,7 +269,7 @@ fn test_rsa_unwrap_incorrect_hash() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::Rsa,
@@ -282,7 +283,7 @@ fn test_rsa_unwrap_incorrect_hash() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_tampered_data() {
     ddi_dev_test(
         common_setup,
@@ -308,7 +309,7 @@ fn test_rsa_unwrap_tampered_data() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::Rsa,
@@ -322,7 +323,7 @@ fn test_rsa_unwrap_tampered_data() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_incorrect_input_key_usage() {
     ddi_dev_test(
         common_setup,
@@ -332,7 +333,7 @@ fn test_rsa_unwrap_incorrect_input_key_usage() {
             let resp = rsa_secure_import_key(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 &TEST_RSA_2K_PRIVATE_KEY,
                 DdiKeyClass::Rsa,
                 DdiKeyUsage::EncryptDecrypt,
@@ -361,7 +362,7 @@ fn test_rsa_unwrap_incorrect_input_key_usage() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 bad_unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::Rsa,
@@ -375,7 +376,7 @@ fn test_rsa_unwrap_incorrect_input_key_usage() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_rsa_key_sizes() {
     ddi_dev_test(
         common_setup,
@@ -403,7 +404,7 @@ fn test_rsa_unwrap_rsa_key_sizes() {
                 let resp = helper_rsa_unwrap(
                     dev,
                     Some(session_id),
-                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    Some(selected_api_rev()),
                     unwrap_key_id,
                     MborByteArray::new(der, der_len).expect("failed to create byte array"),
                     DdiKeyClass::Rsa,
@@ -420,7 +421,7 @@ fn test_rsa_unwrap_rsa_key_sizes() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_rsa_key() {
     ddi_dev_test(
         common_setup,
@@ -442,7 +443,7 @@ fn test_rsa_unwrap_rsa_key() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::Rsa,
@@ -475,7 +476,7 @@ fn test_rsa_unwrap_rsa_key() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrapped_key_id,
                 MborByteArray::new(y, y_len).expect("failed to create byte array"),
                 DdiRsaOpType::Decrypt,
@@ -504,7 +505,7 @@ fn test_rsa_unwrap_rsa_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_rsa_crt_key() {
     ddi_dev_test(
         common_setup,
@@ -526,7 +527,7 @@ fn test_rsa_unwrap_rsa_crt_key() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::RsaCrt,
@@ -559,7 +560,7 @@ fn test_rsa_unwrap_rsa_crt_key() {
             let resp = helper_rsa_mod_exp(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrapped_key_id,
                 MborByteArray::new(y, y_len).expect("failed to create byte array"),
                 DdiRsaOpType::Decrypt,
@@ -588,7 +589,7 @@ fn test_rsa_unwrap_rsa_crt_key() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_rsa_unwrap_aes_key() {
     ddi_dev_test(
         common_setup,
@@ -609,7 +610,7 @@ fn test_rsa_unwrap_aes_key() {
             let resp = helper_rsa_unwrap(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrap_key_id,
                 MborByteArray::new(der, der_len).expect("failed to create byte array"),
                 DdiKeyClass::Aes,
@@ -636,7 +637,7 @@ fn test_rsa_unwrap_aes_key() {
             let enc = helper_aes_encrypt_decrypt(
                 dev,
                 Some(session_id),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 unwrapped_key_id,
                 DdiAesOp::Encrypt,
                 MborByteArray::new(msg_buf, plaintext.len())

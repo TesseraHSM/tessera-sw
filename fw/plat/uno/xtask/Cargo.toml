@@ -16,3 +16,6 @@ tsra_reggen = { workspace = true }
 tsra_systemrdl = { workspace = true }
 walkdir = { workspace = true }
 xshell = { workspace = true }
+
+[lints]
+workspace = true

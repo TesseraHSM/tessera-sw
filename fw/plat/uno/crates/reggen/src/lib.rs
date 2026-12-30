@@ -32,6 +32,7 @@ pub(crate) fn sanitize_desc(s: &str) -> String {
 /// Falls back to the original string if `rustfmt` is unavailable or fails.
 /// Uses nightly rustfmt with `imports_granularity = "Crate"` to match the
 /// project's `rustfmt.toml` settings.
+#[allow(clippy::unwrap_used)]
 pub(crate) fn run_rustfmt(code: &str) -> String {
     use std::io::Write;
     use std::process::Command;

@@ -29,6 +29,7 @@
 //! * Sender partition-owner chain rooted at SATA instead of POTA →
 //!   `InvalidArg`; the genuine POTA-rooted evidence then restores.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_chain;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_pta_chain;
@@ -163,7 +164,7 @@ fn restore_target(seed: &[u8], pota: &CaKey, backup: &PeerBackup) -> (TestCtx, u
     (ctx, session.session_id)
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_roundtrip() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -197,7 +198,7 @@ fn sd_restore_peer_backup_roundtrip() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_is_one_shot() {
     let ctx = TestCtx::new();
     let sata = CaKey::generate();
@@ -246,7 +247,7 @@ fn sd_restore_peer_backup_is_one_shot() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_without_peer_cloning() {
     let ctx = TestCtx::new();
     let sata = CaKey::generate();
@@ -278,7 +279,7 @@ fn sd_restore_peer_backup_rejects_without_peer_cloning() {
     );
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_before_finalize() {
     // A partition that has not been finalized is rejected at the lifecycle
     // gate before any evidence or crypto work.
@@ -297,7 +298,7 @@ fn sd_restore_peer_backup_rejects_before_finalize() {
     ctx.expect_fw_reject(&req, TborStatus::InvalidArg);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_sata_anchored_sender_evidence() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -324,7 +325,7 @@ fn sd_restore_peer_backup_rejects_sata_anchored_sender_evidence() {
 
 /// Rejects a misaligned masked sealing key and one without its padding
 /// entry; the decoder rejects before the OOB evidence is read.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_bad_masked_key_layout() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -374,7 +375,7 @@ where
     assert_part_state(&ctx, PART_STATE_INITIALIZED, false);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_inactive_session_id() {
     assert_peer_restore_rejected(|req| {
         assert_eq!(req.session_id, 0);
@@ -384,17 +385,17 @@ fn sd_restore_peer_backup_rejects_inactive_session_id() {
     });
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_max_session_id() {
     assert_peer_restore_rejected(|req| req.session_id = u16::MAX);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_corrupted_peer_backup() {
     assert_peer_restore_rejected(|req| req.pok_peer_backup[0] ^= 0x80);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_corrupted_peer_backup_tail() {
     assert_peer_restore_rejected(|req| {
         let last = req.pok_peer_backup.len() - 1;
@@ -402,12 +403,12 @@ fn sd_restore_peer_backup_rejects_corrupted_peer_backup_tail() {
     });
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_corrupted_previous_sd_mk_backup() {
     assert_peer_restore_rejected(|req| req.prev_sd_mk_backup[0] ^= 0x80);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_corrupted_previous_sd_mk_backup_tail() {
     assert_peer_restore_rejected(|req| {
         let last = req.prev_sd_mk_backup.len() - 1;
@@ -415,38 +416,38 @@ fn sd_restore_peer_backup_rejects_corrupted_previous_sd_mk_backup_tail() {
     });
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_corrupted_masked_sealing_key() {
     assert_peer_restore_rejected(|req| req.masked_sealing_key[0] ^= 0x80);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_zeroed_masked_sealing_key() {
     assert_peer_restore_rejected(|req| req.masked_sealing_key.fill(0));
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_missing_manufacturer_chain() {
     assert_peer_restore_rejected(|req| req.src_mfgr_cert_chain.clear());
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_missing_partition_owner_chain() {
     assert_peer_restore_rejected(|req| req.src_part_owner_cert_chain.clear());
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_zeroed_peer_backup() {
     assert_peer_restore_rejected(|req| req.pok_peer_backup.fill(0));
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_zeroed_previous_sd_mk_backup() {
     assert_peer_restore_rejected(|req| req.prev_sd_mk_backup.fill(0));
 }
 
 /// A rejected restore must not consume the one-shot initialization opportunity.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_failed_restore_then_valid_restore_succeeds() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -473,7 +474,7 @@ fn sd_restore_peer_backup_failed_restore_then_valid_restore_succeeds() {
 
 /// A well-formed SDMK backup from another independently created domain
 /// must not be silently accepted as the companion to this peer backup.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_unrelated_previous_sd_mk_backup() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -494,7 +495,7 @@ fn sd_restore_peer_backup_rejects_unrelated_previous_sd_mk_backup() {
 
 /// The device-owner chain is optional; the required manufacturer and
 /// partition-owner chains remain present.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_accepts_missing_optional_owner_chain() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -513,7 +514,7 @@ fn sd_restore_peer_backup_accepts_missing_optional_owner_chain() {
 }
 
 /// Several independent failures must leave the restore target usable.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_multiple_failures_then_success() {
     let seed = mach_seed();
     let sata = CaKey::generate();
@@ -545,7 +546,7 @@ fn sd_restore_peer_backup_multiple_failures_then_success() {
 }
 
 /// Successful restore consumes the one-shot opportunity; a replay fails.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn sd_restore_peer_backup_rejects_replay_after_success() {
     let seed = mach_seed();
     let sata = CaKey::generate();

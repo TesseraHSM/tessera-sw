@@ -257,6 +257,7 @@ fn crash_and_recover_body(ctx: &TestCtx, stage: Stage, crashed_cu: &Cell<Option<
     let resp = helper_test_action_cmd(
         ctx.dev(),
         cu.session_id,
+        ctx.dev().mbor_api_rev(),
         TestActionRequest::TriggerCrash(DdiTestActionCrashReqInfo {
             crash_type: DdiTestActionCrashType::HardFault,
             cpu_id: DdiTestActionSocCpuId::Admin,
@@ -320,19 +321,19 @@ fn crash_and_recover_body(ctx: &TestCtx, stage: Stage, crashed_cu: &Cell<Option<
 }
 
 /// Crash on an `Enabled` partition (no TBOR provisioning).
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_tbor_crash_recovery_hard_fault_admin_enabled() {
     crash_and_recover(Stage::Enabled);
 }
 
 /// Crash on an `Initializing` partition (after `PartInit`).
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_tbor_crash_recovery_hard_fault_admin_after_part_init() {
     crash_and_recover(Stage::PartInit);
 }
 
 /// Crash on an `Initialized` partition (after `PartFinal`).
-#[test]
+#[test(api_rev_at_least(1, 1), api_rev_at_most(1, 1))]
 fn test_tbor_crash_recovery_hard_fault_admin_after_part_final() {
     crash_and_recover(Stage::PartFinal);
 }

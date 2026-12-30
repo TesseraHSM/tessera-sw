@@ -29,6 +29,7 @@
 //! catches a wrong or mis-encoded encapsulation key, a length or
 //! framing error, and a decapsulation path that rejects foreign input.
 
+use test_with_tracing::test;
 use tsra_crypto::EncapsulateOp;
 use tsra_crypto::ImportableKey;
 use tsra_crypto::MlKemAlgo;
@@ -136,17 +137,17 @@ fn kem_host_encaps_device_decaps(p: &MlKemParams, rounds: usize) {
     }
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_host_encaps_device_decaps_512() {
     kem_host_encaps_device_decaps(&ML_KEM_512, 2);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_host_encaps_device_decaps_768() {
     kem_host_encaps_device_decaps(&ML_KEM_768, 2);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_host_encaps_device_decaps_1024() {
     kem_host_encaps_device_decaps(&ML_KEM_1024, 2);
 }
@@ -160,7 +161,7 @@ fn mlkem_host_encaps_device_decaps_1024() {
 /// check in `resolve_masking_key` as `UnsupportedKeyScope`.
 ///
 /// ECC is asserted alongside so the two cannot drift apart again.
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_session_scope_matches_ecc() {
     const SCOPE_SESSION: u8 = 0b001;
     let ctx = TestCtx::new();

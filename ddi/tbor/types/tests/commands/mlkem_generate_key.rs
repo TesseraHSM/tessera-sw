@@ -9,6 +9,7 @@
 //! The command is in-session: each test brings up a finalized CO
 //! session and binds the request to it, as the ECC/AES tests do.
 
+use test_with_tracing::test;
 use tsra_ddi_tbor_codec::RequestView;
 use tsra_ddi_tbor_test_harness::pqc::assert_not_truncated_at_page;
 use tsra_ddi_tbor_test_harness::pqc::MlKemParams;
@@ -89,17 +90,17 @@ fn generate_key_case(p: &MlKemParams) {
     assert_not_truncated_at_page(&resp.masked_key, p.name);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_smoke_512() {
     generate_key_case(&ML_KEM_512);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_smoke_768() {
     generate_key_case(&ML_KEM_768);
 }
 
-#[test]
+#[test(api_rev_at_least(1, 1))]
 fn mlkem_generate_key_smoke_1024() {
     generate_key_case(&ML_KEM_1024);
 }

@@ -16,7 +16,7 @@ pub fn setup(dev: &mut <DdiTest as Ddi>::Dev, ddi: &DdiTest, path: &str) -> u16 
     25
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_device_handle_session_no_session() {
     // Test for verifying that a NoSession command
     // fails if provided a session id
@@ -40,7 +40,7 @@ fn test_device_handle_session_no_session() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_device_handle_session_open_session_twice() {
     // Not applicable to the socket transport: a socket connection may hold
     // several sessions, so the one-session-per-handle limit doesn't apply.
@@ -63,7 +63,7 @@ fn test_device_handle_session_open_session_twice() {
             let resp = helper_open_session(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -74,8 +74,7 @@ fn test_device_handle_session_open_session_twice() {
             assert!(resp.hdr.sess_id.is_some());
             assert_eq!(resp.hdr.op, DdiOp::OpenSession);
             assert_eq!(resp.hdr.status, DdiStatus::Success);
-            assert_eq!(resp.hdr.rev.unwrap().major, 1);
-            assert_eq!(resp.hdr.rev.unwrap().minor, 0);
+            assert_eq!(resp.hdr.rev, Some(selected_api_rev()));
 
             // now try to open another session on the same device handle
             let (encrypted_credential, pub_key) = encrypt_userid_pin_for_open_session(
@@ -88,7 +87,7 @@ fn test_device_handle_session_open_session_twice() {
             let resp = helper_open_session(
                 dev,
                 None,
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 encrypted_credential,
                 pub_key,
             );
@@ -101,7 +100,7 @@ fn test_device_handle_session_open_session_twice() {
     );
 }
 
-#[test]
+#[test(api_rev_at_most(1, 1))]
 fn test_socket_sessions_are_owned_by_connection() {
     // Only applicable to the socket transport: hardware limits each device
     // handle to one session.
@@ -119,16 +118,10 @@ fn test_socket_sessions_are_owned_by_connection() {
                 TEST_SESSION_SEED,
             );
             sessions.push(
-                helper_open_session(
-                    dev,
-                    None,
-                    Some(DdiApiRev { major: 1, minor: 0 }),
-                    credential,
-                    public_key,
-                )
-                .expect("open another session on the same connection")
-                .data
-                .sess_id,
+                helper_open_session(dev, None, Some(selected_api_rev()), credential, public_key)
+                    .expect("open another session on the same connection")
+                    .data
+                    .sess_id,
             );
         }
         assert_ne!(sessions[0], sessions[1]);
@@ -139,7 +132,7 @@ fn test_socket_sessions_are_owned_by_connection() {
             let error = helper_aes_generate(
                 &foreign,
                 Some(session),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 props,
             )
@@ -151,17 +144,13 @@ fn test_socket_sessions_are_owned_by_connection() {
             helper_aes_generate(
                 &owner,
                 Some(session),
-                Some(DdiApiRev { major: 1, minor: 0 }),
+                Some(selected_api_rev()),
                 DdiAesKeySize::Aes128,
                 props,
             )
             .expect("the owner's clone can use this session");
-            helper_close_session(
-                &owner,
-                Some(session),
-                Some(DdiApiRev { major: 1, minor: 0 }),
-            )
-            .expect("close only this session");
+            helper_close_session(&owner, Some(session), Some(selected_api_rev()))
+                .expect("close only this session");
         }
     });
 }

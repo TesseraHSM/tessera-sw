@@ -770,6 +770,12 @@ and `EcdhDerive` do.
 | Masked key is not an ML-DSA key → `InvalidKeyType` | ✅ | `mldsa_sign::mldsa_sign_wrong_key_class_rejected` | Supplies a valid masked ML-KEM-512 key, which also lacks `sign` |
 | Masked key is not an ML-KEM key → `InvalidKeyType` | ✅ | `mlkem_decapsulate::mlkem_decapsulate_wrong_key_class_rejected` | Supplies a valid masked ML-DSA-44 key, which also lacks `derive` |
 
+## `MlKemEncapsulate` encapsulation-key validation
+
+| Requirement | Status | Test | Notes |
+|---|---|---|---|
+| Accept canonical keys; reject a correctly sized key with a coefficient ≥ 3329 with `InvalidArg` | ✅ 🔁 | `mlkem_encapsulate::mlkem_encapsulate_nist_key_checks` | NIST ACVP `encapsulationKeyCheck` pass/fail cases for ML-KEM-512/768/1024, sent as raw TBOR key bytes |
+
 ## `RsaEncryptDecrypt` (opcode in-session)
 
 The command uses a masked RSA private key and mandatory OAEP or PKCS#1 v1.5
