@@ -193,6 +193,10 @@ pub const TEST_CAP_TSRA_TEST_HOOKS: u32 = 1 << 0;
 /// `GetPrivKey`, `RawKeyImport` and `GetRng`.
 pub const TEST_CAP_FIPS_VALIDATION_HOOKS: u32 = 1 << 1;
 
+/// Firmware built with CDMA key-vault ECC test hooks: `TriggerEccError`
+/// `CdmaSingleBit` and `CdmaEccErrIntrCount` (bulk-crypto images only).
+pub const TEST_CAP_CDMA_ECC_TEST_HOOKS: u32 = 1 << 2;
+
 /// Query the test capabilities of the firmware on `dev`, on the open session
 /// `session_id`, with the [`DdiTestAction::TestCapabilities`] action. Returns
 /// the `TEST_CAP_*` bitmap that firmware built with either hook feature

@@ -4,10 +4,13 @@
 //
 // Base address: 0xB020_0000
 //
-// Only the CP_ID register is modeled here. It is the first register the
-// dual-core boot trampoline reads to discover which core it is running on.
-// The hardware returns a value that depends on the initiator of the read:
-// HSP = 1, CP0 (Admin) = 2, CP1 (HSM) = 3.
+// CP_ID is the first register the dual-core boot trampoline reads to
+// discover which core it is running on. The hardware returns a value that
+// depends on the initiator of the read: HSP = 1, CP0 (Admin) = 2,
+// CP1 (HSM) = 3.
+//
+// TCM registers support CP1's cross-core CP0 DTCM monitoring, its own ITCM
+// error handling, and test-hook TCM ECC error injection.
 
 reg cp_id_t {
     name = "CP Identification Register";
@@ -20,13 +23,59 @@ reg cp_id_t {
     } INITIATOR_ID[5:0] = 0x0;
 };
 
+reg tcm_ecc_control_t {
+    desc = "TCM ECC controls. In each field, bit 0 enables the correctable
+            error threshold interrupt, bit 1 the double-bit interrupt,
+            bit 2 corrected-data writeback, and bit 3 the single-bit interrupt.";
+
+    field {} ITCM_ERR_EN[3:0] = 0x0;
+    field {} D0TCM_ERR_EN[11:8] = 0x0;
+    field {} D1TCM_ERR_EN[19:16] = 0x0;
+};
+
+reg tcm_error_status_t {
+    desc = "TCM error status. Each field has a single-bit flag at bit 0
+            and a double-bit flag at bit 1. Write one to clear a flag.";
+
+    field {} ITCM_ERR[1:0] = 0x0;
+    field {} D0TCM_ERR[9:8] = 0x0;
+    field {} D1TCM_ERR[17:16] = 0x0;
+};
+
+reg tcm_error_injection_t {
+    desc = "TCM ECC error injection. Each ERRINJ field is a mask of ECC bits
+            to flip (1 = flip the corresponding ECC bit); with two bits set, a
+            word written to that TCM is stored with a double-bit error. The
+            ITCM is shared and controlled through CP0's ERRINJ_ITCM; CP1's
+            ERRINJ_ITCM is unused.";
+
+    field { desc = "Inject AXIM parity errors (even parity)."; } PARITYERRINJ_AXIM[0:0] = 0x0;
+    field { desc = "Inject AHBS parity errors (even parity)."; } PARITYERRINJ_AHBS[1:1] = 0x0;
+    field { desc = "ITCM ECC bits to flip."; } ERRINJ_ITCM[15:8] = 0x0;
+    field { desc = "D0TCM ECC bits to flip."; } ERRINJ_D0TCM[22:16] = 0x0;
+    field { desc = "D1TCM ECC bits to flip."; } ERRINJ_D1TCM[30:24] = 0x0;
+};
+
+reg itcm_uncorrectable_count_t {
+    desc = "ITCM double-bit error count. Clear by writing zero after ITCM
+            has been initialized with correct ECC.";
+
+    field {} ERROR_COUNT[15:0] = 0x0;
+};
+
 addrmap dual_cp_m7 {
     name = "DualCpM7";
-    desc = "Dual Cortex-M7 control block. Exposes CP_ID for boot-time
-             core identification by the dual-core trampoline.";
+    desc = "Dual Cortex-M7 control block. Provides boot-time core
+            identification and TCM ECC error controls.";
 
     default hw = na;
     default sw = rw;
 
     cp_id_t CP_ID @ 0x00;
+    tcm_error_injection_t CP0_CTL_ERRINJ @ 0x11C;
+    tcm_ecc_control_t CP0_CTL_ECC @ 0x120;
+    tcm_error_injection_t CP1_CTL_ERRINJ @ 0x21C;
+    tcm_ecc_control_t CP1_CTL_ECC @ 0x220;
+    tcm_error_status_t CP1_STS_TCM_ERR @ 0x224;
+    itcm_uncorrectable_count_t CP1_CTL_ITCM_UNCORRECTABLE @ 0x22C;
 };

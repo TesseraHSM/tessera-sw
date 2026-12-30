@@ -4,16 +4,70 @@
 
 //! Register definitions for dual_cp_m7.
 //!
-//! 'Dual Cortex-M7 control block. Exposes CP_ID for boot-time core identification by the dual-core trampoline.'
+//! 'Dual Cortex-M7 control block. Provides boot-time core identification and TCM ECC error controls.'
 
 pub const DUAL_CP_M7_BASE: u32 = 0xB0200000;
 pub const CP_ID_OFFSET: u32 = 0x00;
+pub const CP0_CTL_ERRINJ_OFFSET: u32 = 0x11C;
+pub const CP0_CTL_ECC_OFFSET: u32 = 0x120;
+pub const CP1_CTL_ERRINJ_OFFSET: u32 = 0x21C;
+pub const CP1_CTL_ECC_OFFSET: u32 = 0x220;
+pub const CP1_STS_TCM_ERR_OFFSET: u32 = 0x224;
+pub const CP1_CTL_ITCM_UNCORRECTABLE_OFFSET: u32 = 0x22C;
 
 tock_registers::register_bitfields! [u32,
     /// 'Identifies the core (initiator) that issued the read. The value returned depends on the read initiator: HSP = 1, CP0 (Admin) = 2, CP1 (HSM) = 3.'
     pub CP_ID [
         /// 'Initiator ID of the core that performed the read.'
         INITIATOR_ID OFFSET(0) NUMBITS(6) [],
+    ],
+    /// 'TCM ECC error injection. Each ERRINJ field is a mask of ECC bits to flip (1 = flip the corresponding ECC bit); with two bits set, a word written to that TCM is stored with a double-bit error. The ITCM is shared and controlled through CP0's ERRINJ_ITCM; CP1's ERRINJ_ITCM is unused.'
+    pub CP0_CTL_ERRINJ [
+        /// 'Inject AXIM parity errors (even parity).'
+        PARITYERRINJ_AXIM OFFSET(0) NUMBITS(1) [],
+        /// 'Inject AHBS parity errors (even parity).'
+        PARITYERRINJ_AHBS OFFSET(1) NUMBITS(1) [],
+        /// 'ITCM ECC bits to flip.'
+        ERRINJ_ITCM OFFSET(8) NUMBITS(8) [],
+        /// 'D0TCM ECC bits to flip.'
+        ERRINJ_D0TCM OFFSET(16) NUMBITS(7) [],
+        /// 'D1TCM ECC bits to flip.'
+        ERRINJ_D1TCM OFFSET(24) NUMBITS(7) [],
+    ],
+    /// 'TCM ECC controls. In each field, bit 0 enables the correctable error threshold interrupt, bit 1 the double-bit interrupt, bit 2 corrected-data writeback, and bit 3 the single-bit interrupt.'
+    pub CP0_CTL_ECC [
+        ITCM_ERR_EN OFFSET(0) NUMBITS(4) [],
+        D0TCM_ERR_EN OFFSET(8) NUMBITS(4) [],
+        D1TCM_ERR_EN OFFSET(16) NUMBITS(4) [],
+    ],
+    /// 'TCM ECC error injection. Each ERRINJ field is a mask of ECC bits to flip (1 = flip the corresponding ECC bit); with two bits set, a word written to that TCM is stored with a double-bit error. The ITCM is shared and controlled through CP0's ERRINJ_ITCM; CP1's ERRINJ_ITCM is unused.'
+    pub CP1_CTL_ERRINJ [
+        /// 'Inject AXIM parity errors (even parity).'
+        PARITYERRINJ_AXIM OFFSET(0) NUMBITS(1) [],
+        /// 'Inject AHBS parity errors (even parity).'
+        PARITYERRINJ_AHBS OFFSET(1) NUMBITS(1) [],
+        /// 'ITCM ECC bits to flip.'
+        ERRINJ_ITCM OFFSET(8) NUMBITS(8) [],
+        /// 'D0TCM ECC bits to flip.'
+        ERRINJ_D0TCM OFFSET(16) NUMBITS(7) [],
+        /// 'D1TCM ECC bits to flip.'
+        ERRINJ_D1TCM OFFSET(24) NUMBITS(7) [],
+    ],
+    /// 'TCM ECC controls. In each field, bit 0 enables the correctable error threshold interrupt, bit 1 the double-bit interrupt, bit 2 corrected-data writeback, and bit 3 the single-bit interrupt.'
+    pub CP1_CTL_ECC [
+        ITCM_ERR_EN OFFSET(0) NUMBITS(4) [],
+        D0TCM_ERR_EN OFFSET(8) NUMBITS(4) [],
+        D1TCM_ERR_EN OFFSET(16) NUMBITS(4) [],
+    ],
+    /// 'TCM error status. Each field has a single-bit flag at bit 0 and a double-bit flag at bit 1. Write one to clear a flag.'
+    pub CP1_STS_TCM_ERR [
+        ITCM_ERR OFFSET(0) NUMBITS(2) [],
+        D0TCM_ERR OFFSET(8) NUMBITS(2) [],
+        D1TCM_ERR OFFSET(16) NUMBITS(2) [],
+    ],
+    /// 'ITCM double-bit error count. Clear by writing zero after ITCM has been initialized with correct ECC.'
+    pub CP1_CTL_ITCM_UNCORRECTABLE [
+        ERROR_COUNT OFFSET(0) NUMBITS(16) [],
     ]
 ];
 
@@ -22,7 +76,16 @@ pub mod regs {
     tock_registers::register_structs! {
         pub DualCpM7Regs {
             (0x0 => pub cp_id: crate::RO<u32, super::CP_ID::Register>),
-            (0x4 => @END),
+            (0x4 => _reserved0),
+            (0x11c => pub cp0_ctl_errinj: crate::RW<u32, super::CP0_CTL_ERRINJ::Register>),
+            (0x120 => pub cp0_ctl_ecc: crate::RW<u32, super::CP0_CTL_ECC::Register>),
+            (0x124 => _reserved1),
+            (0x21c => pub cp1_ctl_errinj: crate::RW<u32, super::CP1_CTL_ERRINJ::Register>),
+            (0x220 => pub cp1_ctl_ecc: crate::RW<u32, super::CP1_CTL_ECC::Register>),
+            (0x224 => pub cp1_sts_tcm_err: crate::RW<u32, super::CP1_STS_TCM_ERR::Register>),
+            (0x228 => _reserved2),
+            (0x22c => pub cp1_ctl_itcm_uncorrectable: crate::RW<u32, super::CP1_CTL_ITCM_UNCORRECTABLE::Register>),
+            (0x230 => @END),
         }
     }
 }

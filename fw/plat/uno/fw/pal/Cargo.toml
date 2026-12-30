@@ -85,7 +85,12 @@ fips_validation_hooks = [
   "dep:tsra_fw_ddi_mbor_types",
   "tsra_fw_uno_drivers_rng/fips_validation_hooks",
 ]
-tsra_test_hooks = []
+tsra_test_hooks = ["tsra_fw_uno_drivers_gdma/test_hooks"]
+# CDMA key-vault ECC test hooks (`CdmaSingleBit` injection and the
+# `CdmaEccErrIntrCount` query). Active only together with `bulk_crypto`,
+# whose fast-path firmware owns the CDMA; otherwise the CDMA types stay
+# unsupported.
+tsra_test_hooks_cdma_ecc_err = ["tsra_test_hooks"]
 
 # Build for the C bulk-crypto fastpath firmware (manticore `fp/qmgr`)
 # instead of the Rust PQC fastpath firmware (`fw/plat/uno/pqc`). The

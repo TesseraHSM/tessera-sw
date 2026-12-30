@@ -12,12 +12,22 @@ pub const HSM_TO_FP_IPC_TX_PI_OFFSET: u32 = 0x3BD4;
 pub const HSM_TO_FP_IPC_TX_CI_OFFSET: u32 = 0x3BD8;
 pub const HSM_TO_FP_IPC_RX_PI_OFFSET: u32 = 0x3BDC;
 pub const HSM_TO_FP_IPC_RX_CI_OFFSET: u32 = 0x3BE0;
+pub const FP_TO_HSM_IPC_RX_PI_OFFSET: u32 = 0x4204;
+pub const FP_TO_HSM_IPC_RX_CI_OFFSET: u32 = 0x4208;
+pub const FP_TO_HSM_IPC_TX_PI_OFFSET: u32 = 0x440C;
+pub const FP_TO_HSM_IPC_TX_CI_OFFSET: u32 = 0x4410;
 pub const HSM_TO_FP_IPC_TX_RING_OFFSET: u32 = 0x980;
 pub const HSM_TO_FP_IPC_TX_RING_COUNT: u32 = 16;
 pub const HSM_TO_FP_IPC_TX_RING_STRIDE: u32 = 0x40;
 pub const HSM_TO_FP_IPC_RX_RING_OFFSET: u32 = 0xD80;
 pub const HSM_TO_FP_IPC_RX_RING_COUNT: u32 = 16;
 pub const HSM_TO_FP_IPC_RX_RING_STRIDE: u32 = 0x40;
+pub const FP_TO_HSM_IPC_RX_RING_OFFSET: u32 = 0x4004;
+pub const FP_TO_HSM_IPC_RX_RING_COUNT: u32 = 8;
+pub const FP_TO_HSM_IPC_RX_RING_STRIDE: u32 = 0x40;
+pub const FP_TO_HSM_IPC_TX_RING_OFFSET: u32 = 0x420C;
+pub const FP_TO_HSM_IPC_TX_RING_COUNT: u32 = 8;
+pub const FP_TO_HSM_IPC_TX_RING_STRIDE: u32 = 0x40;
 
 tock_registers::register_bitfields! [u32,
     /// 'SoC reset reason published by the boot processor (SP) before releasing the CP cores. 0 = POR, 1 = warm reset, 2 = fw-update warm reset. Read-only from the CP; the HSM reads it at boot to gate destructive partition-store init (recovery boot).'
@@ -38,6 +48,22 @@ tock_registers::register_bitfields! [u32,
     ],
     /// 'Producer or consumer index for a PSRAM IPC ring.'
     pub HSM_TO_FP_IPC_RX_CI [
+        VAL OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'Producer or consumer index for a PSRAM IPC ring.'
+    pub FP_TO_HSM_IPC_RX_PI [
+        VAL OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'Producer or consumer index for a PSRAM IPC ring.'
+    pub FP_TO_HSM_IPC_RX_CI [
+        VAL OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'Producer or consumer index for a PSRAM IPC ring.'
+    pub FP_TO_HSM_IPC_TX_PI [
+        VAL OFFSET(0) NUMBITS(32) [],
+    ],
+    /// 'Producer or consumer index for a PSRAM IPC ring.'
+    pub FP_TO_HSM_IPC_TX_CI [
         VAL OFFSET(0) NUMBITS(32) [],
     ]
 ];
@@ -77,7 +103,14 @@ pub mod regs {
             (0x3bd8 => pub hsm_to_fp_ipc_tx_ci: crate::RW<u32, super::HSM_TO_FP_IPC_TX_CI::Register>),
             (0x3bdc => pub hsm_to_fp_ipc_rx_pi: crate::RW<u32, super::HSM_TO_FP_IPC_RX_PI::Register>),
             (0x3be0 => pub hsm_to_fp_ipc_rx_ci: crate::RW<u32, super::HSM_TO_FP_IPC_RX_CI::Register>),
-            (0x3be4 => @END),
+            (0x3be4 => _reserved3),
+            (0x4004 => pub fp_to_hsm_ipc_rx_ring: [super::PsramIpcMessage; 8]),
+            (0x4204 => pub fp_to_hsm_ipc_rx_pi: crate::RW<u32, super::FP_TO_HSM_IPC_RX_PI::Register>),
+            (0x4208 => pub fp_to_hsm_ipc_rx_ci: crate::RW<u32, super::FP_TO_HSM_IPC_RX_CI::Register>),
+            (0x420c => pub fp_to_hsm_ipc_tx_ring: [super::PsramIpcMessage; 8]),
+            (0x440c => pub fp_to_hsm_ipc_tx_pi: crate::RW<u32, super::FP_TO_HSM_IPC_TX_PI::Register>),
+            (0x4410 => pub fp_to_hsm_ipc_tx_ci: crate::RW<u32, super::FP_TO_HSM_IPC_TX_CI::Register>),
+            (0x4414 => @END),
         }
     }
 }

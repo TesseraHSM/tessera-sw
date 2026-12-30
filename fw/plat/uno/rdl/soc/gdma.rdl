@@ -14,6 +14,7 @@
 //   sq.channel[4]         @ 0x040  stride 0x20
 //   cq.channel[4]         @ 0x100  stride 0x20
 //   irq_enable            @ 0x484
+//   ds_err_en / dp_err_ctl / err_inj @ 0x490 / 0x4A4 / 0x4DC (test hooks)
 //
 // SQ entry = 64 bytes, CQ entry = 16 bytes (unchanged).
 // Depth is raw 13-bit value (max 4096). Head/Tail are 12-bit.
@@ -172,6 +173,40 @@ reg gdma_irq_enable_t {
     field {} IRQ_EN[31:0] = 0x0;
 };
 
+// ── Error injection (test hooks only) ──
+// Admin owns GDMA error reporting (cause, interrupt enables and recovery);
+// the HSM only arms these controls to inject an error.
+
+reg gdma_ds_err_en_t {
+    desc = "Data-structure error check enable. Read-modify-write: Admin
+            programs the other bits.";
+
+    field {} RSVD_0[7:0] = 0x0;
+    field { desc = "Flag an SQ entry whose source and destination lengths
+                    differ."; } LEN_MISMATCH_EN[8:8] = 0x0;
+    field {} RSVD_1[31:9] = 0x0;
+};
+
+reg gdma_dp_err_ctl_t {
+    desc = "Data-path error control. Read-modify-write: Admin programs the
+            other bits.";
+
+    field {} RSVD_0[1:0] = 0x0;
+    field { desc = "Delivery Queue read AXI slave error enable."; } DQ_AXIS_ERR_R_EN[2:2] = 0x0;
+    field { desc = "Completion Queue write AXI slave error enable."; } CQ_AXIS_ERR_W_EN[3:3] = 0x0;
+    field {} RSVD_1[31:4] = 0x0;
+};
+
+reg gdma_err_inj_t {
+    desc = "Data-path error injection.";
+
+    field {} RSVD_0[10:0] = 0x0;
+    field { desc = "Force BRESP bit 1 on AXI writes (data-access error)."; } FRC_DP_AXIS_ERR_W[11:11] = 0x0;
+    field { desc = "Force RRESP bit 1 on AXI reads."; } FRC_DP_AXIS_ERR_R[12:12] = 0x0;
+    field { desc = "Poison the parity of data/completion AXI writes."; } FRC_DP_PERR_W[13:13] = 0x0;
+    field {} RSVD_1[31:14] = 0x0;
+};
+
 // ── Top-level Address Map (single bank) ──
 
 addrmap gdma {
@@ -198,4 +233,9 @@ addrmap gdma {
 
     // Common interrupt enable
     gdma_irq_enable_t  IRQ_ENABLE   @ 0x484;
+
+    // Error injection controls (test hooks only)
+    gdma_ds_err_en_t   DS_ERR_EN    @ 0x490;
+    gdma_dp_err_ctl_t  DP_ERR_CTL   @ 0x4A4;
+    gdma_err_inj_t     ERR_INJ      @ 0x4DC;
 };

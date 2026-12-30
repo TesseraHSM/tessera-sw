@@ -260,7 +260,6 @@ impl<const DEPTH: usize, const TAGS: usize> GdmaDriver<DEPTH, TAGS> {
         if src_ifc.is_invalid_host() || dst_ifc.is_invalid_host() {
             return Err(GdmaError::INVALID_HOST_IFC);
         }
-
         self.state.with(|s| {
             if s.tag_free == 0 {
                 return Err(GdmaError::NO_FREE_TAGS);
@@ -285,6 +284,11 @@ impl<const DEPTH: usize, const TAGS: usize> GdmaDriver<DEPTH, TAGS> {
                     }
                 }
             }
+
+            // After validation and the capacity checks, so the one-shot
+            // injection is consumed only by an entry that reaches the hardware.
+            #[cfg(feature = "test_hooks")]
+            let dst_len = crate::test_hooks::sq_dst_len(dst_len, dst_ifc);
 
             let slot = (s.sq_tail & Self::MASK) as usize;
             // SAFETY: The masked producer index selects an unused entry in the configured SQ ring.

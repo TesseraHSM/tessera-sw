@@ -29,6 +29,10 @@
 //! - [`test_action`] — the `TestAction` (`DdiOp` 2004) handler.
 //! - [`test_capabilities`] — the `TestCapabilities` action: which hook
 //!   features this image has.
+//! - [`trigger_crash`] / [`trigger_ecc_error`] — crash and TCM ECC error
+//!   injection actions; neither completes on success.
+//! - [`trigger_gdma_error`] — GDMA error injection action; the reply's own
+//!   GDMA transfer hits the error.
 //! - [`get_priv_key`] / [`raw_key_import`] — FIPS-validation action handlers.
 //! - [`get_rng`] — the `GetRng` FIPS-validation action handler.
 //!
@@ -64,6 +68,8 @@ use core::pin::Pin;
 use core::task::Context;
 use core::task::Poll;
 
+#[cfg(all(feature = "bulk_crypto", feature = "tsra_test_hooks_cdma_ecc_err"))]
+mod cdma_ecc;
 #[cfg(feature = "tsra_test_hooks")]
 mod clear_user_credentials;
 #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
@@ -82,6 +88,10 @@ mod test_action;
 mod test_capabilities;
 #[cfg(feature = "tsra_test_hooks")]
 mod trigger_crash;
+#[cfg(feature = "tsra_test_hooks")]
+mod trigger_ecc_error;
+#[cfg(feature = "tsra_test_hooks")]
+mod trigger_gdma_error;
 
 #[cfg(any(feature = "tsra_test_hooks", feature = "fips_validation_hooks"))]
 use common::ReqHdr;

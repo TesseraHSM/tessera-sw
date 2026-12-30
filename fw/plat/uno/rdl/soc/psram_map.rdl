@@ -113,4 +113,15 @@ addrmap psram {
     psram_ipc_index_t   HSM_TO_FP_IPC_TX_CI       @ 0x3BD8;
     psram_ipc_index_t   HSM_TO_FP_IPC_RX_PI       @ 0x3BDC;
     psram_ipc_index_t   HSM_TO_FP_IPC_RX_CI       @ 0x3BE0;
+
+    // ─── FP→HSM IPC (depth = 8, msg_len = 16 DWORDs = 64 B) ───
+    // FP2 is the requestor (key-vault ECC correction, bulk_crypto only).
+    // From HSM's perspective: RX = FP writes / HSM reads,
+    //                         TX = HSM writes / FP reads.
+    psram_ipc_message_t FP_TO_HSM_IPC_RX_RING[8]  @ 0x4004 += 0x40;
+    psram_ipc_index_t   FP_TO_HSM_IPC_RX_PI       @ 0x4204;
+    psram_ipc_index_t   FP_TO_HSM_IPC_RX_CI       @ 0x4208;
+    psram_ipc_message_t FP_TO_HSM_IPC_TX_RING[8]  @ 0x420C += 0x40;
+    psram_ipc_index_t   FP_TO_HSM_IPC_TX_PI       @ 0x440C;
+    psram_ipc_index_t   FP_TO_HSM_IPC_TX_CI       @ 0x4410;
 };

@@ -151,6 +151,14 @@ use tsra_fw_uno_reg_soc::io_gsram::ISQ_OFFSET;
 use tsra_fw_uno_reg_soc::io_gsram::OCQ_OFFSET;
 use tsra_fw_uno_reg_soc::io_gsram::OCQ_TAIL_SHADOW_OFFSET;
 use tsra_fw_uno_reg_soc::io_gsram::OSQ_OFFSET;
+use tsra_fw_uno_reg_soc::psram::FP_TO_HSM_IPC_RX_CI_OFFSET;
+use tsra_fw_uno_reg_soc::psram::FP_TO_HSM_IPC_RX_PI_OFFSET;
+use tsra_fw_uno_reg_soc::psram::FP_TO_HSM_IPC_RX_RING_COUNT;
+use tsra_fw_uno_reg_soc::psram::FP_TO_HSM_IPC_RX_RING_OFFSET;
+use tsra_fw_uno_reg_soc::psram::FP_TO_HSM_IPC_RX_RING_STRIDE;
+use tsra_fw_uno_reg_soc::psram::FP_TO_HSM_IPC_TX_CI_OFFSET;
+use tsra_fw_uno_reg_soc::psram::FP_TO_HSM_IPC_TX_PI_OFFSET;
+use tsra_fw_uno_reg_soc::psram::FP_TO_HSM_IPC_TX_RING_OFFSET;
 use tsra_fw_uno_reg_soc::psram::HSM_TO_FP_IPC_RX_CI_OFFSET;
 use tsra_fw_uno_reg_soc::psram::HSM_TO_FP_IPC_RX_PI_OFFSET;
 use tsra_fw_uno_reg_soc::psram::HSM_TO_FP_IPC_RX_RING_OFFSET;
@@ -240,7 +248,7 @@ const _: () = assert!(
 );
 
 /// Number of IPC pairs configured for the firmware.
-const IPC_PAIRS: usize = 4;
+const IPC_PAIRS: usize = 5;
 
 /// IPC channel identifiers.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -257,6 +265,10 @@ pub enum IpcChannel {
     FpMessage = 2,
     /// HSM → Admin requests (HSM is the requestor, Admin the responder).
     AdminRequest = 3,
+    /// FP → HSM requests over the PSRAM rings (FP2 is the requestor):
+    /// CDMA key-vault ECC correction. Only the bulk-crypto fast-path
+    /// firmware (`bulk_crypto`) sends them; the PQC build never enables it.
+    FpRequest = 4,
 }
 
 // ── NVIC wake dispatch ─────────────────────────────────────────
@@ -713,6 +725,23 @@ impl Default for UnoHsmPal {
                     depth: IPC_HSM_ADMIN_RX_RING_COUNT as u16,
                     msg_len: (IPC_HSM_ADMIN_RX_RING_STRIDE / 4) as u16,
                 },
+                // Pair 4: recv requests from FP2 (desc 10 in, 11 out) over
+                // the PSRAM FP→HSM IPC rings, as the reference
+                // `fp_to_hsm_ipc_channel_config`. Enabled only with
+                // `bulk_crypto`: the PQC firmware uses that PSRAM differently.
+                IpcPairConfig {
+                    kind: IpcPairKind::RecvMessage,
+                    inbound_desc: 10,
+                    outbound_desc: 11,
+                    tx_ring_base: PSRAM_BASE + FP_TO_HSM_IPC_TX_RING_OFFSET,
+                    tx_pi: PSRAM_BASE + FP_TO_HSM_IPC_TX_PI_OFFSET,
+                    tx_ci: PSRAM_BASE + FP_TO_HSM_IPC_TX_CI_OFFSET,
+                    rx_ring_base: PSRAM_BASE + FP_TO_HSM_IPC_RX_RING_OFFSET,
+                    rx_pi: PSRAM_BASE + FP_TO_HSM_IPC_RX_PI_OFFSET,
+                    rx_ci: PSRAM_BASE + FP_TO_HSM_IPC_RX_CI_OFFSET,
+                    depth: FP_TO_HSM_IPC_RX_RING_COUNT as u16,
+                    msg_len: (FP_TO_HSM_IPC_RX_RING_STRIDE / 4) as u16,
+                },
             ],
         };
 
@@ -917,6 +946,19 @@ impl UnoHsmPal {
         }
     }
 
+    /// Wait for one FP → HSM request, handle it and reply (`bulk_crypto`).
+    ///
+    /// The only request is the CDMA key-vault ECC correction; see
+    /// [`crate::cdma_ecc`]. Driven by its own task so a request is answered
+    /// while the Admin IPC loop is busy.
+    #[cfg(feature = "bulk_crypto")]
+    pub async fn poll_fp_requests(&self) {
+        let mut msg = [0u32; 16];
+        self.ipc.recv(IpcChannel::FpRequest as u8, &mut msg).await;
+        crate::cdma_ecc::handle_request(&mut msg);
+        self.ipc.reply(IpcChannel::FpRequest as u8, &msg);
+    }
+
     /// Refresh the core liveliness indicator polled by the SP.
     ///
     /// SP polls CORE_RUN_STATUS and zeroes it each cycle; if it reads zero
@@ -1006,6 +1048,10 @@ impl UnoHsmPal {
             self.bulk_fp2_oic.init();
         }
         self.gdma.init();
+        // Admin writes its own TCM ECC enables with whole-register writes
+        // before it sends `Start`, so enable ours here, after that, with a
+        // read-modify-write that keeps Admin's bits.
+        tsra_fw_uno_fault::init_tcm_error_handling();
         self.boot_phase.set(BootPhase::Running);
         boot_status::set(BootStatus::Run);
 
@@ -1612,6 +1658,17 @@ impl HsmPal for UnoHsmPal {
                 ((PSRAM_BASE + HSM_TO_FP_IPC_TX_CI_OFFSET) as *mut u32).write_volatile(0);
                 ((PSRAM_BASE + HSM_TO_FP_IPC_RX_PI_OFFSET) as *mut u32).write_volatile(0);
                 ((PSRAM_BASE + HSM_TO_FP_IPC_RX_CI_OFFSET) as *mut u32).write_volatile(0);
+            }
+            self.ipc.enable(IpcChannel::FpRequest as u8);
+            // Likewise for the FP→HSM ring indices; the reference zeroes all
+            // four for the FP channels too.
+            // SAFETY: these are the fixed FP→HSM PSRAM index words; writing 0
+            // is the documented reset value and no aliasing borrow exists.
+            unsafe {
+                ((PSRAM_BASE + FP_TO_HSM_IPC_RX_PI_OFFSET) as *mut u32).write_volatile(0);
+                ((PSRAM_BASE + FP_TO_HSM_IPC_RX_CI_OFFSET) as *mut u32).write_volatile(0);
+                ((PSRAM_BASE + FP_TO_HSM_IPC_TX_PI_OFFSET) as *mut u32).write_volatile(0);
+                ((PSRAM_BASE + FP_TO_HSM_IPC_TX_CI_OFFSET) as *mut u32).write_volatile(0);
             }
         }
 

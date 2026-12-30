@@ -26,7 +26,7 @@ fault-stackdump = []
 
 [dependencies]
 cortex-m.workspace = true
-cortex-m-rt.workspace = true
+cortex-m-rt = { features = ["device"], workspace = true }
 tock-registers.workspace = true
 tsra_fw_hsm_core_tracing.workspace = true
 tsra_fw_static_ref.workspace = true

@@ -152,6 +152,10 @@ pub enum IpcMessageOpCode {
     #[default]
     StateChange = 0x0,
 
+    /// FP → HSM: correctable key-vault ECC errors exceeded the FP's
+    /// threshold; reload the key vault.
+    CdmaEccErr = 0x1,
+
     /// Create / delete submission queue.
     CreateDeleteSq = 0x3,
 
@@ -193,6 +197,7 @@ impl TryFrom<u8> for IpcMessageOpCode {
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         Ok(match value {
             0x00 => Self::StateChange,
+            0x01 => Self::CdmaEccErr,
             0x03 => Self::CreateDeleteSq,
             0x05 => Self::PfnEnableDisable,
             0x06 => Self::CdmaIo,
