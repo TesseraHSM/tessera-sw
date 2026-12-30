@@ -164,6 +164,12 @@ canonical SPKI equals the anchor thumbprint. The certificate parser
 uncompressed points, so firmware rebuilds and hashes the canonical SPKI
 directly.
 
+The leaf must be an end-entity certificate. A CA certificate
+(BasicConstraints `cA=true`) in the leaf position is rejected with
+`X509NotEndEntity`, so an anchor certificate cannot also serve as the leaf,
+for example as the DARC TMK export recipient. The `FinalizePart` PTA chain
+is the exception: its terminal PTA certificate must be a CA.
+
 ## Persistence and binding
 
 - The partition still stores only the 48-byte SHA-384 policy digest. The

@@ -14,7 +14,8 @@
 //! 1. **Signature** — verify `tbs_raw` with the appropriate key.
 //! 2. **Name chain** — `curr.issuer == prev.subject` (byte compare).
 //! 3. **AKID↔SKID** — if both present.
-//! 4. **BasicConstraints** — `cA=true` required for non-leaf certs.
+//! 4. **BasicConstraints** — `cA=true` required for non-leaf certs; the
+//!    leaf of an end-entity chain must not assert `cA=true`.
 //! 5. **KeyUsage** — `keyCertSign` required for CA certs, with
 //!    algorithm-specific restrictions on EC, RSA-PSS and ML-DSA keys.
 //! 6. **Critical extensions** — reject unrecognized (checked in parser).
@@ -100,6 +101,8 @@ pub struct ChainValidator {
     /// (it will go on to sign a further, out-of-chain leaf), so the
     /// CA-only constraints — `cA == true`, `keyCertSign`, and the
     /// remaining `pathLenConstraint` budget — are enforced on it too.
+    /// When `false`, the terminal certificate is an end entity and must
+    /// not be a CA.
     terminal_is_issuing_ca: bool,
 }
 
@@ -109,6 +112,11 @@ impl ChainValidator {
     /// `max_path_len` is initialized to `chain_len` so it never
     /// constrains validation by itself; it is then tightened by each
     /// non-leaf certificate's `pathLenConstraint`.
+    ///
+    /// The terminal certificate is validated as an end-entity leaf: a
+    /// CA certificate (`cA == true`) in that position is rejected with
+    /// [`HsmError::X509NotEndEntity`], so a trust anchor or other CA
+    /// cannot stand in for the leaf whose key the caller consumes.
     ///
     /// # Parameters
     /// * `chain_len` — total number of certificates to validate,
@@ -216,11 +224,19 @@ impl ChainValidator {
         // Non-leaf certificates are always CAs. The terminal certificate
         // is additionally treated as a CA when it is an issuing CA (it
         // will sign a further out-of-chain leaf), so its `pathLen` budget
-        // and `keyCertSign` usage are enforced too.
+        // and `keyCertSign` usage are enforced too. Otherwise the terminal
+        // is the end entity whose key the caller consumes, so it must not
+        // be a CA: repeating the trust anchor as the leaf would otherwise
+        // validate and hand out the anchor's own key.
         if !is_leaf || self.terminal_is_issuing_ca {
             if let Err(error) = self.apply_ca_constraints(curr) {
                 return StepResult::Invalid(error);
             }
+        } else if curr
+            .basic_constraints
+            .is_some_and(|constraints| constraints.ca)
+        {
+            return StepResult::Invalid(HsmError::X509NotEndEntity);
         }
 
         if let Err(error) = self
@@ -693,7 +709,8 @@ pub const MAX_CERT_DER_LEN: usize = 8192;
 ///
 /// Per certificate the validator checks the signature, issuer↔
 /// subject name chaining, AKID↔SKID, and CA `BasicConstraints`/`KeyUsage`
-/// (see [`ChainValidator`]).
+/// (see [`ChainValidator`]). The terminal certificate is an end-entity
+/// leaf and must not be a CA.
 ///
 /// # Anchoring
 ///
@@ -715,6 +732,8 @@ pub const MAX_CERT_DER_LEN: usize = 8192;
 ///   length, or the `anchor` requirement was not satisfied.
 /// * [`HsmError::InternalError`] — the validator did not reach the leaf
 ///   after every certificate was consumed (internal invariant).
+/// * [`HsmError::X509NotEndEntity`] — the terminal certificate is a CA
+///   (for example the trust anchor repeated as the leaf).
 /// * Any [`HsmError`] surfaced by `fetch`, [`parse_cert`], or signature
 ///   verification.
 pub async fn validate_chain<P, F>(

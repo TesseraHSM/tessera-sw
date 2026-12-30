@@ -340,6 +340,10 @@ pub enum TborStatus {
     /// This logical session already committed its one permitted PSK change.
     PskChangeAlreadyUsed = 0x08700114,
 
+    /// An end-entity certificate chain ends in a CA certificate (mirror of
+    /// `HsmError::X509NotEndEntity`).
+    X509NotEndEntity = 0x08700115,
+
     // -- CPT (CryptoController) errors --------------------------------
     // Mirror of `HsmError`'s CPT range, which itself mirrors tiger-collab's
     // `DeviceErrorCodes::CryptoController` range
