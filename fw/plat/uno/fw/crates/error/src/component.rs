@@ -52,4 +52,7 @@ pub enum ComponentId {
 
     /// BCP (bulk crypto processor / CDMA) driver.
     BCP = 14,
+
+    /// TCM ECC fault handling.
+    TCM = 15,
 }

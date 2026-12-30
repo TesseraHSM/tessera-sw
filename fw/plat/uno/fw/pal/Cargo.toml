@@ -85,7 +85,7 @@ fips_validation_hooks = [
   "dep:tsra_fw_ddi_mbor_types",
   "tsra_fw_uno_drivers_rng/fips_validation_hooks",
 ]
-tsra_test_hooks = []
+tsra_test_hooks = ["tsra_fw_uno_drivers_gdma/test_hooks"]
 
 # Build for the C bulk-crypto fastpath firmware (manticore `fp/qmgr`)
 # instead of the Rust PQC fastpath firmware (`fw/plat/uno/pqc`). The

@@ -14,7 +14,12 @@
 //! purpose: nothing about a test-only command may reach a crate above the PAL,
 //! so the core types crate must not gain a test opcode and this crate must not
 //! be the reason a crate above the PAL grows a dependency or a feature.
+//!
+//! [`DdiTestActionSocCpuId`] lives here because several `TestAction` payloads
+//! name a target core.
 
+#[cfg(feature = "tsra_test_hooks")]
+use open_enum::open_enum;
 use tsra_fw_ddi_mbor::MborEncode;
 use tsra_fw_ddi_mbor::MborEncoder;
 use tsra_fw_ddi_mbor::MborMap;
@@ -23,6 +28,64 @@ use tsra_fw_hsm_pal_traits::HsmResult;
 
 /// `DdiStatus::Success`.
 pub(super) const DDI_STATUS_SUCCESS: u32 = 0;
+
+/// Implement the firmware MBOR traits for a `#[repr(u32)]` open enum.
+///
+/// Open-enum values are encoded as their `u32` discriminants. Implementing
+/// the traits locally lets request maps keep typed fields without depending
+/// on the host codec or a core-owned test-hook type.
+#[cfg(feature = "tsra_test_hooks")]
+macro_rules! impl_open_enum_mbor {
+    ($ty:ty) => {
+        impl<'a> ::tsra_fw_ddi_mbor::MborDecode<'a> for $ty {
+            fn mbor_decode(
+                decoder: &mut ::tsra_fw_ddi_mbor::MborDecoder<'a>,
+            ) -> Result<Self, ::tsra_fw_ddi_mbor::MborDecodeError> {
+                Ok(Self(<u32 as ::tsra_fw_ddi_mbor::MborDecode>::mbor_decode(
+                    decoder,
+                )?))
+            }
+        }
+
+        impl ::tsra_fw_ddi_mbor::MborEncode for $ty {
+            fn mbor_encode(
+                &self,
+                encoder: &mut ::tsra_fw_ddi_mbor::MborEncoder<'_>,
+            ) -> Result<(), ::tsra_fw_ddi_mbor::MborEncodeError> {
+                ::tsra_fw_ddi_mbor::MborEncode::mbor_encode(&self.0, encoder)
+            }
+        }
+
+        impl ::tsra_fw_ddi_mbor::MborLen for $ty {
+            fn mbor_len(&self, acc: &mut ::tsra_fw_ddi_mbor::MborLenAccumulator) {
+                ::tsra_fw_ddi_mbor::MborLen::mbor_len(&self.0, acc);
+            }
+        }
+    };
+}
+#[cfg(feature = "tsra_test_hooks")]
+pub(super) use impl_open_enum_mbor;
+
+/// On-wire target processor, matching the host `DdiTestActionSocCpuId`.
+#[cfg(feature = "tsra_test_hooks")]
+#[open_enum]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[repr(u32)]
+pub(super) enum DdiTestActionSocCpuId {
+    /// Admin core.
+    Admin = 0,
+    /// HSM core.
+    Hsm = 1,
+    /// Fast-path core 0.
+    Fp0 = 2,
+    /// Fast-path core 1.
+    Fp1 = 3,
+    /// Fast-path core 2.
+    Fp2 = 4,
+}
+
+#[cfg(feature = "tsra_test_hooks")]
+impl_open_enum_mbor!(DdiTestActionSocCpuId);
 
 /// Mirrors the core's `DdiApiRev`.
 #[derive(Debug, Ddi, Clone, Copy)]
