@@ -11,6 +11,8 @@ use tsra_crypto::ExportableKey;
 use tsra_crypto::HashAlgo;
 use tsra_crypto::Hasher;
 use tsra_crypto::Signer;
+use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::dev_rev;
 use tsra_ddi_tbor_test_harness::device_is_little_endian;
 use tsra_ddi_tbor_test_harness::wire_coord_len;
@@ -684,7 +686,7 @@ fn ecdsa_verify_rejects_invalid_session_id() {
                 message_len: message.len() as u16,
                 signature: sign.signature,
             },
-            TborStatus::SessionNotFound,
+            &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
         );
     });
 }

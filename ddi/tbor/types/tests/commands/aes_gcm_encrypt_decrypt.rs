@@ -25,6 +25,7 @@
 use test_with_tracing::test;
 use tsra_crypto::Rng;
 use tsra_ddi_interface::TborOobItem;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::TestCtx;
 use tsra_ddi_tbor_types::TborAesGcmEncryptDecryptReq;
 use tsra_ddi_tbor_types::TborAesGcmEncryptDecryptResp;
@@ -563,7 +564,7 @@ fn aes_gcm_rejects_invalid_session() {
     let err = ctx
         .tbor_oob_io(&r, &mut [])
         .expect_err("session command must be rejected");
-    ctx.assert_unknown_session_rejects(&err, TborStatus::FileHandleSessionIdDoesNotMatch);
+    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleSessionIdDoesNotMatch);
 }
 
 /// Rejects a misaligned masked key and one without its padding entry.

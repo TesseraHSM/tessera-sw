@@ -12,6 +12,7 @@
 
 use test_with_tracing::test;
 use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_codec::EncodeError;
 use tsra_ddi_tbor_codec::RequestEncoder;
 use tsra_ddi_tbor_codec::MAX_TOC_ENTRIES;
@@ -195,7 +196,9 @@ impl TborOpReq for AllNoneReq {
 }
 
 /// Require a non-zero TBOR status rather than accepting
-/// arbitrary transport, encoding, or decoding failures.
+/// arbitrary transport, encoding, or decoding failures. On a device
+/// driver, SessionOpenInit is rejected first by the driver's
+/// one-session-per-handle limit, a host-side `DdiStatus`.
 fn assert_malformed_request_rejected(
     ctx: &TestCtx,
     session_id: u16,
@@ -216,6 +219,9 @@ fn assert_malformed_request_rejected(
                  rejection carries a zero status"
             );
         }
+        // The handle already holds the CO session.
+        Err(DdiError::DdiStatus(DdiStatus::FileHandleSessionLimitReached))
+            if opcode == TBOR_OP_SESSION_OPEN_INIT => {}
         other => panic!(
             "opcode {opcode:#04x}, TOC entries {toc_entries}: \
              expected a FW TBOR status rejection, got {other:?}"

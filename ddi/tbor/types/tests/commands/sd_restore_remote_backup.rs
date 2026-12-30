@@ -26,6 +26,7 @@ use test_with_tracing::test;
 use tsra_crypto::EccCurve;
 use tsra_crypto::EccPublicKey;
 use tsra_crypto::ExportableKey;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_chain;
 use tsra_ddi_tbor_test_harness::x509_fixture::make_pta_chain;
@@ -530,7 +531,7 @@ fn sd_restore_remote_backup_rejects_max_session_id() {
         .tbor_oob(&req, &backup.evidence.oob())
         .expect_err("u16::MAX session ID must be rejected");
 
-    ctx.assert_unknown_session_rejects(&err, TborStatus::FileHandleSessionIdDoesNotMatch);
+    ctx.assert_unknown_session_rejects(&err, DdiStatus::FileHandleSessionIdDoesNotMatch);
     assert_part_state(&ctx, PART_STATE_INITIALIZED, false);
 }
 

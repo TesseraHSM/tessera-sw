@@ -10,6 +10,8 @@
 //! session and binds the request to it, as the ECC/AES tests do.
 
 use test_with_tracing::test;
+use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_codec::EncodeError;
 use tsra_ddi_tbor_codec::RequestView;
 use tsra_ddi_tbor_test_harness::pqc::assert_not_truncated_at_page;
@@ -288,7 +290,7 @@ fn mlkem_generate_key_rejects_invalid_session_id() {
                 scope: SCOPE_LOCAL,
                 key_kind: p.key_kind,
             },
-            TborStatus::FileHandleSessionIdDoesNotMatch,
+            &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
         );
     }
 }
@@ -481,7 +483,10 @@ fn mlkem_generate_key_recovers_after_invalid_session() {
         key_kind: ML_KEM_768.key_kind,
     };
 
-    ctx.expect_session_reject(&req, TborStatus::FileHandleSessionIdDoesNotMatch);
+    ctx.expect_session_reject(
+        &req,
+        &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
+    );
 
     req.session_id = session.session_id;
 
@@ -870,7 +875,7 @@ fn mlkem_generate_key_recovers_after_mixed_invalid_requests() {
                     scope: SCOPE_LOCAL,
                     key_kind: 0xFF,
                 },
-                TborStatus::InvalidArg,
+                DdiError::TborStatus(TborStatus::InvalidArg),
             ),
             (
                 TborMlKemGenerateKeyReq {
@@ -878,7 +883,7 @@ fn mlkem_generate_key_recovers_after_mixed_invalid_requests() {
                     scope: 0xFF,
                     key_kind: p.key_kind,
                 },
-                TborStatus::UnsupportedKeyScope,
+                DdiError::TborStatus(TborStatus::UnsupportedKeyScope),
             ),
             (
                 TborMlKemGenerateKeyReq {
@@ -886,15 +891,15 @@ fn mlkem_generate_key_recovers_after_mixed_invalid_requests() {
                     scope: SCOPE_LOCAL,
                     key_kind: p.key_kind,
                 },
-                TborStatus::FileHandleSessionIdDoesNotMatch,
+                DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
             ),
         ];
 
         for (invalid, expected) in invalid_requests {
-            if expected == TborStatus::FileHandleSessionIdDoesNotMatch {
-                ctx.expect_session_reject(&invalid, expected);
+            if let DdiError::TborStatus(status) = expected {
+                ctx.expect_fw_reject(&invalid, status);
             } else {
-                ctx.expect_fw_reject(&invalid, expected);
+                ctx.expect_session_reject(&invalid, &expected);
             }
 
             let resp = ctx.tbor(&valid).expect("generate after rejected request");

@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 use libfuzzer_sys::*;
 use tsra_crypto::*;
 use tsra_ddi_interface::*;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 
@@ -507,25 +508,23 @@ fn build_case(input: &Input<'_>, session_id: u16, public: &RsaPublicKey) -> Case
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 enum Expected {
     Success,
-    Reject(TborStatus),
+    Reject(DdiError),
     HostEncode,
 }
 
 /// Predict transport, schema, handler, crypto, then late masking-key failures.
 fn expected(case: &Case, input: &Input<'_>, active: u16) -> Expected {
     let req = &case.req;
-    let status = if input.scenario() == Scenario::ClosedSession {
-        Some(TborStatus::SessionNotFound)
-    } else if req.session_id != active {
-        Some(TborStatus::FileHandleSessionIdDoesNotMatch)
-    } else {
-        None
-    };
-    if let Some(status) = status {
-        return Expected::Reject(status);
+    if input.scenario() == Scenario::ClosedSession {
+        return Expected::Reject(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession));
+    }
+    if req.session_id != active {
+        return Expected::Reject(DdiError::DdiStatus(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        ));
     }
     let mut buf = [0; common::FUZZ_REQ_BUF_SIZE];
     if req.encode_request(&mut buf, (1, 1)).is_err() {
@@ -555,7 +554,9 @@ fn expected(case: &Case, input: &Input<'_>, active: u16) -> Expected {
             _ => Some(TborStatus::UnsupportedKeyScope),
         }
     };
-    status.map_or(Expected::Success, Expected::Reject)
+    status.map_or(Expected::Success, |status| {
+        Expected::Reject(DdiError::TborStatus(status))
+    })
 }
 
 /// Check response semantics and authenticate the masked key using an existing consumer.
@@ -656,20 +657,16 @@ fn run(input: &Input<'_>) {
         match outcome {
             Expected::Success => assert_success(ctx, &case),
             Expected::Reject(status) => {
-                let repeats = if status == TborStatus::UnsupportedKeyScope {
+                let repeats = if matches!(
+                    status,
+                    DdiError::TborStatus(TborStatus::UnsupportedKeyScope)
+                ) {
                     2 + usize::from(input.byte(23) % 3)
                 } else {
                     1
                 };
                 for _ in 0..repeats {
-                    if matches!(
-                        status,
-                        TborStatus::SessionNotFound | TborStatus::FileHandleSessionIdDoesNotMatch
-                    ) {
-                        ctx.expect_session_reject(&case.req, status);
-                    } else {
-                        ctx.expect_fw_reject(&case.req, status);
-                    }
+                    ctx.expect_session_reject(&case.req, &status);
                 }
                 if session.is_some() {
                     let mut probe = build_case(&Input(&[]), active, &public);

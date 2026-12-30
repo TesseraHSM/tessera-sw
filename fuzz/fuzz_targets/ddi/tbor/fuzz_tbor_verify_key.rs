@@ -24,6 +24,7 @@ use tsra_crypto::*;
 use tsra_ddi_interface::DdiError;
 use tsra_ddi_interface::DdiResult;
 use tsra_ddi_mbor_types::AES_BLOCK_SIZE;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_fw_core_crypto_key_masking::aead::MaskedKeyMetadata;
@@ -554,7 +555,9 @@ fn check_result(
 ) {
     match (result, expected) {
         (Ok(response), None) => assert_eq!(response, TborVerifyKeyResp),
-        (Err(err), Some(status)) => assertions::assert_session_rejects(&err, status),
+        (Err(err), Some(status)) => {
+            assertions::assert_session_rejects(&err, &DdiError::TborStatus(status))
+        }
         (Ok(_), Some(status)) => {
             panic!("VerifyKey {scenario:?} unexpectedly succeeded; expected {status:?}");
         }
@@ -625,18 +628,22 @@ fn run_case(ctx: &TestCtx, input: &FuzzInput) {
     } else {
         Some(session)
     };
-    let expected = if closed {
-        Some(TborStatus::SessionNotFound)
+    let expected: Option<DdiError> = if closed {
+        Some(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession))
     } else if req.session_id != active {
-        Some(TborStatus::FileHandleSessionIdDoesNotMatch)
+        Some(DdiError::DdiStatus(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        ))
     } else {
         expected_blob(&req.masked_key, &original, scope, changed_session_key)
+            .map(DdiError::TborStatus)
     };
-    check_result(
-        ctx.tbor(&req),
-        expected.map(|status| ctx.device_status(&req, status)),
-        scenario,
-    );
+    match &expected {
+        Some(rejection) => {
+            ctx.expect_session_reject(&req, rejection);
+        }
+        None => check_result(ctx.tbor(&req), None, scenario),
+    }
     if live_session.is_some() && !changed_session_key {
         let pristine = TborVerifyKeyReq {
             session_id: active,

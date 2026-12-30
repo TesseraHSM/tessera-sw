@@ -13,6 +13,7 @@
 use test_with_tracing::test;
 use tsra_crypto::testvectors::mlkem::MLKEM_ENCAP_KEYCHECK_TEST_VECTORS;
 use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_codec::RequestView;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::pqc::assert_not_truncated_at_page;
@@ -447,7 +448,7 @@ fn mlkem_encapsulate_rejects_invalid_session_id() {
             scope: SCOPE_LOCAL,
             pub_key,
         },
-        TborStatus::FileHandleSessionIdDoesNotMatch,
+        &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
     );
 }
 

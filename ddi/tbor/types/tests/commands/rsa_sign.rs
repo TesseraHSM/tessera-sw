@@ -13,6 +13,8 @@ use tsra_crypto::RsaPrivateKey;
 use tsra_crypto::RsaPublicKey;
 use tsra_crypto::Signer;
 use tsra_crypto::Verifier;
+use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
@@ -540,7 +542,10 @@ fn rsa_sign_rejects_invalid_session_id() {
         message_len: 0,
     };
 
-    ctx.expect_session_reject(&req, TborStatus::SessionNotFound);
+    ctx.expect_session_reject(
+        &req,
+        &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
+    );
 }
 
 /// Signs the message selected by a non-zero OOB descriptor index.

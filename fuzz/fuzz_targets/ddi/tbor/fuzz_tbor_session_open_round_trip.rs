@@ -11,6 +11,7 @@ use libfuzzer_sys::arbitrary;
 use libfuzzer_sys::arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use tsra_ddi_interface::*;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 use tsra_ddi_tbor_test_harness::SessionSuite;
 use tsra_ddi_tbor_test_harness::TestCtx;
@@ -65,13 +66,13 @@ fn round_trip(ctx: &TestCtx, input: &FuzzInput) {
             .expect("SessionClose on a session opened this iteration must succeed");
     } else {
         let err = finish.expect_err("a tampered confirmation must be rejected");
-        assert_session_rejects(&err, TborStatus::SessionAuthFailure);
+        assert_session_rejects(&err, &DdiError::TborStatus(TborStatus::SessionAuthFailure));
         // The failed finish destroyed the slot and the harness dropped its
         // transport keys, so the close travels unsealed.
         let err = ctx
             .session_close(session_id)
             .expect_err("SessionClose on a session that failed to open must fail");
-        ctx.assert_unknown_session_rejects(&err, TborStatus::SessionNotFound);
+        ctx.assert_unknown_session_close_rejects(&err, DdiStatus::FileHandleNoExistingSession);
     }
 }
 

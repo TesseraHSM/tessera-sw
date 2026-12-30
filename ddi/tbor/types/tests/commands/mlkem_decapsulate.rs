@@ -14,6 +14,7 @@
 use test_with_tracing::test;
 use tsra_crypto::aead_envelope;
 use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_codec::RequestView;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::pqc::assert_not_truncated_at_page;
@@ -598,7 +599,10 @@ fn mlkem_decapsulate_rejects_invalid_session_id() {
         session_id: u16::MAX,
         ..req.clone()
     };
-    ctx.expect_session_reject(&bad, TborStatus::FileHandleSessionIdDoesNotMatch);
+    ctx.expect_session_reject(
+        &bad,
+        &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
+    );
     assert_decapsulated(&ctx, &req, "valid session after invalid session ID");
 }
 

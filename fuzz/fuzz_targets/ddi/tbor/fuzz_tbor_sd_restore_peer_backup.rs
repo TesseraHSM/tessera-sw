@@ -408,9 +408,12 @@ fuzz_target!(|input: FuzzInput| {
 
         match result {
             Err(err) if req.session_id != backup.session_id => {
-                assertions::assert_session_rejects(
+                ctx.assert_rejects(
+                    &req,
                     &err,
-                    ctx.device_status(&req, TborStatus::FileHandleSessionIdDoesNotMatch),
+                    &DdiError::DdiStatus(
+                        tsra_ddi_mbor_types::DdiStatus::FileHandleSessionIdDoesNotMatch,
+                    ),
                 );
             }
             Err(DdiError::TborStatus(_)) if !must_succeed => {}

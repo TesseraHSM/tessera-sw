@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 use libfuzzer_sys::*;
 use tsra_crypto::*;
 use tsra_ddi_interface::*;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::*;
 use tsra_ddi_tbor_types::*;
 use tsra_fw_core_crypto_key_masking::aead::MaskedKeyMetadata;
@@ -415,10 +416,10 @@ fn mutate(input: &Input<'_>, original: &[u8]) -> Vec<u8> {
     blob
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 enum Expected {
     Success,
-    Reject(TborStatus),
+    Reject(DdiError),
     HostEncode,
 }
 
@@ -426,12 +427,12 @@ enum Expected {
 fn expected_blob(blob: &[u8], original: &KeyBlob, provisioned: common::KeyScope) -> Expected {
     let env = match aead_envelope::inspect(blob) {
         Ok(env) => env,
-        Err(_) => return Expected::Reject(TborStatus::InvalidArg),
+        Err(_) => return Expected::Reject(DdiError::TborStatus(TborStatus::InvalidArg)),
     };
     if env.aad.len() != core::mem::size_of::<MaskedKeyMetadata>()
         || !env.payload.len().is_multiple_of(16)
     {
-        return Expected::Reject(TborStatus::MaskedKeyDecodeFailed);
+        return Expected::Reject(DdiError::TborStatus(TborStatus::MaskedKeyDecodeFailed));
     }
     let metadata = MaskedKeyMetadata::read_from_bytes(env.aad).expect("metadata size checked");
     let available = match metadata.usage_flags().scope().0 {
@@ -443,7 +444,7 @@ fn expected_blob(blob: &[u8], original: &KeyBlob, provisioned: common::KeyScope)
         _ => false,
     };
     if !available {
-        return Expected::Reject(TborStatus::UnsupportedKeyScope);
+        return Expected::Reject(DdiError::TborStatus(TborStatus::UnsupportedKeyScope));
     }
     // The stored IV's final four bytes are neither nonce nor authenticated data.
     let nonce_end = aead_envelope::HEADER_LEN + 12;
@@ -452,9 +453,11 @@ fn expected_blob(blob: &[u8], original: &KeyBlob, provisioned: common::KeyScope)
         && blob[..nonce_end] == original.masked[..nonce_end]
         && blob[iv_end..] == original.masked[iv_end..];
     if !unchanged {
-        Expected::Reject(TborStatus::AesGcmDecryptTagDoesNotMatch)
+        Expected::Reject(DdiError::TborStatus(
+            TborStatus::AesGcmDecryptTagDoesNotMatch,
+        ))
     } else if original.public.is_empty() {
-        Expected::Reject(TborStatus::InvalidKeyType)
+        Expected::Reject(DdiError::TborStatus(TborStatus::InvalidKeyType))
     } else {
         Expected::Success
     }
@@ -505,7 +508,8 @@ fn run(input: &Input<'_>) {
         let session = match input.scenario() {
             Scenario::ClosedSession => {
                 session.close().expect("close before stale-session request");
-                expected = Expected::Reject(TborStatus::SessionNotFound);
+                expected =
+                    Expected::Reject(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession));
                 None
             }
             Scenario::ReplacementSession => {
@@ -526,7 +530,9 @@ fn run(input: &Input<'_>) {
                         .expect("replacement session finish"),
                 );
                 req.session_id = replacement.session_id();
-                expected = Expected::Reject(TborStatus::AesGcmDecryptTagDoesNotMatch);
+                expected = Expected::Reject(DdiError::TborStatus(
+                    TborStatus::AesGcmDecryptTagDoesNotMatch,
+                ));
                 Some(replacement)
             }
             Scenario::Session | Scenario::DifferentSession => {
@@ -537,7 +543,9 @@ fn run(input: &Input<'_>) {
                     req.session_id = req.session_id.wrapping_add(1);
                 }
                 if req.session_id != session.session_id() {
-                    expected = Expected::Reject(TborStatus::FileHandleSessionIdDoesNotMatch);
+                    expected = Expected::Reject(DdiError::DdiStatus(
+                        DdiStatus::FileHandleSessionIdDoesNotMatch,
+                    ));
                 }
                 Some(session)
             }
@@ -552,14 +560,16 @@ fn run(input: &Input<'_>) {
             if req.encode_request(&mut buf, (1, 1)).is_err() {
                 expected = Expected::HostEncode;
             } else if req.masked_key.len() > GET_PUBLIC_KEY_MASKED_KEY_MAX_LEN {
-                expected = Expected::Reject(TborStatus::TborInvalidFixedLength);
+                expected =
+                    Expected::Reject(DdiError::TborStatus(TborStatus::TborInvalidFixedLength));
             }
         }
 
+        let rejected = !matches!(expected, Expected::Success);
         match expected {
             Expected::Success => assert_success(ctx, &req, &original.public),
             Expected::Reject(status) => {
-                ctx.expect_session_reject(&req, status);
+                ctx.expect_session_reject(&req, &status);
             }
             Expected::HostEncode => {
                 assert!(
@@ -569,7 +579,7 @@ fn run(input: &Input<'_>) {
             }
         }
         if let Some(session) = session {
-            if expected != Expected::Success {
+            if rejected {
                 let probe = if input.scenario() == Scenario::ReplacementSession
                     || original.public.is_empty()
                 {

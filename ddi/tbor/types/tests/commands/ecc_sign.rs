@@ -23,6 +23,8 @@ use test_with_tracing::test;
 use tsra_crypto::EccCurve;
 use tsra_crypto::EccPrivateKey;
 use tsra_crypto::ExportableKey;
+use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_co;
 use tsra_ddi_tbor_test_harness::bootstrap_rotated_cu;
 use tsra_ddi_tbor_test_harness::device_is_little_endian;
@@ -448,7 +450,7 @@ fn ecc_sign_mismatched_session_id_rejected() {
                     curve_coord_len(curve),
                     &[0x8D; 32],
                 ),
-                TborStatus::FileHandleSessionIdDoesNotMatch,
+                &DdiError::DdiStatus(DdiStatus::FileHandleSessionIdDoesNotMatch),
             );
         });
     }

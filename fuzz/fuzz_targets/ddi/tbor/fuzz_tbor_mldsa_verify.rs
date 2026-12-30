@@ -19,6 +19,8 @@ use std::sync::Once;
 use libfuzzer_sys::arbitrary::*;
 use libfuzzer_sys::*;
 use tsra_crypto as crypto;
+use tsra_ddi_interface::DdiError;
+use tsra_ddi_mbor_types::DdiStatus;
 use tsra_ddi_tbor_test_harness::assertions::*;
 use tsra_ddi_tbor_test_harness::pqc::*;
 use tsra_ddi_tbor_test_harness::*;
@@ -132,10 +134,10 @@ impl<'a> Arbitrary<'a> for FuzzInput {
 }
 
 /// Predicted outcome, computed before issuing the final request.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 enum Expected {
     Success,
-    Reject(TborStatus),
+    Reject(DdiError),
 }
 
 /// Repeat a bounded payload to reach interesting lengths even from short inputs.
@@ -184,9 +186,8 @@ fn valid_request(input: &FuzzInput, p: &MlDsaParams, session_id: u16) -> TborMlD
         mu,
         signature,
     };
-    assert_eq!(
-        expected_outcome(&req, Some(session_id)),
-        Expected::Success,
+    assert!(
+        matches!(expected_outcome(&req, Some(session_id)), Expected::Success),
         "generated tuple must verify on host"
     );
     req
@@ -198,22 +199,24 @@ fn valid_request(input: &FuzzInput, p: &MlDsaParams, session_id: u16) -> TborMlD
 /// a completed false verdict instead becomes MlDsaVerifyFailed in the handler.
 fn expected_outcome(req: &TborMlDsaVerifyReq, bound_session: Option<u16>) -> Expected {
     let Some(bound) = bound_session else {
-        return Expected::Reject(TborStatus::SessionNotFound);
+        return Expected::Reject(DdiError::DdiStatus(DdiStatus::FileHandleNoExistingSession));
     };
     if req.session_id != bound {
-        return Expected::Reject(TborStatus::FileHandleSessionIdDoesNotMatch);
+        return Expected::Reject(DdiError::DdiStatus(
+            DdiStatus::FileHandleSessionIdDoesNotMatch,
+        ));
     }
     if req.pub_key.len() > MLDSA_PUB_KEY_MAX_LEN
         || req.mu.len() != MLDSA_MU_LEN
         || req.signature.len() > MLDSA_SIGNATURE_MAX_LEN
     {
-        return Expected::Reject(TborStatus::TborInvalidFixedLength);
+        return Expected::Reject(DdiError::TborStatus(TborStatus::TborInvalidFixedLength));
     }
     let Some(p) = PARAMS.iter().find(|p| p.pub_key_len == req.pub_key.len()) else {
-        return Expected::Reject(TborStatus::InvalidArg);
+        return Expected::Reject(DdiError::TborStatus(TborStatus::InvalidArg));
     };
     if req.signature.len() != p.sig_len {
-        return Expected::Reject(TborStatus::InvalidArg);
+        return Expected::Reject(DdiError::TborStatus(TborStatus::InvalidArg));
     }
     let key = <crypto::MlDsaPublicKey as crypto::ImportableKey>::from_bytes(&req.pub_key);
     match key.and_then(|key| {
@@ -225,8 +228,8 @@ fn expected_outcome(req: &TborMlDsaVerifyReq, bound_session: Option<u16>) -> Exp
         )
     }) {
         Ok(true) => Expected::Success,
-        Ok(false) => Expected::Reject(TborStatus::MlDsaVerifyFailed),
-        Err(_) => Expected::Reject(TborStatus::InvalidArg),
+        Ok(false) => Expected::Reject(DdiError::TborStatus(TborStatus::MlDsaVerifyFailed)),
+        Err(_) => Expected::Reject(DdiError::TborStatus(TborStatus::InvalidArg)),
     }
 }
 
@@ -240,13 +243,11 @@ fn check_request(ctx: &TestCtx, req: &TborMlDsaVerifyReq, bound_session: Option<
         (Expected::Reject(status), Ok(_)) => {
             panic!("ML-DSA verification unexpectedly succeeded; expected {status:?}");
         }
-        (Expected::Reject(status), Err(err)) => {
-            if bound_session != Some(req.session_id) {
-                assert_session_rejects(&err, ctx.device_status(req, status));
-            } else {
-                assert_fw_rejects(&err, status);
-            }
-        }
+        (Expected::Reject(rejection), Err(err)) => match rejection {
+            DdiError::DdiStatus(status) => ctx.assert_unknown_session_rejects(&err, status),
+            DdiError::TborStatus(status) => assert_fw_rejects(&err, status),
+            other => unreachable!("predicted {other:?}"),
+        },
     }
 }
 
@@ -371,10 +372,10 @@ fn baseline_sweep(ctx: &TestCtx, input: &FuzzInput, session_id: u16) {
         check_request(ctx, &base, Some(session_id));
         let mut req = base.clone();
         req.mu[0] ^= 1;
-        assert_eq!(
+        assert!(matches!(
             expected_outcome(&req, Some(session_id)),
-            Expected::Reject(TborStatus::MlDsaVerifyFailed)
-        );
+            Expected::Reject(DdiError::TborStatus(TborStatus::MlDsaVerifyFailed))
+        ));
         check_request(ctx, &req, Some(session_id));
         req = base.clone();
         let tail = req.signature.len() - 1;
