@@ -97,4 +97,5 @@ mod integration {
     pub mod secure_provision_lm_sim;
     pub mod sha_digest_smoke;
     pub mod unmask_key_smoke;
+    pub mod vault_capacity;
 }

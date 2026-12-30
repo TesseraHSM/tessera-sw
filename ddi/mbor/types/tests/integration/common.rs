@@ -831,6 +831,82 @@ pub fn get_unwrapping_key(
     }
 }
 
+/// App-scoped P-256 private keys that fit in an empty vault table.
+///
+/// This expects an 8192-byte vault table: 1024 bytes for 128 metadata entries,
+/// 128 bytes for the allocation bitmap, and 7040 bytes for attributes and keys.
+/// Each P-256 private key uses 32 attribute bytes plus a 32-byte scalar,
+/// already aligned to 8 bytes, so 7040 / 64 = 110 keys fit per table. Kept
+/// independent of PAL constants so a change to either implementation cannot
+/// silently change the expected capacity.
+pub const P256_KEYS_PER_TABLE: usize = 110;
+
+/// Setup footprint, in 64-byte P-256 private-key allocations.
+///
+/// After [`common_setup`] and [`get_unwrapping_key`], the partition holds
+/// 1216 bytes of keys: identity key (80), establish-credential and
+/// session-encryption keys (176 each), masking key (112), session (120), and
+/// RSA-2048 unwrapping key (552). Thus 1216 / 64 = 19 key allocations are
+/// consumed once per partition, not once per table.
+pub const SETUP_P256_KEY_EQUIVALENTS: usize = 19;
+
+/// Number of App-scoped P-256 keys `dev`'s partition holds after
+/// [`common_setup`] and [`get_unwrapping_key`]:
+/// `P256_KEYS_PER_TABLE * tables - SETUP_P256_KEY_EQUIVALENTS`.
+#[allow(dead_code)]
+pub fn expected_p256_key_capacity(dev: &<DdiTest as Ddi>::Dev) -> usize {
+    let resp = helper_get_device_info(dev, None, Some(selected_api_rev()));
+    assert!(
+        resp.is_ok(),
+        "GetDeviceInfo failed: {:?}",
+        resp.as_ref().err()
+    );
+    let tables = usize::from(resp.unwrap().data.tables);
+    assert!(tables > 0, "GetDeviceInfo reported zero vault tables");
+    P256_KEYS_PER_TABLE * tables - SETUP_P256_KEY_EQUIVALENTS
+}
+
+/// Fills the vault with exactly [`expected_p256_key_capacity`] App-scoped
+/// P-256 signing keys, asserting that each succeeds and that the next fails
+/// with `NotEnoughSpace`, and returns the IDs of the keys created.
+///
+/// Call it after [`get_unwrapping_key`], whose key the setup footprint
+/// includes, with no other keys in the vault.
+#[allow(dead_code)]
+pub fn fill_vault_with_app_p256_keys(dev: &<DdiTest as Ddi>::Dev, session_id: u16) -> Vec<u16> {
+    let expected_keys = expected_p256_key_capacity(dev);
+    let generate_key = || {
+        helper_ecc_generate_key_pair(
+            dev,
+            Some(session_id),
+            Some(selected_api_rev()),
+            DdiEccCurve::P256,
+            helper_key_properties(DdiKeyUsage::SignVerify, DdiKeyAvailability::App),
+        )
+    };
+
+    let mut keys = Vec::with_capacity(expected_keys);
+    for index in 0..expected_keys {
+        let resp = generate_key();
+        assert!(
+            resp.is_ok(),
+            "P-256 key {} of {expected_keys} failed: {:?}",
+            index + 1,
+            resp.as_ref().err()
+        );
+        keys.push(resp.unwrap().data.private_key_id);
+    }
+
+    let resp = generate_key();
+    assert!(
+        matches!(&resp, Err(DdiError::DdiStatus(DdiStatus::NotEnoughSpace))),
+        "P-256 key {} must fail with NotEnoughSpace, got {:?}",
+        expected_keys + 1,
+        resp.as_ref().map(|_| ())
+    );
+    keys
+}
+
 /// Helper to wrap a data using wrapping key and AES key
 #[allow(unused)]
 pub fn wrap_data_with_aes_key(

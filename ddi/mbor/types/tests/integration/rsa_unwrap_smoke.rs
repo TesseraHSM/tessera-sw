@@ -318,6 +318,14 @@ fn test_rsa_unwrap_rsa_key_smoke() {
                     *expected_pub,
                     "RSA public key must match the known public key",
                 );
+
+                let response = helper_delete_key(
+                    dev,
+                    Some(session_id),
+                    Some(DdiApiRev { major: 1, minor: 0 }),
+                    resp.data.key_id,
+                );
+                assert!(response.is_ok(), "resp {:?}", response);
             }
         },
     );
