@@ -41,6 +41,8 @@ bld/
 [Bb]in/
 [Oo]bj/
 [Ll]og/
+# Source, not build logs: the admin firmware's UART log driver.
+!fw/admin/plat/uno/drivers/log/
 
 # Visual Studio 2015/2017 cache/options directory
 .vs/

@@ -1,11 +1,16 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 //
-// DTCM address map (hsm_dtcm).
+// DTCM address maps (hsm_dtcm, admin_dtcm).
 //
-// Single unified address map for HSM local DTCM at base 0x2000_0000
-// (256 KB total). The lower portion is for linker-placed stack/.bss;
-// the upper portion holds fixed firmware data structures:
+// The HSM and Admin cores each have their own 256 KB local DTCM at base
+// 0x2000_0000, so the two address maps below overlap by design: hsm_dtcm
+// is the HSM's view, admin_dtcm the Admin's. The SP reaches local address
+// L through the global aliases 0x6020_0000 + (L & 0xF_FFFF) (Admin) and
+// 0x6060_0000 + (L & 0xF_FFFF) (HSM).
+//
+// hsm_dtcm — HSM local DTCM. The lower portion is for linker-placed
+// stack/.bss; the upper portion holds fixed firmware data structures:
 //
 //   0x2002_EC00  DTCM_IO_BUF[33]    (49.5 KB, per-IO NonDma scratch, 1.5 KB each)
 //   0x2003_B400  DEV_ID_CERT_BLOB   (16 KB, HSP-pushed device-id cert CBLOB)
@@ -15,6 +20,16 @@
 //
 // memory.x should set RAM LENGTH = 187K to prevent the linker from
 // placing .bss/stack into the reserved upper region.
+//
+// admin_dtcm — Admin local DTCM. The Admin image runs from its DTCM
+// (vector table + code at 0x2002_0000, data/stack below); the top 0x500
+// bytes hold the words the SP monitors:
+//
+//   0x2003_FB00  CORE_RUN_STATUS    (4 B; global 0x6023_FB00)
+//   0x2003_FB04  CRASHDUMP_BASE     (1024 B; global 0x6023_FB04)
+//   0x2003_FF04  RESERVED           (252 B, to the end of DTCM)
+//
+// The Admin image must not place anything at or above 0x2003_FB00.
 
 
 // ══════════════════════════════════════════════════════════════
@@ -100,4 +115,47 @@ addrmap hsm_dtcm {
     crashdump_base_t  CRASHDUMP_BASE    @ 0x3F400;
     core_run_status_t CORE_RUN_STATUS   @ 0x3F800;
     negative_self_test_id_t NEGATIVE_SELF_TEST_ID @ 0x3F834;
+};
+
+
+// ══════════════════════════════════════════════════════════════
+// Admin (CP0) DTCM
+// ══════════════════════════════════════════════════════════════
+
+reg admin_core_run_status_t {
+    name = "Admin Core Run Status";
+    desc = "Admin liveliness heartbeat. The Admin writes 1 at least once a
+            second (the reference writes it every 250 ms tick); the SP reads
+            it about once a second, then zeroes it. Zero on the next poll =
+            hung.";
+    field { sw = rw; hw = na; } ALIVE[31:0] = 0x0;
+};
+
+mem admin_crashdump_base_t {
+    desc = "Admin crashdump buffer (1024 B). The exception handler writes
+            the crash record here (core_type = 1) for SP collection.";
+    mementries = 256;   // 256 × 32 bits = 1024 B
+    memwidth   = 32;
+};
+
+mem admin_dtcm_reserved_t {
+    desc = "Reserved tail of the Admin DTCM map (252 B).";
+    mementries = 63;    // 63 × 32 bits = 252 B
+    memwidth   = 32;
+};
+
+addrmap admin_dtcm {
+    name = "Admin DTCM";
+    desc = "Admin (CP0) local DTCM (256 KB at 0x2000_0000; the same local
+             address range as the HSM DTCM, on a different core). The top
+             0x500 bytes hold the SP-monitored heartbeat and crashdump
+             buffer; everything below 0x3FB00 belongs to the Admin image.";
+
+    default hw = na;
+    default sw = rw;
+
+    // Heartbeat + crashdump (fixed by the SP: global 0x6023_FB00)
+    admin_core_run_status_t CORE_RUN_STATUS  @ 0x3FB00;
+    admin_crashdump_base_t  CRASHDUMP_BASE   @ 0x3FB04;   // 0x3FB04 - 0x3FF04
+    admin_dtcm_reserved_t   RESERVED         @ 0x3FF04;   // 0x3FF04 - 0x40000
 };

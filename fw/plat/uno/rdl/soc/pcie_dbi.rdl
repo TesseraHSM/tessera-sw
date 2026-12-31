@@ -1,0 +1,314 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+//
+// PCIE_DBI — DesignWare PCIe controller DBI (subset)
+//
+// Curated subset of the DWC PCIe endpoint DBI space used by the Admin's MAC
+// init (run on every PERST# deassertion, since the button reset loses all
+// non-sticky DBI/iATU state) and by link-status telemetry. Capability
+// registers that are read-only to the host are written here through DBI
+// (MISC_CONTROL_1.DBI_RO_WR_EN resets to 1).
+//
+// Base address: 0xB018_0000
+//
+// Sub-block bases (offsets from the DBI base):
+//   PF0_PCIE_CAP    0x070   PF0_MSIX_CAP   0x0B0   PF0_PL16G_CAP  0x198
+//   PF0_PL32G_CAP   0x1D4   PF0_L1SUB_CAP  0x240   PF0_VSECRAS_CAP 0x380
+//   PF0_PORT_LOGIC  0x700   PF0_ATU_CAP    0xC000
+//
+// Internal layout:
+//   DEVICE_CAP              @ 0x074
+//   LINK_CAP                @ 0x07C
+//   LINK_CTRL_STS           @ 0x080   (RO link speed / width)
+//   MSIX_CAP_ID_NEXT_CTRL   @ 0x0B0
+//   PL16G_CAP_OFF_20H       @ 0x1B8
+//   PL32G_CONTROL           @ 0x1DC
+//   PL32G_CAP_OFF_20H       @ 0x1F4
+//   L1SUB_CAP               @ 0x244
+//   RASDP_ERR_PROT_CTRL     @ 0x388
+//   RASDP_ERR_MODE_EN       @ 0x3A8
+//   ACK_F_ASPM_CTRL         @ 0x70C
+//   GEN2_CTRL               @ 0x80C
+//   CLOCK_GATING_CTRL       @ 0x88C
+//   GEN3_RELATED            @ 0x890
+//   GEN3_EQ_CONTROL         @ 0x8A8   (shadowed per GEN3_RELATED.RATE_SHADOW_SEL)
+//   GEN4_LANE_MARGINING_1   @ 0xB80
+//   GEN5_LANE_MARGINING_1   @ 0xB88
+//   IATU_IB[6]              @ 0xC100  stride 0x200   inbound iATU regions
+//
+// iATU inbound region N (MAC init programs N = 0..5):
+//   0: VF BAR0 -> 0xA140_0000   1: VF BAR4 -> 0xA198_0000
+//   2: VF BAR2 -> 0xA144_0000   3: PF BAR4 -> 0xA190_0000
+//   4: PF BAR0 -> 0xA130_0000   5: PF BAR2 -> 0xA130_1000
+// (RMW CTRL2 with BAR_NUM, VFBAR_MATCH_MODE_EN (VF) or MATCH_MODE (PF) and
+// REGION_EN, then write LWR_TARGET.)
+
+
+// ── PF0 PCIe capability ──
+
+reg pcie_dbi_device_cap_t {
+    desc = "PCIe Device Capabilities (reset 0x5000_8FE3).";
+
+    field {
+        desc = "Function Level Reset capability.";
+    } FLR_CAP[28:28] = 0x1;
+};
+
+reg pcie_dbi_link_cap_t {
+    desc = "PCIe Link Capabilities (reset 0x0047_6C45).";
+
+    field {
+        desc = "Active State Power Management support (0 = no ASPM).";
+    } ASPM_SUPPORT[11:10] = 0x3;
+};
+
+reg pcie_dbi_link_ctrl_sts_t {
+    desc = "PCIe Link Control and Link Status (reset 0x1011_0000). Only the
+            read-only negotiated link speed and width are modeled.";
+
+    field {
+        sw = r;
+        desc = "Current link speed (1..5 = 2.5..32 GT/s).";
+    } LINK_SPEED[19:16] = 0x1;
+
+    field {
+        sw = r;
+        desc = "Negotiated link width.";
+    } NEGO_LINK_WIDTH[25:20] = 0x1;
+};
+
+// ── PF0 MSI-X capability ──
+
+reg pcie_dbi_msix_cap_id_next_ctrl_t {
+    desc = "MSI-X capability ID / next pointer / control (reset
+            0x001F_D011).";
+
+    field {
+        desc = "Next capability offset (reset 0xD0 = VPD; MAC init writes 0
+                to end the list after MSI-X).";
+    } NEXT_OFFSET[15:8] = 0xD0;
+};
+
+// ── PF0 Physical Layer 16 GT/s and 32 GT/s capabilities ──
+
+reg pcie_dbi_pl16g_cap_off_20h_t {
+    desc = "16 GT/s lane equalization control (reset 0x4040_4040): per
+            lane l (0..3), DSP preset in [8l+3:8l] and USP preset in
+            [8l+7:8l+4]. MAC init writes 0x5050_5050 (USP P5).";
+
+    field {} VALUE[31:0] = 0x40404040;
+};
+
+reg pcie_dbi_pl32g_control_t {
+    desc = "32 GT/s control.";
+
+    field {
+        desc = "Equalization bypass to highest rate disable.";
+    } EQ_BYPASS_HIGHEST_RATE_DISABLE[0:0] = 0x0;
+
+    field {
+        desc = "No equalization needed disable.";
+    } NO_EQ_NEEDED_DISABLE[1:1] = 0x0;
+};
+
+reg pcie_dbi_pl32g_cap_off_20h_t {
+    desc = "32 GT/s lane equalization control (reset 0x4040_4040): same
+            layout as PL16G_CAP_OFF_20H. MAC init writes 0x9090_9090 (USP
+            P9).";
+
+    field {} VALUE[31:0] = 0x40404040;
+};
+
+// ── PF0 L1 PM substates capability ──
+
+reg pcie_dbi_l1sub_cap_t {
+    desc = "L1 PM Substates Capabilities (reset 0x0028_0A1F).";
+
+    field {
+        desc = "ASPM L1.2 supported.";
+    } L1_2_ASPM_SUPPORT[2:2] = 0x1;
+
+    field {
+        desc = "ASPM L1.1 supported.";
+    } L1_1_ASPM_SUPPORT[3:3] = 0x1;
+};
+
+// ── PF0 RAS DES capability ──
+
+reg pcie_dbi_rasdp_err_prot_ctrl_t {
+    desc = "RAS data-path error protection control: error-correction
+            disable bits, e.g. [1] AXI bridge master, [2] AXI bridge
+            outbound, [17] AXI bridge inbound completion, [18] AXI bridge
+            inbound request. MAC init writes 0x0006_0006.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_dbi_rasdp_err_mode_en_t {
+    desc = "RAS data-path error mode enable (reset 0x1): [0] ERROR_MODE_EN,
+            [1] AUTO_LINK_DOWN_EN. MAC init writes 0.";
+
+    field {} VALUE[31:0] = 0x1;
+};
+
+// ── PF0 port logic ──
+
+reg pcie_dbi_ack_f_aspm_ctrl_t {
+    desc = "Ack frequency and L0s/L1 control (reset 0x9B60_C000).";
+
+    field {
+        desc = "Ack frequency (MAC init writes 1).";
+    } ACK_FREQ[7:0] = 0x0;
+};
+
+reg pcie_dbi_gen2_ctrl_t {
+    desc = "Gen2 control (reset 0x3001_0478).";
+
+    field {
+        desc = "Predetermined number of lanes (MAC init writes 1).";
+    } NUM_OF_LANES[12:8] = 0x4;
+
+    field {
+        desc = "Directed speed change.";
+    } DIRECT_SPEED_CHANGE[17:17] = 0x0;
+};
+
+reg pcie_dbi_clock_gating_ctrl_t {
+    desc = "Clock gating control (reset 0x3; [1] AXI clock gating).";
+
+    field {
+        desc = "RADM clock gating enable (MAC init clears it).";
+    } RADM_CLK_GATING_EN[0:0] = 0x1;
+};
+
+reg pcie_dbi_gen3_related_t {
+    desc = "Gen3 related control (reset 0x0040_2000). RATE_SHADOW_SEL picks
+            which rate's GEN3_EQ_CONTROL shadow is accessed. MAC init writes
+            whole words: 0x0000_2400 (Gen3), 0x0100_2400 (Gen4),
+            0x0200_2400 (Gen5), then 0x0000_2400 again.";
+
+    field {
+        desc = "Gen3 receiver impedance (ZRX-DC) non-compliance.";
+    } GEN3_ZRXDC_NONCOMPL[0:0] = 0x0;
+
+    field {
+        desc = "Equalization EIEOS count reset.";
+    } EQ_EIEOS_CNT[10:10] = 0x0;
+
+    field {
+        desc = "Receiver equalization regardless of received TS.";
+    } RXEQ_RGRDLESS_RXTS[13:13] = 0x1;
+
+    field {
+        desc = "Upstream port: disable sending 8 GT/s EQ TS2.";
+    } USP_SEND_8GT_EQ_TS2_DISABLE[22:22] = 0x1;
+
+    field {
+        desc = "Rate shadow select (0 = Gen3, 1 = Gen4, 2 = Gen5).";
+    } RATE_SHADOW_SEL[25:24] = 0x0;
+};
+
+reg pcie_dbi_gen3_eq_control_t {
+    desc = "Gen3/4/5 equalization control, shadowed per
+            GEN3_RELATED.RATE_SHADOW_SEL (reset 0x0C00_0060): [3:0] FB mode,
+            [5] EVAL_2MS_DISABLE, [6] lower-rate EQ redo, [23:8] preset
+            request vector (bit k = preset Pk). MAC init writes 0x0001_0020
+            (Gen3), 0x0000_2020 (Gen4), 0x0002_2020 (Gen5).";
+
+    field {} VALUE[31:0] = 0x0C000060;
+};
+
+reg pcie_dbi_gen4_lane_margining_1_t {
+    desc = "Gen4 lane margining 1 (reset 0x0A40_3220): [5:0] timing steps,
+            [13:8] max timing offset, [22:16] voltage steps, [29:24] max
+            voltage offset. MAC init writes 0x205F_3220.";
+
+    field {} VALUE[31:0] = 0x0A403220;
+};
+
+reg pcie_dbi_gen5_lane_margining_1_t {
+    desc = "Gen5 lane margining 1 (reset 0x0A40_3220): same layout as
+            GEN4_LANE_MARGINING_1. MAC init writes 0x0D3F_3220.";
+
+    field {} VALUE[31:0] = 0x0A403220;
+};
+
+// ── iATU inbound region (stride 0x200) ──
+
+reg pcie_dbi_iatu_ib_ctrl1_t {
+    desc = "iATU inbound region control 1 (type, TC, TD, attributes,
+            function number). Not written by firmware.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_dbi_iatu_ib_ctrl2_t {
+    desc = "iATU inbound region control 2.";
+
+    field {
+        desc = "BAR number matched in BAR match mode.";
+    } BAR_NUM[10:8] = 0x0;
+
+    field {
+        desc = "VF BAR match mode enable.";
+    } VFBAR_MATCH_MODE_EN[26:26] = 0x0;
+
+    field {
+        desc = "Match mode (1 = BAR match).";
+    } MATCH_MODE[30:30] = 0x0;
+
+    field {
+        desc = "Region enable.";
+    } REGION_EN[31:31] = 0x0;
+};
+
+reg pcie_dbi_iatu_ib_lwr_target_t {
+    desc = "iATU inbound region lower target address ([31:12] RW, [11:0]
+            RO).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+regfile iatu_ib_t {
+    desc = "One iATU inbound region (0x200 stride; registers at
+            0xC100 + 0x200 * N).";
+
+    pcie_dbi_iatu_ib_ctrl1_t       CTRL1       @ 0x00;
+    pcie_dbi_iatu_ib_ctrl2_t       CTRL2       @ 0x04;
+    pcie_dbi_iatu_ib_lwr_target_t  LWR_TARGET  @ 0x14;
+};
+
+
+// ── Top-level Address Map ──
+
+addrmap pcie_dbi {
+    name = "PCIe DBI (subset)";
+    desc = "DesignWare PCIe endpoint DBI space, curated subset used by MAC
+            init and link telemetry: PF0 capability tweaks, port-logic
+            equalization/margining and the inbound iATU regions.
+
+            Base address: 0xB018_0000.";
+
+    default hw = na;
+    default sw = rw;
+
+    pcie_dbi_device_cap_t              DEVICE_CAP             @ 0x074;
+    pcie_dbi_link_cap_t                LINK_CAP               @ 0x07C;
+    pcie_dbi_link_ctrl_sts_t           LINK_CTRL_STS          @ 0x080;
+    pcie_dbi_msix_cap_id_next_ctrl_t   MSIX_CAP_ID_NEXT_CTRL  @ 0x0B0;
+    pcie_dbi_pl16g_cap_off_20h_t       PL16G_CAP_OFF_20H      @ 0x1B8;
+    pcie_dbi_pl32g_control_t           PL32G_CONTROL          @ 0x1DC;
+    pcie_dbi_pl32g_cap_off_20h_t       PL32G_CAP_OFF_20H      @ 0x1F4;
+    pcie_dbi_l1sub_cap_t               L1SUB_CAP              @ 0x244;
+    pcie_dbi_rasdp_err_prot_ctrl_t     RASDP_ERR_PROT_CTRL    @ 0x388;
+    pcie_dbi_rasdp_err_mode_en_t       RASDP_ERR_MODE_EN      @ 0x3A8;
+    pcie_dbi_ack_f_aspm_ctrl_t         ACK_F_ASPM_CTRL        @ 0x70C;
+    pcie_dbi_gen2_ctrl_t               GEN2_CTRL              @ 0x80C;
+    pcie_dbi_clock_gating_ctrl_t       CLOCK_GATING_CTRL      @ 0x88C;
+    pcie_dbi_gen3_related_t            GEN3_RELATED           @ 0x890;
+    pcie_dbi_gen3_eq_control_t         GEN3_EQ_CONTROL        @ 0x8A8;
+    pcie_dbi_gen4_lane_margining_1_t   GEN4_LANE_MARGINING_1  @ 0xB80;
+    pcie_dbi_gen5_lane_margining_1_t   GEN5_LANE_MARGINING_1  @ 0xB88;
+
+    iatu_ib_t                          IATU_IB[6]             @ 0xC100 += 0x200;
+};

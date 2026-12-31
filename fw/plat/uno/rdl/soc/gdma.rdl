@@ -9,14 +9,32 @@
 // Base address: assigned by SoC (0xA000_0000 in Uno)
 //
 // Internal layout (bank 0):
+//   config                @ 0x000  (global; Admin-owned)
+//   control_status        @ 0x004  (global; Admin-owned)
+//   dq_ctrl               @ 0x008  (global; Admin-owned)
 //   sq_ctrl[4]            @ 0x020  stride 0x04
 //   cq_ctrl[4]            @ 0x030  stride 0x04
 //   sq.channel[4]         @ 0x040  stride 0x20
 //   cq.channel[4]         @ 0x100  stride 0x20
-//   irq_enable            @ 0x484
+//   int_cause             @ 0x480  (RO)
+//   irq_enable            @ 0x484  (interrupt enable 0: CQn -> NVIC 65 + n)
+//   int_en1               @ 0x488  (interrupt enable 1: error IRQ 64)
+//   ds_err_cause / _en    @ 0x48C / 0x490
+//   dp_err_ctrl           @ 0x4A4
+//   da_err_cause / _en    @ 0x4C0 / 0x4C4
 //
 // SQ entry = 64 bytes, CQ entry = 16 bytes (unchanged).
 // Depth is raw 13-bit value (max 4096). Head/Tail are 12-bit.
+//
+// The global registers (config, control_status, dq_ctrl, interrupt enable 1
+// and the error registers) are owned by the Admin core, which resets and
+// enables the engine on every boot before the HSM programs its channel:
+//   CONTROL_STATUS = 0x0000_000E            (reset, AXI rd/wr enabled)
+//   IRQ_ENABLE = 0 ; INT_EN1 = 0
+//   INT_EN1 |= DATA_ACCESS_ERR | DATA_STRCTR_ERR
+//   CONTROL_STATUS.GDMA_RST = 0
+//   DP_ERR_CTRL / DA_ERR_EN: enable parity / AXI error checks
+//   CONTROL_STATUS.GDMA_EN = 1
 
 // ── SQ Control (one per channel, separate from channel regfile) ──
 
@@ -172,6 +190,145 @@ reg gdma_irq_enable_t {
     field {} IRQ_EN[31:0] = 0x0;
 };
 
+// ── Global configuration / control (Admin-owned) ──
+
+reg gdma_config_t {
+    desc = "GDMA configuration (reset 0x5): [1:0] RAM read timing control,
+            [3:2] RAM write timing control. Not written by firmware.";
+
+    field {} VALUE[31:0] = 0x5;
+};
+
+reg gdma_control_status_t {
+    desc = "GDMA control/status (reset 0x0003_000E). Also RW
+            [7:6]/[9:8] DPE0/1 max outstanding reads, [10]/[11] DPE0/1 halt
+            enable; RO [28]/[29] DPE0/1 error halt, [30]/[31] DPE0/1 command
+            running.";
+
+    field {
+        desc = "Enable the engine.";
+    } GDMA_EN[0:0] = 0x0;
+
+    field {
+        desc = "Engine reset (reset 1; firmware clears it during init).";
+    } GDMA_RST[1:1] = 0x1;
+
+    field {
+        desc = "AXI read enable.";
+    } AXI_RD_EN[2:2] = 0x1;
+
+    field {
+        desc = "AXI write enable.";
+    } AXI_WR_EN[3:3] = 0x1;
+
+    field {
+        desc = "Data-path engine 0 reset.";
+    } DPE0_RST[4:4] = 0x0;
+
+    field {
+        desc = "Data-path engine 1 reset.";
+    } DPE1_RST[5:5] = 0x0;
+
+    field {
+        sw = r;
+        desc = "AXI read side idle.";
+    } AXI_RD_IDLE[16:16] = 0x1;
+
+    field {
+        sw = r;
+        desc = "AXI write side idle.";
+    } AXI_WR_IDLE[17:17] = 0x1;
+};
+
+reg gdma_dq_ctrl_t {
+    desc = "Delivery-queue control/status: [7:0] DQn pause, [15:8] DQn
+            reset, RO [23:16] DQn pausing, RO [31:24] DQn error. Not written
+            by firmware.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+// ── Interrupt cause / enable 1 (Admin-owned) ──
+
+reg gdma_int_cause_t {
+    sw = r;
+    desc = "GDMA interrupt cause (read-only view). Bits [31:24]
+            (coalescing interrupt generated, CQ 0-7) are W1C in hardware and
+            are not modeled.";
+
+    field {
+        desc = "CQn not empty (bit n = CQ n).";
+    } CQ_NOT_EMPTY[7:0] = 0x0;
+
+    field {
+        desc = "Delivery-queue error.";
+    } DQ_ERR[16:16] = 0x0;
+
+    field {
+        desc = "Completion-queue error.";
+    } CQ_ERR[17:17] = 0x0;
+
+    field {
+        desc = "Data access error (see DA_ERR_CAUSE).";
+    } DATA_ACCESS_ERR[22:22] = 0x0;
+
+    field {
+        desc = "Data structure error (see DS_ERR_CAUSE).";
+    } DATA_STRCTR_ERR[23:23] = 0x0;
+};
+
+reg gdma_int_en1_t {
+    desc = "Interrupt enable 1: INT_CAUSE bits routed to the error IRQ
+            (NVIC 64). Reset 0x00FF_0000. Firmware enables bits 16, 17, 22
+            and 23.";
+
+    field {} VALUE[31:0] = 0x00FF0000;
+};
+
+// ── Error registers (Admin-owned) ──
+
+reg gdma_ds_err_cause_t {
+    desc = "Data structure error cause (all W1C): [0] SGL crosses 4K,
+            [1] data underrun, [2] zero field, [3] illegal SGL descriptor,
+            [4] undefined SGL descriptor type, [5] SGL/PRP table length,
+            [6] length alignment, [7] data overrun, [8] command src/dst
+            count, [16] PRP offset, [17] PRP alignment, [18] invalid
+            opcode.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg gdma_ds_err_en_t {
+    desc = "Data structure error enable (same bit layout as DS_ERR_CAUSE).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg gdma_dp_err_ctrl_t {
+    desc = "Data-path error control (reset 0x7C0): [1] DQ parity error
+            enable, [2] DQ AXI-stream read error enable, [3] CQ AXI-stream
+            write error enable, [6] memory parity check, [7] AXI register
+            parity check, [8] AXI read-bus parity check, [9] AXI RRESP
+            check, [10] AXI BRESP check.";
+
+    field {} VALUE[31:0] = 0x7C0;
+};
+
+reg gdma_da_err_cause_t {
+    desc = "Data access error cause (all W1C): [0] DPE parity error,
+            [1] DPE AXI-stream write error, [2] DPE AXI-stream read error,
+            [4] source memory parity error, [5] destination memory parity
+            error.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg gdma_da_err_en_t {
+    desc = "Data access error enable (same bit layout as DA_ERR_CAUSE).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
 // ── Top-level Address Map (single bank) ──
 
 addrmap gdma {
@@ -183,10 +340,18 @@ addrmap gdma {
              bank[1] = channels 4-7 (at +0x200)
 
              SQ entry = 64 bytes, CQ entry = 16 bytes.
-             Depth is raw 13-bit (max 4096). Head/Tail are 12-bit.";
+             Depth is raw 13-bit (max 4096). Head/Tail are 12-bit.
+
+             The global configuration, control, interrupt-enable-1 and
+             error registers are owned by the Admin core.";
 
     default hw = na;
     default sw = rw;
+
+    // Global configuration / control (Admin-owned)
+    gdma_config_t          CONFIG          @ 0x000;
+    gdma_control_status_t  CONTROL_STATUS  @ 0x004;
+    gdma_dq_ctrl_t         DQ_CTRL         @ 0x008;
 
     // Per-channel SQ/CQ control registers (scalar arrays)
     gdma_sq_ctrl_t     SQ_CTRL[4]   @ 0x020 += 0x04;
@@ -196,6 +361,17 @@ addrmap gdma {
     sq_channel_t       SQ[4]        @ 0x040 += 0x20;
     cq_channel_t       CQ[4]        @ 0x100 += 0x20;
 
+    // Interrupt cause (Admin-owned, read-only view)
+    gdma_int_cause_t       INT_CAUSE       @ 0x480;
+
     // Common interrupt enable
     gdma_irq_enable_t  IRQ_ENABLE   @ 0x484;
+
+    // Interrupt enable 1 and error registers (Admin-owned)
+    gdma_int_en1_t         INT_EN1         @ 0x488;
+    gdma_ds_err_cause_t    DS_ERR_CAUSE    @ 0x48C;
+    gdma_ds_err_en_t       DS_ERR_EN       @ 0x490;
+    gdma_dp_err_ctrl_t     DP_ERR_CTRL     @ 0x4A4;
+    gdma_da_err_cause_t    DA_ERR_CAUSE    @ 0x4C0;
+    gdma_da_err_en_t       DA_ERR_EN       @ 0x4C4;
 };

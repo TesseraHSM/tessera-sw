@@ -1,0 +1,125 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+//
+// PCIE_TDISP — TDISP configuration-interface interrupt and error status
+//
+// The SP owns TDISP configuration (it sets INT_EN and the per-function
+// error-interrupt enables); the Admin only services the TDISP interrupt
+// reported through PCIE_ASSIST.CORE_INT_STATUS.TDISP_INT: it W1C-clears
+// the per-function error status, snapshots the last blocked config-write
+// (LBC_CII_*) and forwards the event to the SP.
+//
+// Base address: 0xB01A_0000
+//
+// Internal layout:
+//   INT_ST                 @ 0x004
+//   INT_EN                 @ 0x008
+//   ERR_ST0 / 1 / 2        @ 0x010 / 0x014 / 0x018   (W1C)
+//   LBC_CII_HDR0 / 1 / 2   @ 0x20C / 0x210 / 0x214   (RO)
+//   LBC_CII_DATA           @ 0x218                   (RO)
+//
+// Interrupt bits (INT_ST / INT_EN):
+//   [0] TDISP_ERR_INT (RO in INT_ST; clears when ERR_STx are cleared)
+//   [1] CII_INT  [2] CII_OUT_RNG_INT  [3] CII_OVRD_INT
+//   [4] TLP_RJT_US_INT  [5] TLP_RJT_DS_INT  [6] ERR_DET
+//   [7] UNDEF_ST_US  [8] UNDEF_ST_DS  [9] UNDEF_ST_CII
+//
+// Firmware flow (TDISP interrupt):
+//   st = INT_ST
+//   if st & 1: e = ERR_STx; if e != 0 { ERR_STx = e }  (x = 0, 1, 2)
+//              snapshot LBC_CII_HDR0..2 and LBC_CII_DATA
+//   INT_ST = st   (W1C every reported bit; bit 0 is read-only)
+
+
+reg pcie_tdisp_int_st_t {
+    desc = "TDISP interrupt status. Bit 0 TDISP_ERR_INT is RO (clears when
+            ERR_ST0..2 are cleared); bits [9:1] are W1C: [1] CII,
+            [2] CII out of range, [3] CII override, [4] TLP rejected
+            upstream, [5] TLP rejected downstream, [6] error detected,
+            [7] undefined state upstream, [8] undefined state downstream,
+            [9] undefined state CII.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_tdisp_int_en_t {
+    desc = "TDISP interrupt enable (same bit layout as INT_ST; the SP sets
+            bits 0 and 6).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_tdisp_err_st0_t {
+    desc = "TDISP error status, VF0-31 moved to ERROR (bit n = VF n, W1C).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_tdisp_err_st1_t {
+    desc = "TDISP error status, VF32-63 moved to ERROR (bit n = VF n + 32,
+            W1C).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_tdisp_err_st2_t {
+    desc = "TDISP error status, bit 0 = PF moved to ERROR (W1C).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_tdisp_lbc_cii_hdr0_t {
+    sw = r;
+    desc = "Last blocked config-write header 0 (read-only): [11:0] ADDR,
+            [17:12] VFUNC_NUM, [18] VFUNC_ACTIVE, [19] T_BIT, [23:20]
+            FIRST_BE, [28:24] TYPE, [29] CII_LBC_HALT, [30] DV, [31] HV.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_tdisp_lbc_cii_hdr1_t {
+    sw = r;
+    desc = "Last blocked config-write header 1 (read-only): [15:0] REQ_ID,
+            [25:16] TAG, [26] POISONED, [27] FUNC_NUM.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_tdisp_lbc_cii_hdr2_t {
+    sw = r;
+    desc = "Last blocked config-write header 2 (read-only): [4:0] DEV_NUM,
+            [12:5] BUS_NUM.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg pcie_tdisp_lbc_cii_data_t {
+    sw = r;
+    desc = "Last blocked config-write payload (read-only).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+
+// ── Top-level Address Map ──
+
+addrmap pcie_tdisp {
+    name = "PCIe TDISP Configuration";
+    desc = "TDISP interrupt status/enable, per-function TDISP error status
+            and the last-blocked config-write capture registers.
+
+            Base address: 0xB01A_0000.";
+
+    default hw = na;
+    default sw = rw;
+
+    pcie_tdisp_int_st_t        INT_ST        @ 0x004;
+    pcie_tdisp_int_en_t        INT_EN        @ 0x008;
+    pcie_tdisp_err_st0_t       ERR_ST0       @ 0x010;
+    pcie_tdisp_err_st1_t       ERR_ST1       @ 0x014;
+    pcie_tdisp_err_st2_t       ERR_ST2       @ 0x018;
+    pcie_tdisp_lbc_cii_hdr0_t  LBC_CII_HDR0  @ 0x20C;
+    pcie_tdisp_lbc_cii_hdr1_t  LBC_CII_HDR1  @ 0x210;
+    pcie_tdisp_lbc_cii_hdr2_t  LBC_CII_HDR2  @ 0x214;
+    pcie_tdisp_lbc_cii_data_t  LBC_CII_DATA  @ 0x218;
+};

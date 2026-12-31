@@ -1,0 +1,199 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+//
+// UCD gen_cmn — NVMe register-change events, register-set reset and the
+// doorbell logical-to-physical (lg2phys) maps
+//
+// The gen_cmn block raises gen_cmn interrupt 0 (NVIC 96, `ucd_irq`) when a
+// host writes CC.EN, CC.SHN or NSSR of any function, and interrupt 1
+// (NVIC 97) on AXI parity errors. Per-function event bits live in a PF
+// register (bit 0) and two VF registers (VF0-31, VF32-63) each.
+//
+// Base address: 0xA120_0000 (Admin-only bus fence)
+//
+// Internal layout:
+//   INT_CAUSE            @ 0x010   (RO summary)
+//   INT0_EN / INT1_EN    @ 0x014 / 0x018
+//   REGSET_RST_PF        @ 0x080   REGSET_RST_VF[2]   @ 0x084 stride 0x04
+//   CC_EN_UPD_PF         @ 0x280   CC_EN_UPD_VF[2]    @ 0x284 stride 0x04
+//   CC_SHN_UPD_PF        @ 0x380   CC_SHN_UPD_VF[2]   @ 0x384 stride 0x04
+//   NSSR_RCVD_PF         @ 0x480   NSSR_RCVD_VF[2]    @ 0x484 stride 0x04
+//   DBL_MGR_SM_CTRL      @ 0xFA8
+//   IB_L2P[264]          @ 0x1000  stride 0x04  (SQ tail doorbell map)
+//   OB_L2P[264]          @ 0x2000  stride 0x04  (CQ head doorbell map)
+//
+// VF register index: [0] = VF0-31 (bit n = VF n), [1] = VF32-63
+// (bit n = VF n+32).
+//
+// L2P index = 132 * queue_group + dev_queue (queue group 0 = IO core 0,
+// 1 = IO core 1). The SQ q tail doorbell of a function maps through
+// IB_L2P, its CQ q head doorbell through OB_L2P:
+//   PF:   db(q) = 0xC0000 + 8 * q
+//   VF n: db(q) = 0x1000 * n + 8 * q
+//   IB_L2P.LOGICAL_ADDR = db(q), OB_L2P.LOGICAL_ADDR = db(q) + 4
+//
+// Firmware flow:
+//   Init:   INT0_EN = 0x0000_3300 (CC.EN updated + NSSR, PF and VF)
+//           INT1_EN = 0xC000_0000 (AXI master/slave parity)
+//   IRQ 96: read CC_EN_UPD_*; W1C exactly the bits read; then NSSR_RCVD_*
+//   Reset:  pulse REGSET_RST_PF / REGSET_RST_VF[i] bit (RMW 1, RMW 0)
+
+
+// ── Common interrupt cause / enables ──
+
+reg ucd_gen_cmn_int_cause_t {
+    sw = r;
+    desc = "UCD common interrupt cause (read-only summary). Bits:
+            [8] CC.EN updated (PF), [9] CC.EN updated (VF),
+            [10] CC.SHN updated (PF), [11] CC.SHN updated (VF),
+            [12] NSSR received (PF), [13] NSSR received (VF),
+            [23] host doorbell access error, [29] AXI monitor error,
+            [30] AXI slave parity error, [31] AXI master parity error.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg ucd_gen_cmn_int0_en_t {
+    desc = "Enable mask for gen_cmn interrupt 0 (NVIC 96, ucd_irq). Same
+            bit layout as INT_CAUSE. Firmware writes 0x0000_3300 to enable
+            and 0 to pause.";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+reg ucd_gen_cmn_int1_en_t {
+    desc = "Enable mask for gen_cmn interrupt 1 (NVIC 97, ucd_err_irq).
+            Same bit layout as INT_CAUSE. Firmware writes 0xC000_0000
+            (AXI parity errors).";
+
+    field {} VALUE[31:0] = 0x0;
+};
+
+// ── NVMe register-set reset ──
+
+reg ucd_regset_rst_pf_t {
+    desc = "NVMe register-set reset for the PF (plain RW level bit; firmware
+            pulses it 1 then 0).";
+
+    field {
+        desc = "Register-set reset, PF.";
+    } RST[0:0] = 0x0;
+};
+
+reg ucd_regset_rst_vf_t {
+    desc = "NVMe register-set reset for VFs (plain RW level bits; firmware
+            pulses one bit 1 then 0). [0] = VF0-31, [1] = VF32-63.";
+
+    field {
+        desc = "Bit n = register-set reset of VF n (+32 for index 1).";
+    } BITS[31:0] = 0x0;
+};
+
+// ── Per-function event status (W1C) ──
+
+reg ucd_cc_en_upd_pf_t {
+    desc = "CC.EN field updated by the host, PF (W1C).";
+
+    field {} BIT[0:0] = 0x0;
+};
+
+reg ucd_cc_en_upd_vf_t {
+    desc = "CC.EN field updated by the host, VFs (W1C). [0] = VF0-31,
+            [1] = VF32-63.";
+
+    field {} BITS[31:0] = 0x0;
+};
+
+reg ucd_cc_shn_upd_pf_t {
+    desc = "CC.SHN field updated by the host, PF (W1C).";
+
+    field {} BIT[0:0] = 0x0;
+};
+
+reg ucd_cc_shn_upd_vf_t {
+    desc = "CC.SHN field updated by the host, VFs (W1C). [0] = VF0-31,
+            [1] = VF32-63.";
+
+    field {} BITS[31:0] = 0x0;
+};
+
+reg ucd_nssr_rcvd_pf_t {
+    desc = "NVM subsystem reset received, PF (W1C).";
+
+    field {} BIT[0:0] = 0x0;
+};
+
+reg ucd_nssr_rcvd_vf_t {
+    desc = "NVM subsystem reset received, VFs (W1C). [0] = VF0-31,
+            [1] = VF32-63.";
+
+    field {} BITS[31:0] = 0x0;
+};
+
+// ── Doorbell manager ──
+
+reg ucd_dbl_mgr_sm_ctrl_t {
+    desc = "Doorbell manager state-machine control. Bits: [0] dbl_mgr_sm_en,
+            [5:4] dbl_rd_fwd_mode, [7:6] dbl_max_outstnd_rsp_cnt_sel
+            (reset 2), [8] dbl_width, [9] dbl_host_wr_acc_dsbl,
+            [10] dbl_host_rd_acc_dsbl, [11] psthru AXI write stretch
+            watchdog disable, [21:16] doorbell match/address errors (W1C),
+            [31] adminq_ba_11_6_wrtbl. Not written by the reference
+            firmware.";
+
+    field {} VALUE[31:0] = 0x80;
+};
+
+// ── lg2phys doorbell maps ──
+
+reg ucd_l2p_t {
+    desc = "Doorbell logical-to-physical map entry. IB entries hold the SQ
+            tail doorbell logical address of a device IQ, OB entries the CQ
+            head doorbell logical address of a device OQ. Delete writes
+            0x8000_0000 (IB) or sets INVALID (OB).";
+
+    field {
+        desc = "Doorbell logical address.";
+    } LOGICAL_ADDR[19:0] = 0x0;
+
+    field {
+        desc = "1 = entry invalid (reset value).";
+    } INVALID[31:31] = 0x1;
+};
+
+
+// ── Top-level Address Map ──
+
+addrmap ucd_gen_cmn {
+    name = "UCD gen_cmn";
+    desc = "UCD general common block: NVMe register-change interrupts
+            (CC.EN / CC.SHN / NSSR), NVMe register-set reset, doorbell
+            manager control and the IB/OB doorbell lg2phys maps
+            (index = 132 * queue_group + dev_queue). Admin core only.
+
+            Base address: 0xA120_0000.";
+
+    default hw = na;
+    default sw = rw;
+
+    ucd_gen_cmn_int_cause_t  INT_CAUSE          @ 0x010;
+    ucd_gen_cmn_int0_en_t    INT0_EN            @ 0x014;
+    ucd_gen_cmn_int1_en_t    INT1_EN            @ 0x018;
+
+    ucd_regset_rst_pf_t      REGSET_RST_PF      @ 0x080;
+    ucd_regset_rst_vf_t      REGSET_RST_VF[2]   @ 0x084 += 0x04;
+
+    ucd_cc_en_upd_pf_t       CC_EN_UPD_PF       @ 0x280;
+    ucd_cc_en_upd_vf_t       CC_EN_UPD_VF[2]    @ 0x284 += 0x04;
+
+    ucd_cc_shn_upd_pf_t      CC_SHN_UPD_PF      @ 0x380;
+    ucd_cc_shn_upd_vf_t      CC_SHN_UPD_VF[2]   @ 0x384 += 0x04;
+
+    ucd_nssr_rcvd_pf_t       NSSR_RCVD_PF       @ 0x480;
+    ucd_nssr_rcvd_vf_t       NSSR_RCVD_VF[2]    @ 0x484 += 0x04;
+
+    ucd_dbl_mgr_sm_ctrl_t    DBL_MGR_SM_CTRL    @ 0xFA8;
+
+    ucd_l2p_t                IB_L2P[264]        @ 0x1000 += 0x04;
+    ucd_l2p_t                OB_L2P[264]        @ 0x2000 += 0x04;
+};
