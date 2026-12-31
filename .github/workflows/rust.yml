@@ -35,6 +35,8 @@ jobs:
     - name: Install clippy
       if: steps.ubuntu-setup.outputs.cache-hit == 'true'
       run: cargo xtask rustup-component-add --component clippy
+    - name: Install clang-format-18
+      run: sudo apt-get update && sudo apt-get install -y clang-format-18
     - name: Run Copyright
       run: cargo xtask precheck --copyright
     - name: Run Audit
@@ -43,8 +45,6 @@ jobs:
       run: cargo xtask precheck --fmt
     - name: Cargo Clippy
       run: cargo xtask precheck --clippy
-    - name: Install clang-format-18
-      run: sudo apt-get update && sudo apt-get install -y clang-format-18
     - name: Check committed C header is up to date
       run: cargo xtask precheck --cbindgen
 
