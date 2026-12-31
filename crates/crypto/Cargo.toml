@@ -34,6 +34,21 @@ windows = { features = [
 [features]
 default = []
 testvectors = []
+# Build OpenSSL from source (via openssl-sys's `vendored` feature / openssl-src)
+# instead of linking the distro package. Off by default: CI and normal builds
+# link the system OpenSSL so multi-distro/version testing stays meaningful.
+# Enable this only when the system OpenSSL is unsuitable (e.g. older than
+# 3.5.0, which this crate's PQC backend requires -- see build.rs's `ossl350`
+# cfg) and no distro package providing it is available, such as embedding
+# this crate on an old-distro build host (e.g. cloud-hypervisor's
+# `external/tessera-sw` submodule build).
+#
+# Do NOT enable this in the same build as plugins/ossl_engine or
+# plugins/ossl_prov: those plugins link a specific system OpenSSL directly
+# via their own sys crates' pkg-config probes, independent of this feature,
+# and mixing a vendored OpenSSL here with a different system OpenSSL there
+# in one process risks linking two incompatible OpenSSL ABIs.
+vendored-openssl = ["openssl-sys/vendored", "openssl/vendored"]
 
 [lints]
 workspace = true

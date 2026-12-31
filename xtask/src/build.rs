@@ -60,8 +60,48 @@ impl Xtask for Build {
             command_args.push("--release");
         }
 
-        // Only pass --features when non-empty
-        if let Some(feats) = self.features.as_ref().filter(|s| !s.trim().is_empty()) {
+        // Only pass --features when non-empty. If the caller didn't specify
+        // features explicitly and `--package` names one of the crates that
+        // use the Rust `openssl` crate but never link alongside
+        // plugins/ossl_engine or plugins/ossl_prov's own system-OpenSSL FFI
+        // bindings (those must never be built with a vendored OpenSSL also
+        // active -- see crates/crypto's `vendored-openssl` feature doc
+        // comment), auto-enable that fallback feature when the host's
+        // system OpenSSL is missing or older than 3.5.0 (the PQC backend's
+        // minimum; see xtask::host_openssl::should_use_vendored_openssl).
+        // A whole-workspace build (no `--package`) always builds the
+        // plugins too, so auto-detection is intentionally skipped there.
+        const OPENSSL_SAFE_PACKAGES: &[&str] = &["tsra_crypto", "x509", "tsra_api"];
+        let resolved_features = match self.features.as_ref().filter(|s| !s.trim().is_empty()) {
+            Some(feats) => Some(feats.as_str()),
+            None if self
+                .package
+                .as_deref()
+                .is_some_and(|p| OPENSSL_SAFE_PACKAGES.contains(&p)) =>
+            {
+                #[cfg(target_os = "linux")]
+                {
+                    let auto_vendored_features =
+                        "tsra_crypto/vendored-openssl,x509/vendored-openssl";
+                    if crate::host_openssl::should_use_vendored_openssl() {
+                        log::info!(
+                            "system OpenSSL missing or older than 3.5.0: auto-enabling \
+                             --features {auto_vendored_features} (see crates/crypto's \
+                             `vendored-openssl` feature doc comment)"
+                        );
+                        Some(auto_vendored_features)
+                    } else {
+                        None
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    None
+                }
+            }
+            None => None,
+        };
+        if let Some(feats) = resolved_features {
             command_args.push("--features");
             command_args.push(feats);
         }

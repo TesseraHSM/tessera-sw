@@ -37,5 +37,11 @@ ddi_sock_server = { features = ["autostart"], workspace = true }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 openssl.workspace = true
 
+[features]
+default = []
+# Forwards to tsra_crypto/x509's `vendored-openssl` feature; see
+# crates/crypto/Cargo.toml for rationale and the ABI-mismatch caveat.
+vendored-openssl = ["tsra_crypto/vendored-openssl", "x509/vendored-openssl"]
+
 [lints]
 workspace = true

@@ -41,12 +41,14 @@ fn has_openssl_headers(prefix: &Path) -> bool {
     prefix.join("include/openssl/opensslv.h").is_file()
 }
 
-/// Parse `OPENSSL_VERSION_MAJOR` from `<prefix>/include/openssl/opensslv.h`,
-/// if the file is present and the macro can be read.
+/// Parse an `OPENSSL_VERSION_<macro_name>` integer macro (e.g. `MAJOR`,
+/// `MINOR`) from `<prefix>/include/openssl/opensslv.h`, if the file is
+/// present and the macro can be read.
 #[cfg(target_os = "linux")]
-fn openssl_version_major(prefix: &Path) -> Option<u32> {
+fn openssl_version_macro(prefix: &Path, macro_name: &str) -> Option<u32> {
     let header = prefix.join("include/openssl/opensslv.h");
     let contents = std::fs::read_to_string(&header).ok()?;
+    let full_name = format!("OPENSSL_VERSION_{macro_name}");
     for line in contents.lines() {
         // Looking for: `# define OPENSSL_VERSION_MAJOR  3`
         let line = line.trim_start();
@@ -58,7 +60,7 @@ fn openssl_version_major(prefix: &Path) -> Option<u32> {
             continue;
         };
         let rest = rest.trim_start();
-        let Some(rest) = rest.strip_prefix("OPENSSL_VERSION_MAJOR") else {
+        let Some(rest) = rest.strip_prefix(full_name.as_str()) else {
             continue;
         };
         // Must be followed by whitespace (so we don't match
@@ -69,6 +71,21 @@ fn openssl_version_major(prefix: &Path) -> Option<u32> {
         return rest.split_whitespace().next()?.parse::<u32>().ok();
     }
     None
+}
+
+/// Parse `OPENSSL_VERSION_MAJOR` from `<prefix>/include/openssl/opensslv.h`,
+/// if the file is present and the macro can be read.
+#[cfg(target_os = "linux")]
+fn openssl_version_major(prefix: &Path) -> Option<u32> {
+    openssl_version_macro(prefix, "MAJOR")
+}
+
+/// Parse `OPENSSL_VERSION_MINOR` from `<prefix>/include/openssl/opensslv.h`,
+/// if the file is present and the macro can be read. Only defined for
+/// OpenSSL 3.x headers (1.x uses a single packed `OPENSSL_VERSION_NUMBER`).
+#[cfg(target_os = "linux")]
+fn openssl_version_minor(prefix: &Path) -> Option<u32> {
+    openssl_version_macro(prefix, "MINOR")
 }
 
 /// Validate that the prefix points at an OpenSSL 3.x install: headers must
@@ -163,4 +180,71 @@ pub fn check_openssl() -> anyhow::Result<PathBuf> {
              `apt install libssl-dev` or `dnf install openssl-devel`).\n\
          The tsra OpenSSL provider supports any OpenSSL 3.x version."
     );
+}
+
+/// Resolves a candidate OpenSSL prefix the same way [`check_openssl`] does
+/// (`OPENSSL_DIR`, then `pkg-config`, then well-known prefixes), but without
+/// requiring it to pass the 3.x-only [`validate_prefix`] check -- used by
+/// [`should_use_vendored_openssl`] below, which needs to see 1.x/missing
+/// installs too rather than erroring out on them.
+#[cfg(target_os = "linux")]
+fn resolve_prefix_lenient() -> Option<PathBuf> {
+    if let Ok(val) = std::env::var("OPENSSL_DIR") {
+        let trimmed = val.trim();
+        if !trimmed.is_empty() {
+            let path = PathBuf::from(trimmed);
+            if has_openssl_headers(&path) {
+                return Some(path);
+            }
+        }
+    }
+
+    let output = Command::new("pkg-config")
+        .args(["--variable=prefix", "openssl"])
+        .output()
+        .ok()?;
+    if output.status.success() {
+        let prefix = String::from_utf8(output.stdout).ok()?.trim().to_string();
+        if !prefix.is_empty() {
+            let path = PathBuf::from(prefix);
+            if has_openssl_headers(&path) {
+                return Some(path);
+            }
+        }
+    }
+
+    for candidate in WELL_KNOWN_PREFIXES {
+        let path = PathBuf::from(candidate);
+        if has_openssl_headers(&path) {
+            return Some(path);
+        }
+    }
+
+    None
+}
+
+/// Returns `true` when `cargo xtask build` should auto-enable the
+/// `tsra_crypto`/`x509` `vendored-openssl` fallback feature for a targeted
+/// `--package` build of one of the crates that use it directly (and never
+/// link alongside a plugin's own system-OpenSSL FFI bindings), because the
+/// host's OpenSSL is missing or older than 3.5.0 (the PQC backend's
+/// minimum -- see `crates/crypto/build.rs`'s `ossl350` cfg). A host with an
+/// adequate system OpenSSL returns `false` so normal builds keep linking
+/// the distro package.
+#[cfg(target_os = "linux")]
+pub fn should_use_vendored_openssl() -> bool {
+    let Some(prefix) = resolve_prefix_lenient() else {
+        // No usable OpenSSL headers found at all: vendoring is the only
+        // way forward.
+        return true;
+    };
+    match (
+        openssl_version_major(&prefix),
+        openssl_version_minor(&prefix),
+    ) {
+        (Some(major), Some(minor)) => (major, minor) < (3, 5),
+        // 1.x headers don't define OPENSSL_VERSION_MINOR the same way, or
+        // the macro couldn't be parsed: treat as not adequate.
+        _ => true,
+    }
 }
