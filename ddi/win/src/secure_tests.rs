@@ -123,6 +123,14 @@ fn secure_ioctl_rejects_malformed_completions_and_preserves_errors() {
             assert!(matches!(result, Err(DdiError::InvalidParameter)));
         }
     }
+    let result = dev().exec_secure_ioctl_with(1, 23, b"x", seal, |_, output| {
+        output.generic.status = 0xcd;
+        Ok(COMPLETION_SIZE)
+    });
+    assert!(matches!(
+        result,
+        Err(DdiError::DdiStatus(DdiStatus::SessionNeedsRenegotiation))
+    ));
     for returned in [0, COMPLETION_SIZE - 1, COMPLETION_SIZE + 1] {
         assert!(matches!(
             dev().exec_secure_ioctl_with(1, 23, b"x", seal, |_, _| Ok(returned)),

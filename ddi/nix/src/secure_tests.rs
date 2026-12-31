@@ -170,6 +170,14 @@ fn secure_ioctl_rejects_bad_completion_lengths_and_propagates_errors() {
             assert!(matches!(result, Err(DdiError::InvalidParameter)));
         }
     }
+    let result = dev().exec_secure_ioctl_with(1, 23, b"x", seal, &[], |cmd| {
+        cmd.generic.out_data.status = 0xcd;
+        Ok(0)
+    });
+    assert!(matches!(
+        result,
+        Err(DdiError::DdiStatus(DdiStatus::SessionNeedsRenegotiation))
+    ));
     let result =
         dev().exec_secure_ioctl_with(1, 23, b"x", seal, &[], |_| Err(nix::errno::Errno::ENOTTY));
     assert!(matches!(
