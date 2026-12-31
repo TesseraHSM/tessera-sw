@@ -1548,11 +1548,13 @@ fn test_hmac_unwrap_legacy_rev_1_1() {
     if !crate::utils::session::api_rev_at_least(1, 1) {
         return;
     }
-    let legacy_supported = crate::utils::session::api_rev_at_most(1, 1);
-    let rev = if legacy_supported {
-        HsmApiRev { major: 1, minor: 1 }
-    } else {
+    let legacy_supported = !crate::utils::session::api_rev_at_least(2, 0);
+    let rev = if !legacy_supported {
         HsmApiRev { major: 2, minor: 0 }
+    } else if crate::utils::session::api_rev_at_least(1, 2) {
+        HsmApiRev { major: 1, minor: 2 }
+    } else {
+        HsmApiRev { major: 1, minor: 1 }
     };
     let _guard = crate::utils::partition::PARTITION_LOCK.lock();
     let partitions = HsmPartitionManager::partition_info_list();
@@ -1576,7 +1578,7 @@ fn test_hmac_unwrap_legacy_rev_1_1() {
             );
             continue;
         }
-        let session = result.expect("Failed to open legacy session with API 1.1");
+        let session = result.expect("Failed to open legacy session");
         assert_eq!(session.api_rev(), rev);
         assert_hmac_unwrap_legacy_rejected(&session);
     }

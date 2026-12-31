@@ -1390,6 +1390,14 @@ PRF, independently of the derived key type. SHA-1 is supported with both
 legacy and EX sessions; EX requires firmware with TBOR HKDF-SHA1 support.
 Prefer SHA-2 for new applications and use SHA-1 only for legacy compatibility.
 
+When the base key is an ECDH shared secret, API revisions 1.0 and 1.1 use the
+device's native crypto byte order as the HKDF input (little-endian on Uno).
+For P-521, legacy sessions use the 68-byte MBOR slot, including its two
+trailing zero bytes; EX sessions use the 66-byte field value.
+API revision 1.2 uses the SEC 1 encoding instead: the x-coordinate in
+big-endian order and exactly the field length. API revision 2.0 also uses this
+SEC 1 encoding.
+
 |                            |                                                                |
 | -------------------------- | -------------------------------------------------------------- |
 | **Algorithm ID**           | `TSRA_ALGO_ID_HKDF_DERIVE`                                     |
@@ -1432,6 +1440,13 @@ SP 800-108 KDF Counter mode derivation implements the KDF as specified in
 At least one of `label` / `context` must be provided; deriving with both absent is
 rejected.
 
+When the base key is an ECDH shared secret, API revisions 1.0 and 1.1 use the
+device's native crypto byte order as the KBKDF input (little-endian on Uno).
+For P-521 legacy sessions, this is the 68-byte MBOR slot, including its two
+trailing zero bytes. API revision 1.2 legacy sessions use the SEC 1 encoding
+instead: the x-coordinate in big-endian order and exactly the field length.
+KBKDF is not available on EX sessions or API revision 2.0.
+
 **Example**
 
 ```cpp
@@ -1447,5 +1462,13 @@ struct tsra_algo algo = {
     .len = sizeof(tsra_algo_kbkdf_counter_params),
 };
 ```
+
+## ANSI X9.63 and SP 800-56A One-Step KDF
+
+The TBOR `ConcatKdfDerive` command supports the ANSI X9.63 and NIST SP
+800-56A one-step KDFs. When the input is an ECDH shared secret, API revisions
+1.0 and 1.1 use the device's native crypto byte order. API revision 1.2 and
+revision 2.0 use the SEC 1 encoding: the x-coordinate in big-endian order and
+exactly the field length. This command has no MBOR or C API counterpart.
 
 \pagebreak

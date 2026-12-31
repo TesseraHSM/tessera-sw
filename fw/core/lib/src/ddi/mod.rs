@@ -18,7 +18,35 @@ pub(crate) mod tbor;
 
 // Re-expose crate-root symbols (HsmPal, HsmIo, HsmError, …) to the
 // child modules' `use super::*;` imports.
+use tsra_fw_hsm_byte_order as byte_order;
+
 use super::*;
+
+/// API revision that opts into SEC 1 big-endian ECDH input for KDFs.
+pub(crate) const STANDARD_ECDH_KDF_API_REV: (u32, u32) = (1, 2);
+
+pub(crate) fn ecdh_secret_len(kind: HsmVaultKeyKind) -> HsmResult<usize> {
+    match kind {
+        HsmVaultKeyKind::Secret256 => Ok(HsmEccCurve::P256.secret_len()),
+        HsmVaultKeyKind::Secret384 => Ok(HsmEccCurve::P384.secret_len()),
+        HsmVaultKeyKind::Secret521 => Ok(HsmEccCurve::P521.secret_len()),
+        _ => Err(HsmError::InvalidKeyType),
+    }
+}
+
+/// Convert an operand-order ECDH secret to its exact-width SEC 1 encoding.
+///
+/// P-521 secrets may occupy a 68-byte MBOR vault slot; only the 66-byte
+/// integer is part of the KDF input.
+pub(crate) fn ecdh_secret_to_be<P: HsmPal>(
+    kind: HsmVaultKeyKind,
+    secret: &mut HsmDmaBuf,
+) -> HsmResult<()> {
+    let len = ecdh_secret_len(kind)?;
+    let value = secret.get_mut(..len).ok_or(HsmError::InvalidArg)?;
+    byte_order::int_to_be(P::BYTE_ORDER, value);
+    Ok(())
+}
 
 /// Recovers the unmasked 80-byte `BK_BOOT` on demand.
 ///

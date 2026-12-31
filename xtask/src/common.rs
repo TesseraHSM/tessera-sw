@@ -57,7 +57,7 @@ pub fn target_dir() -> anyhow::Result<PathBuf> {
 pub const TEST_ARGS_ENV: &str = "TSRA_TEST_ARGS";
 
 /// Returns the value of `key` in the `TSRA_TEST_ARGS` string `args`.
-fn test_arg(args: &str, key: &str) -> Option<String> {
+pub(crate) fn test_arg(args: &str, key: &str) -> Option<String> {
     args.split(';').find_map(|pair| {
         let (k, v) = pair.split_once('=')?;
         (k.trim() == key).then(|| v.trim().to_owned())
@@ -99,11 +99,14 @@ pub const API_REV_1_0: &str = "1_0";
 /// API revision 1.1 value accepted by `--api-rev`.
 pub const API_REV_1_1: &str = "1_1";
 
+/// API revision 1.2 value accepted by `--api-rev`.
+pub const API_REV_1_2: &str = "1_2";
+
 /// API revision 2.0 value accepted by `--api-rev`.
 pub const API_REV_2_0: &str = "2_0";
 
 /// API revision values accepted by `--api-rev`.
-pub const API_REVS: [&str; 3] = [API_REV_1_0, API_REV_1_1, API_REV_2_0];
+pub const API_REVS: [&str; 4] = [API_REV_1_0, API_REV_1_1, API_REV_1_2, API_REV_2_0];
 
 /// Add the requested transport/API revision selection to `TSRA_TEST_ARGS` for the
 /// test processes and, when the effective transport is `sock` (the

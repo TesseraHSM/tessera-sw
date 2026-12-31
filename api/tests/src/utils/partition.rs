@@ -76,15 +76,14 @@ pub(crate) const TEST_POTA_PUBLIC_KEY_DER: [u8; 120] = [
     0x8d, 0xa3, 0xc8, 0x01, 0x4b, 0xa4, 0x0d, 0x98,
 ];
 
-/// Returns the fixed API revision used across all tests.
-///
-/// Tests pin a specific revision to ensure consistent behavior.
-/// Change this single function to switch all tests between min, max,
-/// or any other supported revision.
+/// Returns the API revision selected for standard session tests.
 pub(crate) fn test_api_rev() -> HsmApiRev {
     // Revision 2.0 devices (Duo) accept only 2.0.
     if crate::utils::session::api_rev_at_least(2, 0) {
         return HsmApiRev { major: 2, minor: 0 };
+    }
+    if crate::utils::session::api_rev_at_least(1, 2) {
+        return HsmApiRev { major: 1, minor: 2 };
     }
     SESSION_TEST_API_REV
 }

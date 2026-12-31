@@ -308,6 +308,14 @@ mod tests {
         }
     }
 
+    /// The highest revision `device` supports.
+    fn max_revision(device: &DdiSockDev) -> (u16, u16) {
+        match device.discover().expect("discover").model {
+            DdiDeviceModel::Uno => (1, 2),
+            DdiDeviceModel::Duo => (2, 0),
+        }
+    }
+
     fn encode<R: TborOpReq>(request: &R, api_rev: (u16, u16)) -> Vec<u8> {
         let mut buf = vec![0u8; 4096];
         let len = request
@@ -454,9 +462,10 @@ mod tests {
             with_clients(hsm, |endpoint, _| {
                 let device = DdiSock::default().open_dev(&endpoint).expect("socket");
                 let (major, minor) = revision(&device);
+                let (max_major, max_minor) = max_revision(&device);
                 for selected in [
                     (major ^ 1, minor),
-                    (major, minor + 1),
+                    (max_major, max_minor + 1),
                     (0, 0),
                     (u16::MAX, u16::MAX),
                 ] {

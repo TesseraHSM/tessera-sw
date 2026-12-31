@@ -191,11 +191,7 @@ impl TestDev {
 
     /// Selected TBOR revision for this test device.
     pub fn api_rev(&self) -> (u16, u16) {
-        if self.is_duo() {
-            (2, 0)
-        } else {
-            (1, 1)
-        }
+        selected_api_rev().unwrap_or_else(|| if self.is_duo() { (2, 0) } else { (1, 1) })
     }
 
     /// [`Self::api_rev`] as the revision of the MBOR requests the harness
@@ -357,6 +353,16 @@ impl TestDev {
     pub fn erase(&self) -> DdiResult<()> {
         self.dev.erase()
     }
+}
+
+fn selected_api_rev() -> Option<(u16, u16)> {
+    let args = std::env::var("TSRA_TEST_ARGS").ok()?;
+    let value = args.split(';').find_map(|pair| {
+        let (key, value) = pair.trim().split_once('=')?;
+        (key.trim() == "api_rev").then_some(value.trim())
+    })?;
+    let (major, minor) = value.split_once('_')?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
 }
 
 // SAFETY: The only `!Send` field on `TestDev` is
