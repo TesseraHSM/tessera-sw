@@ -35,14 +35,16 @@ fn session_reopen_rejects_another_slots_valid_recovery_material() {
     use tsra_ddi_tbor_test_harness::SessionOpenInitOptions;
 
     let ctx = TestCtx::new();
+    // Drivers allow one session per handle, so the peer slot needs its own.
+    let peer = TestCtx::new_with_path(ctx.path());
     let first = ctx
         .session_open_init(CU, SessionSuite::EcdhP384)
         .expect("first init");
     let first = ctx.session_open_finish(first).expect("first finish");
-    let other = ctx
+    let other = peer
         .session_open_init(CU, SessionSuite::EcdhP384)
         .expect("other init");
-    let other = ctx.session_open_finish(other).expect("other finish");
+    let other = peer.session_open_finish(other).expect("other finish");
     ctx.erase().expect("migration");
     let opts = || SessionOpenInitOptions::new(CU, first.suite).for_reopen(first.session_id);
     let pending = ctx
@@ -66,7 +68,7 @@ fn session_reopen_rejects_another_slots_valid_recovery_material() {
         .expect("correct lineage succeeds");
     ctx.session_close(first.session_id)
         .expect("close recovered");
-    ctx.tbor(&tsra_ddi_tbor_types::TborSessionClosePlainReq {
+    peer.tbor(&tsra_ddi_tbor_types::TborSessionClosePlainReq {
         session_id: other.session_id,
     })
     .expect("close stale peer");

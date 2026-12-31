@@ -10,8 +10,8 @@
 #
 # Credentials are never read from this file. Set them in the environment, 32
 # hex characters (16 bytes) each:
-#   TSRA_PKCS11_ID   the partition ID. A hardware build does not initialise
-#                    without it.
+#   TSRA_PKCS11_ID   the partition ID. The module does not initialise without
+#                    it.
 #   TSRA_PKCS11_PIN  a default PIN, for a login without a PIN. Unset, an empty
 #                    PIN is refused.
 
@@ -24,12 +24,28 @@ persist = 1
 # access. TSRA_PKCS11_STORE_DIR
 store_dir = /var/lib/tsra/pkcs11
 
-# The 48-byte owner backup key file. A hardware build does not initialise
-# without it. Every login reads it; only the first login after power-on hands
+# The 48-byte owner backup key file. The module does not initialise without
+# it. Every login reads it; only the first login after power-on hands
 # it to the device, when it provisions the partition. The OpenSSL provider
 # reads the same file (tsra-obk-path).
 # TSRA_PKCS11_OBK_PATH
 obk_path = /var/lib/tsra/obk.bin
+
+# The recovery material of the partition, so the module and the SDK restore it
+# after a reset or a migration: the SDK's backup masking key and restore epoch,
+# the masked owner backup key (mobk.bin) and the endorsement key pair
+# (pota_private_key.der, pota_public_key.der). Slot N > 0 uses slot-<N> inside
+# it. The module creates it with mode 0700 (its parent must exist), refuses one
+# that others can access, and refuses one at or inside store_dir. Whoever can
+# read these files and open the device node can take over the keys after a
+# reset: protect them like the owner backup key. The OpenSSL provider's
+# resiliency directory has the same default, and the SDK's files and .lock are
+# named alike in both. The provider reads mobk.bin and the endorsement key pair
+# from paths of its own (in its working directory by default), not from here,
+# and has no slot-<N> subdirectories. Its resiliency must stay off on the same
+# partition (see the README).
+# TSRA_PKCS11_RESILIENCY_DIR
+resiliency_dir = /var/lib/tsra/resiliency
 
 # Trace to stderr (1 or true). TSRA_PKCS11_DEBUG
 debug = 0

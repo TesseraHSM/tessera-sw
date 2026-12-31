@@ -21,19 +21,22 @@
 # in OpenSSL's module directory.
 # TSRA_PKCS11_TEST_PIN overrides the simulator PIN 1234, TSRA_PKCS11_IMPORT
 # the import tool (the one the CMake build puts next to the module).
+# TSRA_PKCS11_RESILIENCY_DIR, the device's recovery directory, must be set.
 set -euo pipefail
 
 MOD="${1:?usage: $0 <module.so> [provider.so]}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NAME=nginx
+# shellcheck source=SCRIPTDIR/../lib.sh
+source "$HERE/../lib.sh"
 PROV="${2:-$(openssl version -m | sed -E 's/^MODULESDIR: "(.*)"$/\1/')/pkcs11.so}"
-PIN="${TSRA_PKCS11_TEST_PIN:-1234}"
 WORK="$(mktemp -d)"
 NGINX_PID=""
 trap '[ -z "$NGINX_PID" ] || kill "$NGINX_PID" 2>/dev/null || true; rm -rf "$WORK"' EXIT
-[ -f "$MOD" ] || { echo "nginx: module not found: $MOD" >&2; exit 1; }
-[ -f "$PROV" ] || { echo "nginx: no provider at $PROV" >&2; exit 1; }
-MOD="$(cd "$(dirname "$MOD")" && pwd)/$(basename "$MOD")"
+MOD="$(module_path "$MOD")"
+[ -f "$PROV" ] || fail "no provider at $PROV"
 IMPORT="${TSRA_PKCS11_IMPORT:-$(dirname "$MOD")/tsra_pkcs11_import}"
-[ -x "$IMPORT" ] || { echo "nginx: no import tool at $IMPORT" >&2; exit 1; }
+[ -x "$IMPORT" ] || fail "no import tool at $IMPORT"
 
 export TSRA_PKCS11_PERSIST=1
 export TSRA_PKCS11_STORE_DIR="$WORK/store" # not pre-created: the module creates it
@@ -113,6 +116,7 @@ env TSRA_PKCS11_ID;
 env TSRA_PKCS11_OBK_PATH;
 env TSRA_PKCS11_PERSIST;
 env TSRA_PKCS11_PIN;
+env TSRA_PKCS11_RESILIENCY_DIR;
 env TSRA_PKCS11_STORE_DIR;
 events {}
 http {

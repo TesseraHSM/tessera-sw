@@ -22,6 +22,7 @@
 # OpenSC pkcs11-tool and openssl. TSRA_PKCS11_TEST_PIN overrides the
 # simulator PIN 1234; TSRA_PKCS11_IMPORT the import tool, by default the one
 # the CMake build puts next to the module.
+# TSRA_PKCS11_RESILIENCY_DIR, the device's recovery directory, must be set.
 set -euo pipefail
 # The log can hold the PIN and the work dir an RSA key: owner-only files.
 umask 077
@@ -34,29 +35,19 @@ if [ "${1:-}" = --update ]; then
 fi
 MOD="${1:?usage: $0 [--update] <module.so> [work-dir]}"
 WORK="${2:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/tsra-p11test}"
-PIN="${TSRA_PKCS11_TEST_PIN:-1234}"
+NAME="p11test gate"
+# shellcheck source=SCRIPTDIR/../lib.sh
+source "$HERE/../lib.sh"
 # OpenSC 0.27.1, tag commit 19868984dc4dc697af6a86d65ab32a1f19a43ea4.
 VERSION=0.27.1
 TARBALL="opensc-$VERSION.tar.gz"
 URL="https://github.com/OpenSC/OpenSC/releases/download/$VERSION/$TARBALL"
 SHA256=976f4a23eaf3397a1a2c3a7aac80bf971a8c3d829c9a79f06145bfaeeae5eca7
 
-fail()
-{
-    echo "p11test gate: $*" >&2
-    exit 1
-}
-
-[ -f "$MOD" ] || fail "module not found: $MOD"
-MOD="$(cd "$(dirname "$MOD")" && pwd)/$(basename "$MOD")"
+MOD="$(module_path "$MOD")"
 IMPORT="${TSRA_PKCS11_IMPORT:-$(dirname "$MOD")/tsra_pkcs11_import}"
 [ -x "$IMPORT" ] || fail "no import tool at $IMPORT (cargo build -p tsra_pkcs11 builds it)"
-mkdir -p "$WORK"
-# The default lies in a shared temporary directory: use the work directory
-# only if it is ours and not a link, then keep it to ourselves.
-{ [ ! -L "$WORK" ] && [ -O "$WORK" ]; } || fail "$WORK is a link or another user's directory"
-chmod 700 "$WORK"
-WORK="$(cd "$WORK" && pwd)"
+WORK="$(own_work_dir "$WORK")"
 
 echo "== p11test from OpenSC $VERSION =="
 if ! echo "$SHA256  $WORK/$TARBALL" | sha256sum -c --status > /dev/null 2>&1; then

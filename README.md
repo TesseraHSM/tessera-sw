@@ -18,15 +18,26 @@ Development status: This project is still under development and is not yet ready
 
 Before running any commands in this document for the first time, restore required dependencies using these steps:
 
-For Linux systems, first install the following 5 Linux packages with the package manager of the distribution:
+For Linux systems, first install the following 8 Linux packages with the package manager of the distribution:
 
 ```
+build-essential
 clang-format-18
+cmake
 gcc-arm-none-eabi
 libbsd-dev
 libssl-dev
 pkg-config
+rustup
 ```
+
+e.g. on Ubuntu, you can run the following command to install all required dependencies:
+
+```bash
+sudo apt-get install build-essential clang-format-18 cmake gcc-arm-none-eabi libbsd-dev libssl-dev pkg-config rustup
+```
+
+For Windows systems, first install Rust via instructions located at <https://rust-lang.org/tools/install/>.
 
 For both Linux and Windows systems, run the following to install all other required dependencies:
 
@@ -151,7 +162,7 @@ Before running any commands below, ensure you have finished the initial setup st
 Always run formatting checks before committing:
 
 ```bash
-cargo +nightly xtask fmt --fix
+cargo +nightly-2026-11-17 xtask fmt --fix
 ```
 
 It auto fixes formatting issues. This ensures all source code follows rustfmt standards.

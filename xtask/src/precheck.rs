@@ -34,7 +34,6 @@ use crate::setup::Setup;
 use crate::validate_members::ValidateMembers;
 use crate::Xtask;
 use crate::XtaskCtx;
-#[cfg(not(target_os = "windows"))]
 use crate::NIGHTLY_TOOLCHAIN;
 
 #[derive(Parser, Debug, Clone, Default)]
@@ -333,7 +332,7 @@ impl Xtask for Precheck {
                 toolchain: if self.skip_toolchain {
                     None
                 } else {
-                    Some("nightly".to_string()) // Use nightly toolchain by default
+                    Some(NIGHTLY_TOOLCHAIN.to_string()) // Use pinned nightly toolchain by default
                 },
             }
             .run(ctx.clone())?;
@@ -480,6 +479,8 @@ impl Xtask for Precheck {
         if stage.fw_precheck {
             FwPrecheck {
                 skip_audit: self.skip_audit,
+                // skip firmware setup if root setup already ran
+                skip_setup: stage.setup,
             }
             .run(ctx.clone())?;
         }

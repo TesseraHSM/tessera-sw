@@ -65,7 +65,17 @@ jobs:
       with:
         languages: ${{ matrix.language }}
         build-mode: ${{ matrix.build-mode }}
+        # The C/C++ `AlertSuppression.ql` query makes `// codeql[rule-id]` /
+        # `// lgtm[rule-id]` inline comments populate the SARIF `suppressions`
+        # property, so the "Dismiss alerts" step below can auto-dismiss
+        # accepted-risk findings scoped to the exact commented line. Rust
+        # has no equivalent query yet (github/codeql#21637), so this is
+        # intentionally c-cpp-only. A single query within a published pack
+        # is selected via a `scope/name:path/to/query.ql` specifier, which
+        # is only accepted by `packs` (not `queries`, which treats a colon
+        # as an `owner/repo:path` external-repository reference instead).
         queries: security-extended,security-and-quality
+        packs: ${{ matrix.language == 'c-cpp' && 'codeql/cpp-queries:AlertSuppression.ql' || '' }}
         config-file: ./.github/codeql/codeql-config.yml
       env:
         CODEQL_EXTRACTOR_RUST_OPTION_CARGO_CFG_OVERRIDES: "-test"
@@ -78,6 +88,21 @@ jobs:
         cargo xtask build --release --package tsra_ossl_provider
 
     - name: Perform CodeQL Analysis
+      id: analyze
       uses: github/codeql-action/analyze@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4.37.9
       with:
         category: "/language:${{matrix.language}}"
+        output: sarif-results
+
+    - name: Dismiss suppressed alerts
+      # Alert dismissal status is repository-global, so only act on scans of
+      # the default branch itself (not PRs, merge groups, or dev/fw-main
+      # pushes) to avoid dismissing or reopening default-branch alerts from
+      # non-authoritative runs.
+      if: matrix.language == 'c-cpp' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      uses: advanced-security/dismiss-alerts@a18f986bdb40edba0dd7a74382c15d4a3d50a1c8 # v2.0.3
+      with:
+        sarif-id: ${{ steps.analyze.outputs.sarif-id }}
+        sarif-file: sarif-results
+      env:
+        GITHUB_TOKEN: ${{ github.token }}

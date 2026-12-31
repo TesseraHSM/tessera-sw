@@ -54,6 +54,11 @@ void tsra_pkcs11_sign_op_free(void *op_ctx)
     free(op);
 }
 
+void tsra_pkcs11_sign_op_forget(void *op_ctx)
+{
+    free(op_ctx); /* handles and parameters only: the message is in the SDK's stream */
+}
+
 /* The mechanism and direction check_key decides on. */
 typedef struct
 {
