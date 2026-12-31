@@ -44,7 +44,7 @@ const RSA_2K_LEN: usize = 256;
 const P384_FIELD_LEN: usize = 48;
 
 /// Runs `c^d mod n` on PKA engine `engine` with the private key `key`.
-async fn mod_exp_on_engine(
+async fn mod_exp(
     pal: &UnoHsmPal,
     engine: u8,
     key_type: UpkaRsaKeyType,
@@ -65,7 +65,7 @@ async fn mod_exp_on_engine(
 ///
 /// Stages the private key as `d ‖ n` (exponent then modulus). See
 /// [`tsra_fw_core_self_test::run_rsa_mod_exp`].
-pub(super) async fn run_rsa_mod_exp_on_engine(
+pub(super) async fn run_rsa_mod_exp(
     pal: &UnoHsmPal,
     io: &UnoHsmIo,
     engine: u8,
@@ -79,7 +79,7 @@ pub(super) async fn run_rsa_mod_exp_on_engine(
             key[RSA_2K_LEN..].copy_from_slice(v.n);
             let input = scope.dma_alloc(RSA_2K_LEN)?;
             input.copy_from_slice(v.c);
-            mod_exp_on_engine(pal, engine, UpkaRsaKeyType::Rsa2048, key, input, output).await
+            mod_exp(pal, engine, UpkaRsaKeyType::Rsa2048, key, input, output).await
         })
         .await
     })
@@ -94,7 +94,7 @@ pub(super) async fn run_rsa_mod_exp_on_engine(
 /// (`n ‖ n1q ‖ n2p`, 3·k), plus the 4-byte public exponent the driver
 /// requires after them (unused by the private exponentiation, so left zero).
 /// See [`tsra_fw_core_self_test::run_rsa_mod_exp_crt`].
-pub(super) async fn run_rsa_mod_exp_crt_on_engine(
+pub(super) async fn run_rsa_mod_exp_crt(
     pal: &UnoHsmPal,
     io: &UnoHsmIo,
     engine: u8,
@@ -110,7 +110,7 @@ pub(super) async fn run_rsa_mod_exp_crt_on_engine(
             key[p1..p1 + v.param2.len()].copy_from_slice(v.param2);
             let input = scope.dma_alloc(RSA_2K_LEN)?;
             input.copy_from_slice(v.c);
-            mod_exp_on_engine(pal, engine, UpkaRsaKeyType::Rsa2048Crt, key, input, output).await
+            mod_exp(pal, engine, UpkaRsaKeyType::Rsa2048Crt, key, input, output).await
         })
         .await
     })
@@ -125,7 +125,7 @@ pub(super) async fn run_rsa_mod_exp_crt_on_engine(
 /// and validates the peer point on the curve). The peer key, scalar and
 /// prime are little-endian, the PKA operand order. See
 /// [`tsra_fw_core_self_test::run_ecdh`].
-pub(super) async fn run_ecdh_on_engine(
+pub(super) async fn run_ecdh(
     pal: &UnoHsmPal,
     io: &UnoHsmIo,
     engine: u8,
@@ -177,7 +177,7 @@ pub(super) async fn run_ecdh_on_engine(
 /// self-test and the production PID-cert signer run the same Montgomery
 /// sequence. All operands are little-endian. See
 /// [`tsra_fw_core_self_test::run_ecdsa`].
-pub(super) async fn run_ecdsa_on_engine(
+pub(super) async fn run_ecdsa(
     pal: &UnoHsmPal,
     io: &UnoHsmIo,
     engine: u8,

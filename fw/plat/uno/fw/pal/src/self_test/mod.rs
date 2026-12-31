@@ -330,10 +330,10 @@ impl SelfTest {
             Self::BulkAesGcm => tsra_fw_core_self_test::run_aes_gcm(pal, io, inject).await,
             #[cfg(not(feature = "bulk_crypto"))]
             Self::BulkAesXts => bulk::run_aes_xts(pal, io, inject).await,
-            Self::RsaModExp(e) => pka::run_rsa_mod_exp_on_engine(pal, io, e, inject).await,
-            Self::RsaModExpCrt(e) => pka::run_rsa_mod_exp_crt_on_engine(pal, io, e, inject).await,
-            Self::Ecdh(e) => pka::run_ecdh_on_engine(pal, io, e, inject).await,
-            Self::Ecdsa(e) => pka::run_ecdsa_on_engine(pal, io, e, inject).await,
+            Self::RsaModExp(e) => pka::run_rsa_mod_exp(pal, io, e, inject).await,
+            Self::RsaModExpCrt(e) => pka::run_rsa_mod_exp_crt(pal, io, e, inject).await,
+            Self::Ecdh(e) => pka::run_ecdh(pal, io, e, inject).await,
+            Self::Ecdsa(e) => pka::run_ecdsa(pal, io, e, inject).await,
             Self::Rng => {
                 #[cfg(feature = "fips_validation_hooks")]
                 if inject {

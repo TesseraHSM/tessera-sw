@@ -1,10 +1,11 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! Periodic cryptographic self-tests of the std PAL.
+//! Cryptographic Algorithm Self-Tests (CAST) for the std PAL.
 //!
 //! Runs the shared `tsra_fw_core_self_test` known-answer tests in the
-//! shared [`Schedule`] order. The std PAL has one PKA engine and runs the
+//! shared [`Schedule`] order, for both the pre-operational suite and the
+//! periodic cycle. The std PAL has one PKA engine and runs the
 //! bulk tests on its AES driver, so every test of the list runs once per
 //! cycle.
 //!
@@ -91,7 +92,7 @@ impl StdHsmPal {
         };
         let (tx, _rx) = tokio::sync::oneshot::channel();
         let io = StdHsmIo::admin(HsmPartId::from(0u8), slot.slot, tx);
-        run_test(self, &io, test.kind).await
+        run(self, &io, test.kind).await
     }
 
     /// Waits for `duration` on the tokio runtime. Dropping the future
@@ -118,7 +119,7 @@ impl Drop for SlotGuard<'_> {
 }
 
 /// Runs one self-test of kind `kind` on `io`.
-async fn run_test(pal: &StdHsmPal, io: &StdHsmIo, kind: SelfTestKind) -> HsmResult<()> {
+async fn run(pal: &StdHsmPal, io: &StdHsmIo, kind: SelfTestKind) -> HsmResult<()> {
     match kind {
         SelfTestKind::AesCbc => kat::run_aes_cbc(pal, io, false).await,
         SelfTestKind::AesEcb => kat::run_aes_ecb(pal, io, false).await,
@@ -144,8 +145,8 @@ async fn run_test(pal: &StdHsmPal, io: &StdHsmIo, kind: SelfTestKind) -> HsmResu
 ///   draws are equal.
 /// - `Err(HsmError)` — a draw failed.
 ///
-/// `_induce_failure` is ignored: std has no negative RNG self-test.
-fn run_rng(pal: &StdHsmPal, io: &StdHsmIo, _induce_failure: bool) -> HsmResult<()> {
+/// `_negative` is ignored: std has no negative RNG self-test.
+fn run_rng(pal: &StdHsmPal, io: &StdHsmIo, _negative: bool) -> HsmResult<()> {
     let mut first = [0u8; RNG_HEALTH_LEN];
     let mut second = [0u8; RNG_HEALTH_LEN];
     let result = rng_health_check(pal, io, &mut first, &mut second);
@@ -194,16 +195,12 @@ fn copy_reversed(src: &[u8], dst: &mut [u8]) {
 }
 
 /// Runs the shared AES-256-XTS KAT on the std AES driver, one data unit
-/// per call. `induce_failure` corrupts the result; only tests set it.
-pub(crate) async fn run_aes_xts(
-    pal: &StdHsmPal,
-    io: &StdHsmIo,
-    induce_failure: bool,
-) -> HsmResult<()> {
+/// per call. `negative` corrupts the result; only tests set it.
+pub(crate) async fn run_aes_xts(pal: &StdHsmPal, io: &StdHsmIo, negative: bool) -> HsmResult<()> {
     kat::run_aes_xts(
         pal,
         io,
-        induce_failure,
+        negative,
         async |op, key1, key2, tweak, src, dst| {
             let mut t = [0u8; 16];
             t.get_mut(..tweak.len())
@@ -243,7 +240,7 @@ struct RsaInput<'a> {
 ///
 /// Stages the big-endian key `n ‖ e ‖ p ‖ q` and `c` in operand order.
 /// Writes the result into `out` little-endian and zeroes the staged key.
-async fn rsa_mod_exp(
+async fn mod_exp(
     pal: &StdHsmPal,
     io: &StdHsmIo,
     v: &RsaInput<'_>,
@@ -282,11 +279,11 @@ async fn rsa_mod_exp(
 }
 
 /// Runs the shared RSA-2048 mod-exp KAT with the std RSA operation.
-/// `induce_failure` corrupts the result; only tests set it.
+/// `negative` corrupts the result; only tests set it.
 pub(crate) async fn run_rsa_mod_exp(
     pal: &StdHsmPal,
     io: &StdHsmIo,
-    induce_failure: bool,
+    negative: bool,
 ) -> HsmResult<()> {
     let v = &RSA_2K_MOD_EXP_KAT;
     let input = RsaInput {
@@ -296,19 +293,19 @@ pub(crate) async fn run_rsa_mod_exp(
         q: v.q,
         c: v.c,
     };
-    kat::run_rsa_mod_exp(pal, io, induce_failure, async |out| {
-        rsa_mod_exp(pal, io, &input, out).await
+    kat::run_rsa_mod_exp(pal, io, negative, async |out| {
+        mod_exp(pal, io, &input, out).await
     })
     .await
 }
 
 /// Runs the shared RSA-2048 CRT mod-exp KAT with the std RSA operation,
 /// on the non-CRT key built from the vector's `n`, `p` and `q`.
-/// `induce_failure` corrupts the result; only tests set it.
+/// `negative` corrupts the result; only tests set it.
 pub(crate) async fn run_rsa_mod_exp_crt(
     pal: &StdHsmPal,
     io: &StdHsmIo,
-    induce_failure: bool,
+    negative: bool,
 ) -> HsmResult<()> {
     let v = &RSA_2K_CRT_KAT;
     let input = RsaInput {
@@ -320,8 +317,8 @@ pub(crate) async fn run_rsa_mod_exp_crt(
             .ok_or(HsmError::InternalError)?,
         c: v.c,
     };
-    kat::run_rsa_mod_exp_crt(pal, io, induce_failure, async |out| {
-        rsa_mod_exp(pal, io, &input, out).await
+    kat::run_rsa_mod_exp_crt(pal, io, negative, async |out| {
+        mod_exp(pal, io, &input, out).await
     })
     .await
 }
@@ -330,18 +327,14 @@ pub(crate) async fn run_rsa_mod_exp_crt(
 ///
 /// Imports the big-endian scalar `d_iut` into the std vault form and
 /// stages the peer point `x ‖ y` in operand order, each coordinate at the
-/// start of its lane. `induce_failure` corrupts the result; only tests set
+/// start of its lane. `negative` corrupts the result; only tests set
 /// it.
-pub(crate) async fn run_ecdh(
-    pal: &StdHsmPal,
-    io: &StdHsmIo,
-    induce_failure: bool,
-) -> HsmResult<()> {
+pub(crate) async fn run_ecdh(pal: &StdHsmPal, io: &StdHsmIo, negative: bool) -> HsmResult<()> {
     let v = &ECDH_384_KAT;
     let curve = HsmEccCurve::P384;
     let order = StdHsmPal::BYTE_ORDER;
     let lane = curve.wire_coord_len(StdHsmPal::ECC_COORD_PAD);
-    kat::run_ecdh(pal, io, induce_failure, async |out| {
+    kat::run_ecdh(pal, io, negative, async |out| {
         pal.alloc_scoped_async(io, async |scope| -> HsmResult<()> {
             let scalar = scope.dma_alloc(P384_FIELD_LEN)?;
             copy_reversed(v.d_iut, scalar);
@@ -387,8 +380,8 @@ pub(crate) async fn run_ecdh(
 /// - `Err(HsmError::SelfTestKatMismatch)` — a check failed.
 /// - `Err(HsmError)` — a PAL call or allocation failed.
 ///
-/// `_induce_failure` is ignored: std has no negative ECDSA self-test.
-async fn run_ecdsa(pal: &StdHsmPal, io: &StdHsmIo, _induce_failure: bool) -> HsmResult<()> {
+/// `_negative` is ignored: std has no negative ECDSA self-test.
+async fn run_ecdsa(pal: &StdHsmPal, io: &StdHsmIo, _negative: bool) -> HsmResult<()> {
     let v = &ECDSA_384_SIGN_KAT;
     let curve = HsmEccCurve::P384;
     let hash = HsmHashAlgo::Sha256;

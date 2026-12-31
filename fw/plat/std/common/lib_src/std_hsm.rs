@@ -56,7 +56,7 @@ static BUILD_RESERVED: AtomicBool = AtomicBool::new(false);
 
 /// Number of long-running Embassy loops [`ShutdownTracker`] must wait to
 /// exit before it is drained: [`poll_io`], [`ipc_task`] and
-/// [`periodic_self_tests`].
+/// [`run_periodic`].
 const LONG_RUNNING_TASKS: usize = 3;
 
 /// Default interval between two periodic self-tests.
@@ -65,7 +65,7 @@ pub const DEFAULT_SELF_TEST_INTERVAL: Duration = Duration::from_secs(60);
 /// Coordinates a drain-then-stop shutdown of the Embassy executor.
 ///
 /// `active_tasks` starts at [`LONG_RUNNING_TASKS`], accounting for the
-/// long-running [`poll_io`], [`ipc_task`] and [`periodic_self_tests`]
+/// long-running [`poll_io`], [`ipc_task`] and [`run_periodic`]
 /// loops; a loop that never starts gives its count back. Each in-flight
 /// [`handle_io`] spawn adds one more. Every task decrements the count
 /// exactly once when it permanently exits — `poll_io`/`ipc_task` only
@@ -78,7 +78,7 @@ struct ShutdownTracker {
     drained: Signal<CriticalSectionRawMutex, ()>,
     deinitialized: AtomicBool,
     /// Raised by [`poll_io`] when it exits, which stops
-    /// [`periodic_self_tests`].
+    /// [`run_periodic`].
     io_closed: Signal<CriticalSectionRawMutex, ()>,
     /// Free slots in the `handle_io` Embassy task pool
     /// ([`MAX_CONCURRENT_IOS`]), mirrored 1:1 with the pool's own
@@ -164,16 +164,16 @@ async fn run_core(
 ) {
     let hsm = HSM.get().await;
     hsm.pal().init();
-    if run_pre_op_self_tests(hsm.pal()).await.is_err() {
+    if run_pre_op(hsm.pal()).await.is_err() {
         stop_host_io(&self_test.status, &self_test.io_tx);
-        // periodic_self_tests does not start; poll_io drops any IO already
+        // run_periodic does not start; poll_io drops any IO already
         // queued and exits once the closed channel is empty.
         tracker.task_done();
         spawn_poll_io(spawner, &tracker, self_test.status);
     } else if hsm.pal().init_cert_store().await.is_ok() {
         start_io_tasks(spawner, &tracker, self_test);
     } else {
-        // Neither poll_io nor periodic_self_tests starts.
+        // Neither poll_io nor run_periodic starts.
         tracker.task_done();
         tracker.task_done();
     }
@@ -184,7 +184,7 @@ async fn run_core(
 }
 
 /// Spawns [`poll_io`] and, when an interval is configured,
-/// [`periodic_self_tests`], giving back the tracker count of each loop
+/// [`run_periodic`], giving back the tracker count of each loop
 /// that does not start.
 fn start_io_tasks(
     spawner: embassy_executor::Spawner,
@@ -192,14 +192,14 @@ fn start_io_tasks(
     self_test: SelfTestConfig,
 ) {
     if !spawn_poll_io(spawner, tracker, self_test.status.clone()) {
-        // periodic_self_tests does not start either.
+        // run_periodic does not start either.
         tracker.task_done();
         return;
     }
 
-    let token = self_test.interval.map(|interval| {
-        periodic_self_tests(tracker.clone(), interval, self_test.status, self_test.io_tx)
-    });
+    let token = self_test
+        .interval
+        .map(|interval| run_periodic(tracker.clone(), interval, self_test.status, self_test.io_tx));
     match token {
         Some(Ok(token)) => spawner.spawn(token),
         _ => tracker.task_done(),
@@ -337,7 +337,7 @@ impl SelfTestStatus {
 ///
 /// Stops at the first failing test and returns its error. Does not change
 /// the periodic self-test progress.
-async fn run_pre_op_self_tests(pal: &StdHsmPal) -> HsmResult<()> {
+async fn run_pre_op(pal: &StdHsmPal) -> HsmResult<()> {
     for index in 0..StdHsmPal::SELF_TEST_SCHEDULE.test_count() {
         if let Err(e) = pal.run_self_test(index).await {
             let _kind = StdHsmPal::SELF_TEST_SCHEDULE.test(index).map(|t| t.kind);
@@ -371,7 +371,7 @@ fn next_self_test(runs: u64) -> usize {
 /// [`poll_io`]. IOs already being processed complete. Partition commands
 /// and shutdown keep working.
 #[embassy_executor::task]
-async fn periodic_self_tests(
+async fn run_periodic(
     tracker: Arc<ShutdownTracker>,
     interval: Duration,
     status: Arc<SelfTestStatus>,
@@ -712,7 +712,7 @@ impl StdHsmBuilder {
         let pool_handle = handle.clone();
 
         // Reserves one slot each for `poll_io`, `ipc_task` and
-        // `periodic_self_tests`; decremented as those loops (and any
+        // `run_periodic`; decremented as those loops (and any
         // in-flight `handle_io`) permanently exit.
         let shutdown_tracker = Arc::new(ShutdownTracker::new(LONG_RUNNING_TASKS));
         let executor_shutdown = shutdown_tracker.clone();
@@ -1316,7 +1316,7 @@ mod tests {
             "must not stop while handle_io is still in flight"
         );
 
-        // `periodic_self_tests` exits once `poll_io` has exited.
+        // `run_periodic` exits once `poll_io` has exited.
         tracker.task_done();
         assert!(
             !tracker.drained.signaled(),
