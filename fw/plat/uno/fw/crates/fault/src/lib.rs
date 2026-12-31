@@ -131,16 +131,14 @@ fn halt() -> ! {
 }
 
 /// Records the failed periodic self-test, notifies the peer, and enters the
-/// FIPS error state. The dump tail preserves the test and engine identifiers.
-pub fn enter_self_test_error_state(test: u32, engine: u32, reason: HsmError) -> ! {
+/// FIPS error state. The dump tail preserves the test's negative self-test
+/// ID, which also identifies the PKA engine of a per-engine test.
+pub fn enter_self_test_error_state(test: u32, reason: HsmError) -> ! {
     Nvic::disable(Interrupt::TCON_WAKEUP1);
     crashdump_save_fmt(
         &capture_register_context(),
         FailureCode::ExplicitFailure,
-        format_args!(
-            "Self-test {test}, engine {engine}, error {:#x}",
-            u32::from(reason)
-        ),
+        format_args!("Self-test {test}, error {:#x}", u32::from(reason)),
     );
     Tcon::fire_wakeup_timer1();
     enter_error_state(reason)

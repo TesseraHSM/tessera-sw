@@ -11,7 +11,8 @@
 //!
 //! Slot allocation is O(1) via `trailing_zeros` on a `u64` free bitmap.
 //! When all slots are in use, [`alloc`](BufferPool::alloc) suspends and
-//! is woken by [`free`](BufferPool::free) via `WakerRegistration`.
+//! is woken by [`free`](BufferPool::free). Up to [`MAX_ALLOC_WAITERS`]
+//! tasks can wait at once without waking each other.
 //!
 //! ## Bump-allocator backing
 //!
@@ -41,11 +42,16 @@ use core::future::poll_fn;
 use core::task::Poll;
 use std::cell::UnsafeCell;
 
-use embassy_sync::waitqueue::WakerRegistration;
+use embassy_sync::waitqueue::MultiWakerRegistration;
 use zeroize::Zeroize;
 
 /// Maximum concurrent IO slots.
 pub const MAX_IO_SLOTS: usize = 32;
+
+/// Number of tasks that can wait in [`BufferPool::alloc`] at once: the IO
+/// receiver, partition provisioning and the periodic self-test, plus one
+/// spare. A further waiter wakes all waiters, which then register again.
+pub const MAX_ALLOC_WAITERS: usize = 4;
 
 /// Size of each NonDma (fast / DTCM-equivalent) buffer in bytes.
 pub const NONDMA_BUF_SIZE: usize = 2048;
@@ -85,8 +91,8 @@ pub struct BufferPool {
     /// Bitmap of free slots. Bit set = slot available.
     free_mask: Cell<u64>,
 
-    /// Waker registered by a pending `alloc()` call.
-    waker: RefCell<WakerRegistration>,
+    /// Wakers of the pending `alloc()` calls.
+    waker: RefCell<MultiWakerRegistration<MAX_ALLOC_WAITERS>>,
 }
 
 /// Allocates `M` zeroed buffers of `N` bytes directly on the heap.
@@ -134,7 +140,7 @@ impl BufferPool {
             nondma_peaks,
             dma_peaks,
             free_mask: Cell::new(free_mask),
-            waker: RefCell::new(WakerRegistration::new()),
+            waker: RefCell::new(MultiWakerRegistration::new()),
         }
     }
 
@@ -145,7 +151,7 @@ impl BufferPool {
     /// every IO.
     ///
     /// If all slots are in use, suspends the caller until
-    /// [`free`](Self::free) returns a slot and wakes this future.
+    /// [`free`](Self::free) returns a slot and wakes the waiting futures.
     pub async fn alloc(&self) -> u16 {
         let idx = poll_fn(|cx| {
             let mask = self.free_mask.get();
@@ -171,8 +177,9 @@ impl BufferPool {
     /// callers requiring zeros must use the zeroed allocation methods.
     /// Watermarks are reset on the next [`alloc`](Self::alloc).
     ///
-    /// Sets the slot's bit in the free bitmap and wakes any task
-    /// suspended in [`alloc`](Self::alloc).
+    /// Sets the slot's bit in the free bitmap and wakes every task
+    /// suspended in [`alloc`](Self::alloc); the first to run takes the slot
+    /// and the others wait again.
     ///
     /// # Safety
     ///
@@ -256,3 +263,61 @@ unsafe impl Send for BufferPool {}
 // SAFETY: shared access is confined to the single-threaded Embassy executor;
 // the alloc/free protocol keeps live buffer allocations disjoint.
 unsafe impl Sync for BufferPool {}
+
+#[cfg(test)]
+mod tests {
+    use std::future::Future;
+    use std::pin::pin;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+    use std::task::Context;
+    use std::task::Wake;
+    use std::task::Waker;
+
+    use super::*;
+
+    struct CountingWaker(AtomicUsize);
+
+    impl Wake for CountingWaker {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn counting_waker() -> (Arc<CountingWaker>, Waker) {
+        let count = Arc::new(CountingWaker(AtomicUsize::new(0)));
+        let waker = Waker::from(count.clone());
+        (count, waker)
+    }
+
+    fn wakes(count: &CountingWaker) -> usize {
+        count.0.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn waiting_allocs_do_not_wake_each_other() {
+        let pool = BufferPool::new();
+        let mut noop = Context::from_waker(Waker::noop());
+        for _ in 0..MAX_IO_SLOTS {
+            assert!(pin!(pool.alloc()).poll(&mut noop).is_ready());
+        }
+
+        let (count_a, waker_a) = counting_waker();
+        let (count_b, waker_b) = counting_waker();
+        let mut cx_a = Context::from_waker(&waker_a);
+        let mut cx_b = Context::from_waker(&waker_b);
+        let mut alloc_a = pin!(pool.alloc());
+        let mut alloc_b = pin!(pool.alloc());
+        assert!(alloc_a.as_mut().poll(&mut cx_a).is_pending());
+        assert!(alloc_b.as_mut().poll(&mut cx_b).is_pending());
+        assert!(alloc_a.as_mut().poll(&mut cx_a).is_pending());
+        assert_eq!((wakes(&count_a), wakes(&count_b)), (0, 0));
+
+        pool.free(3);
+        assert_eq!((wakes(&count_a), wakes(&count_b)), (1, 1));
+        assert_eq!(alloc_b.as_mut().poll(&mut cx_b), Poll::Ready(3));
+        assert!(alloc_a.as_mut().poll(&mut cx_a).is_pending());
+        assert_eq!(wakes(&count_b), 1);
+    }
+}

@@ -10,15 +10,20 @@
 //! requests. Each core clears only IDs of the self-tests it runs, so the HSM
 //! never touches an Admin ID.
 //!
-//! IDs 0-4 select the AES XTS (0, 1) and GCM (2-4) self-tests. With
-//! `bulk_crypto` Admin runs them on the FP cores; otherwise the HSM serves
-//! bulk IOs on the BCP and one HSM KAT covers each group of IDs.
+//! [`NegativeSelfTest`] decodes the IDs. IDs 0-4 select the AES XTS (0, 1)
+//! and GCM (2-4) self-tests. With `bulk_crypto` Admin runs them on the FP
+//! cores; otherwise the HSM serves bulk IOs on the BCP and one HSM KAT covers
+//! each group of IDs.
 
 #[cfg(feature = "fips_validation_hooks")]
 use core::sync::atomic::Ordering;
 #[cfg(feature = "fips_validation_hooks")]
 use core::sync::atomic::fence;
 
+#[cfg(feature = "fips_validation_hooks")]
+use tsra_fw_core_self_test::ids::NO_NEGATIVE_SELF_TEST;
+use tsra_fw_core_self_test::ids::NegativeSelfTest;
+#[cfg(feature = "fips_validation_hooks")]
 use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmResult;
 #[cfg(feature = "fips_validation_hooks")]
@@ -28,41 +33,31 @@ use tsra_fw_uno_reg_soc::hsm_dtcm::NEGATIVE_SELF_TEST_ID_OFFSET;
 
 use super::SelfTest;
 
-/// Value of the shared word when no self-test is selected to fail.
-#[cfg(feature = "fips_validation_hooks")]
-const NO_NEGATIVE_SELF_TEST: u32 = u32::MAX;
-
 pub(crate) enum NegativeTarget {
     Admin,
     Hsm(SelfTest),
 }
 
+/// Maps a negative self-test ID to the core that runs the selected test.
 pub(crate) fn classify(id: u32) -> HsmResult<NegativeTarget> {
-    Ok(match id {
+    Ok(match NegativeSelfTest::from_id(id)? {
         #[cfg(feature = "bulk_crypto")]
-        0..=4 => NegativeTarget::Admin,
+        NegativeSelfTest::AesXts | NegativeSelfTest::AesGcm => NegativeTarget::Admin,
         #[cfg(not(feature = "bulk_crypto"))]
-        0 | 1 => NegativeTarget::Hsm(SelfTest::BulkAesXts),
+        NegativeSelfTest::AesXts => NegativeTarget::Hsm(SelfTest::BulkAesXts),
         #[cfg(not(feature = "bulk_crypto"))]
-        2..=4 => NegativeTarget::Hsm(SelfTest::BulkAesGcm),
-        6 | 7 => NegativeTarget::Admin,
-        5 => NegativeTarget::Hsm(SelfTest::AesCbc),
-        8 => NegativeTarget::Hsm(SelfTest::Rng),
-        9..=72 => {
-            let n = id - 9;
-            let engine = (n / 4) as u8;
-            NegativeTarget::Hsm(match n % 4 {
-                0 => SelfTest::Ecdh(engine),
-                1 => SelfTest::Ecdsa(engine),
-                2 => SelfTest::RsaModExp(engine),
-                _ => SelfTest::RsaModExpCrt(engine),
-            })
-        }
-        73 => NegativeTarget::Hsm(SelfTest::Hkdf),
-        74 => NegativeTarget::Hsm(SelfTest::Kbkdf),
-        75 => NegativeTarget::Hsm(SelfTest::AesEcb),
-        76 => NegativeTarget::Hsm(SelfTest::AesKwp),
-        _ => return Err(HsmError::InvalidArg),
+        NegativeSelfTest::AesGcm => NegativeTarget::Hsm(SelfTest::BulkAesGcm),
+        NegativeSelfTest::AdminAesEcb | NegativeSelfTest::AdminAesKwp => NegativeTarget::Admin,
+        NegativeSelfTest::AesCbc => NegativeTarget::Hsm(SelfTest::AesCbc),
+        NegativeSelfTest::Rng => NegativeTarget::Hsm(SelfTest::Rng),
+        NegativeSelfTest::Ecdh(n) => NegativeTarget::Hsm(SelfTest::Ecdh(n)),
+        NegativeSelfTest::Ecdsa(n) => NegativeTarget::Hsm(SelfTest::Ecdsa(n)),
+        NegativeSelfTest::RsaModExp(n) => NegativeTarget::Hsm(SelfTest::RsaModExp(n)),
+        NegativeSelfTest::RsaModExpCrt(n) => NegativeTarget::Hsm(SelfTest::RsaModExpCrt(n)),
+        NegativeSelfTest::Hkdf => NegativeTarget::Hsm(SelfTest::Hkdf),
+        NegativeSelfTest::Kbkdf => NegativeTarget::Hsm(SelfTest::Kbkdf),
+        NegativeSelfTest::AesEcb => NegativeTarget::Hsm(SelfTest::AesEcb),
+        NegativeSelfTest::AesKwp => NegativeTarget::Hsm(SelfTest::AesKwp),
     })
 }
 
@@ -70,23 +65,8 @@ pub(crate) fn classify(id: u32) -> HsmResult<NegativeTarget> {
 ///
 /// A KAT selected by several IDs uses the lowest of them.
 #[cfg(feature = "fips_validation_hooks")]
-fn test_id(test: SelfTest) -> u32 {
-    match test {
-        #[cfg(not(feature = "bulk_crypto"))]
-        SelfTest::BulkAesXts => 0,
-        #[cfg(not(feature = "bulk_crypto"))]
-        SelfTest::BulkAesGcm => 2,
-        SelfTest::AesCbc => 5,
-        SelfTest::Rng => 8,
-        SelfTest::Ecdh(n) => 9 + 4 * u32::from(n),
-        SelfTest::Ecdsa(n) => 10 + 4 * u32::from(n),
-        SelfTest::RsaModExp(n) => 11 + 4 * u32::from(n),
-        SelfTest::RsaModExpCrt(n) => 12 + 4 * u32::from(n),
-        SelfTest::Hkdf => 73,
-        SelfTest::Kbkdf => 74,
-        SelfTest::AesEcb => 75,
-        SelfTest::AesKwp => 76,
-    }
+fn test_id(test: SelfTest) -> HsmResult<u32> {
+    test.negative_test().id()
 }
 
 #[cfg(feature = "fips_validation_hooks")]
@@ -130,8 +110,9 @@ pub(super) fn stage(test: SelfTest) -> HsmResult<()> {
     if read() != NO_NEGATIVE_SELF_TEST {
         return Err(HsmError::PendingIo);
     }
-    write(test_id(test));
-    if read() != test_id(test) {
+    let id = test_id(test)?;
+    write(id);
+    if read() != id {
         return Err(HsmError::InternalError);
     }
     Ok(())

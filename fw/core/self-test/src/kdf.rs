@@ -1,39 +1,34 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! Key-derivation-function cryptographic algorithm self-tests (CAST).
-//!
-//! Runs fixed known-answer vectors through the HSM KDF path and compares the
-//! derived key material against the expected output, matching the reference
-//! firmware's `hkdf_self_test_256` (and, later, `kbkdf_self_test_512`).
-//! Operands are staged into the self-test IO slot's DMA buffer via the bump
-//! allocator (see [`crate::self_test`]).
+//! Key-derivation-function known-answer tests: HKDF and KBKDF.
 
+use tsra_fw_hsm_core_tracing::error;
 use tsra_fw_hsm_pal_traits::HsmAlloc;
 use tsra_fw_hsm_pal_traits::HsmError;
 use tsra_fw_hsm_pal_traits::HsmHashAlgo;
 use tsra_fw_hsm_pal_traits::HsmKdf;
 use tsra_fw_hsm_pal_traits::HsmResult;
 use tsra_fw_hsm_pal_traits::HsmScopedAlloc;
-use tsra_fw_uno_trace::tracing::error;
 
-use super::vectors::HKDF_SHA256_KAT;
-use super::vectors::KBKDF_SHA512_KAT;
-use crate::UnoHsmIo;
-use crate::UnoHsmPal;
+use crate::corrupt_kat_output;
+use crate::vectors::HKDF_SHA256_KAT;
+use crate::vectors::KBKDF_SHA512_KAT;
 
 /// Runs the HKDF (HMAC-SHA-256) known-answer test.
 ///
 /// Performs HKDF-Extract (`salt` + `ikm` → PRK) then HKDF-Expand
-/// (PRK + `info` → OKM) and compares the derived OKM against the expected
-/// vector. Returns [`HsmError::SelfTestKatMismatch`] on a mismatch (or any
-/// error surfaced by the KDF path / allocator).
-pub(super) async fn run_hkdf(pal: &UnoHsmPal, io: &UnoHsmIo, negative: bool) -> HsmResult<()> {
+/// (PRK + `info` → OKM) and compares the derived OKM against the vector.
+/// `negative` corrupts the OKM. Returns [`HsmError::SelfTestKatMismatch`] on
+/// a mismatch, or any error surfaced by the KDF path or allocator.
+pub async fn run_hkdf<P>(pal: &P, io: &P::Io, negative: bool) -> HsmResult<()>
+where
+    P: HsmAlloc + HsmKdf,
+{
     let v = &HKDF_SHA256_KAT;
     let algo = HsmHashAlgo::Sha256;
 
-    pal.alloc_scoped_async(io, async |scope| {
-        // Stage the KAT operands into DMA-visible memory (the self-test slot).
+    pal.alloc_scoped_async(io, async |scope| -> HsmResult<()> {
         let salt = scope.dma_alloc(v.salt.len())?;
         salt.copy_from_slice(v.salt);
         let ikm = scope.dma_alloc(v.ikm.len())?;
@@ -50,7 +45,7 @@ pub(super) async fn run_hkdf(pal: &UnoHsmPal, io: &UnoHsmIo, negative: bool) -> 
         let okm = scope.dma_alloc_zeroed(v.okm.len())?;
         pal.hkdf_expand(io, algo, &*prk, Some(&*info), &mut *okm)
             .await?;
-        super::corrupt_kat_output(okm, negative)?;
+        corrupt_kat_output(okm, negative)?;
 
         // KAT vectors are public, fixed test data — a plain slice comparison is
         // correct; no constant-time compare is needed.
@@ -63,22 +58,25 @@ pub(super) async fn run_hkdf(pal: &UnoHsmPal, io: &UnoHsmIo, negative: bool) -> 
             return Err(HsmError::SelfTestKatMismatch);
         }
 
-        Ok::<(), HsmError>(())
+        Ok(())
     })
     .await
 }
 
 /// Runs the KBKDF (SP 800-108 counter mode, HMAC-SHA-512) known-answer test.
 ///
-/// Derives output via [`sp800_108_kdf`](HsmKdf::sp800_108_kdf) — the same
-/// production path used by the `KbkdfCounterHmacDerive` DDI op — and compares
-/// against the expected vector. Returns [`HsmError::SelfTestKatMismatch`] on a
-/// mismatch (or any error surfaced by the KDF path / allocator).
-pub(super) async fn run_kbkdf(pal: &UnoHsmPal, io: &UnoHsmIo, negative: bool) -> HsmResult<()> {
+/// Derives output via [`sp800_108_kdf`](HsmKdf::sp800_108_kdf), the path the
+/// `KbkdfCounterHmacDerive` DDI op uses, and compares it against the vector.
+/// `negative` corrupts the output. Returns
+/// [`HsmError::SelfTestKatMismatch`] on a mismatch, or any error surfaced by
+/// the KDF path or allocator.
+pub async fn run_kbkdf<P>(pal: &P, io: &P::Io, negative: bool) -> HsmResult<()>
+where
+    P: HsmAlloc + HsmKdf,
+{
     let v = &KBKDF_SHA512_KAT;
 
-    pal.alloc_scoped_async(io, async |scope| {
-        // Stage the KAT operands into DMA-visible memory (the self-test slot).
+    pal.alloc_scoped_async(io, async |scope| -> HsmResult<()> {
         let key = scope.dma_alloc(v.key.len())?;
         key.copy_from_slice(v.key);
         let label = scope.dma_alloc(v.label.len())?;
@@ -96,7 +94,7 @@ pub(super) async fn run_kbkdf(pal: &UnoHsmPal, io: &UnoHsmIo, negative: bool) ->
             &mut *okm,
         )
         .await?;
-        super::corrupt_kat_output(okm, negative)?;
+        corrupt_kat_output(okm, negative)?;
 
         if &okm[..] != v.okm {
             error!(
@@ -107,7 +105,7 @@ pub(super) async fn run_kbkdf(pal: &UnoHsmPal, io: &UnoHsmIo, negative: bool) ->
             return Err(HsmError::SelfTestKatMismatch);
         }
 
-        Ok::<(), HsmError>(())
+        Ok(())
     })
     .await
 }

@@ -24,8 +24,11 @@ use core::task::Poll;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::runtime::Handle;
+use tokio::task::JoinError;
+use tokio::task::JoinHandle;
 
 /// Dispatches async work to a tokio runtime.
 ///
@@ -68,6 +71,27 @@ impl WorkerPool {
         }
     }
 
+    /// Waits for `duration` on a tokio timer task.
+    ///
+    /// Dropping the future before it completes aborts the timer task, so a
+    /// cancelled wait leaves no task behind on the runtime. If the runtime
+    /// shuts down first, the future never completes, like any other work
+    /// submitted to the pool.
+    /// Returns an error when the timer task panics, for example on a
+    /// runtime built without the time driver.
+    pub async fn sleep(&self, duration: Duration) -> Result<(), JoinError> {
+        // The timer is created inside the task: creating it here would panic
+        // on a thread without a tokio runtime context (the Embassy thread).
+        let mut timer = AbortOnDrop(self.handle.spawn(async move {
+            tokio::time::sleep(duration).await;
+        }));
+        match (&mut timer.0).await {
+            Ok(()) => Ok(()),
+            Err(e) if e.is_panic() => Err(e),
+            Err(_) => core::future::pending().await,
+        }
+    }
+
     /// Submit an async task to tokio and await its result.
     ///
     /// Like [`submit`](Self::submit) but returns a value from the worker.
@@ -82,6 +106,15 @@ impl WorkerPool {
             rx: None,
             done: Arc::new(AtomicBool::new(false)),
         }
+    }
+}
+
+/// Aborts the tokio task when dropped.
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -171,5 +204,67 @@ impl<T: Send + 'static> Future for SubmitResultFuture<T> {
         }
 
         Poll::Pending
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::future::Future;
+    use std::task::Waker;
+
+    use super::*;
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn sleep_completes_when_polled_outside_the_runtime() {
+        let (handle_tx, handle_rx) = std::sync::mpsc::channel();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let driver = std::thread::spawn(move || {
+            let rt = runtime();
+            handle_tx.send(rt.handle().clone()).unwrap();
+            let _ = rt.block_on(stop_rx);
+        });
+        let pool = WorkerPool::new(handle_rx.recv().unwrap());
+
+        let mut sleep = Box::pin(pool.sleep(Duration::from_millis(1)));
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut done = false;
+        for _ in 0..1000 {
+            if sleep.as_mut().poll(&mut cx).is_ready() {
+                done = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        stop_tx.send(()).unwrap();
+        driver.join().unwrap();
+        assert!(done);
+    }
+
+    #[test]
+    fn dropped_sleep_aborts_its_timer_task() {
+        let rt = runtime();
+        let pool = WorkerPool::new(rt.handle().clone());
+        let mut sleep = Box::pin(pool.sleep(Duration::from_secs(3600)));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(sleep.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(rt.metrics().num_alive_tasks(), 1);
+
+        drop(sleep);
+        for _ in 0..100 {
+            if rt.metrics().num_alive_tasks() == 0 {
+                break;
+            }
+            rt.block_on(tokio::task::yield_now());
+        }
+        assert_eq!(rt.metrics().num_alive_tasks(), 0);
     }
 }

@@ -1,0 +1,18 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+[package]
+edition = "2021"
+name = "tsra_fw_core_self_test"
+version = "0.1.0"
+
+[lib]
+bench = false
+doctest = false
+
+[dependencies]
+tsra_fw_hsm_core_tracing = { workspace = true }
+tsra_fw_hsm_pal_traits = { workspace = true }
+
+[lints]
+workspace = true

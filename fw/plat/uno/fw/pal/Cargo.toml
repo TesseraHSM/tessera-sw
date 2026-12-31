@@ -14,6 +14,7 @@ test = false
 tsra_fw_core_crypto_key_derive = { workspace = true }
 tsra_fw_core_crypto_key_masking = { optional = true, workspace = true }
 tsra_fw_core_crypto_x509_builder = { workspace = true }
+tsra_fw_core_self_test = { workspace = true }
 tsra_fw_ddi_mbor = { workspace = true }
 tsra_fw_ddi_mbor_derive = { workspace = true }
 tsra_fw_ddi_mbor_types = { optional = true, workspace = true }
