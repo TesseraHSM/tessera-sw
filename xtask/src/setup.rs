@@ -24,7 +24,7 @@ const CARGO_FUZZ_VERSION: &str = "0.13.1";
 #[cfg(not(target_os = "windows"))]
 const CARGO_CBINDGEN_VERSION: &str = "0.29.2";
 const CARGO_AUDIT_VERSION: &str = "0.22.0";
-const CARGO_LLVM_COV_VERSION: &str = "0.6.23";
+const CARGO_LLVM_COV_VERSION: &str = "0.9.4";
 
 /// Xtask to run various repo-specific checks
 #[derive(Parser)]
