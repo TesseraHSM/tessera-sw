@@ -390,11 +390,19 @@ impl<const DEPTH: usize, const ENGINES: usize> UpkaState<DEPTH, ENGINES> {
         }
 
         self.free_mask |= 1u16 << id;
+        self.dispatch_to_waiter(id)
+    }
 
+    /// Hand free engine `id` to the first any-engine waiter in the queue: start
+    /// a staged command on it, or assign it to a waiting task and wake it.
+    ///
+    /// `id` must be free and idle. Returns what was dispatched, or `None` if
+    /// no waiter is queued or `id` is outside the FIPS-validation pin.
+    fn dispatch_to_waiter(&mut self, id: u8) -> Option<QueueDispatchAction> {
         // An engine outside the FIPS-validation pin stays free and is not
         // handed to an any-engine waiter. Always compiled, but a no-op unless
-        // an engine is forced: `id` was just marked free, so without a pin it
-        // is always eligible.
+        // an engine is forced: `id` is free, so without a pin it is always
+        // eligible.
         if self.eligible_free_mask() & (1u16 << id) == 0 {
             return None;
         }
@@ -433,8 +441,8 @@ impl<const DEPTH: usize, const ENGINES: usize> UpkaState<DEPTH, ENGINES> {
     /// Pin any-engine requests to `engine`, or release the pin with `None`.
     ///
     /// Work already running is unaffected. Waiters queued behind the old pin
-    /// are handed to newly eligible free engines at once, since no release
-    /// may come to wake them otherwise.
+    /// are handed to newly eligible free engines at once, since no engine
+    /// release may come to wake them otherwise.
     #[cfg(feature = "fips_validation_hooks")]
     pub(crate) fn set_forced_engine(&mut self, engine: Option<u8>) {
         self.forced_engine = engine;
@@ -443,9 +451,7 @@ impl<const DEPTH: usize, const ENGINES: usize> UpkaState<DEPTH, ENGINES> {
         while eligible != 0 && self.has_any_waiters() {
             let id = eligible.trailing_zeros() as u8;
             eligible &= !(1u16 << id);
-            // The engine is already free and idle (a free engine never has a
-            // specific waiter), so this only dispatches the head waiter to it.
-            let _ = self.release_engine_and_dispatch(id);
+            let _ = self.dispatch_to_waiter(id);
         }
     }
 

@@ -288,7 +288,7 @@ fn test_force_pka_instance_malformed_payload() {
                 },
                 data: DdiTestActionReq {
                     action: DdiTestAction::ForcePkaInstance,
-                    payload: MborByteArray::from_slice(&[0xFF]).unwrap(),
+                    payload: MborByteArray::from_slice(&[0x00]).unwrap(),
                 },
                 ext: None,
             };
